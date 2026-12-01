@@ -39,6 +39,8 @@ type config struct {
 	retractionOrigin, retractionAudience string
 	referenceOrigin, referenceAudience   string
 	statusAudience, statusCaller         string
+	syncControlAudience                  string
+	syncAdmissionCaller, syncOperator    string
 }
 
 type lookupEnv func(string) (string, bool)
@@ -93,7 +95,10 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	if err := c.readFinalizationReference(lookup); err != nil {
 		return err
 	}
-	return c.readFinalizationStatus(lookup)
+	if err := c.readFinalizationStatus(lookup); err != nil {
+		return err
+	}
+	return c.readSyncFinalizationControls(lookup)
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {

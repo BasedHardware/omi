@@ -556,15 +556,15 @@ def _adapt(client, req: ReferenceRequest):
         conversation = deserialize_conversation({**row, 'id': req.conversation})
         digest = derived_effects_transcript_digest(conversation.transcript_segments)
         outputs: dict[str, Any] = {DERIVED_EFFECTS_TRANSCRIPT_FIELD: digest}
+        effect_source = GoConversationEffectSource(
+            req.conversation, req.sync_revision, stored['finalization_owner_epoch'], req.job, req.revision
+        )
         if stored.get('go_sync_minimum_revision') == req.sync_revision:
             # The minimum extracts no new actions. Let the ordinary task writer
             # reconcile any previous refresh obligations before stamping it.
             conversation.structured.action_items = []
-            apply_settled_enrichment(req.owner, conversation, include_vector=False)
+            apply_settled_enrichment(req.owner, conversation, include_vector=False, effect_source=effect_source)
         else:
-            effect_source = GoConversationEffectSource(
-                req.conversation, req.sync_revision, stored['finalization_owner_epoch'], req.job, req.revision
-            )
             apply_eager_sync_enrichment(req.owner, conversation, effect_source=effect_source)
             outputs.update(
                 apps_results=[result.model_dump() for result in conversation.apps_results],

@@ -41,6 +41,8 @@ from database import stuck_backfill as stuck_backfill_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation_enums import ConversationStatus
+from models.finalization_owner import CUSTODY_FIELD
+from utils.sync import go_finalization
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
     is_listen_finalization_dispatch_configured,
@@ -62,6 +64,7 @@ from utils.llm.gateway_error_contract import (
 )
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_sync_intake_outcome
+from utils.rollout.go_finalization_admission import record_admission
 from utils.other.storage import count_retained_raw_conversation_objects
 from utils.journey_metrics_contract import bounded_client_kind
 from utils.observability.journeys import record_client_journey_accepted, record_journey_accepted
@@ -234,6 +237,8 @@ def ingest_sync_conversation(
     if recovery_checkpoint is not None:
         before, after = sync_cap_recovery.ingest_hooks(uid, recovery_checkpoint, incoming)
         checkpoint_hooks = {'before_assign': before, 'after_assign': after}
+    if target_id is None and recovery_checkpoint is None and go_finalization.allow_new_source(uid):
+        checkpoint_hooks['allow_go_finalization'] = True
     assigned, created, survivors = conversations_db.assign_sync_conversation(
         uid, incoming, candidate_id=candidate_id, target_id=target_id, **checkpoint_hooks
     )
@@ -244,6 +249,8 @@ def ingest_sync_conversation(
     size_bucket = assigned.pop('_sync_projected_size_bucket', None)
     record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket)
     if created:
+        if assigned.get('finalization_engine') == 'pending':
+            record_admission('go', 'admitted')
         observe_completed_conversation_shape(uid, assigned)
     return assigned, created, survivors
 
@@ -1311,7 +1318,11 @@ def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | 
     job_id = conversation.get('finalization_job_id')
     if not isinstance(job_id, str) or not job_id:
         return None
-    job = jobs_db.get_finalization_job(job_id)
+    custody = conversation.get(CUSTODY_FIELD)
+    if conversation.get('finalization_engine') == 'go' and isinstance(custody, dict):
+        job = custody if custody.get('generation') == 'conversation_v1' and custody.get('job_id') == job_id else None
+    else:
+        job = jobs_db.get_finalization_job(job_id)
     if not job or job.get('uid') != uid or job.get('conversation_id') != conversation_id:
         return None
     fallback = False

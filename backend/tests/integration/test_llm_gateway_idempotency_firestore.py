@@ -5,8 +5,12 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import json
 import os
-from threading import Barrier, BoundedSemaphore, Event
+from pathlib import Path
+import socket
+import subprocess
+from threading import Barrier, BoundedSemaphore, Event, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -72,6 +76,164 @@ def use_providers(monkeypatch, provider, fallback=None):
 
 def docs(db, headers, collection):
     return db.collection('users').document(headers['X-Omi-User-Uid']).collection(collection)
+
+
+def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypatch):
+    """Interrupt real Go submission after gateway settlement and resume in Python."""
+    import uvicorn
+    from database import conversations as conversations_db
+    from database.llm_gateway_accounting import USER_DAYS_COLLECTION, _hashed_uid
+    from utils.conversations import interrupted_notes
+    from utils.llm import conversation_processing
+    from utils.llm.conversation_prompt_context import ConversationPromptPrefix
+    from utils.llm.finalization_notes_operation import notes_input_revision, notes_v2_operation_id
+    from utils.llm.usage_tracker import Features, track_usage
+    from utils.rollout import go_finalization_admission as rollout
+    from utils.sync import go_finalization, processing_hold
+
+    pg = urlsplit(os.getenv('TEST_DATABASE_URL', ''))
+    if pg.hostname != '127.0.0.1' or pg.scheme != 'postgres' or pg.query != 'sslmode=disable':
+        pytest.skip('requires isolated local Postgres with the Firestore emulator')
+    uid = headers['X-Omi-User-Uid']
+    project = f'demo-sync-replay-{uuid4().hex[:8]}'
+    source = firestore.Client(project=project, credentials=AnonymousCredentials())
+    monkeypatch.setattr(interrupted_notes, 'get_data_plane_firestore_client', lambda: source)
+    monkeypatch.setattr(conversations_db, 'db', source)
+    monkeypatch.setattr(conversations_db, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
+    monkeypatch.setattr(processing_hold, 'enabled', lambda: False)
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.example.invalid', 'fixture'))
+    monkeypatch.setattr(go_finalization.users_db, 'is_byok_active', lambda _: False)
+    monkeypatch.setattr(rollout, '_switch', rollout._Switch(lambda: {'percents': {rollout.RAMP_NAME: 100}}))
+    monkeypatch.setattr(
+        rollout.policy, 'in_rollout_cohort', lambda owner, cohort: owner == uid and cohort == rollout.COHORT
+    )
+    assert not go_finalization.allow_new_source('outside-fixture-allowlist')
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(minutes=1)
+    incoming = {
+        'id': 'capture',
+        'source': 'omi',
+        'status': 'completed',
+        'created_at': start,
+        'started_at': start,
+        'finished_at': now,
+        'data_protection_level': 'standard',
+        'transcript_segments': [
+            {
+                'id': 'first',
+                'start': 0.0,
+                'end': 20.0,
+                'speaker_id': 0,
+                'is_user': True,
+                'text': 'I will write the implementation plan this afternoon and send it to the team for review tomorrow.',
+            }
+        ],
+    }
+    assigned, created, _ = conversations_db.assign_sync_conversation(
+        uid,
+        incoming,
+        firestore_client=source,
+        allow_go_finalization=go_finalization.allow_new_source(uid),
+        defer_index=lambda *args: None,
+    )
+    assert created and assigned['finalization_engine'] == 'pending'
+    row = source.collection('users').document(uid).collection('conversations').document(assigned['id'])
+
+    provider_ref = ProviderRef(provider='openai', model='fixture-notes')
+    provider = FakeChatCompletionProvider(
+        [
+            fake_success_response(
+                provider_ref,
+                content=json.dumps(
+                    {'title': 'Original Plan', 'overview': 'Original overview', 'emoji': '📝', 'category': 'work'}
+                ),
+            ),
+            fake_success_response(
+                provider_ref,
+                content=json.dumps(
+                    {'title': 'Updated Plan', 'overview': 'Updated overview', 'emoji': '📝', 'category': 'work'}
+                ),
+            ),
+        ]
+    )
+    use_providers(monkeypatch, provider)
+    monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_FEATURE_MODE', 'gateway')
+    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
+    monkeypatch.setenv('NO_PROXY', '*')
+    monkeypatch.setenv('no_proxy', '*')
+    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{now.date()}_{_hashed_uid(uid)}')
+
+    def counts():
+        return len(provider.calls), rollup.get().get('attempts')
+
+    def recover(revision):
+        snapshot = row.get().to_dict()
+        assert snapshot['sync_content_revision'] == revision and snapshot['finalization_engine'] == 'python'
+        with interrupted_notes.resume_interrupted_notes(uid, row.id, snapshot):
+            with notes_input_revision(revision), track_usage(uid, Features.CONVERSATION_STRUCTURE):
+                notes = conversation_processing.get_conversation_notes(
+                    ConversationPromptPrefix(
+                        conversation_id=row.id, context=f'FULL TRANSCRIPT\nEvidence for revision {revision}'
+                    ),
+                    uid=uid,
+                    started_at=start,
+                    language_code='en',
+                    tz='UTC',
+                    task_intelligence_capture=False,
+                )
+            assert conversations_db.persist_processing_result_with_lifecycle(
+                uid,
+                {
+                    'id': row.id,
+                    'status': 'completed',
+                    'sync_content_revision': revision,
+                    'structured': notes.model_dump(),
+                },
+            )
+        return notes
+
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        origin = f'http://127.0.0.1:{listener.getsockname()[1]}'
+        monkeypatch.setenv('OMI_LLM_GATEWAY_URL', origin)
+        server = uvicorn.Server(uvicorn.Config(app, lifespan='off', log_level='error'))
+        thread = Thread(target=server.run, kwargs={'sockets': [listener]})
+        thread.start()
+        try:
+            result = subprocess.run(
+                ['go', 'test', '-race', '-count=1', '-run', '^TestInterruptedNotesHandbackReplay$', './cmd/workerd'],
+                cwd=Path(__file__).resolve().parents[3] / 'backend-go',
+                env={
+                    **os.environ,
+                    'OMI_F6_HANDOFF_FIXTURE': json.dumps(
+                        {'Project': project, 'Origin': origin, 'Key': '0' * 64, 'Owner': uid, 'Conversation': row.id}
+                    ),
+                },
+                text=True,
+                capture_output=True,
+                timeout=180,
+                check=False,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert counts() == (1, 1)
+            snapshot = row.get().to_dict()
+            marker = snapshot['go_finalization_custody']['interrupted_notes_receipt']
+            assert marker['operation_id'] == notes_v2_operation_id(snapshot['finalization_job_id'], 1)
+            assert recover(1).overview == 'Original overview'
+            assert row.get().get('go_finalization_custody.interrupted_notes_receipt.reconciled') is True
+            assert counts() == (1, 1)
+            row.update({'sync_content_revision': 2})
+            assert recover(2).overview == 'Updated overview'
+            assert counts() == (2, 2)
+            assert recover(2).overview == 'Updated overview'
+            assert counts() == (2, 2)
+            print('F6 dispatch and rollup counts: handback 1/1, new source 2/2')
+        finally:
+            server.should_exit = True
+            thread.join(timeout=15)
+            source.close()
+            assert not thread.is_alive()
 
 
 def test_replay_and_lookup_use_one_dispatch_across_clients(db, headers, monkeypatch):

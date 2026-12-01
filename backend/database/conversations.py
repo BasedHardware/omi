@@ -34,6 +34,7 @@ from database import chat_edits
 from database import users as users_db
 from database.dream_dirty import after_write
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.conversation_effect_fence import require_active_account
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -47,6 +48,7 @@ from database.audio_file_projection import finalize_audio_file_group as _finaliz
 from models.note_claims import claim_references_segment
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
+from utils.llm.finalization_notes_operation import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
@@ -1883,6 +1885,23 @@ def persist_processing_result_with_lifecycle(
         existing = existing_snapshot.to_dict() or {}
         if not python_owns_finalization(existing):
             return declined('foreign_owner')
+        handback = current_handback()
+        if handback is not None:
+            require_active_account(transaction, db, uid)
+            if (
+                user_ref.collection('deleted_conversations')
+                .document(conversation_data['id'])
+                .get(transaction=transaction)
+                .exists
+            ):
+                return declined('deleted')
+            try:
+                current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)
+            except NotesHandbackUnavailable:
+                return declined('foreign_owner')
+            if current != handback:
+                return declined('processing_owner_changed', transient=True)
+            write_data['go_finalization_custody'] = {'interrupted_notes_receipt': {'reconciled': True}}
         if existing.get('arrival_at'):
             write_data['arrival_at'] = existing['arrival_at']
         if expected_capture_group is not None:
@@ -5533,6 +5552,7 @@ def assign_sync_conversation(
     timing: bool = False,
     defer_index: Callable[[str, str, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
+    allow_go_finalization: bool = False,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
@@ -5624,6 +5644,7 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
+                allow_go_finalization=allow_go_finalization,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
             )

@@ -22,6 +22,7 @@ func wireFinalizationDocuments(service *finalization.Service, store finalization
 		store.StageSyncBind = conversations.StageSyncBind
 		service.Folded = store
 		service.Handback = store
+		service.InterruptedHandback = store
 	}
 	service.Outbox = store
 	service.Lifecycle = store
@@ -48,6 +49,9 @@ type finalizationDocuments struct {
 func (f finalizationDocuments) CheckLive(ctx context.Context, g queue.Guarded, intent finalization.Intent, syncRevision int64) error {
 	ref := conversations.Ref{Owner: intent.Ref.Owner, ID: intent.Ref.ID}
 	err := f.store.CheckLive(ctx, g, ref, intent.JobID, intent.Revision, syncRevision)
+	if syncRevision > 0 && errors.Is(err, conversations.ErrChanged) {
+		return finalization.ErrSourceChanged
+	}
 	return classifyNotesSource(err)
 }
 

@@ -8,7 +8,7 @@ no expiring lock that lets a late worker overwrite a newer transcript.
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from utils.sync import processing_hold, bridge_pending
+from utils.sync import processing_hold, bridge_pending, go_finalization
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
@@ -249,6 +249,7 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
+    allow_go_finalization: bool = False,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
 
@@ -1051,6 +1052,9 @@ def assign_in_transaction(
             if any((row.get('data_protection_level') or 'enhanced') == 'enhanced' for row in [incoming, *records])
             else incoming['data_protection_level']
         )
+        if allow_go_finalization and created and not records and go_finalization.eligible_new_source(result):
+            result['finalization_engine'] = 'pending'
+            result['finalization_owner_epoch'] = 1
         ancestor_updates: dict[str, dict] = {}
         flatten_donors = (
             {cid: raw for cid, raw in matched.items() if cid != canonical} if flatten and smart_live_target else {}

@@ -247,6 +247,7 @@ type CompletionRequest struct {
 	Messages      []Message
 	AppPlatform   string
 	BYOK          *BYOK
+	NotesV2Key    string
 }
 
 // BYOK contains a live provider credential.
@@ -262,6 +263,10 @@ type Gateway interface {
 	OperationID(g queue.Guarded, step string) string
 	Complete(ctx context.Context, g queue.Guarded, req CompletionRequest) (string, error)
 	Recover(ctx context.Context, g queue.Guarded, step string) (string, error)
+}
+
+type notesV2Gateway interface {
+	RecoverNotesV2(context.Context, queue.Guarded, string) (string, error)
 }
 
 // Effects run only after ownership has been acquired. Implementations deduplicate

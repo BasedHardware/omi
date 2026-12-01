@@ -125,7 +125,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.location import async_resolve_geolocation
 from utils.conversations.process_conversation import process_conversation
 from config.occasion_relevance import enabled as occasion_relevance_enabled
-from utils.sync import processing_hold, bridge_pending, bridge
+from utils.sync import processing_hold, bridge_pending, bridge, go_finalization
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.sync_hold_completion import complete_explicit
 from utils.conversations.smart_merge_policy import refresh_owed
@@ -1073,12 +1073,25 @@ def _reprocess_conversation_after_update(
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from database.conversation_effect_fence import ConversationEffectFenced
+    from utils.conversations.interrupted_notes import resume_interrupted_notes
+    from utils.llm.finalization_notes_operation import NotesHandbackUnavailable
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
     if conversation_data is not None and not python_owns_finalization(conversation_data):
-        raise processing_hold.finalization_owner_deferral()
+        if go_finalization.completed_revision(conversation_data):
+            return sync_result('no_op', deserialize_conversation(conversation_data))
+        if conversation_data.get('finalization_engine') != 'pending' or not go_finalization.admit_pending(
+            uid, conversation_id, conversation_data
+        ):
+            raise processing_hold.finalization_owner_deferral()
+        conversation_data = conversations_db.get_conversation(
+            uid, conversation_id, include_transcript_decode_status=True
+        )
+        if conversation_data is not None and not python_owns_finalization(conversation_data):
+            raise processing_hold.finalization_owner_deferral()
     if conversation_data and conversation_data.get('deleted') and conversation_data.get('sync_merged_into'):
         if context is not None:
             try:
@@ -1253,19 +1266,22 @@ def _reprocess_conversation_after_update(
     already_visible_finalized = already_sync_processed and not was_discarded
     started = time.monotonic()
     try:
-        processed_conversation = process_conversation(
-            uid=uid,
-            language_code=language or 'en',
-            conversation=conversation,
-            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
-            defer_derived_effects=silent_redrive or first_week_forced,
-            first_party_only=first_week_forced,
-            user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
-            persistence_observer=_require_current_conversation_persistence,
-            # Deserialize drops relevance_decision. The raw row still has it:
-            # sync_update means a previous enrichment, sync_intake or absence does not.
-            prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
-        )
+        with resume_interrupted_notes(uid, conversation_id, conversation_data):
+            processed_conversation = process_conversation(
+                uid=uid,
+                language_code=language or 'en',
+                conversation=conversation,
+                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+                defer_derived_effects=silent_redrive or first_week_forced,
+                first_party_only=first_week_forced,
+                user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
+                persistence_observer=_require_current_conversation_persistence,
+                # Deserialize drops relevance_decision. The raw row still has it:
+                # sync_update means a previous enrichment, sync_intake or absence does not.
+                prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
+            )
+    except (NotesHandbackUnavailable, ConversationEffectFenced) as error:
+        raise processing_hold.finalization_owner_deferral() from error
     except FinalizationOwnedElsewhere as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:

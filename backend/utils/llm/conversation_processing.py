@@ -94,7 +94,7 @@ except ImportError:  # pragma: no cover - file-loading harnesses exec this modul
     _serve_agentic_notes = None
     _serve_agentic_notes_steps = None
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
-from utils.llm.finalization_notes_operation import notes_operation_active
+from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_text
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 from utils.llm.prompt_cache import (
@@ -442,15 +442,12 @@ def agentic_notes_payload(**kwargs: Any) -> Optional[dict[str, Any]]:
 
 def notes_mount() -> Mount:
     return Mount(
-        instructions=_conversation_notes_static_instructions('')
-        + """
+        instructions=_conversation_notes_static_instructions('') + """
 Calendar invitees are expected participants only. Screen-shown names are observed
 listing data only. Neither establishes attendance or binds an audio cluster to a
 person. Attribute speech only from the original speaker map or direct evidence.
 Do not infer attendance, absence, or a no-show from either listing.
-"""
-        + '\n\n'
-        + ACTION_ITEM_EXTRACTION_RULES,
+""" + '\n\n' + ACTION_ITEM_EXTRACTION_RULES,
         schema=StructuredExtraction,
         budget=Budget(turns=1, tool_calls=0, deadline_seconds=capped_deadline_seconds(NOTES_LOOP_DEADLINE_SECONDS)),
     )
@@ -651,6 +648,16 @@ def _shaped_conversation_notes_steps(
     mount, evidence, packet, legacy_packet = _shaped_notes_evidence(
         prefix, uid, context, words, rich_mode, frames, kwargs
     )
+    saved_notes = recovered_notes_text(uid, prefix.conversation_id)
+    if saved_notes is not None:
+        if request_deadline_exceeded():
+            raise RequestDeadlineExceeded('notes recovery started after the request budget was spent')
+        mark_notes_stage('one_shot_notes')
+        parsed = _parse_notes_model_output(PydanticOutputParser(pydantic_object=_notes_output_schema(uid)), saved_notes)
+        capture_into_sink(parsed, open_loop_out)
+        return _finish_shaped_notes(
+            parsed.to_structured(), prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs
+        )
     # The notes lane can be Anthropic (main default); it rejects both
     # response_format and prompt_cache_breakpoint. The shaped notes mount never
     # carries a cache breakpoint; parser-based extraction needs no provider

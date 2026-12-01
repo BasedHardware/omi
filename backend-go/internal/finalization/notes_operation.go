@@ -34,13 +34,10 @@ func (s *Service) recoverNotes(ctx context.Context, run *queue.Run, claim Claim)
 		return pending, queue.Classify(ErrInvalid, queue.Fail(CauseInvalid))
 	}
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		if s.Gateway.OperationID(g, op.Step) != op.ID {
-			return queue.Classify(ErrInvalid, queue.Fail(CauseInvalid))
-		}
 		if err := s.Documents.CheckNotesRecovery(ctx, g, claim.Intent); err != nil {
 			return err
 		}
-		text, err := s.Gateway.Recover(ctx, g, op.Step)
+		text, err := s.lookupNotes(ctx, g, claim, *op)
 		pending.text, pending.committed = text, err == nil
 		return err
 	})
@@ -50,17 +47,39 @@ func (s *Service) recoverNotes(ctx context.Context, run *queue.Run, claim Claim)
 	return pending, err
 }
 
+func (s *Service) lookupNotes(ctx context.Context, g queue.Guarded, claim Claim, op notesOperation) (string, error) {
+	switch op.Protocol {
+	case 0:
+		if s.Gateway.OperationID(g, op.Step) == op.ID {
+			return s.Gateway.Recover(ctx, g, op.Step)
+		}
+	case 2:
+		gateway, ok := s.Gateway.(notesV2Gateway)
+		if ok && claim.Intent.FoldedSync() && op.SyncRevision > 0 && op.ID == NotesV2OperationID(claim.Intent.JobID, op.SyncRevision) {
+			return gateway.RecoverNotesV2(ctx, g, op.ID)
+		}
+	}
+	return "", queue.Classify(ErrInvalid, queue.Fail(CauseInvalid))
+}
+
 func (s *Service) resumeNotes(ctx context.Context, run *queue.Run, claim Claim, snapshot Conversation, req CompletionRequest, hash string, pending recoveredNotes, claimed *Fanout) error {
 	op := pending.operation
 	if op.ID == "" {
 		return s.recoverLegacyNotes(ctx, run, claim, snapshot, req, hash, claimed)
+	}
+	if op.Protocol == 2 && snapshot.SyncRevision > op.SyncRevision {
+		// v2 recovery either supplied the result or proved this key was absent.
+		return s.deferNotes(ctx, run, claim, op.SyncRevision, ErrSourceChanged)
 	}
 	if op.InputHash == hash {
 		if pending.committed {
 			return s.applyNotes(ctx, run, claim, snapshot, pending.text, hash, claimed)
 		}
 		req.Step = op.Step
-		return s.postNotes(ctx, run, claim, snapshot, req, hash, claimed)
+		if op.Protocol == 2 {
+			req.NotesV2Key = op.ID
+		}
+		return s.postNotes(ctx, run, claim, snapshot, req, hash, claimed, op.Protocol == 2)
 	}
 	if !pending.committed {
 		// The gateway's absence result includes indeterminate and expired claims.
@@ -99,7 +118,16 @@ func (s *Service) recoverLegacyNotes(ctx context.Context, run *queue.Run, claim 
 func (s *Service) submitNotes(ctx context.Context, run *queue.Run, claim Claim, snapshot Conversation, req CompletionRequest, hash string, claimed *Fanout) error {
 	op := notesOperation{Step: req.Step, InputHash: hash, SyncRevision: snapshot.SyncRevision}
 	err := run.Guard(ctx, func(_ context.Context, g queue.Guarded) error {
-		op.ID = s.Gateway.OperationID(g, op.Step)
+		if claim.Intent.FoldedSync() {
+			if _, ok := s.Gateway.(notesV2Gateway); !ok || op.SyncRevision <= 0 {
+				return queue.Classify(ErrInvalid, queue.Fail(CauseInvalid))
+			}
+			op.Protocol = 2
+			op.ID = NotesV2OperationID(claim.Intent.JobID, op.SyncRevision)
+			req.NotesV2Key = op.ID
+		} else {
+			op.ID = s.Gateway.OperationID(g, op.Step)
+		}
 		return g.Err()
 	})
 	if err != nil {
@@ -112,24 +140,30 @@ func (s *Service) submitNotes(ctx context.Context, run *queue.Run, claim Claim, 
 	if saveErr := run.Save(ctx, StepNotes, checkpoint); saveErr != nil {
 		return saveErr
 	}
-	return s.postNotes(ctx, run, claim, snapshot, req, hash, claimed)
+	return s.postNotes(ctx, run, claim, snapshot, req, hash, claimed, true)
 }
 
-func (s *Service) postNotes(ctx context.Context, run *queue.Run, claim Claim, snapshot Conversation, req CompletionRequest, hash string, claimed *Fanout) error {
+func (s *Service) postNotes(ctx context.Context, run *queue.Run, claim Claim, snapshot Conversation, req CompletionRequest, hash string, claimed *Fanout, fresh bool) error {
 	req.JobCreatedAt = run.Job().CreatedAt
 	var syncRevision int64
 	if s.usesServingNotes(claim) {
 		syncRevision = snapshot.SyncRevision
 	}
 	var text string
+	var sourceChangedBeforePost bool
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
 		if err := s.Documents.CheckLive(ctx, g, claim.Intent, syncRevision); err != nil {
+			sourceChangedBeforePost = errors.Is(err, ErrSourceChanged)
 			return err
 		}
 		var callErr error
 		text, callErr = s.Gateway.Complete(ctx, g, req)
 		return callErr
 	})
+	if fresh && sourceChangedBeforePost {
+		// This attempt created the checkpoint and never submitted it.
+		return s.deferNotes(ctx, run, claim, syncRevision, err)
+	}
 	if err != nil {
 		return err
 	}

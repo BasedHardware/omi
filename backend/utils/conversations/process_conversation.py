@@ -2290,10 +2290,15 @@ def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
 
 
 def apply_settled_enrichment(
-    uid: str, conversation: Conversation, *, include_vector: bool = True, people: Sequence[Person] | None = None
+    uid: str,
+    conversation: Conversation,
+    *,
+    include_vector: bool = True,
+    people: Sequence[Person] | None = None,
+    effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
-    extract_memories(uid, conversation)
+    _extract_memories(uid, conversation, effect_source=effect_source)
     if people is None:
         people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
@@ -2307,7 +2312,7 @@ def apply_eager_sync_enrichment(
     """Generate the ordinary sync effects for a revision reserved by workerd."""
     people = _conversation_people(uid, conversation)
     trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
-    apply_settled_enrichment(uid, conversation, include_vector=False, people=people)
+    apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
     update_goal_progress(uid, conversation)
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 

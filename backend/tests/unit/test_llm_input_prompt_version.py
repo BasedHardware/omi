@@ -87,7 +87,7 @@ PINNED: dict[str, dict[str, str]] = {
         # code path called it, so prompt text and output are unchanged.
         # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
         'notes-11': '5bf21a6b5a2aae51818e00db4640403d0f66aa585228828e657512a8ebfb7f59',
-        'notes-12': 'a5d271c4b094c9038f5f0e38cda41709bbea6ea4adaa607a78d1dda44a5fce59',
+        'notes-12': '4d2e1fa115912e2d2537568a7268900c72f68b1ffd1ac5e5511dbf3befc861b7',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }

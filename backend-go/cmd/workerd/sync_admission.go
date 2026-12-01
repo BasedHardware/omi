@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"google.golang.org/api/idtoken"
@@ -19,6 +20,41 @@ import (
 const syncAdmissionPath = "/internal/finalization/sync-admission"
 const syncHandbackPath = "/internal/finalization/sync-handback"
 const syncRedrivePath = "/internal/finalization/sync-redrive"
+
+func (c *config) readSyncFinalizationControls(lookup lookupEnv) error {
+	audience, _ := lookup("WORKER_SYNC_FINALIZATION_CONTROL_AUDIENCE")
+	producer, _ := lookup("WORKER_SYNC_FINALIZATION_ADMISSION_CALLER")
+	operator, _ := lookup("WORKER_SYNC_FINALIZATION_OPERATOR_CALLER")
+	c.syncControlAudience = strings.TrimSpace(audience)
+	c.syncAdmissionCaller = strings.TrimSpace(producer)
+	c.syncOperator = strings.TrimSpace(operator)
+	configured := c.syncAdmissionCaller != "" || c.syncOperator != ""
+	if (c.syncControlAudience != "") != configured || (configured && c.referenceOrigin == "") {
+		return errors.New("sync finalization controls require a serving reference, OIDC audience and caller")
+	}
+	if c.syncAdmissionCaller != "" && c.syncOperator != "" {
+		return errors.New("sync finalization operator controls require admission to be unregistered")
+	}
+	return nil
+}
+
+func (m *finalizationRuntime) registerSyncFinalizationControls(mux *http.ServeMux, cfg config, validate func(context.Context, string, string) (*idtoken.Payload, error)) {
+	if m.family == nil || m.family.Folded == nil || len(workerdHandlers(m.family)) == 0 {
+		return
+	}
+	if cfg.syncAdmissionCaller != "" {
+		mux.Handle("POST "+syncAdmissionPath, syncAdmissionEndpoint{
+			audience: cfg.syncControlAudience, caller: cfg.syncAdmissionCaller, validate: validate, family: m.family,
+		})
+	}
+	if cfg.syncOperator != "" && m.family.ConfirmNotesReceipt != nil {
+		operator := syncAdmissionEndpoint{
+			audience: cfg.syncControlAudience, caller: cfg.syncOperator, validate: validate, family: m.family,
+		}
+		mux.HandleFunc("POST "+syncHandbackPath, operator.recoverCustody)
+		mux.HandleFunc("POST "+syncRedrivePath, operator.recoverCustody)
+	}
+}
 
 type syncAdmissionRequest struct {
 	Owner          string `json:"owner"`
@@ -65,6 +101,8 @@ func (h syncAdmissionEndpoint) recoverCustody(w http.ResponseWriter, r *http.Req
 	switch {
 	case r.URL.Path == syncHandbackPath && req.QueueEpoch == 0:
 		err = h.family.HandbackCompletedSync(ctx, ref, req.Revision, req.Epoch)
+	case r.URL.Path == syncHandbackPath && req.QueueEpoch > 0:
+		err = h.family.HandbackInterruptedSync(ctx, ref, req.Revision, req.Epoch, req.QueueEpoch)
 	case r.URL.Path == syncRedrivePath && req.QueueEpoch > 0:
 		err = h.family.RedriveFoldedSync(ctx, ref, req.Revision, req.Epoch, req.QueueEpoch)
 	default:
@@ -94,7 +132,7 @@ func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		!validStatusID(req.Owner) || !validStatusID(req.Conversation) || req.PendingEpoch <= 0 {
+		!validStatusID(req.Owner) || !validStatusID(req.Conversation) || req.PendingEpoch <= 0 || req.SourceRevision < 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -104,7 +142,7 @@ func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		ExpectedSourceRevision: req.SourceRevision,
 	})
 	switch {
-	case errors.Is(err, queue.ErrErased), errors.Is(err, finalization.ErrStale):
+	case errors.Is(err, queue.ErrErased), errors.Is(err, finalization.ErrStale), errors.Is(err, finalization.ErrSourceChanged):
 		w.WriteHeader(http.StatusConflict)
 	case errors.Is(err, finalizationdocs.ErrFoldedSize):
 		w.WriteHeader(http.StatusUnprocessableEntity)

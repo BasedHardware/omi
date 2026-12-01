@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -98,5 +100,10 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
 		maintenance.run(ctx, logger)
-	}, maintenance.finalizationStatusHandler(cfg), eraseServer)
+	}, func(mux *http.ServeMux) {
+		if status := maintenance.finalizationStatusHandler(cfg); status != nil {
+			mux.Handle("POST "+finalizationStatusPath, status)
+		}
+		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+	}, eraseServer)
 }

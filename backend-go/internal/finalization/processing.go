@@ -93,6 +93,9 @@ func (s *Service) structure(ctx context.Context, run *queue.Run, claim Claim, sn
 	}
 	if minimum != nil {
 		if run.Job().Step == StepNotes {
+			if pending.operation.Protocol == 2 && snapshot.SyncRevision > pending.operation.SyncRevision {
+				return s.deferNotes(ctx, run, claim, pending.operation.SyncRevision, ErrSourceChanged)
+			}
 			// An unconfirmed paid submission must survive the new short-clip decision.
 			if !pending.committed {
 				return queue.Classify(ErrCompletionAbsent, queue.Yield(CauseStore, time.Minute))

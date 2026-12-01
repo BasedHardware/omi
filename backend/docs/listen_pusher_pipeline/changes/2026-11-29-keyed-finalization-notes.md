@@ -16,6 +16,14 @@ claim lifetime. Account deletion fences claim and settlement and sweeps the
 keyed attempt row. Physical expiry of the sealed response in the accounting row
 still needs custody approval before activation.
 
+For ordinary sync, the generation uses the original finalization job ID and
+the source revision submitted to the gateway. Workerd saves that key before
+submitting. An operator can hand an interrupted job back only at the parked
+queue epoch and after an authenticated lookup confirms usable notes. The sync
+outbox resumes under the new Python owner epoch. It applies the saved result
+only to the submitted revision and uses a new key for newer content. The
+normal notes write records reconciliation under the same source fence.
+
 For rollback, turn admission off and keep v2-compatible workers, gateway, and
 wipe code in service while pinned jobs drain. Quarantine any pinned jobs that
 cannot drain before routing work to a pre-v2 image. Release must verify rollback

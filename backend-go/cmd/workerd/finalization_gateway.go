@@ -52,6 +52,13 @@ func (m *finalizationRuntime) bindFinalizationGateway(cfg llmgateway.Config, clk
 	}
 	m.gateway = client
 	m.family.Gateway = finalizationGateway{client: client}
+	m.family.ConfirmNotesReceipt = func(ctx context.Context, a queue.Admitting, receipt finalization.NotesReceipt) error {
+		text, err := client.LookupNotesV2(ctx, a, receipt.OperationID)
+		if err != nil {
+			return err
+		}
+		return finalization.ValidateNotesReceipt(text)
+	}
 	return nil
 }
 
@@ -71,12 +78,20 @@ func (f finalizationGateway) Complete(ctx context.Context, g queue.Guarded, req 
 	}
 	in := llmgateway.Request{
 		Step: req.Step, JobCreatedAt: req.JobCreatedAt, Feature: llmgateway.Feature(req.Feature),
-		Messages: messages, AppPlatform: req.AppPlatform,
+		Messages: messages, AppPlatform: req.AppPlatform, NotesV2Key: req.NotesV2Key,
 	}
 	if req.BYOK != nil {
 		in.BYOK = &llmgateway.BYOK{Provider: llmgateway.BYOKProvider(req.BYOK.Provider), Key: req.BYOK.Key}
 	}
 	return f.client.Complete(ctx, g, in)
+}
+
+func (f finalizationGateway) RecoverNotesV2(ctx context.Context, g queue.Guarded, key string) (string, error) {
+	text, err := f.client.LookupNotesV2(ctx, g, key)
+	if errors.Is(err, llmgateway.ErrNotesV2Absent) {
+		return "", finalization.ErrCompletionAbsent
+	}
+	return text, err
 }
 
 func (f finalizationGateway) Recover(ctx context.Context, g queue.Guarded, step string) (string, error) {
