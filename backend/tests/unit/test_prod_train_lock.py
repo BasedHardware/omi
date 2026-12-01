@@ -160,3 +160,50 @@ def test_a_prod_train_workflow_github_does_not_list_has_no_runs():
     api = FakeApi([], registered=['.github/workflows/gcp_backend.yml'])
     assert lock.read_status(api).held is False
     assert not any('/workflows/' in path and path.endswith('/runs') and 'config_train' in path for path, _ in api.calls)
+
+
+SOURCE = 'a' * 40
+
+
+def _titled(run_id, title, *, branch='main', path_ref=''):
+    run = _run(run_id, 'gcp_backend.yml')
+    run.update({'display_title': title, 'head_branch': branch})
+    if path_ref:
+        run['path'] += '@' + path_ref
+    return run
+
+
+def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
+    """David 2026-12-01: build-only writes no prod surface, so it never holds prod-train."""
+
+    title = f'Deploy Backend (prod build-only service=all source={SOURCE} lock=build images=default eligibility=proof) by omi-deployer'
+    api = FakeApi([_titled(11, title)], {'prod': [(110, '2026-10-19T06:01:00Z', 11)]})
+    assert lock.read_status(api).held is False
+
+
+@pytest.mark.parametrize(
+    'title,branch,path_ref',
+    [
+        # a build-only run started before the change took prod-train and still holds it
+        (
+            f'Deploy Backend (prod build-only service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+            '',
+        ),
+        # a deploy keeps prod-train
+        (
+            f'Deploy Backend (prod deploy service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+            '',
+        ),
+        # a branch copy of the workflow could title a deploying run build-only
+        (
+            f'Deploy Backend (prod build-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
+            'feature',
+            '',
+        ),
+    ],
+)
+def test_other_backend_runs_still_hold_the_lock(title, branch, path_ref):
+    api = FakeApi([_titled(12, title, branch=branch, path_ref=path_ref)], {'prod': [(120, '2026-10-19T06:01:00Z', 12)]})
+    assert lock.read_status(api).held is True

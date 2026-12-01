@@ -58,7 +58,7 @@ LOCK_CONTRACTS = {
         "deploy-cloud-run-omi-web-app-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
     "gcp_backend.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
     # Create-only schema reconciliation owns its own domain. See
     # validate_firestore_schema_lock_isolation for why it must not be in the
@@ -615,6 +615,7 @@ def resolve_environment(
     service: str = "",
     pusher_canary_only: bool = False,
     pusher_image_only: str = "disabled",
+    mode: str = "deploy",
 ) -> str:
     rendered = DISPATCH_OR_DEFAULT_ENVIRONMENT.sub(environment, group)
     rendered = rendered.replace("${{ github.event.inputs.environment || 'development' }}", environment).replace(
@@ -628,6 +629,8 @@ def resolve_environment(
         "github.event.inputs.service": service,
         "github.event.inputs.pusher_canary_only": "true" if pusher_canary_only else "false",
         "github.event.inputs.pusher_image_only": pusher_image_only,
+        "github.event.inputs.mode": mode,
+        "github.event.inputs.release_sha": "RELEASE_SHA",
         "github.event_name": "workflow_dispatch",
         "github.run_id": "RUN_ID",
     }
@@ -801,8 +804,32 @@ def validate_prod_train_lock(groups: dict[str, str], workflow_text: dict[str, st
             errors.append(f"{name}: prod-train writers must declare the break_glass_lock dispatch input")
         if "pusher_image_only" in group or "pusher_canary_only" in group:
             errors.extend(validate_pusher_isolated_lanes(name, group))
+        if name in BUILD_ONLY_LANES:
+            errors.extend(validate_build_only_lane(name, group))
     for name in sorted(set(PROD_TRAIN_WRITERS) - set(groups)):
         errors.append(f"{name}: audited prod-train writer has no concurrency group")
+    return errors
+
+
+# David's 2026-12-01 ruling (release delay audit): a build-only run of the backend
+# workflow pushes an immutable <sha7> image and writes no prod surface, so it takes
+# no deploy lock. It serializes only with other builds of the same source commit.
+# Every other prod mode of the workflow keeps prod-train.
+BUILD_ONLY_LANES = {"gcp_backend.yml": "build-backend-prod-RELEASE_SHA"}
+
+
+def validate_build_only_lane(name: str, group: str) -> list[str]:
+    errors: list[str] = []
+    expected = BUILD_ONLY_LANES[name]
+    for broken in (False, True):
+        resolved = resolve_environment(group, "prod", break_glass=broken, mode="build-only")
+        if resolved != expected:
+            errors.append(f"{name}: the prod build-only lane must take {expected!r}, got {resolved!r}")
+    for mode in ("deploy", "repair-traffic-only", "workerd-install"):
+        if resolve_environment(group, "prod", mode=mode) != PROD_TRAIN_GROUP:
+            errors.append(f"{name}: prod mode={mode} must keep the {PROD_TRAIN_GROUP!r} lock")
+    if resolve_environment(group, "development", mode="build-only") == PROD_TRAIN_GROUP:
+        errors.append(f"{name}: the development build-only lane must never take the prod-train lock")
     return errors
 
 
@@ -1547,6 +1574,21 @@ def _self_test_prod_train_lock() -> None:
             raise PolicyError("an isolated Pusher lane took prod-train in development")
     if validate_pusher_isolated_lanes("gcp_backend_pusher.yml", isolated):
         raise PolicyError("a correct pusher isolated-lane group was rejected")
+
+    # 2026-12-01: backend build-only takes a per-commit build group, every other prod mode keeps prod-train.
+    backend = LOCK_CONTRACTS["gcp_backend.yml"].group
+    if validate_build_only_lane("gcp_backend.yml", backend):
+        raise PolicyError("the backend build-only lane was rejected")
+    if resolve_environment(backend, "development", mode="build-only") != "deploy-backend-stack-development":
+        raise PolicyError("development build-only left the development backend-stack lock")
+    old_backend = backend.replace(
+        "github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && "
+        "format('build-backend-prod-{0}', github.event.inputs.release_sha) || ", "")
+    if not validate_build_only_lane("gcp_backend.yml", old_backend):
+        raise PolicyError("a build-only lane that still takes prod-train satisfied the contract")
+    every_mode = "${{ github.event.inputs.environment == 'prod' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || 'x' }}"
+    if not validate_build_only_lane("gcp_backend.yml", every_mode):
+        raise PolicyError("a group that moves deploy mode off prod-train satisfied the build-only contract")
     unserialized_pusher = isolated.replace("'deploy-gke-pusher-prod'", "format('pusher-{0}', github.run_id)")
     if not validate_pusher_isolated_lanes("gcp_backend_pusher.yml", unserialized_pusher):
         raise PolicyError("a run-scoped pusher isolated lane satisfied the per-target contract")
