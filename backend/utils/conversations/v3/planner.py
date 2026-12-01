@@ -1,9 +1,9 @@
 """Boundary and late-speech policy for derived conversations."""
 
-from config.conversations_v3 import absorb_late_speech_enabled, transcript_size_cap_enabled
+from config.conversations_v3 import SPEECH_LANDED_FIELD, absorb_late_speech_enabled, transcript_size_cap_enabled
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
-from utils.conversations.v3 import policy, visibility
+from utils.conversations.v3 import metrics, policy, sync_repeats, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
@@ -12,7 +12,7 @@ import logging
 
 from collections.abc import Iterator
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 from difflib import SequenceMatcher
 from itertools import groupby
@@ -158,9 +158,15 @@ def present_in(old_segments):
     whole_lines = unsplit_lines(old_segments)
     keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
     comparable = old_segments + whole_lines
+    # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed
+    # (its stored id with other text and span), and the kill switch can flip between the two. A finished
+    # copy keeps the variant it stored; appending the other would show the copy twice.
+    stored_sync_ids = {s.get('id') for s in old_segments if s.get('id') and sync_repeats.is_sync(s)}
 
     def already_present(segment):
         if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
+            return True
+        if segment.get('id') in stored_sync_ids and sync_repeats.is_sync(segment):
             return True
         text = ' '.join(segment.get('text', '').casefold().split())
         # Same words are a duplicate only when they overlap the stored line in time; a speaker
@@ -182,7 +188,8 @@ def present_in(old_segments):
 
 
 def word_count(lines):
-    return sum(text_word_count(line.get('text') or '') for line in lines)
+    """Words the lines show: a sync repeat ``sync_repeats`` hid is not shown, so it does not count."""
+    return sum(text_word_count(line.get('text') or '') for line in lines if not line.get(sync_repeats.HIDDEN))
 
 
 def late_rewrite(*, previous_words, new_words, ended_at, now, rewrites):
@@ -484,6 +491,7 @@ def windows(
     ownership=None,
     budgets=None,
     cuts=None,
+    size_cap=None,
 ):
     """``ownership``: an ``Ownership`` over the loaded rows; the two-hour cap reuses locked rows' cuts.
 
@@ -493,7 +501,7 @@ def windows(
     """
     result = []
     sitdown = is_sitdown(silence_gap)
-    size_cap = transcript_size_cap_enabled()
+    size_cap = transcript_size_cap_enabled() if size_cap is None else size_cap
     pairs = (
         _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap, budgets=budgets, cuts=cuts)
         if cohesion
@@ -516,7 +524,7 @@ def windows(
             sections = [
                 s['first_line'] - 1 - begin for s in entry.get('sections', []) if isinstance(s.get('first_line'), int)
             ]
-            capped = _capped(lines, sections, ownership, size_cap=size_cap, **args)
+            capped = _capped(lines, sections, ownership, size_cap=size_cap or args['budget'] is not None, **args)
             for part_index, part in enumerate(capped):
                 candidate = {
                     **entry,
@@ -684,14 +692,19 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
             end = max(end, held_end)
     cid = existing['id'] if existing else str(uuid5(NAMESPACE_URL, f'v3:{uid}:{start.isoformat()}'))
     first = recordings[lines[0]['conversation_id']]
+    retained = existing and not is_unlocked(existing)
+    # A sync line whose words another capture already shows stays in the window (claims, pieces, ownership) but
+    # not in the transcript. A new window of nothing else keeps them: a conversation always shows its speech.
+    shown = [line for line in lines if not line.get(sync_repeats.HIDDEN)]
+    if not shown and not retained:
+        shown = lines
     segments = []
-    for line in lines:
+    for line in shown:
         segment = deepcopy(line['segment'])
         segment.update(start=(line['start'] - start).total_seconds(), end=(line['end'] - start).total_seconds())
         segments.append(segment)
     pieces, files, claims = [], [], {}
     published = window.get('_published', {})
-    retained = existing and not is_unlocked(existing)
     for rid in dict.fromkeys(line['conversation_id'] for line in lines):
         recording = recordings[rid]
         owned = [line for line in lines if line['conversation_id'] == rid]
@@ -885,6 +898,17 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
     }
+    # Keep the latest transcript-commit stamp of the contributing sources on the derived row for
+    # summary latency. Retained windows can also keep speech whose recording is outside this load.
+    if metrics.first_summary_store(row):
+        sources = [recordings[rid] for rid in recording_ids]
+        if retained or window.get('_held_provisional'):
+            sources.append(prior)
+        landed = [at for source in sources if isinstance(at := source.get(SPEECH_LANDED_FIELD), datetime)]
+        if landed:
+            row[SPEECH_LANDED_FIELD] = max(at if at.tzinfo else at.replace(tzinfo=timezone.utc) for at in landed)
+        else:
+            row.pop(SPEECH_LANDED_FIELD, None)
     if existing:
         # A card keeps what it was published with: speech absorbed before its first line never re-derives these.
         kept = ('source', 'language', 'private_cloud_sync_enabled')

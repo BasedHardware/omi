@@ -309,6 +309,7 @@ def entries():
         ),
         DriverEntry('database.conversations_v3_backfill_runs.pending_starts', base={'limit': 20}),
         DriverEntry('database.conversations_v3_processing.pending_created', base={'uid': SHAPE_UID}),
+        DriverEntry('database.conversations_v3_processing.pending_memory', base={'uid': SHAPE_UID}),
         # Owner-level End instants (flag end_open_conversation): single-field range reads on the cut time.
         DriverEntry('database.conversations_v3_manual_cuts.around', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         DriverEntry('database.conversations_v3_manual_cuts.load', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}),
@@ -325,5 +326,10 @@ def entries():
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),
+        CoveredByEntry(
+            'utils.conversations.v3.memory.redrive_pending',
+            covered_by=('utils.conversations.v3.service.sweep',),
+            reason='The scheduled v3 sweep always reads the pending-memory collection group.',
+        ),
         DriverEntry('utils.conversations.v3.service.measure_legacy_users'),
     )

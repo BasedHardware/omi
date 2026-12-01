@@ -16,7 +16,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
-import 'guided_voice_render_test.dart' show loadFonts;
+import '../helpers/real_fonts.dart';
 
 // The trial paywall laid out with the real SF Pro metrics an iPhone uses, not the square test glyphs:
 // long Restore labels keep their full size at the default text size, the brand is whole and the dates
@@ -123,8 +123,8 @@ double _drawnScale(WidgetTester tester, Finder text) => tester
 /// The rect of [finder], which must exist.
 Rect _rect(WidgetTester tester, String key) => tester.getRect(find.byKey(Key(key)));
 
-/// A Latin or Arabic word, or a price.
-final _word = RegExp(r'[\p{Script=Latin}\p{Script=Arabic}\p{N}$.,]+', unicode: true);
+/// A Latin or Arabic word, or a price. Arabic vowel marks (\p{Mn}, Script=Inherited) belong to their word.
+final _word = RegExp(r'[\p{Script=Latin}\p{Script=Arabic}\p{Mn}\p{N}$.,]+', unicode: true);
 final _arabic = RegExp(r'\p{Script=Arabic}', unicode: true);
 
 /// How much the footer's safety fit scales [key] down: 1.0 means not at all.
@@ -205,12 +205,15 @@ void main() {
           expect(priceText.didExceedMaxLines, isFalse);
           // The page above keeps room to read.
           expect(footer.height, lessThanOrEqualTo(size.height * 0.5 + 0.5), reason: 'footer $footer');
-          // Only the footer's text stops growing, at the cap and no smaller: the price line and button fit
-          // without the footer's safety shrink. The page above keeps the reader's size.
+          // Only the footer's text stops growing, at the cap. A long price line (main's per-month yearly terms
+          // in German or Arabic on small phones) may take the footer's safety shrink: Nik's option A keeps the
+          // price and the button on the first screen even a little under the reader's size, never under the
+          // default size. The page above keeps the reader's size.
           for (final key in const ['trial_paywall_price_terms', 'trial_paywall_cta']) {
             expect(_drawnScale(tester, find.byKey(Key(key))), closeTo(scale.clamp(1, _footerMaxScale), 0.0001),
                 reason: key);
-            expect(_fitScale(tester, key), closeTo(1, 0.0001), reason: '$key is not shrunk to fit');
+            expect(_drawnScale(tester, find.byKey(Key(key))) * _fitScale(tester, key), greaterThanOrEqualTo(1),
+                reason: '$key is never drawn under the default text size');
           }
           final headline = find.descendant(of: _list, matching: find.byType(RichText)).first;
           expect(tester.renderObject<RenderParagraph>(headline).textScaler.scale(1), closeTo(scale, 0.0001));

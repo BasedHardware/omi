@@ -12,7 +12,10 @@ from utils.conversations.v3 import (
     Conflict,
     backfill,
     bind_request_log_trace,
+    handoff,
+    memory,
     metrics,
+    pass_budget,
     service,
 )
 from utils.observability.reasons import RetryReason
@@ -24,20 +27,46 @@ router = APIRouter()
 
 
 class ReconcileRequest(BaseModel):
+    """A builder task. ``stage``, ``cid`` and ``lane`` are set only for an account whose stages run on
+    their own queues (utils/conversations/v3/handoff.py); a payload without them is the whole pass."""
+
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
+    stage: Literal['summary'] | None = None
+    cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
+    lane: Literal['user'] | None = None
+
+
+async def _builder_task(body: ReconcileRequest):
+    if body.stage == handoff.SUMMARY and body.cid:
+        # One conversation's summary, handed off by the task that grouped the account.
+        outcome = await service.run_summary_task(body.uid, body.cid)
+    elif body.lane == handoff.USER:
+        # A user's End on its own queue: group the account, then write that conversation's summary in
+        # this task. A busy owner is retried by the queue instead of leaving the End to a later wake.
+        outcome = await service.reconcile(body.uid, lane=handoff.USER)
+    elif body.trigger != 'native_manual_ready':
+        return {'outcome': await service.reconcile(body.uid, background=True)}
+    else:
+        outcome = await service.reconcile(body.uid)
+    if outcome in ('busy', 'deferred'):
+        raise HTTPException(503, 'Owner busy; retry')
+    return {'outcome': outcome}
 
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
     try:
         with bind_request_log_trace(dict(request.headers.raw)):
-            if body.trigger != 'native_manual_ready':
-                return {'outcome': await service.reconcile(body.uid, background=True)}
-            outcome = await service.reconcile(body.uid)
-            if outcome == 'busy':
-                raise HTTPException(503, 'Owner busy; retry')
-            return {'outcome': outcome}
+            if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
+                return await _builder_task(body)
+            with pass_budget.limit():
+                return await _builder_task(body)
+    except pass_budget.PassBudgetSpent:
+        # Retry the same delivery, preserving an End's lane or a summary's conversation ID.
+        # No work is detached: the next delivery starts after this pass unwound its leases.
+        metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
+        return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
         # The composition boundary may already have answered a provider fault
         # with the typed retryable contract (and recorded its metric). Re-raise
@@ -64,6 +93,35 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
         if retryable is None:
             raise
         raise retryable from error
+
+
+class MemoryRequest(BaseModel):
+    uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    cid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+
+
+@router.post('/v1/conversations-v3/memory', include_in_schema=False)
+async def extract_memory(body: MemoryRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    """One conversation's memory extraction, owed by its summary (utils/conversations/v3/memory.py).
+
+    Its own route on purpose: a revision without it answers 404 and the queue retries the task on a
+    revision that has it, instead of an older handler acknowledging work it cannot do.
+    """
+    try:
+        with bind_request_log_trace(dict(request.headers.raw)):
+            outcome = await memory.run_task(body.uid, body.cid)
+    except Exception as error:
+        # A typed answer from the composition boundary is re-raised as is; a provider 5xx from the
+        # extraction's model call answers the retryable contract instead of an unhandled 500.
+        if isinstance(error, HTTPException):
+            raise
+        retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_memory')
+        if retryable is None:
+            raise
+        raise retryable from error
+    if outcome == 'busy':
+        raise HTTPException(503, 'Owner busy; retry')
+    return {'outcome': outcome}
 
 
 @router.post('/v1/conversations-v3/sweep', include_in_schema=False)

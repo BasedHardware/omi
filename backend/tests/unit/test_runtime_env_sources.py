@@ -65,9 +65,9 @@ def test_docket_retirements_have_no_source_bindings():
 @pytest.mark.parametrize(
     'mapping',
     [
-        "AUDIO_ARCHIVE_STOP_PCM_PERCENT:\n  value: '0'\n  value: '0'\n",
-        "AUDIO_ARCHIVE_STOP_PCM_PERCENT:\n  category: rollout\n  category: rollout\n",
-        "AUDIO_ARCHIVE_STOP_PCM_PERCENT: {value: '0', value: '1'}\n",
+        "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:\n  value: '0'\n  value: '0'\n",
+        "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:\n  category: rollout\n  category: rollout\n",
+        "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {value: '0', value: '1'}\n",
     ],
 )
 def test_runtime_env_composer_rejects_duplicate_mapping_keys(tmp_path, mapping):

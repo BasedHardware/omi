@@ -339,6 +339,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/transcript_multipart.py:collection": {
+    "policy": "storage",
+    "reason": "Hydrates only verified transcript children under the owner and conversation of a committed manifest."
+  },
   "backend/database/user_data_deletion.py:collection": {
     "policy": "storage",
     "reason": "Account erasure enumerates owner-scoped conversation references to purge speaker evidence children, including orphaned parents."
@@ -822,6 +826,10 @@
   "backend/utils/conversations/v3/created.py:get_conversation": {
     "policy": "conversations",
     "reason": "Owner-scoped re-read of one claimed v3-derived conversation (claim requires v3_derived and not recording) for its conversation-created webhook payload."
+  },
+  "backend/utils/conversations/v3/memory.py:collection_group": {
+    "policy": "operator",
+    "reason": "Scheduled memory redrive projects only pending-work and finalization ownership metadata. The owner-scoped memory claim checks current eligibility before reading content."
   },
   "backend/utils/conversations/v3/service.py:collection_group": {
     "policy": "both",

@@ -28,6 +28,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
@@ -83,7 +84,6 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
-import 'package:omi/providers/home_feed_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
@@ -326,6 +326,7 @@ Future _init() async {
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
+  FirstRunLaunch.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
   // local_dev only, and only for a stack on another machine: wait for it before the first backend or
   // Auth-emulator request. On a fresh iPhone install iOS blocks those connections until Local Network
   // access is allowed, and a failed first account check or token refresh used to leave the app on an
@@ -356,7 +357,10 @@ Future _init() async {
   }
   await PhysicalQualification.startupStage(
     'autoremove_default',
-    SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault,
+    () async {
+      await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
+      await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+    },
   );
   OnboardingSyncRuntime.initialize();
   SiriIntegration.instance.installEvents();
@@ -713,14 +717,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         ListenableProvider(create: (context) => ConnectivityProvider()),
         ChangeNotifierProvider(create: (context) => AuthenticationProvider()),
         ChangeNotifierProvider(create: (context) => createProductionConversationProvider()),
-        // Recordings and conversations (v3): the per-account switch and the conversation in progress.
+        // Recordings and conversations (v3): the conversation in progress and the finish row.
         ChangeNotifierProvider(create: (context) => ConversationsV3Provider()),
-        ChangeNotifierProvider(create: (context) {
-          final v3 = context.read<ConversationsV3Provider>();
-          return HomeFeedProvider()
-            ..suppressed = (() => v3.suppressesLegacy)
-            ..observeConversations(context.read<ConversationProvider>());
-        }),
         ListenableProvider(create: (context) => AppProvider()),
         ChangeNotifierProvider(create: (context) => PeopleProvider()),
         ChangeNotifierProvider(create: (context) => SpeakerTagPromptsProvider()),

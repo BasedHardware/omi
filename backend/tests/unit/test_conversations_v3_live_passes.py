@@ -418,6 +418,30 @@ async def test_offline_batches_of_old_speech_do_not_lock_on_arrival(strict, monk
     assert len(rows) == 1 and not planner_open(rows[0])
 
 
+def _max_gap_count():
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value('omi_conversations_v3_group_max_speech_gap_seconds_count') or 0
+
+
+@pytest.mark.asyncio
+async def test_live_reconcile_observes_speech_gaps_when_the_group_locks(strict, monkeypatch):
+    # Drives the real reconcile call site: the observation runs inside safe_metric, so a
+    # broken argument there would be swallowed and the histogram would silently stay empty.
+    timing(monkeypatch, 300, 300)
+    landed = T0 + timedelta(hours=2)
+    put_recording(strict, speech(20), status='completed', landed=landed)
+    assert await reconcile_at(strict, monkeypatch, landed) == 'committed'
+    before = _max_gap_count()
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=360)) == 'committed'
+    (row,) = derived(strict)
+    assert not planner_open(row)
+    assert _max_gap_count() == before + 1
+    # A later pass over the already locked group observes nothing more.
+    await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=480))
+    assert _max_gap_count() == before + 1
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('gap, lock', [(300, 300), (900, 3600)])
 @pytest.mark.parametrize('switch', [None, 'off'])
@@ -2063,11 +2087,11 @@ def production_loader(strict, monkeypatch):
     client = MemoryQuery(backing)
     real_load, real_decode = store.load, store.decode_row
 
-    def decode(uid, snapshot):
+    def decode(uid, snapshot, **kwargs):
         row = snapshot.to_dict() if snapshot.exists else None
         if row is not None and isinstance(row.get('transcript_segments'), list):
             return {**deepcopy(row), '_v3_revision': 1}  # a test-authored source, plain as the fixture writes it
-        return real_decode(uid, snapshot)
+        return real_decode(uid, snapshot, **kwargs)
 
     monkeypatch.setattr(store, 'decode_row', decode)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
@@ -2191,3 +2215,62 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
         rearm = end + timedelta(minutes=10)
         assert await reconcile_at(strict, monkeypatch, rearm, outline_entries=entries, loader=loader) == 'committed'
         assert partition() == expected  # after re-arm
+
+
+@pytest.mark.asyncio
+async def test_a_large_stored_card_compares_equal_and_unchanged_rearms_write_nothing(strict, monkeypatch):
+    """#26705 keeps cards whole up to twice main's estimate budget: 600 plain lines plan as two cards, and the first
+    card stores ~9 KB that decode past 512 KiB, public chat's inline limit. Write equality decoded through that limit
+    and failed even a self-comparison, so every unchanged re-arm rewrote it. It now compares such a card as bounded
+    streams: re-arms write nothing, and a real change still writes."""
+    from database import conversations
+    from database.conversations_v3_write_equality import same_conversation
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'off')
+    monkeypatch.setattr(conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+    loader = production_loader(strict, monkeypatch)
+    writes = []
+    original = StrictFirestoreTransaction.set
+
+    def counted(tx, ref, row, **kwargs):
+        if row.get('v3_derived'):
+            writes.append(ref.id)
+        return original(tx, ref, row, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', counted)
+    filler = 'example planning practical meeting learning result ' * 30
+    segments = [
+        {'id': f's{i:03}', 'start': i * 10, 'end': i * 10 + 5, 'text': (f'Turn {i:03} ' + filler)[:950]}
+        for i in range(600)
+    ]
+    landed = T0 + timedelta(seconds=6000)
+    key = path('plain-recording')
+
+    def land(lines, at):
+        put_source(strict, 'plain-recording', T0, lines, status='completed', landed=at, level='standard')
+        strict.rows[key] = REAL_PREPARE(strict.rows[key], UID, 'standard', allow_offload=False)
+
+    land(segments, landed)
+    for attempt in range(3):
+        if attempt:
+            strict.rows[key].update(v3_pending=True, v3_pending_since=landed)
+        writes.clear()
+        now = landed + timedelta(minutes=10 + attempt)
+        assert await reconcile_at(strict, monkeypatch, now, loader=loader) == 'committed'
+        assert not strict.rows[key].get('v3_pending')
+        rows = derived(strict)
+        lines = [len(decoded(row)) for row in rows]
+        assert sum(lines) == 600 and len(rows) == 2
+        assert len(zlib.decompress(rows[0]['transcript_segments'])) > 512 * 1024  # past public chat's inline limit
+        assert writes == ([] if attempt else [row['id'] for row in rows])
+        assert [row['sync_content_revision'] for row in rows] == [1, 1]
+    assert all(same_conversation(UID, row, row) for row in rows)
+    late = {'id': 's600', 'start': 5996, 'end': 5999, 'text': 'Turn 600 example result late'}
+    land([*segments, late], landed + timedelta(minutes=13))  # a real change: a late turn the locked card appends
+    writes.clear()
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=14), loader=loader) == 'committed'
+    rows = derived(strict)
+    changed = [row for row in rows if any(line['id'] == 's600' for line in decoded(row))]
+    assert len(changed) == 1 and writes == [changed[0]['id']]  # it is written; the unchanged cards are not

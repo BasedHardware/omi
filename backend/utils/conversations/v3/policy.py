@@ -367,6 +367,22 @@ def successor_hold_until(row, now, live_wait, landed):
     return until
 
 
+def memory_eligible(row):
+    """A derived row whose summary pass left memory extraction owed still takes it.
+
+    The pass decided that memories are due for the content; this re-checks only what can change between
+    that pass and the extraction (the same row states the summary pass itself refuses to process).
+    """
+    return bool(
+        row
+        and row.get('v3_derived')
+        and not row.get('deleted')
+        and not row.get('is_locked')
+        and not row.get('discarded')
+        and not row.get('v3_process_failed')
+    )
+
+
 def processing_due(row, now):
     retry_at = row.get('v3_process_retry_after')
     return not isinstance(retry_at, datetime) or retry_at <= now

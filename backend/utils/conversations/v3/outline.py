@@ -5,11 +5,12 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 
 import hashlib
 import json
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
 from config.conversations_v3 import sitdown_at_default_enabled
-from utils.conversations.v3 import policy
+from utils.conversations.v3 import policy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 
@@ -206,6 +207,22 @@ def unrecorded(earlier, later, left, right):
     return max(timedelta(0), min(right, gap[1]) - max(left, gap[0]))
 
 
+def speech_gaps(lines, recordings, *, continuity):
+    """Positive gaps between speech intervals in a group, with overlapping lines treated as one interval."""
+    right = right_rid = None
+    for line in lines:
+        left = line['start']
+        if right is not None and left > right:
+            gap = left - right
+            if continuity:
+                # At a lower silence threshold the builder discounts a reconnect's missing audio too.
+                gap -= unrecorded(recordings.get(right_rid), recordings.get(line['conversation_id']), right, left)
+            if gap > timedelta(0):
+                yield gap.total_seconds()
+        if right is None or line['end'] >= right:
+            right, right_rid = line['end'], line['conversation_id']
+
+
 def _held_cuts(members, lines, now, silence_gap, continuity):
     """``{cut: (until, finishing recording id, awaited rows)}`` for manual-end cuts that wait for speech.
 
@@ -275,6 +292,9 @@ def stretches(
     """
     lines = []
     seen = []
+    starts = []
+    covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
+    dedupe_sync_repeats = sync_repeats.enabled()
     for row in sorted(
         members, key=lambda r: (utc(r.get('started_at')) or utc(r.get('recorded_start')) or now, r['id'])
     ):
@@ -290,6 +310,10 @@ def stretches(
             normalized = ' '.join(text.casefold().split())
             # Only duplicate capture is dropped: the same speech recorded by another recording at an
             # overlapping time. A speaker repeating a sentence within one recording is real speech.
+            # Timedeltas relative to now also work at the edges of datetime's range.
+            offset = start - now
+            left = bisect_left(starts, offset - timedelta(seconds=20))
+            right = bisect_right(starts, offset + timedelta(seconds=20))
             if any(
                 rid != row['id']
                 and start <= o_end + DUPLICATE_OVERLAP_SLACK
@@ -301,12 +325,25 @@ def stretches(
                         and SequenceMatcher(None, normalized, old).ratio() >= 0.92
                     )
                 )
-                for old, o_start, o_end, rid in seen
-                if abs((start - o_start).total_seconds()) <= 20
+                for old, o_start, o_end, rid in seen[left:right]
             ):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                    spent.append(
+                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
+                    )
                 continue
-            seen.append((normalized, start, end, row['id']))
+            position = bisect_right(starts, offset, left, right)
+            starts.insert(position, offset)
+            seen.insert(position, (normalized, start, end, row['id']))
+            # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
+            # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
+            if dedupe_sync_repeats and sync_repeats.covers(segment):
+                covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                    spent.append(
+                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
+                    )
                 continue
             speaker = (
                 'ME'
@@ -323,6 +360,10 @@ def stretches(
                     'segment': dict(segment),
                 }
             )
+    if dedupe_sync_repeats:
+        # A device-sync copy re-transcribed with other line breaks: its repeat of these lines is marked hidden
+        # (left out of the transcript only) or trimmed to the words only the copy holds.
+        lines = sync_repeats.hide(lines, (sync_repeats.Cover(*entry) for entry in covering), spent=spent)
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
     native_cuts = {
@@ -545,7 +586,10 @@ def stretches(
             group['locked'] = group['finished'] = group['outline_ready'] = False
         group['fingerprint'] = hashlib.sha256(
             json.dumps(
-                [{k: line[k] for k in ('start', 'end', 'text', 'conversation_id')} for line in group['lines']],
+                [
+                    {k: line[k] for k in ('start', 'end', 'text', 'conversation_id', sync_repeats.HIDDEN) if k in line}
+                    for line in group['lines']
+                ],
                 default=str,
                 sort_keys=True,
             ).encode()

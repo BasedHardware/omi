@@ -127,7 +127,7 @@ Onboarding (wrapper.dart) — step wizard
 ├── 4: Found Omi (found_omi_widget.dart)
 ├── 5: Permissions (permissions_widget.dart)
 ├── 6: User Review (user_review_page.dart)
-├── 9: Speech Profile (speech_profile_widget.dart)
+├── 6: Teach Omi your voice (first_memory/first_memory_step.dart → voice_profile/teach_voice_view.dart)
 ├── 10: Knowledge Graph (knowledge_graph_step.dart)
 └── 11: Complete (complete_screen.dart) → Home
 
@@ -189,7 +189,7 @@ Scaffold key (`settings_page_<page>`); rows on group/Account pages are `settings
 │   └── Permissions (permissions_page.dart) — microphone, Bluetooth, notifications
 ├── Recording & Transcription [settings_group_recording] → settings_groups.dart
 │   ├── Transcription (transcription_settings_page.dart) — provider value; Language; Custom Vocabulary
-│   ├── Voice Profile → guided introduction (onboarding/speech_profile_widget.dart); Identifying Others (people.dart)
+│   ├── Voice Profile → Teach Omi your voice (voice_profile/voice_profile_page.dart); Identifying Others (people.dart)
 │   ├── Voice Response (picker sheet); Conversation Timeout (picker)
 │   └── Recording (BETA): Transcribe Later switch; Background Mode switch (Android only)
 ├── Notifications & Display [settings_group_notifications] → settings_groups.dart
@@ -231,9 +231,10 @@ Connected Device (home/device.dart) — requires BLE
 ├── Actions: Firmware Update, SD Card Sync, Disconnect, Unpair
 └── Device info: Product, Model, Manufacturer, Firmware, ID, Serial
 
-Voice Profile — guided introduction (onboarding/speech_profile_widget.dart, #14514)
-├── Four sentence starters, phone mic; Start Speaking or Skip (whole step), then Next / Pause / Skip Question while recording
-└── Review: edit or uncheck answers, then Save and Finish (voice, memories, goal)
+Voice Profile — Teach Omi your voice (voice_profile/voice_profile_page.dart; also Home's "Teach Omi your voice" card)
+├── Same view as onboarding (voice_profile/teach_voice_view.dart): free talk, live transcript, sound meter, voice-sample progress
+├── Listens through the Omi when one is connected, else the phone mic (asks for the mic first)
+└── Continue (after 15 words) closes the talk into a conversation on Home and replaces the voice profile; Skip leaves
 ```
 
 ### Widget Patterns
