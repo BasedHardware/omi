@@ -21,6 +21,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from config.backend_sync_workers import worker_budget
+
 logger = logging.getLogger(__name__)
 
 
@@ -396,6 +398,7 @@ def _get_semaphore(name: str, limit: int) -> asyncio.Semaphore:
     Entries from short-lived asyncio.run() loops are pruned when the cache
     grows beyond _SEMAPHORE_CACHE_MAX to prevent unbounded growth.
     """
+    limit = worker_budget(limit)
     try:
         loop = asyncio.get_running_loop()
         key = (id(loop), name)
@@ -530,6 +533,13 @@ def _get_client(name: str, factory: Callable[[], httpx.AsyncClient]) -> httpx.As
     return client
 
 
+def _connection_limits(*, max_connections: int, max_keepalive_connections: int) -> httpx.Limits:
+    return httpx.Limits(
+        max_connections=worker_budget(max_connections),
+        max_keepalive_connections=worker_budget(max_keepalive_connections),
+    )
+
+
 def get_webhook_client() -> httpx.AsyncClient:
     """Return a shared async HTTP client for webhook delivery.
 
@@ -540,7 +550,7 @@ def get_webhook_client() -> httpx.AsyncClient:
         'webhook',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=2.0),
-            limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
+            limits=_connection_limits(max_connections=64, max_keepalive_connections=16),
             trust_env=False,
         ),
     )
@@ -560,7 +570,7 @@ def get_pinned_delivery_client() -> httpx.AsyncClient:
         'webhook_pinned',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, connect=2.0),
-            limits=httpx.Limits(max_connections=64, max_keepalive_connections=0),
+            limits=_connection_limits(max_connections=64, max_keepalive_connections=0),
             trust_env=False,
         ),
     )
@@ -572,7 +582,7 @@ def get_maps_client() -> httpx.AsyncClient:
         'maps',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(10.0, connect=2.0),
-            limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+            limits=_connection_limits(max_connections=8, max_keepalive_connections=4),
         ),
     )
 
@@ -594,7 +604,7 @@ def get_auth_client() -> httpx.AsyncClient:
         'auth',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(10.0, connect=2.0),
-            limits=httpx.Limits(max_connections=20, max_keepalive_connections=0),
+            limits=_connection_limits(max_connections=20, max_keepalive_connections=0),
         ),
     )
 
@@ -605,7 +615,7 @@ def get_stt_client() -> httpx.AsyncClient:
         'stt',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(300.0, connect=5.0),
-            limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+            limits=_connection_limits(max_connections=8, max_keepalive_connections=4),
         ),
     )
 
@@ -620,7 +630,7 @@ def get_batch_vendor_client() -> httpx.AsyncClient:
         'batch_vendor',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(300.0, connect=10.0),
-            limits=httpx.Limits(max_connections=BATCH_VENDOR_CONCURRENCY, max_keepalive_connections=16),
+            limits=_connection_limits(max_connections=BATCH_VENDOR_CONCURRENCY, max_keepalive_connections=16),
         ),
     )
 
@@ -643,7 +653,7 @@ def get_stt_proxy_client() -> httpx.AsyncClient:
         'stt_proxy',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(300.0, connect=5.0),
-            limits=httpx.Limits(max_connections=4, max_keepalive_connections=0),
+            limits=_connection_limits(max_connections=4, max_keepalive_connections=0),
         ),
     )
 
@@ -662,7 +672,7 @@ def get_tts_client() -> httpx.AsyncClient:
         'tts',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=5.0),
-            limits=httpx.Limits(max_connections=32, max_keepalive_connections=0),
+            limits=_connection_limits(max_connections=32, max_keepalive_connections=0),
         ),
     )
 
@@ -677,7 +687,7 @@ def get_web_fetch_client() -> httpx.AsyncClient:
         'web_fetch',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(15.0, connect=5.0),
-            limits=httpx.Limits(max_connections=16, max_keepalive_connections=4),
+            limits=_connection_limits(max_connections=16, max_keepalive_connections=4),
         ),
     )
 
@@ -688,7 +698,7 @@ def get_llm_gateway_client() -> httpx.AsyncClient:
         'llm_gateway',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(20.0, connect=3.0),
-            limits=httpx.Limits(max_connections=24, max_keepalive_connections=12),
+            limits=_connection_limits(max_connections=24, max_keepalive_connections=12),
         ),
     )
 
@@ -704,7 +714,7 @@ def get_desktop_gemini_client() -> httpx.AsyncClient:
         'desktop_gemini',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(connect=10.0, read=70.0, write=15.0, pool=5.0),
-            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            limits=_connection_limits(max_connections=32, max_keepalive_connections=16),
         ),
     )
 
@@ -720,7 +730,7 @@ def get_desktop_gemini_stream_client() -> httpx.AsyncClient:
         'desktop_gemini_stream',
         lambda: httpx.AsyncClient(
             timeout=httpx.Timeout(connect=10.0, read=30.0, write=15.0, pool=5.0),
-            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            limits=_connection_limits(max_connections=32, max_keepalive_connections=16),
         ),
     )
 
