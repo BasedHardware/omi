@@ -46,12 +46,14 @@ run_proof() {
   local label="$1"
   shift
   echo "::group::${label}"
+  local started_at=$SECONDS
   if "$@"; then
     echo "PASS ${label}"
   else
     echo "FAIL ${label}"
     failures+=("$label")
   fi
+  printf 'Proof timing: %ss | %s\n' "$((SECONDS - started_at))" "$label"
   echo "::endgroup::"
 }
 
