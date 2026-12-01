@@ -797,7 +797,8 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         )
     )
     outline_kind = window.get('outline_kind', window['kind'])
-    words = window['_stretch_words'] if '_stretch_words' in window else word_count(segments)
+    own_words = word_count(segments)
+    words = window.get('_stretch_words', own_words)
     if (
         existing is not None
         and retained
@@ -815,7 +816,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         words=words,
         finished=window['finished'] and not window.get('_title_preview'),
         manual_end=manual_end or keeps_native_visibility,
-        own_words=word_count(segments),
+        own_words=own_words,
         uncertain_background_min_words=uncertain_background_min_words(),
     )
     row: dict[str, Any] = {

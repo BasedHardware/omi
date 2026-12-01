@@ -1,4 +1,4 @@
-"""Home policy: positive wearer evidence may hide background; uncertainty may not."""
+"""Project Home visibility from classification, wearer evidence, and validated Finish intent."""
 
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS
 
@@ -34,7 +34,7 @@ def project(
             return kind, True, 'uncertain_background_below_word_minimum'
     if kind in {'media', 'background'}:
         reason = 'media' if kind == 'media' else 'background_wearer_recognized'
-        return kind, not manual_end, 'manual_end' if manual_end else reason
+        return kind, not manual_end, reason
     if finished and not manual_end and words < MIN_HOME_WORDS:
         return kind, True, 'below_word_minimum'
     return kind, False, 'wearer_recognition_uncertain' if uncertain else 'manual_end' if manual_end else 'conversation'

@@ -276,7 +276,7 @@ async def test_manual_end_home_switch_reaches_the_planner_through_reconcile(owne
     assert outcome == 'committed'
     card = conversations(strict)['c0']
     assert card['manual_end'] is True and card['kind'] == card['outline_kind'] == 'media'
-    assert card['home_hidden'] is hidden and card['home_hidden_reason'] == 'manual_end'
+    assert card['home_hidden'] is hidden and card['home_hidden_reason'] == 'media'
 
 
 @pytest.mark.asyncio
