@@ -18,10 +18,9 @@ The uncommitted diff on `feat/private-meeting-coach` adds dedupe grouping, edita
 
 ## Steps
 
-1. Audit the six uninspected WIP files for stubs, unfinished branches, and error-path gaps → verify: `git diff --stat main...feat/private-meeting-coach -- desktop/macos/Desktop/Sources/MeetingCoach desktop/macos/Desktop/Tests && grep -rn 'TODO\|FIXME\|fatalError\|preconditionFailure\|assertionFailure' desktop/macos/Desktop/Sources/MeetingCoach || true`
+1. Audit the six uninspected WIP files for stubs, unfinished branches, and error-path gaps; the audit requires reading the working diff, not just searching markers. After fixes, verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'`
 2. Run adapter test suites → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'LocalServerInferenceAdapterTests'`
 3. Fix any failures found; keep PrivateCoach tests green → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'`
-4. Exercise the manual review flow (see § Verification Script) → verify: follow `### review-flow` below and record results
 
 ## Verification Script (Step-by-Step)
 
@@ -36,7 +35,18 @@ Manual end-to-end in the `omi-coach` bundle (coach has no automation bridge; dri
 5. Speak another commitment; Dismiss the candidate: no task created.
 6. Record observed results below; procedure text alone is not evidence.
 
-**Run log:** _(empty — filled during execution)_
+**Run log (2026-12-01, agent-executed, `omi-coach` bundle built from dirty HEAD 69f448f8 via `OMI_APP_NAME=omi-coach OMI_SKIP_BACKEND=1 OMI_SKIP_TUNNEL=1 ./run.sh`):**
+1. Bundle rebuilt and relaunched; `OMISourceRevision` = `69f448f8d06f6a9541aedb56700b7ab56a518fe1` (dirty).
+2. Session started; spoke all three lines via `say`. Transcript captured one turn: "We decided to ship Friday. Sam will send the invoice. The weather is nice." (System audio source).
+3. Stop → Review (1): candidate "Send the invoice", owner "Sam", due 2026-12-07, quote "Sam will send the invoice." The weather/decision lines produced no candidate. Observed.
+4. Select all → Accept Selected: Tasks shows one task "Send the invoice" (Due 2026-12-07, owner Sam) with source evidence "Meeting 1 Dec 2026 at 4:43 PM" + quote. Observed.
+5. Second session, "Priya will draft the partnership memo by Wednesday." → Review (1) candidate "Draft the partnership memo" owner Priya → Dismiss: Review emptied; no new task in Tasks. Observed.
+Automated: `swift test --filter 'PrivateCoach.*Tests'` 25/0 pass; `--filter 'LocalServerInferenceAdapterTests|PrivateCoach'` 39/0 pass. Six-file diff audit found no stubs or unfinished branches.
+
+**Findings (date handling, not verified):**
+- F1: "Sam will send the invoice." (no deadline spoken) → draft Due checked at 2026-12-07. Deadline invented by the model.
+- F2: "Priya will draft the partnership memo by Wednesday." → draft Due 2026-12-06, a Sunday. With the session dated Tuesday 2026-12-01, the expected upcoming Wednesday is 2026-12-02. The observed date does not match the spoken deadline.
+- F3: `lsof -a -p 85099 -i` returned no socket rows. PID liveness was not checked alongside that command, so this result establishes neither a live-process socket inventory nor zero egress during the run.
 
 ## Out of scope
 

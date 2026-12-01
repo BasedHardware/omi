@@ -1,0 +1,54 @@
+story_id: e02s02
+title: "Per-meeting window watching"
+spec: e02s02-window-watching.md
+status: failing
+bcps: 8
+tasks:
+  - id: e02s02-t01
+    description: "Tracer slice: during an active meeting, the user picks windows to watch from a live-window picker (app + window identity, checkbox list); the selection persists per meeting."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachWindowWatcherTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "ui"]
+  - id: e02s02-t02
+    description: "Watching polls each selected window only while the meeting is active; capture stops on meeting end, app quit, or selection change. Nothing polls outside an active meeting."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachWindowWatcherTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "lifecycle"]
+  - id: e02s02-t03
+    description: "Extracted window text is classified into evidence kinds (terminal/log, dashboard/metrics, doc/ticket, chat) and stored as private-local coach evidence with source window + timestamp. No screenshots persisted."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachWindowWatcherTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "storage", "privacy"]
+  - id: e02s02-t04
+    description: "Windows that yield no text (AX-inaccessible, e.g. Notion per spike) surface a visible unsupported state in the picker/session, never silent empty captures. Per specs/archive/spikes/SPIKE-window-text-extraction.md."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachWindowWatcherTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "failure-mode"]
+  - id: e02s02-t05
+    description: "Window-derived evidence is citable: it carries the same resolvable-reference contract as transcript evidence, and deleting the source meeting marks it Source removed (e01s04 semantics reuse)."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachWindowWatcherTests|PrivateCoachCitationNavigationTests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "storage"]
+  - id: e02s02-t06
+    description: "In the omi-coach bundle, select the meeting window plus one work window, run a synthetic meeting, confirm text evidence lands and no capture runs after the meeting ends."
+    verify-script: "Follow e02s02-window-watching.md#watcher-flow in the running omi-coach bundle. Record observed AX results; procedure text alone is not passing evidence."
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["manual", "e2e"]

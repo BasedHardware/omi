@@ -28,8 +28,7 @@ Unavailable server or unverifiable structured output shows an error in place; no
 1. Settings field for loopback base URL + model name, persisted locally; default AFM → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'`
 2. Route all Coach inference through the selected provider, identity pinned at operation start → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'LocalServerInferenceAdapterTests'`
 3. Fail-visible surface for unavailable server / unverifiable output → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'`
-4. Logging audit of the adapter (manual, see § Verification Script) → verify: follow `### logging-audit` below
-5. Privacy-boundary tests: only the selected endpoint receives requests; redirects refused; non-loopback URL rejected pre-transport; add a Coach-level selection test if absent → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests|LocalServerInferenceAdapterTests'`
+4. Privacy-boundary tests: only the selected endpoint receives requests; redirects refused; non-loopback URL rejected pre-transport; add a Coach-level selection test if absent → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests|LocalServerInferenceAdapterTests'`
 
 ## Verification Script (Step-by-Step)
 
@@ -42,7 +41,11 @@ Manual data-flow audit of `desktop/macos/Desktop/Sources/LocalInference/LocalSer
 3. Remove or redact any statement carrying prompt content; status codes, durations, and endpoint host may remain.
 4. Record each inspected statement and its verdict below; "no statements found" is valid only when supported by the enumeration.
 
-**Audit log:** _(empty — filled during execution)_
+**Audit log:**
+- `LocalServerInferenceAdapter.swift:181-183` (`Self.emit` in transport error `catch`): logs `elapsed_ms`, `timeout_s`, `request_bytes` (`request.httpBody?.count`), `nsError.domain`, and `nsError.code` only. Verdict: **Safe** (no request body, response body, URL query, or localized error text).
+- `LocalServerInferenceAdapter.swift:189` (`Self.emit(Self.httpErrorLogLine(...))` on non-2xx HTTP status): logs `status`, `elapsed_ms`, and `request_bytes` only; response `data` is not decoded or interpolated. Verdict: **Safe** (previous 600-byte response body preview removed).
+- `LocalServerInferenceAdapter.swift:194-202` (`Self.emit(Self.okLogLine(...))` on 2xx HTTP status): logs `elapsed_ms`, `request_bytes`, `prompt_tokens`, `completion_tokens`, and `sanitizedFinishReason(finishReason)`, which allowlists `stop`, `length`, `content_filter`, `tool_calls`, and `function_call` and maps any other non-empty server string to `other` (or `unknown` when absent). Verdict: **Safe** (redacted untrusted `finish_reason` string so response text cannot reach logs).
+- `LocalServerInferenceAdapter.swift:241-246` (`Self.emit`): emits only the pre-sanitized line above to `Logger(subsystem: "com.omi.desktop", category: "local-inference")` and, when `OMI_LOCAL_INFERENCE_TRACE=1`, stdout. Verdict: **Safe**.
 
 ## Out of scope
 

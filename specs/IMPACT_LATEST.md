@@ -1,31 +1,33 @@
-# IMPACT — e01 Omi Coach parity completion
+# Impact — e02s01 persona model
 
 ## Target
-`desktop/macos/Desktop/Sources/MeetingCoach/*` (CoachWorkspace, CoachStore, CoachModel, CoachViews, CoachCommitmentExtractor, CoachChatWindowObserver) and `LocalInference/LocalServerInferenceAdapter.swift` / `LocalInferenceLoopback`.
+
+New `CoachPersona`/`CoachPersonaProposal` records, prompt conditioning, proposal review surface in `desktop/macos/Desktop/Sources/MeetingCoach/`.
 
 ## Dependents
-- `CoachStore`: 8 files (highest fan-in — store read/write surface)
-- `CoachModel`: 5 files
-- `LocalServerInferenceAdapter`: 4 files
-- `CoachWorkspace`, `CoachCommitmentExtractor`, `CoachChatWindowObserver`: 3 files each
-- `LocalInferenceLoopback`: 2 files
-- `CoachViews`: 0 files (view layer; referenced by composition, not symbol name)
+
+- `CoachWorkspace.swift`: owns `modelSettings`/`resolveModel`, session pinning, extraction/recap finalization, meeting deletion and Erase Everything; gains persona state and proposal lifecycle.
+- `CoachCardEngine.swift`: live guidance prompts; second conditioning point.
+- `CoachCommitmentExtractor.swift`: commitment prompts; conditioned at construction.
+- `CoachChatWindowObserver.swift`: rebuilds extractors; must pass the persona snapshot.
+- `CoachStore.swift`: new `persona`/`persona_proposal` tables via next migration; erase path extended.
+- `CoachModels.swift`: new Codable/GRDB records following `CoachTaskSource`.
+- `CoachViews.swift`: `CoachSettingsTab` (~line 829) gains persona fields and proposal review rows.
 
 ## Affected Stories
-- e01s01 (audit + fix of the uncommitted diff): touches all six MeetingCoach files
-- e01s02: LocalServerInferenceAdapter + a new settings/provider seam consumed by every Coach feature
-- e01s03: CoachStore schema (new recap record), CoachWorkspace (stop-hook), CoachViews (recap view)
-- e01s04: CoachModels (citation model), CoachViews (navigation), CoachStore (turn-id persistence)
+
+- e02s04 consumes conditioned prompts (compatible; empty profile is a no-op).
+- e01 deletion semantics (`resolveCitation`, Source removed tombstones) apply to proposal citations.
 
 ## Test Coverage
-- `PrivateCoachTests.swift` — 25 tests green; covers review/dedupe/bulk paths of the WIP diff
-- `LocalServerInferenceAdapterTests.swift` — loopback gate, redirect refusal, non-loopback rejection, config fallbacks
-- `AFMLocalInferenceAdapterTests.swift` — default on-device adapter
-- Gap: no Coach-level test asserting the settings-selected provider is the only transport destination (e01s02-t05)
-- Gap: manual AX flow `e2e/flows/private-meeting-coach.yaml` is tier:manual — no automated coverage of end-to-end review flow
 
-## Risk: Medium
-3–8 callers per touched symbol; partial automated coverage with a real gap at provider-selection routing; CoachStore schema changes carry migration risk inside the owner's Private directory only (no shared DB).
+- New `PrivateCoachPersonaTests`; existing `PrivateCoachValidationTests`, `PrivateCoachModelSelectionTests`, `PrivateCoachRecapTests`, `PrivateCoachCitationNavigationTests`, `PrivateCoachCardEngineTests`, `PrivateCoachChatWindowTests` guard callers.
+- Gap: no existing persona surface; all persona coverage is new.
+
+## Risk: High
+
+P0 boundaries touched: whole-profile erase, per-meeting deletion of proposal evidence, and in-flight model generation fenced against late writes. Prompt shape change is smaller but shares the shared builder; empty-persona equivalence is the regression guard.
 
 ## Recommended action
-Proceed. Add the Coach-level selection test in e01s02-t05 before relying on the boundary claim; treat CoachStore additions as additive-only to keep existing coach.sqlite files valid.
+
+Proceed. Keep untrusted-evidence fencing (`CoachPrompt.fenced`, `untrustedRule`) around persona text; profile is context, never a citable source.

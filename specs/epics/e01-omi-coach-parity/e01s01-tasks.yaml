@@ -5,8 +5,8 @@ status: failing
 bcps: 3
 tasks:
   - id: e01s01-t01
-    description: "Audit the six uninspected WIP files for unfinished work, stubs, and error-path gaps: CoachChatWindowObserver.swift, CoachCommitmentExtractor.swift, CoachModels.swift, CoachStore.swift, CoachViews.swift, PrivateCoachTests.swift."
-    verify: "git diff --stat main...feat/private-meeting-coach -- desktop/macos/Desktop/Sources/MeetingCoach desktop/macos/Desktop/Tests && grep -rn 'TODO\\|FIXME\\|fatalError\\|preconditionFailure\\|assertionFailure' desktop/macos/Desktop/Sources/MeetingCoach || true"
+    description: "Audit the six uninspected WIP files for unfinished work, stubs, and error-path gaps: CoachChatWindowObserver.swift, CoachCommitmentExtractor.swift, CoachModels.swift, CoachStore.swift, CoachViews.swift, PrivateCoachTests.swift. Audit means reading each file's working diff; a marker grep alone is not the audit."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
     risk: P1
     status: failing
     allure:

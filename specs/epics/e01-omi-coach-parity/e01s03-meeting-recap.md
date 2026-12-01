@@ -26,7 +26,8 @@ A failed generation surfaces an error and leaves transcript and Review fully usa
 1. Recap record + store read/write reusing CoachModel/CoachStore; one per meeting; regenerate overwrites → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'`
 2. Auto-generate on recording stop with cited summary/decisions/open questions; recap never creates tasks → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'`
 3. Failure path + Regenerate button → verify: `xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'`
-4. Recap view renders saved recap with citation labels → verify: follow `### recap-flow` below
+
+Automated coverage for these behaviors must be added or extended during implementation. UI rendering also requires the Verification Script below.
 
 ## Verification Script (Step-by-Step)
 

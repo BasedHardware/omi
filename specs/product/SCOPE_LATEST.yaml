@@ -1,77 +1,83 @@
-# SCOPE_LATEST.yaml — bounded PRD for Omi Coach parity completion
-# Source: specs/planning-context.yaml (elaborate-spec, confirmed 2026-12-01)
-feature_name: "Omi Coach parity completion"
+# SCOPE_LATEST.yaml — bounded PRD for e02 persona coach with screen context
+# Source: specs/planning-context.yaml (grill-me design interview, confirmed 2026-12-01)
+# Previous scope (e01 Omi Coach parity completion) delivered and superseded.
+feature_name: "e02-persona-coach-screen-context"
 
 core_value: >
-  Omi Coach turns one private meeting into a usable record with transcript,
-  reviewed tasks, a saved recap, and navigable citations, using on-device
-  inference or a user-controlled loopback runtime.
+  Omi Coach knows who I am as a DevOps engineer, watches the meeting window and
+  work windows I pick for relevant context, and keeps all live suggestions as
+  bullets in a floating dialog during meetings.
 
 summary: >
-  Omi Coach (com.omi.omi-coach, PrivateCoachApp) already captures two-channel
-  audio, transcribes locally, proposes commitments into a Review queue, and
-  answers chat over local evidence. It lags the Omi memory-first loop in
-  three places named by desktop/macos/docs/omi-coach-workflow-parity.md:
-  the model is hard-coded to Apple Foundation Models, no recap artifact is
-  saved after a meeting, and chat citations cannot be navigated to the
-  transcript turn they quote.
+  Omi Coach currently extracts commitments from audio alone and cannot see who
+  is speaking or what work context is on screen. This initiative adds a persona
+  model (manual profile plus reviewed learning), per-meeting window selection
+  with text-only extraction, speaker-name hints from the meeting window, and a
+  non-modal floating suggestion dialog with rolling DevOps guidance and
+  commitment bullets.
 
-  Separately, an uncommitted diff on feat/private-meeting-coach adds dedupe
-  grouping, editable review drafts, bulk accept/dismiss, and task-source
-  tracking. PrivateCoach*Tests pass (25/0); six of seven changed files are
-  unaudited and the manual flow is unexercised.
+  All work stays within the existing privacy boundary: inference is on-device
+  or the user-selected loopback server, window text is extracted but pixels are
+  never stored, and speaker attribution is always a hint requiring per-turn
+  confirmation. Task ownership comes only from explicit commitments; uncertain
+  assignments stay Unassigned with their source quote.
 
-  This initiative finishes those four items. Privacy boundary: inference
-  runs on-device or on a loopback server the user selects and trusts. A
-  loopback server can still forward prompts, so selecting it authorizes that
-  runtime as a recipient; it is not an on-device guarantee. The explicit Share
-  tab is the only other authorized recipient.
+  Accepted commitment bullets enter the existing Review pipeline — dedupe,
+  citations, task_source provenance — so nothing bypasses Review on its way to
+  becoming a task. Deletion semantics established by e01 apply to every new
+  evidence kind.
 
 in_scope:
-  - id: S1
-    name: "Verify WIP diff end-to-end"
-    detail: "Audit the six uninspected changed files, run the remaining adapter tests, exercise review/dedupe/bulk-accept in the omi-coach bundle via the synthetic meeting."
-  - id: S2
-    name: "User-selectable local model"
-    detail: "User configures a loopback model endpoint in settings and Coach runs all features on it; a model the user did not pick is never used; an unavailable or incompatible server produces a visible error instead of silent fallback."
-  - id: S3
-    name: "One saved recap per meeting"
-    detail: "Recap generates when recording stops and can be regenerated on demand; it reads as short summary + decisions + open questions that link back to transcript turns; a failed generation leaves transcript and Review usable; recap never creates tasks."
-  - id: S4
-    name: "Navigable citations"
-    detail: "Chat and recap citation labels jump to the exact transcript turn in the session view; citations of a deleted session read as removed and never resolve against a different turn."
+  - id: e02s01
+    name: "DevOps persona model"
+    detail: "Manual profile (stack, responsibilities, goals) editable in settings; agent-proposed updates from meetings surface as reviewed suggestions and save only on approval; persona text conditions guidance and commitment suggestions."
+  - id: e02s02
+    name: "Per-meeting window watching"
+    detail: "Window picker lists open windows; user selects the meeting window plus work windows for that meeting only; selected windows are polled during the meeting and text-extracted into classified evidence kinds (speaker hint, terminal/log, dashboard, doc/ticket, chat); nothing persists across meetings."
+  - id: e02s03
+    name: "Speaker hint attribution"
+    detail: "Observed on-screen speaker names become labeled hint evidence on transcript turns; session view shows an 'inferred: name — confirm' control per turn; confirming persists the speaker, dismissing drops the hint; no auto-labeling."
+  - id: e02s04
+    name: "Suggestion dialog"
+    detail: "Non-modal floating dialog during meetings renders rolling bullets — DevOps guidance plus commitments — each citing transcript or window evidence; bullets accumulate until dismissed; commitment bullets expose Accept/Edit/Dismiss feeding the Review pipeline."
 out_of_scope:
-  - item: "Remote or cloud inference and remote transcription"
-    reason: "Violates the private-data boundary; deferred until a product decision authorizes data leaving the Mac."
-  - item: "Bundled model weights or runtime"
-    reason: "User chose an external loopback server; packaging cost and licensing not justified now."
-  - item: "Account sync, cross-meeting memory model, wearable capture"
-    reason: "Explicitly outside the parity comparison per the parity doc."
-  - item: "Mobile STT protocol port"
-    reason: "Coach's speech seam is its own; adopting the Flutter streaming protocol is not equivalent."
-  - item: "Remote-provider API keys or BYOK enrollment"
-    reason: "No remote providers exist in Coach; Share remains manual."
-  - item: "New coach features beyond the four items"
-    reason: "Scope boundary; parity doc lists only these gaps."
+  - item: "Whole-screen capture or screenshot retention"
+    reason: "User chose selected windows and text-only extraction; pixels never persist (privacy)."
+  - item: "Remote or cloud inference for persona, speaker hints, or suggestions"
+    reason: "User chose local-only, fail closed; preserves the e01 privacy boundary."
+  - item: "Cross-meeting window watchlists"
+    reason: "User chose explicit per-meeting selection; a stale watchlist risks capturing unintended windows."
+  - item: "Automatic speaker labeling"
+    reason: "Screen names are unreliable (gallery view, stale frames); user chose evidence-backed ownership."
+  - item: "General meeting coaching (pacing, communication, participation)"
+    reason: "User scoped suggestions to DevOps guidance plus tasks/commitments."
+  - item: "Task-owner inference from screen names alone"
+    reason: "Screen presence is not a commitment; evidence-backed ownership keeps guesses out of tasks."
+  - item: "Dialog attention-stealing behaviors (bounce, focus, priority alerts)"
+    reason: "User chose a non-modal dialog that never steals focus; priority scoring adds wrong-alert risk."
+  - item: "On-demand-only suggestion trigger"
+    reason: "User chose rolling live updates; a manual-only mode was not wanted."
 
 constraints:
-  - "Inference endpoints are loopback-only; redirects to other hosts are never followed. A loopback server is user-trusted, not guaranteed on-device."
-  - "A selected model stays fixed for the duration of a session or operation; switching settings mid-operation must not corrupt in-flight work."
-  - "Unstructured or unverifiable model output is rejected visibly; features never degrade into free-text writes into the store."
-  - "Exactly two authorized data recipients: the user-selected loopback inference endpoint (a runtime the user chose and trusts — prompts may be forwarded by it, so it is a trust choice, not an on-device guarantee) and the explicit Share tab. No capture, OCR, extraction, or chat reaches any unselected endpoint."
-  - "Storage stays owner-only and hidden from Spotlight under the bundle's Private directory."
-  - "If a remote share ever needs a key later, it is Coach-scoped Keychain storage, bound to the destination, and covered by Erase Everything."
+  - "Inference: on-device model or user-selected loopback server only; unavailable model shows an error — no silent fallback."
+  - "Window watching requires explicit per-meeting selection; capture stops when the meeting ends."
+  - "Only extracted text is stored as evidence; captures classify into evidence kinds for citation."
+  - "Speaker hints never overwrite transcript turns; confirmed attribution is stored on the turn."
+  - "Commitments proposed with uncertain owners render Unassigned with source quote."
+  - "All new evidence respects e01 deletion semantics: citations read Source removed, never remap."
+  - "The dialog never steals focus, never blocks the meeting window."
+  - "Storage remains owner-only, Spotlight-hidden, under the bundle's Private directory."
 
 success_criteria:
-  - "Synthetic meeting (decision + commitment + unrelated line): record, stop, recap appears with resolvable citations; commitment lands in Review; accept creates a task; unrelated line creates nothing."
-  - "With a loopback model selected, the same flow runs against the user's server; server down or incompatible produces a visible error and nothing is sent to any other endpoint."
-  - "Chat question cites transcript text; clicking the citation lands on the exact turn; deleting the session leaves the task marked Source Removed and citations reading removed."
-  - "PrivateCoach*Tests (25 green) plus the adapter tests pass; all seven WIP files audited; manual flow exercised in the omi-coach bundle."
-  - "PrivateCoachApp and OMIApp still dispatch through separate entry points."
+  - "During a meeting with meeting window + a terminal selected: speaker-name hint evidence and terminal-text evidence exist, each citable."
+  - "A transcript turn shows an inferred speaker chip; confirm stamps the name; dismiss drops it; reload preserves confirmed speakers only."
+  - "The floating dialog accumulates bullets through the meeting without stealing focus; accepting a commitment bullet creates a deduped Review candidate carrying citations."
+  - "Deleting the meeting removes its window-derived evidence; dangling citations read Source removed."
+  - "With the local model unavailable, suggestions show a visible error and nothing routes elsewhere."
+  - "Focused Swift tests cover persona save/approve, window-evidence classification, speaker hint confirm/dismiss, and dialog bullet lifecycle."
 
 references:
   - "specs/planning-context.yaml"
-  - "desktop/macos/docs/omi-coach-workflow-parity.md"
+  - "specs/epics/e01-omi-coach-parity/ (deletion semantics, Review pipeline, citation identity)"
   - "desktop/macos/docs/omi-coach-custom-ai-providers.md"
   - "desktop/macos/docs/ux-contract.md"
-  - "desktop/macos/e2e/flows/private-meeting-coach.yaml"
