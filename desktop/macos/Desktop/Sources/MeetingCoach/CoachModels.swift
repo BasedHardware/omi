@@ -366,6 +366,108 @@ extension CoachRecap {
   }
 }
 
+enum CoachPersonaField: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+  case role
+  case stack
+  case responsibilities
+  case goals
+
+  var title: String {
+    switch self {
+    case .role: "Role"
+    case .stack: "Stack"
+    case .responsibilities: "Responsibilities"
+    case .goals: "Goals"
+    }
+  }
+}
+
+struct CoachPersona: Codable, FetchableRecord, PersistableRecord, Identifiable, Equatable, Sendable {
+  static let databaseTableName = "persona"
+  static let singletonId = "default"
+  static let maxFieldCharacters = 512
+
+  var id: String = Self.singletonId
+  var role: String = ""
+  var stack: String = ""
+  var responsibilities: String = ""
+  var goals: String = ""
+  var updatedAt: Date = Date(timeIntervalSince1970: 0)
+
+  subscript(field: CoachPersonaField) -> String {
+    get {
+      switch field {
+      case .role: role
+      case .stack: stack
+      case .responsibilities: responsibilities
+      case .goals: goals
+      }
+    }
+    set {
+      switch field {
+      case .role: role = newValue
+      case .stack: stack = newValue
+      case .responsibilities: responsibilities = newValue
+      case .goals: goals = newValue
+      }
+    }
+  }
+
+  var isEmpty: Bool {
+    CoachPersonaField.allCases.allSatisfy {
+      self[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+  }
+
+  var validationError: String? {
+    for field in CoachPersonaField.allCases {
+      let count = self[field].count
+      if count > Self.maxFieldCharacters {
+        return "Each profile field can be at most \(Self.maxFieldCharacters) characters (\(field.title) has \(count))."
+      }
+    }
+    return nil
+  }
+
+  var promptSummary: String {
+    let lines = CoachPersonaField.allCases.compactMap { field -> String? in
+      let trimmed = self[field].trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return nil }
+      return "\(field.title): \(trimmed)"
+    }
+    return lines.joined(separator: "\n")
+  }
+}
+
+enum CoachPersonaProposalState: String, Codable, CaseIterable, Equatable, Sendable {
+  case pending
+  case approved
+  case dismissed
+  case sourceRemoved
+}
+
+struct CoachPersonaProposal: Codable, FetchableRecord, PersistableRecord, Identifiable, Equatable, Sendable {
+  static let databaseTableName = "persona_proposal"
+
+  var id: String
+  var meetingId: String
+  var turnId: String
+  var field: CoachPersonaField
+  var baseValue: String
+  var proposedText: String
+  var quote: String
+  var state: CoachPersonaProposalState
+  var createdAt: Date
+
+  var citation: CoachCitationReference {
+    CoachCitationReference(meetingId: meetingId.isEmpty ? nil : meetingId, turnId: turnId)
+  }
+
+  var citationReference: CoachCitationReference {
+    citation
+  }
+}
+
 enum CoachText {
   /// Lowercased words of letters and digits. Used for dedup fingerprints and
   /// quote verification, so OCR punctuation and spacing noise cannot split a commitment.

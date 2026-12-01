@@ -70,6 +70,10 @@ final class CoachWorkspace: ObservableObject {
   @Published private(set) var share: CoachShareState = .idle
   @Published private(set) var interruptedCount = 0
   @Published private(set) var modelSettings: CoachModelSettings
+  @Published private(set) var persona: CoachPersona = CoachPersona()
+  @Published var personaDraft: CoachPersona = CoachPersona()
+  @Published private(set) var personaValidationError: String?
+  @Published private(set) var personaProposals: [CoachPersonaProposal] = []
   let chatObserver: CoachChatWindowObserver
   private let onDeviceModel: any CoachModel
   private let httpClient: any LocalInferenceHTTPClient
@@ -108,6 +112,10 @@ final class CoachWorkspace: ObservableObject {
     }
     chatObserver.onProposals = { [weak self] in self?.reload() }
     interruptedCount = (try? store.markActiveMeetingsInterrupted()) ?? 0
+    let initialPersona = (try? store.persona()) ?? CoachPersona()
+    persona = initialPersona
+    personaDraft = initialPersona
+    personaProposals = (try? store.proposals()) ?? []
     speech = speechModels.isPrepared(Self.language) ? .ready : .missing
     reload()
     expandedMeetingId = meetings.first(where: { $0.id != activeMeetingId })?.id
@@ -153,6 +161,38 @@ final class CoachWorkspace: ObservableObject {
     setModelSettings(updated)
   }
 
+  // MARK: - Persona
+
+  @discardableResult
+  func savePersona(now: Date = Date()) -> Bool {
+    if let validationError = personaDraft.validationError {
+      personaValidationError = validationError
+      notice = validationError
+      return false
+    }
+    do {
+      let saved = try store.savePersona(personaDraft, now: now)
+      persona = saved
+      personaDraft = saved
+      personaValidationError = nil
+      if notice == "Could not save your profile." || (notice?.hasPrefix("Each profile field can be at most") == true) {
+        notice = nil
+      }
+      return true
+    } catch {
+      let message = "Could not save your profile."
+      personaValidationError = message
+      notice = message
+      return false
+    }
+  }
+
+  @discardableResult
+  func setPersona(_ updated: CoachPersona, now: Date = Date()) -> Bool {
+    personaDraft = updated
+    return savePersona(now: now)
+  }
+
   func reload() {
     do {
       meetings = try store.meetings()
@@ -166,6 +206,12 @@ final class CoachWorkspace: ObservableObject {
       taskSourcesById = try store.allTaskSources()
       chat = try store.chatMessages()
       let pendingIds = Set(nextPending.map(\.id))
+      let savedPersona = try store.persona()
+      if personaDraft == persona {
+        personaDraft = savedPersona
+      }
+      persona = savedPersona
+      personaProposals = try store.proposals()
       selectedPendingIds = selectedPendingIds.intersection(pendingIds)
       candidateDrafts = candidateDrafts.filter { pendingIds.contains($0.key) }
       if let current = expandedMeetingId,
@@ -658,6 +704,10 @@ final class CoachWorkspace: ObservableObject {
       try store.close()
       try CoachStore.erase(directory: store.directory)
       modelSettings = CoachModelSettings()
+      persona = CoachPersona()
+      personaDraft = CoachPersona()
+      personaValidationError = nil
+      personaProposals = []
       NSApp.terminate(nil)
     } catch {
       notice = "Erase did not finish. Quit and erase again."

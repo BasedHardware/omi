@@ -831,66 +831,92 @@ private struct CoachSettingsTab: View {
   @State private var confirmErase = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: OmiSpacing.lg) {
-      CoachSection(title: "Model") {
-        Picker(
-          "Provider",
-          selection: Binding(
-            get: { workspace.modelSettings.provider },
-            set: { workspace.setModelProvider($0) }
-          )
-        ) {
-          ForEach(CoachModelProvider.allCases, id: \.self) { provider in
-            Text(provider.title).tag(provider)
-          }
-        }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 420)
-
-        if workspace.modelSettings.provider == .localServer {
+    ScrollView {
+      VStack(alignment: .leading, spacing: OmiSpacing.lg) {
+        CoachSection(title: "Profile") {
+          TextField("Role (for example Senior DevOps Engineer)", text: $workspace.personaDraft.role)
+          TextField("Stack (for example Kubernetes, Terraform, AWS, Go)", text: $workspace.personaDraft.stack)
           TextField(
-            "Loopback base URL (for example http://127.0.0.1:11434/v1)",
-            text: Binding(
-              get: { workspace.modelSettings.baseURL },
-              set: { workspace.setLoopbackBaseURL($0) }
-            )
+            "Responsibilities (for example CI/CD reliability, incident response)",
+            text: $workspace.personaDraft.responsibilities
           )
           TextField(
-            "Model name (for example qwen2.5:7b or local)",
-            text: Binding(
-              get: { workspace.modelSettings.modelName },
-              set: { workspace.setLoopbackModelName($0) }
-            )
+            "Goals (for example reduce deploy lead time, zero-downtime migrations)",
+            text: $workspace.personaDraft.goals
           )
-          Text(
-            "Only loopback addresses on this Mac (127.0.0.1, localhost, [::1]) are allowed, and HTTP redirects are refused. Prompts include captured meeting and chat text; a loopback server you run may log or forward them under its own configuration."
-          )
-          .scaledFont(size: OmiType.caption)
-          .foregroundStyle(Ink.secondary)
-
-          if let validationError = workspace.modelSettings.validationError {
-            Text(validationError)
+          Text("Optional local profile context (up to \(CoachPersona.maxFieldCharacters) characters per field).")
+            .scaledFont(size: OmiType.caption)
+            .foregroundStyle(Ink.secondary)
+          if let personaError = workspace.personaValidationError {
+            Text(personaError)
               .scaledFont(size: OmiType.caption)
               .foregroundStyle(Ink.errorRed)
           }
-        } else {
-          Text("Uses Apple Foundation Models on this Mac. No prompts leave the device.")
+          Button("Save Profile") {
+            _ = workspace.savePersona()
+          }
+          .buttonStyle(OmiButtonStyle(.primary, size: .compact))
+        }
+        CoachSection(title: "Model") {
+          Picker(
+            "Provider",
+            selection: Binding(
+              get: { workspace.modelSettings.provider },
+              set: { workspace.setModelProvider($0) }
+            )
+          ) {
+            ForEach(CoachModelProvider.allCases, id: \.self) { provider in
+              Text(provider.title).tag(provider)
+            }
+          }
+          .pickerStyle(.segmented)
+          .frame(maxWidth: 420)
+
+          if workspace.modelSettings.provider == .localServer {
+            TextField(
+              "Loopback base URL (for example http://127.0.0.1:11434/v1)",
+              text: Binding(
+                get: { workspace.modelSettings.baseURL },
+                set: { workspace.setLoopbackBaseURL($0) }
+              )
+            )
+            TextField(
+              "Model name (for example qwen2.5:7b or local)",
+              text: Binding(
+                get: { workspace.modelSettings.modelName },
+                set: { workspace.setLoopbackModelName($0) }
+              )
+            )
+            Text(
+              "Only loopback addresses on this Mac (127.0.0.1, localhost, [::1]) are allowed, and HTTP redirects are refused. Prompts include captured meeting and chat text; a loopback server you run may log or forward them under its own configuration."
+            )
             .scaledFont(size: OmiType.caption)
             .foregroundStyle(Ink.secondary)
+
+            if let validationError = workspace.modelSettings.validationError {
+              Text(validationError)
+                .scaledFont(size: OmiType.caption)
+                .foregroundStyle(Ink.errorRed)
+            }
+          } else {
+            Text("Uses Apple Foundation Models on this Mac. No prompts leave the device.")
+              .scaledFont(size: OmiType.caption)
+              .foregroundStyle(Ink.secondary)
+          }
         }
+        CoachSection(title: "Privacy") {
+          Text(
+            "Everything is stored only in this app's private folder on this Mac, excluded from backups and Spotlight. Omi Coach has no Omi account and sends nothing to Omi."
+          )
+          .foregroundStyle(Ink.secondary)
+        }
+        CoachSection(title: "Erase") {
+          Button("Erase Everything…") { confirmErase = true }.buttonStyle(OmiButtonStyle(.destructive))
+        }
+        Spacer()
       }
-      CoachSection(title: "Privacy") {
-        Text(
-          "Everything is stored only in this app's private folder on this Mac, excluded from backups and Spotlight. Omi Coach has no Omi account and sends nothing to Omi."
-        )
-        .foregroundStyle(Ink.secondary)
-      }
-      CoachSection(title: "Erase") {
-        Button("Erase Everything…") { confirmErase = true }.buttonStyle(OmiButtonStyle(.destructive))
-      }
-      Spacer()
+      .padding(OmiSpacing.lg)
     }
-    .padding(OmiSpacing.lg)
     .confirmationDialog("Erase everything in Omi Coach?", isPresented: $confirmErase) {
       Button("Erase and Quit", role: .destructive) { Task { await workspace.eraseEverything() } }
     } message: {

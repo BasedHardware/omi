@@ -9,6 +9,16 @@ enum CoachStoreError: Error, Equatable {
   case notFound
   case notPending
   case invalidDate
+  case invalidPersonaField(CoachPersonaField)
+}
+
+enum CoachPersonaApprovalResult: Equatable, Sendable {
+  case approved(CoachPersona, CoachPersonaProposal)
+  case dismissed(CoachPersonaProposal)
+  case conflict(currentValue: String, proposal: CoachPersonaProposal)
+  case noOp(CoachPersonaProposal)
+  case sourceRemoved(CoachPersonaProposal)
+  case missing
 }
 
 /// Result of a write guarded by the task revision the user (or the local agent) last saw.
@@ -237,6 +247,27 @@ final class CoachStore: Sendable {
         t.column("citations", .text).notNull().defaults(to: "")
         t.column("decisions", .text).notNull()
         t.column("openQuestions", .text).notNull()
+        t.column("createdAt", .datetime).notNull()
+      }
+    }
+    migrator.registerMigration("v4") { db in
+      try db.create(table: "persona") { t in
+        t.primaryKey("id", .text)
+        t.column("role", .text).notNull().defaults(to: "")
+        t.column("stack", .text).notNull().defaults(to: "")
+        t.column("responsibilities", .text).notNull().defaults(to: "")
+        t.column("goals", .text).notNull().defaults(to: "")
+        t.column("updatedAt", .datetime).notNull()
+      }
+      try db.create(table: "persona_proposal") { t in
+        t.primaryKey("id", .text)
+        t.column("meetingId", .text).notNull().indexed()
+        t.column("turnId", .text).notNull()
+        t.column("field", .text).notNull()
+        t.column("baseValue", .text).notNull()
+        t.column("proposedText", .text).notNull()
+        t.column("quote", .text).notNull()
+        t.column("state", .text).notNull()
         t.column("createdAt", .datetime).notNull()
       }
     }
@@ -1011,6 +1042,104 @@ final class CoachStore: Sendable {
     }
   }
 
+  // MARK: - Persona
+
+  func persona() throws -> CoachPersona {
+    try dbQueue.read { db in
+      try CoachPersona.fetchOne(db, key: CoachPersona.singletonId) ?? CoachPersona()
+    }
+  }
+
+  @discardableResult
+  func savePersona(_ persona: CoachPersona, now: Date = Date()) throws -> CoachPersona {
+    for field in CoachPersonaField.allCases {
+      if persona[field].count > CoachPersona.maxFieldCharacters {
+        throw CoachStoreError.invalidPersonaField(field)
+      }
+    }
+    var saved = persona
+    saved.id = CoachPersona.singletonId
+    saved.updatedAt = now
+    try dbQueue.write { db in
+      try saved.save(db)
+    }
+    return saved
+  }
+
+  func proposals(state: CoachPersonaProposalState? = nil) throws -> [CoachPersonaProposal] {
+    try dbQueue.read { db in
+      var request = CoachPersonaProposal.order(Column("createdAt").asc, Column("id").asc)
+      if let state {
+        request = request.filter(Column("state") == state.rawValue)
+      }
+      return try request.fetchAll(db)
+    }
+  }
+
+  @discardableResult
+  func updateProposal(
+    id: String,
+    state newState: CoachPersonaProposalState,
+    now: Date = Date()
+  ) throws -> CoachPersonaApprovalResult {
+    try dbQueue.write { db in
+      guard var proposal = try CoachPersonaProposal.fetchOne(db, key: id) else {
+        return .missing
+      }
+      if proposal.state == .sourceRemoved {
+        return .sourceRemoved(proposal)
+      }
+      switch newState {
+      case .dismissed:
+        if proposal.state == .dismissed {
+          return .noOp(proposal)
+        }
+        guard proposal.state == .pending else {
+          return .noOp(proposal)
+        }
+        proposal.state = .dismissed
+        try proposal.update(db)
+        return .dismissed(proposal)
+      case .approved:
+        if proposal.state == .approved {
+          return .noOp(proposal)
+        }
+        guard proposal.state == .pending else {
+          return .noOp(proposal)
+        }
+        let speechStillExists =
+          try Int.fetchOne(
+            db,
+            sql: "SELECT COUNT(*) FROM segment WHERE id = ? AND meetingId = ? AND kind = ?",
+            arguments: [proposal.turnId, proposal.meetingId, CoachSegmentKind.speech.rawValue]
+          ) ?? 0
+        guard speechStillExists > 0 else {
+          proposal.state = .sourceRemoved
+          proposal.proposedText = ""
+          proposal.quote = ""
+          try proposal.update(db)
+          return .sourceRemoved(proposal)
+        }
+        guard proposal.proposedText.count <= CoachPersona.maxFieldCharacters else {
+          throw CoachStoreError.invalidPersonaField(proposal.field)
+        }
+        var currentPersona = try CoachPersona.fetchOne(db, key: CoachPersona.singletonId) ?? CoachPersona()
+        let currentValue = currentPersona[proposal.field]
+        guard currentValue == proposal.baseValue else {
+          return .conflict(currentValue: currentValue, proposal: proposal)
+        }
+        currentPersona.id = CoachPersona.singletonId
+        currentPersona[proposal.field] = proposal.proposedText
+        currentPersona.updatedAt = now
+        try currentPersona.save(db)
+        proposal.state = .approved
+        try proposal.update(db)
+        return .approved(currentPersona, proposal)
+      case .pending, .sourceRemoved:
+        return .noOp(proposal)
+      }
+    }
+  }
   // MARK: - Deletion
 
   /// Removes the session's text, its proposals and their quotes. Accepted tasks stay as

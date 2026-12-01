@@ -9,7 +9,7 @@ tasks:
     description: "Deliver manual profile save/relaunch through CoachModels, the next CoachStore migration, CoachWorkspace and CoachSettingsTab. Fields: role, stack, responsibilities, goals; each at most 512 characters. Explicit Save reports validation/storage errors without losing the draft. Empty profile preserves current behavior."
     verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests'"
     risk: P1
-    status: failing
+    status: passing
     allure:
       severity: high
       categories: ["unit", "storage", "ui"]
