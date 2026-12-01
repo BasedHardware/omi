@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Prostě mluvte. Váš Omi už naslouchá, žádná tlačítka nejsou potřeba.",
     "deviceOnboardingSkipStep": "Přeskočit tento krok",
     "playbackSkipForward": "Vpřed o {seconds} sekund",
-    "accessoryPickerNearestName": "{name} · Nejbližší",
     "voiceProfileNotesOnTheWay": "Vaše poznámky míří na Domů",
     "permissionPrimingNotificationsBody": "Omi posílá souhrny konverzací, připomenutí úkolů a odpovědi z vašich aplikací. Toto můžete kdykoli změnit v Nastavení.",
     "consentPromiseNoTraining": "Naši AI partneři netrénují své modely na vašich konverzacích.",

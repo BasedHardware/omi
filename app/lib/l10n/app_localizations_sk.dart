@@ -16088,11 +16088,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Uložené. Začala sa nová konverzácia.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Najbližšie';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Stlmiť / Zrušiť stlmenie';
 
   @override
