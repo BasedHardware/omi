@@ -2,7 +2,7 @@
 
 import math
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, cast
 
 from google.cloud.firestore import transactional
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -27,14 +27,15 @@ def summarize(jobs: Iterable[dict], now: float, window: int, unmeasured: int) ->
     for job in jobs:
         if job.get('state') != 'ready' or not is_admissible_ready(job, now):
             continue
+        if job.get('capture_time_trust') == 'untrusted':
+            continue
         capture = job.get('capture_at')
         duration = job.get('duration_seconds')
-        if (
-            type(capture) not in (int, float)
-            or not 0 <= capture < math.inf
-            or type(duration) not in (int, float)
-            or not 0 < duration <= MAX_CAPTURE_DURATION_SECONDS
-        ):
+        if type(capture) not in (int, float) or type(duration) not in (int, float):
+            continue
+        capture = cast(float, capture)
+        duration = cast(float, duration)
+        if not 0 <= capture < math.inf or not 0 < duration <= MAX_CAPTURE_DURATION_SECONDS:
             continue
         ended = capture + duration
         if now - ended <= window:
@@ -64,21 +65,32 @@ def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
 
         measured = (
             due.where(filter=FieldFilter('capture_at', '>=', 0))
-            .where(filter=FieldFilter('capture_at', '<', math.inf))
             .where(filter=FieldFilter('duration_seconds', '>', 0))
             .where(filter=FieldFilter('duration_seconds', '<=', MAX_CAPTURE_DURATION_SECONDS))
-            .order_by('capture_at')
-            .order_by('duration_seconds')
-            .order_by('available_at')
         )
-        unmeasured = count(due) - count(measured)
+        untrusted_measured = count(measured.where(filter=FieldFilter('capture_time_trust', '==', 'untrusted')))
+        unmeasured = count(due) - count(measured) + untrusted_measured
         if unmeasured < 0:
             raise ValueError('inconsistent ready counts')
         # A valid capture starting before this bound cannot overlap the window,
         # even at the admission duration ceiling.
-        candidates = measured.where(
-            filter=FieldFilter('capture_at', '>=', now - window - MAX_CAPTURE_DURATION_SECONDS)
-        ).select(['state', 'merge_pending', 'compute_decision.outcome', 'available_at', 'capture_at', 'duration_seconds'])
+        candidates = (
+            measured.where(filter=FieldFilter('capture_at', '>=', now - window - MAX_CAPTURE_DURATION_SECONDS))
+            .order_by('capture_at')
+            .order_by('duration_seconds')
+            .order_by('available_at')
+            .select(
+                [
+                    'state',
+                    'merge_pending',
+                    'compute_decision.outcome',
+                    'available_at',
+                    'capture_at',
+                    'capture_time_trust',
+                    'duration_seconds',
+                ]
+            )
+        )
         docs = candidates.stream(transaction=transaction, retry=None, timeout=QUERY_TIMEOUT_SECONDS)
         return summarize((doc.to_dict() for doc in docs), now, window, unmeasured)
 

@@ -31,12 +31,14 @@ def test_live_ready_query(monkeypatch):
         due = due.where.return_value
     due.count.return_value.get.return_value = [[SimpleNamespace(value=5)]]
     measured = due
-    for _ in range(4):
-        measured = measured.where.return_value
     for _ in range(3):
-        measured = measured.order_by.return_value
+        measured = measured.where.return_value
     measured.count.return_value.get.return_value = [[SimpleNamespace(value=3)]]
-    candidates = measured.where.return_value.select.return_value
+    untrusted = measured.where.return_value
+    untrusted.count.return_value.get.return_value = [[SimpleNamespace(value=1)]]
+    candidates = (
+        measured.where.return_value.order_by.return_value.order_by.return_value.order_by.return_value.select.return_value
+    )
     candidates.stream.return_value = [
         Mock(to_dict=Mock(return_value=row))
         for row in (
@@ -46,6 +48,7 @@ def test_live_ready_query(monkeypatch):
             job(now - 28 * 86400),
             job(None),
             job(now - 100, duration=True),
+            job(now - 100, capture_time_trust='untrusted'),
             job(now - 100, compute_decision={'outcome': 'held'}),
             job(now - 100, available_at=now + 1),
             job(now - 100, merge_pending=False),
@@ -53,27 +56,35 @@ def test_live_ready_query(monkeypatch):
         )
     ]
 
-    assert live_ready.sample_live_ready(client, 'batch_pipeline_test_live', now) == live_ready.LiveReady(2, 900, 2)
+    assert live_ready.sample_live_ready(client, 'batch_pipeline_test_live', now) == live_ready.LiveReady(2, 900, 3)
     client.transaction.assert_called_once_with(read_only=True, max_attempts=1)
     client.collection.assert_called_once_with('batch_pipeline_test_live_jobs')
     bound = measured.where.call_args.kwargs['filter']
     assert (bound.field_path, bound.op_string, bound.value) == ('capture_at', '>=', now - 900 - 7200)
+    untrusted_filter = measured.where.call_args_list[0].kwargs['filter']
+    assert (untrusted_filter.field_path, untrusted_filter.op_string, untrusted_filter.value) == (
+        'capture_time_trust', '==', 'untrusted'
+    )
     for query in (due, measured):
         assert query.count.return_value.get.call_args.kwargs['transaction'] is transaction
     assert candidates.stream.call_args.kwargs['transaction'] is transaction
     assert live_ready.summarize([], now, 900, 2) == live_ready.LiveReady(0, 0, 2)
 
 
-def test_live_ready_gauges_disappear_after_failure_expiry_or_loss_of_leadership(monkeypatch):
+def test_live_ready_gauges_disappear_after_failure_expiry_or_queue_lease_loss(monkeypatch):
     registry = CollectorRegistry()
-    sampler = metrics.QueueMetrics(registry, capacity_sampling=True, worker_release='test', namespace='ns')
+    leader = Mock()
+    leader.is_current_holder.return_value = True
+    sampler = metrics.QueueMetrics(
+        registry, capacity_sampling=True, worker_release='test', namespace='ns', live_ready_leader=leader
+    )
+
     class FakeStore:
         client = Mock()
         namespace = 'batch_pipeline_test_live'
 
     monkeypatch.setattr(metrics, 'FirestoreStore', FakeStore)
     store = FakeStore()
-    sampler._live_ready_leader = Mock()
     sample = Mock(return_value=live_ready.LiveReady(1, 900, 2))
     monkeypatch.setattr(metrics, 'sample_live_ready', sample)
     clock = Mock(return_value=1000)
@@ -97,6 +108,6 @@ def test_live_ready_gauges_disappear_after_failure_expiry_or_loss_of_leadership(
     assert values() == [None, None, None]
     sample.side_effect = None
     sampler._refresh_live_ready(store, 1062)
-    sampler._live_ready_leader.acquire.return_value = False
+    leader.is_current_holder.return_value = False
     sampler._refresh_live_ready(store, 1063)
     assert values() == [None, None, None]

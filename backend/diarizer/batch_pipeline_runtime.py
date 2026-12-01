@@ -295,11 +295,13 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         def shadow_recover(segment):
             return shadow_from_env().shadow_recover(segment)
 
+        pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
         metrics = QueueMetrics(
             registry,
             worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
+            live_ready_leader=pump_leader,
             # The sampler heartbeat gates per-pod GPU busy-time in the adapter;
             # electing only one pod would hide healthy workers. Bound these
             # fleet queries independently; lever 0 restores the 15s sampler.
@@ -319,7 +321,7 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             ),
             # One replica runs recovery/drain per tick; a holder stuck in a long
             # GPU batch hands over after the TTL. Fails open on store errors.
-            leader=LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30),
+            leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
             shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()),
             # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.

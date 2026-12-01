@@ -26,12 +26,7 @@ from database.batch_pipeline_store import (
     timeliness_sample,
     allowance_held_count,
 )
-from utils.batch_pipeline.leader import (
-    LIVE_READY_METRICS,
-    TIMELINESS_LEASE_GRACE_SECONDS,
-    TIMELINESS_METRICS,
-    LeaderLease,
-)
+from utils.batch_pipeline.leader import TIMELINESS_LEASE_GRACE_SECONDS, TIMELINESS_METRICS, LeaderLease
 from utils.batch_pipeline.contracts import Priority, WORK_OUTCOMES
 from utils.observability.reasons import AdmissionHoldReason, ReasonFamily, reason_label
 from utils.lifecycle_metrics import PhaseMetrics
@@ -194,6 +189,7 @@ class QueueMetrics:
         capacity_sampling: bool = False,
         min_refresh_seconds: float = 0.0,
         oldest_leader=None,
+        live_ready_leader=None,
         timeliness_leader=None,
         oldest_min_refresh_seconds: float = 0.0,
     ):
@@ -207,6 +203,7 @@ class QueueMetrics:
         self._timeliness_expires = 0.0
         self.scope = (worker_release, namespace)
         self.oldest_leader = oldest_leader
+        self.live_ready_leader = live_ready_leader
         self.oldest_min_refresh_seconds = oldest_min_refresh_seconds
         self._oldest_due = 0.0
         self._held_due = 0.0
@@ -215,7 +212,6 @@ class QueueMetrics:
         self._oldest_observed = None
         self._capacity_observed = None
         self._live_ready_observed = None
-        self._live_ready_leader = None
         self.held_expired = Counter(
             'omi_batch_held_expired_total',
             'Unique fenced held expirations across jobs and projection receipts; content retained',
@@ -678,11 +674,7 @@ class QueueMetrics:
         primary = getattr(store, 'primary', store)
         if not self.capacity_sampling or not isinstance(primary, FirestoreStore):
             return
-        # Worker HPA metrics are sampled on every pod. Elect only the live-ready
-        # query so serving's queue lease and per-pod HPA heartbeats are unaffected.
-        if self._live_ready_leader is None:
-            self._live_ready_leader = LeaderLease(store, LIVE_READY_METRICS, ttl_seconds=120)
-        if not self._live_ready_leader.acquire():
+        if self.live_ready_leader is None or not self.live_ready_leader.is_current_holder():
             self._live_ready_observed = None
             return
         try:

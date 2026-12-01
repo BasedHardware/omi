@@ -8,6 +8,7 @@ from typing import Protocol, Sequence
 
 
 from config.batch_pipeline import Priority
+from config.batch_pipeline_protected_share import MAX_DURATION_SECONDS
 from config.batch_language_recovery import language_guarded, below_silence_threshold, guarded_exhausted
 from config.batch_pipeline_empty_asr import language_guarded_empty_close_enabled
 from utils.batch_pipeline.capacity import PoolCapacity as PoolCapacity
@@ -15,7 +16,7 @@ from utils.batch_pipeline.errors import validate_worker_failure
 from utils.observability.reasons import WorkerValidationReason, WorkOutcome, reason_values
 
 MAX_PROJECTION_PARTS = 128
-MAX_CAPTURE_DURATION_SECONDS = 7200
+MAX_CAPTURE_DURATION_SECONDS = MAX_DURATION_SECONDS
 
 # The worker's fetch_decode check admits decoded audio up to 0.1s longer than
 # the admitted capture, and its span edges ride that decoded sample clock, so
