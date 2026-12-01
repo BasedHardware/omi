@@ -28,6 +28,12 @@ tolerations:
     value: present
     effect: NoSchedule
 worker:
+  # Dev qualification of three MPS clients per L4 (SCA-5987): +32% over two
+  # time-sliced processes on the dev bench, identical outputs. The supervisor
+  # starts MPS for counts above 1; the cap keeps each client's device memory
+  # bounded. Rollback: processes 2 (or 1), mpsClientMemoryLimit "".
+  processes: 3
+  mpsClientMemoryLimit: 7G
   RECORD_FRESH_MERGE_ENABLED: false
   # Staged OFF until every merge writer runs the sibling guard.
   heldDeadLetterEnabled: true

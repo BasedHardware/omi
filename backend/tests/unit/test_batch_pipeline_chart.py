@@ -805,9 +805,13 @@ def test_worker_pipeline_depth_ships_on_with_serial_kill_switch(arguments, expec
 
 @pytest.mark.parametrize(
     'arguments,expected,memory',
-    [((), '1', ('12Gi', '14Gi')), (('--set', 'worker.processes=2'), '2', ('24Gi', '26Gi'))],
+    [
+        ((), '1', ('12Gi', '14Gi')),
+        (('--set', 'worker.processes=2'), '2', ('24Gi', '26Gi')),
+        (('--set', 'worker.processes=3'), '3', ('24Gi', '26Gi')),
+    ],
 )
-def test_worker_processes_default_one_and_two_size_the_pod(arguments, expected, memory):
+def test_worker_processes_size_the_pod(arguments, expected, memory):
     result = render(*enabled_arguments(), *arguments)
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
@@ -819,7 +823,7 @@ def test_worker_processes_default_one_and_two_size_the_pod(arguments, expected, 
     assert container['ports'] == [{'name': 'http', 'containerPort': 8080}]  # Children stay on loopback.
 
 
-@pytest.mark.parametrize('count,message', [(0, 'must be in'), (4, 'must be in'), (3, 'processResources.3')])
+@pytest.mark.parametrize('count,message', [(0, 'must be in'), (4, 'must be in')])
 def test_worker_processes_refuse_unsized_counts(count, message):
     result = render(*enabled_arguments(), '--set', f'worker.processes={count}')
     assert result.returncode != 0 and message in result.stderr
@@ -1131,3 +1135,12 @@ def test_worker_rolls_never_surge_and_reject_non_percent_unavailability():
         rendered = render_prod(*missing)
         assert rendered.returncode != 0, missing
         assert 'rollout.maxUnavailable must be a percentage' in rendered.stderr, missing
+
+
+@pytest.mark.parametrize('setting,expected', [((), None), (('--set-string', 'worker.mpsClientMemoryLimit=7G'), '7G')])
+def test_mps_client_memory_limit_renders_only_when_set(setting, expected):
+    result = render(*enabled_arguments(), '--set', 'worker.processes=3', *setting)
+    assert result.returncode == 0, result.stderr
+    deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
+    env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env.get('BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT') == expected
