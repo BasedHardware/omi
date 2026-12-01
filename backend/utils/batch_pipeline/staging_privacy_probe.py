@@ -1,6 +1,5 @@
 """One-shot staging privacy qualification for one existing synthetic queue head."""
 
-import argparse
 from dataclasses import asdict, dataclass
 import json
 import os
@@ -12,13 +11,11 @@ from config.batch_pipeline import Priority, scheduler_control_key
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database import batch_privacy_write_cache as cache
 from database.batch_pipeline_store import FirestoreStore, FirestoreTransaction, pull_operation
-from omi_logging import configure_logging
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.scheduler import owner_key, stage_ready_lease
 from utils.staging_fence import (
     PROD_JOBSTORE_NAMESPACE,
     STAGING_DATABASE,
-    STAGING_DEPLOYMENT,
     STAGING_PROJECT,
     assert_staging_isolation,
     is_staging,
@@ -37,7 +34,7 @@ class Manifest:
     shard: str
 
     def __post_init__(self):
-        if not isinstance(self.owner_id, str) or not SYNTHETIC_OWNER.fullmatch(self.owner_id):
+        if not SYNTHETIC_OWNER.fullmatch(self.owner_id):
             raise ValueError('manifest requires a reserved SCA-3508 synthetic owner')
         key = owner_key(self.owner_id)
         if (
@@ -78,7 +75,8 @@ def _checked_head(tx: FirestoreTransaction, manifest: Manifest, now: float) -> t
         or job['attempt'] != 0
         or type(generation) is not int
         or generation < 0
-        or type(available) not in (float, int)
+        or isinstance(available, bool)
+        or not isinstance(available, (float, int))
         or not 0 <= available <= now
         or job.get('requires_compute_admission') is not True
         or job.get('conversation_id') not in (None, f'{manifest.owner_id}-source')
@@ -97,7 +95,7 @@ def _checked_head(tx: FirestoreTransaction, manifest: Manifest, now: float) -> t
 
 def _probe(tx: FirestoreTransaction, job: dict) -> None:
     ids = (job['conversation_id'],) if job.get('conversation_id') else ()
-    tx._probe_write_privacy(job['owner_id'], ids, job['privacy_generation'])
+    tx.probe_write_privacy(job['owner_id'], ids, job['privacy_generation'])
 
 
 def _shadow_matches(site: str) -> float:
@@ -149,12 +147,17 @@ def _staging_store(manifest: Manifest) -> FirestoreStore:
         or os.getenv('REDIS_DB_HOST')
     ):
         raise RuntimeError('qualification requires the dedicated staging Redis service and credential')
+    # A certified fallback in the older memo modes can schedule an authority
+    # token mint. Keep those modes off so the harness has only two write targets.
     if not lever_enabled('bpp_tokenless_write_shadow', manifest.owner_id) or any(
         lever_percent(name)
         for name in (
             'bpp_tokenless_write_cache',
             'bpp_late_erasure_execute',
             'bpp_shared_owner_shadow',
+            'bpp_shared_owner_cache',
+            'bpp_generation_memo',
+            'bpp_owner_memo_enforce',
             'privacy_checks_shadow',
         )
     ):
@@ -165,16 +168,6 @@ def _staging_store(manifest: Manifest) -> FirestoreStore:
     return store
 
 
-def main() -> int:
-    configure_logging('staging-privacy-probe', environment=STAGING_DEPLOYMENT, project=STAGING_PROJECT)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('manifest', type=Path)
-    args = parser.parse_args()
-    manifest = Manifest.load(args.manifest)
-    receipt = _run_scoped(_staging_store(manifest), manifest)
-    print(json.dumps(receipt, sort_keys=True))
-    return 0 if all(receipt['shadow_matches'].values()) else 1
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())
+def qualify(manifest: Manifest) -> dict:
+    """Run the approved manifest using the bound staging client."""
+    return _run_scoped(_staging_store(manifest), manifest)

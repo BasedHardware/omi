@@ -70,6 +70,10 @@ def test_entry_requires_real_exact_staging_client_and_dedicated_redis(monkeypatc
         harness._staging_store(manifest)
     client._database_string = harness.EXPECTED_DATABASE
     assert harness._staging_store(manifest).client is client
+    with monkeypatch.context() as flags:
+        flags.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_shadow":100,"bpp_generation_memo":100}')
+        with pytest.raises(RuntimeError, match='sampled write-shadow owner'):
+            harness._staging_store(manifest)
     monkeypatch.setenv('REDIS_DB_HOST', 'shared-redis.staging.svc.cluster.local')
     with pytest.raises(RuntimeError, match='dedicated staging Redis'):
         harness._staging_store(manifest)
@@ -189,7 +193,7 @@ def test_foreign_or_advertised_rows_fail_before_probe(world, monkeypatch, foreig
     def unexpected_probe(*args):
         pytest.fail('foreign data reached the probe site')
 
-    monkeypatch.setattr(FirestoreTransaction, '_probe_write_privacy', unexpected_probe)
+    monkeypatch.setattr(FirestoreTransaction, 'probe_write_privacy', unexpected_probe)
     with pytest.raises(ValueError, match='manifest|scheduler discovery'):
         harness._run_scoped(store, manifest)
     assert job.get().to_dict()['state'] == ref(store, 'jobs', sentinel.job_id).get().to_dict()['state'] == 'ready'
