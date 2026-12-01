@@ -63,8 +63,6 @@ def outbox(store, monkeypatch):  # noqa: F811
         'DEMAND_PROCESSING_ENABLED',
         'REPEAT_WORK_REVISION_ENABLED',
         'FIRST_SUMMARY_DEADLINE_SECONDS',
-        'FIRST_SUMMARY_DEADLINE_ENABLED',
-        'FIRST_SUMMARY_DEADLINE_PERCENT',
         'FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED',
     ):
         monkeypatch.delenv(name, raising=False)
@@ -91,6 +89,7 @@ def outbox(store, monkeypatch):  # noqa: F811
     outbox_collection = client.collection(reprocess.COLLECTION)
     for conversation_id in MODULE_CONVERSATIONS:
         outbox_collection.document(reprocess.key(uid, conversation_id)).delete()
+        outbox_collection.document(reprocess.key(uid, conversation_id + '\0effects')).delete()
     user = client.collection('users').document(uid)
     for conversation_id in MODULE_CONVERSATIONS:
         user.collection('conversations').document(conversation_id).delete()
@@ -101,13 +100,31 @@ def first_summary(monkeypatch):
     monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
 
 
-def owned(tasks, uid, conversation_id):
-    key = reprocess.key(uid, conversation_id)
+def owned(tasks, uid, conversation_id, *, effects_only=False):
+    key = obligation_key(uid, conversation_id, effects_only)
     return [task for task in tasks if task['payload']['key'] == key]
 
 
-def row(client, uid, conversation_id):
-    return client.collection(reprocess.COLLECTION).document(reprocess.key(uid, conversation_id)).get().to_dict()
+def obligation_key(uid, conversation_id, effects_only):
+    return reprocess.key(uid, conversation_id + '\0effects' if effects_only else conversation_id)
+
+
+def row(client, uid, conversation_id, *, effects_only=False):
+    return (
+        client.collection(reprocess.COLLECTION)
+        .document(obligation_key(uid, conversation_id, effects_only))
+        .get()
+        .to_dict()
+    )
+
+
+def settle_first_summary(client, uid, tasks):
+    reprocess.mark(uid, 'c', 'en', now=0)
+    pending = row(client, uid, 'c')
+    assert reprocess.run(pending['document_id'], pending['task_token'], lambda *_: SUMMARY, now=120) == 'processed'
+    settled = row(client, uid, 'c')
+    assert settled['summary_seen'] and settled['dormant']
+    tasks.clear()
 
 
 # 1. First-summary dispatch within 120s ------------------------------------------------
@@ -154,12 +171,12 @@ def test_appends_never_extend_the_first_summary_deadline(outbox, first_summary):
     assert [task['schedule_at'] for task in owned(tasks, uid, 'c')] == [1_120]
 
 
-def test_without_first_summary_policy_the_trailing_settle_window_applies(outbox):
+def test_effects_only_work_uses_the_trailing_settle_window(outbox):
     client, uid, tasks = outbox
-    reprocess.mark(uid, 'c', 'en', now=1_000)
-    stored = row(client, uid, 'c')
+    reprocess.mark(uid, 'c', 'en', now=1_000, effects_only=True)
+    stored = row(client, uid, 'c', effects_only=True)
     assert 'summary_deadline_at' not in stored and stored['due_at'] == 1_600
-    assert [task['schedule_at'] for task in owned(tasks, uid, 'c')] == [1_600]
+    assert [task['schedule_at'] for task in owned(tasks, uid, 'c', effects_only=True)] == [1_600]
 
 
 # 2. Coalescing -----------------------------------------------------------------------
@@ -167,17 +184,18 @@ def test_without_first_summary_policy_the_trailing_settle_window_applies(outbox)
 
 def test_repeated_marks_coalesce_into_one_obligation_and_one_wake(outbox):
     client, uid, tasks = outbox
+    settle_first_summary(client, uid, tasks)
     for offset in range(5):
         reprocess.mark(uid, 'c', 'en', now=1_000 + offset)
     stored = row(client, uid, 'c')
-    assert stored['version'] == 5
+    assert stored['version'] == 6  # The initial summary and five refresh marks.
     assert stored['due_at'] == 1_604  # Trailing edge of the latest update.
-    assert len(owned(tasks, uid, 'c')) == 1
-    assert owned(tasks, uid, 'c')[0]['payload']['task_token'] == stored['task_token']
+    (task,) = owned(tasks, uid, 'c')
+    assert task['payload']['task_token'] == stored['task_token']
     docs = list(client.collection(reprocess.COLLECTION).where('uid', '==', uid).stream())
     assert [doc.id for doc in docs] == [reprocess.key(uid, 'c')]
 
-    process = Mock()
+    process = Mock(return_value=None)
     assert reprocess.run(stored['document_id'], stored['task_token'], process, now=1_604) == 'processed'
     process.assert_called_once_with(uid, 'c', 'en')
     assert row(client, uid, 'c') is None
@@ -210,18 +228,15 @@ def test_stale_or_unknown_tokens_never_run_work(outbox):
     assert rotated != original and owned(tasks, uid, 'c')[-1]['payload']['task_token'] == rotated
     assert reprocess.run(key, original, process, now=600) == 'stale'
 
-    work = Mock()
+    work = Mock(return_value=SUMMARY)
     assert reprocess.run(key, rotated, work, now=600) == 'processed'
     work.assert_called_once()
     assert reprocess.run(key, rotated, process, now=601) == 'stale'  # Replay after completion.
 
 
 def test_batch_task_adapter_rejects_malformed_bindings_before_any_io(outbox, monkeypatch):
-    # Validation must precede every Firestore touch: replace the client
-    # accessor both the adapter and the outbox resolve, so any read or write
-    # before the ValueError fails the test instead of generating traffic.
+    # The adapter's privacy fence and the outbox share this client accessor.
     fail_fast = Mock(side_effect=AssertionError('malformed bindings must not reach Firestore'))
-    monkeypatch.setattr(enrichment, 'get_firestore_client', fail_fast)
     monkeypatch.setattr(reprocess, 'get_firestore_client', fail_fast)
     with pytest.raises(ValueError):
         enrichment.run_enrichment('not-a-key', uuid.uuid4().hex, process=Mock())
@@ -243,10 +258,12 @@ def test_crashed_worker_lease_blocks_until_expiry_then_sweep_rewakes(
     client, uid, tasks = outbox
     if summary_policy:
         monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
-    reprocess.mark(uid, 'c', 'en', now=0)
+    else:
+        settle_first_summary(client, uid, tasks)
+    reprocess.mark(uid, 'c', 'en', now=600)
     key = reprocess.key(uid, 'c')
-    claimed_at = row(client, uid, 'c')['due_at']
-    token = row(client, uid, 'c')['task_token']
+    original = row(client, uid, 'c')
+    claimed_at, token = original['due_at'], original['task_token']
 
     with pytest.raises(RuntimeError):
         reprocess.run(key, token, Mock(side_effect=RuntimeError('worker dies')), now=claimed_at)
@@ -262,9 +279,10 @@ def test_crashed_worker_lease_blocks_until_expiry_then_sweep_rewakes(
     expired = claimed_at + lease_seconds
     assert reprocess.sweep(now=expired)['error'] == 0
     repaired = row(client, uid, 'c')
-    assert len(owned(tasks, uid, 'c')) == wakes + 1
+    delivered = owned(tasks, uid, 'c')
+    assert len(delivered) == wakes + 1
     assert repaired['task_token'] != token
-    assert owned(tasks, uid, 'c')[-1]['payload']['task_token'] == repaired['task_token']
+    assert delivered[-1]['payload']['task_token'] == repaired['task_token']
 
     assert reprocess.run(key, token, Mock(side_effect=AssertionError()), now=expired + 1) == 'stale'
     process = Mock(return_value=SUMMARY)
@@ -283,7 +301,8 @@ def test_sweep_repairs_a_lost_enqueue_between_mark_and_dispatch(outbox, monkeypa
     monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', capture)
     assert reprocess.sweep(now=600)['error'] == 0
     (task,) = owned(tasks, uid, 'c')
-    assert reprocess.run(task['payload']['key'], task['payload']['task_token'], Mock(), now=600) == 'processed'
+    process = Mock(return_value=SUMMARY)
+    assert reprocess.run(task['payload']['key'], task['payload']['task_token'], process, now=600) == 'processed'
 
 
 # 5. Custody transfer on redirect ------------------------------------------------------
@@ -338,55 +357,35 @@ def _blocked_by_account_deletion(client, uid):
 @pytest.mark.parametrize(
     'block', [_blocked_by_user_deletion, _blocked_by_privacy_generation, _blocked_by_account_deletion]
 )
-def test_privacy_blocked_row_is_discarded_without_running_work(outbox, block, monkeypatch):
+@pytest.mark.parametrize('before_delivery', [True, False], ids=['before-delivery', 'after-entry-check'])
+def test_privacy_blocked_row_is_discarded_without_running_work(outbox, block, before_delivery, monkeypatch):
+    # Each case gets a fresh synthetic owner. Its durable privacy markers stay
+    # intact until the isolated emulator shuts down.
     client, uid, _ = outbox
     client.collection('users').document(uid).collection('conversations').document('c').set({'id': 'c'})
     reprocess.mark(uid, 'c', 'en', now=0)
     key, token = reprocess.key(uid, 'c'), row(client, uid, 'c')['task_token']
-    try:
-        # Phase 1: the block predates the delivery — the entry fence discards
-        # the obligation without ever claiming or running work.
+    process = Mock(side_effect=AssertionError('blocked work must not run'))
+    if before_delivery:
         block(client, uid)
-        process = Mock(side_effect=AssertionError('blocked work must not run'))
         assert enrichment.run_enrichment(key, token, now=600, process=process) == 'superseded'
-        process.assert_not_called()
-        assert row(client, uid, 'c') is None
-        # A late redelivery cannot recreate or run the discarded obligation.
-        assert enrichment.run_enrichment(key, token, now=601, process=process) == 'stale'
-        _unblock(client, uid)
-
-        # Phase 2: the block lands after the entry fence but before the claimed
-        # callback starts. The adapter's inner discard_blocked is what closes
-        # that race; it must discard and the work must still never run.
-        reprocess.mark(uid, 'c', 'en', now=0)
-        key, token = reprocess.key(uid, 'c'), row(client, uid, 'c')['task_token']
+    else:
         real_discard = enrichment.discard_blocked
 
         def fence_then_block(document_id: str) -> bool:
             result = real_discard(document_id)
             if not result:
-                # First (entry) check passed unblocked: land the deletion now,
-                # between the entry fence and the claimed-callback fence.
+                # Land the marker between the entry and claimed-callback fences.
                 block(client, uid)
             return result
 
-        monkeypatch.setattr(enrichment, 'discard_blocked', fence_then_block)
-        process = Mock(side_effect=AssertionError('blocked work must not run'))
-        assert enrichment.run_enrichment(key, token, now=600, process=process) == 'processed'
-        process.assert_not_called()
-        assert row(client, uid, 'c') is None
-    finally:
-        _unblock(client, uid)
+        with monkeypatch.context() as intercepted:
+            intercepted.setattr(enrichment, 'discard_blocked', fence_then_block)
+            assert enrichment.run_enrichment(key, token, now=600, process=process) == 'processed'
 
-
-def _unblock(client, uid):
-    user = client.collection('users').document(uid)
-    user.collection('deleted_conversations').document('c').delete()
-    user.collection('conversations').document('c').delete()
-    client.collection('account_deletions').document(uid).delete()
-    client.collection(batch_pipeline_privacy.PRIVACY_COLLECTION).document(
-        batch_pipeline_privacy.privacy_owner_key(uid)
-    ).delete()
+    assert row(client, uid, 'c') is None
+    assert enrichment.run_enrichment(key, token, now=601, process=process) == 'stale'
+    process.assert_not_called()
 
 
 def test_invalid_redirect_topology_keeps_the_debt(outbox):
