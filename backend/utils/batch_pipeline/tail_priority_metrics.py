@@ -1,12 +1,15 @@
 """Candidate-tail telemetry from job and result rows already read by projection."""
 
+import logging
 import math
 from typing import Callable, TypeGuard
 
 from prometheus_client import Counter, Histogram
 
 from utils.batch_pipeline.capture_latency import TEXT_BUCKETS
-from utils.batch_pipeline.contracts import TAIL_PRIORITY_ARM, TAIL_PRIORITY_ARMS, WorkItem
+from utils.batch_pipeline.contracts import TAIL_PRIORITY_ARM, TAIL_PRIORITY_ARMS, TAIL_PRIORITY_SERVED, WorkItem
+
+logger = logging.getLogger(__name__)
 
 ADMITTED_TO_TEXT = Histogram(
     'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
@@ -37,7 +40,15 @@ def _has_clock(value: object) -> TypeGuard[float | int]:
 
 
 def observe_text(item: WorkItem, clock: Callable[[], float], job: dict | None, session) -> None:
-    """Observe a new text commit once per tail, even if the unit projects in parts."""
+    """Observe a new text commit once per tail. Runs after the commit, so it never raises."""
+    try:
+        _observe_text(item, clock, job, session)
+    except Exception as error:
+        logger.warning('event=sync_tail_priority_metrics outcome=error exception_type=%s', type(error).__name__)
+
+
+def _observe_text(item: WorkItem, clock: Callable[[], float], job: dict | None, session) -> None:
+    """Once per tail, even if the unit projects in parts."""
     if job is None or (arm := job.get(TAIL_PRIORITY_ARM)) not in TAIL_PRIORITY_ARMS:
         return
     receipts = (session.entry.get('projection_parts') or {}).values()
@@ -54,7 +65,7 @@ def observe_text(item: WorkItem, clock: Callable[[], float], job: dict | None, s
 
 def sibling_order(jobs: list[dict]) -> str | None:
     """From existing completion reads, did an earlier sibling's result land later?"""
-    tail = next((job for job in jobs if job.get(TAIL_PRIORITY_ARM) == 'served'), None)
+    tail = next((job for job in jobs if job.get(TAIL_PRIORITY_ARM) == TAIL_PRIORITY_SERVED), None)
     if tail is None or (tail.get('result') or {}).get('outcome') != 'success':
         return None
     tail_start = tail.get('capture_at')

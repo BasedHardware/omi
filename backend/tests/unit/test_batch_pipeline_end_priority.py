@@ -191,3 +191,33 @@ def test_sibling_readiness_uses_already_loaded_jobs(sibling_ready, expected):
     assert tail_priority_metrics.sibling_order([sibling, tail]) == expected
     assert tail_priority_metrics.sibling_order([tail]) is None
     assert tail_priority_metrics.sibling_order([sibling, {**tail, TAIL_PRIORITY_ARM: 'control'}]) is None
+
+
+def test_assignment_label_reports_the_served_class_when_an_experiment_overrides_it(queue):
+    """fresh_class_for_new_audio serves a RECENT unit at FRESH: the counter names the class the ring uses."""
+    fresh = PRIORITY_ASSIGNED.labels('lane_start', 'fresh')
+    recent = PRIORITY_ASSIGNED.labels('lane_start', 'recent')
+    fresh_before, recent_before = fresh._value.get(), recent._value.get()
+    old = unit('old', 5000, 1800)
+    admit(
+        queue.store,
+        [old],
+        ProjectionBinding('heavy', 'job', 'content', ('old',)),
+        NOW,
+        namespace='test',
+        intake={'lane': 'fresh'},
+        tail_capture_received_at=NOW,
+        service_priority=Priority.FRESH,
+    )
+    assert queue.store.rows['jobs', 'old']['priority'] == Priority.FRESH
+    assert fresh._value.get() - fresh_before == 1
+    assert recent._value.get() - recent_before == 0
+
+
+def test_text_observation_never_raises_after_the_commit(monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError('metrics backend unavailable')
+
+    monkeypatch.setattr(tail_priority_metrics, '_observe_text', broken)
+    tail = unit('tail', 150, 120)
+    tail_priority_metrics.observe_text(tail, lambda: NOW, {TAIL_PRIORITY_ARM: 'served'}, SimpleNamespace())

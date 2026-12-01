@@ -21,7 +21,13 @@ from database.batch_pipeline_staging import artifact_id, retire_upload_reservati
 from database import batch_pipeline_coalescing_completion as coalescing_completion
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
-from utils.batch_pipeline.contracts import Priority, ProjectionBinding, TAIL_PRIORITY_ARM, WorkItem
+from utils.batch_pipeline.contracts import (
+    Priority,
+    ProjectionBinding,
+    TAIL_PRIORITY_ARM,
+    TAIL_PRIORITY_SERVED,
+    WorkItem,
+)
 from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
 from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
@@ -223,7 +229,7 @@ def admit(
         created_tail_candidate = False
         for item in items:
             candidate = item.segment_id == tail_candidate and not park_allowance
-            promoted = candidate and arm == 'served'
+            promoted = candidate and arm == TAIL_PRIORITY_SERVED
             if require_artifacts:
                 key = artifact_id(item.segment_id, item.audio_uri)
                 artifact = tx.get('artifacts', key)
@@ -238,13 +244,13 @@ def admit(
                 retire_upload_reservation(artifact)
                 tx.put('artifacts', key, artifact)
             proposal = (source_aliases or {}).get(item.segment_id)
+            unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
 
                 created = enqueue_alias(tx, item, now, policy=admission, proposal=proposal)
                 attach_alias_artifacts(tx, item, proposal)
             else:
-                unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else ring
                 created = (
                     Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True, **ring)
                     if park_allowance
@@ -257,7 +263,11 @@ def admit(
             created_units += int(bool(created) and not item.shadow)
             if created and sync_gpu and proposal is None:
                 rule = 'unit_end' if promoted else 'lane_start'
-                assigned = Priority.FRESH if promoted else Priority(item.priority)
+                # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
+                # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
+                served_ring = ring if park_allowance else unit_ring
+                override = served_ring.get('service_priority')
+                assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
                 priority_assignments[rule, assigned.name.lower()] += 1
                 created_tail_candidate |= candidate
             job = tx.get('jobs', item.segment_id)

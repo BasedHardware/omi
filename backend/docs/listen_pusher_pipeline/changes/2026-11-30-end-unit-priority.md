@@ -1,5 +1,7 @@
 # Sync upload tail GPU priority
 
+Contract: [sync upload tail GPU priority](../../listen_pusher_pipeline.mdx#sync-upload-tail-gpu-priority).
+
 Use the latest decoded audio end in a fresh-lane sync upload as a proxy for a
 conversation tail. Promote at most one RECENT unit when its PCM end is within
 the existing 600-second fresh window at admission and no later than the server

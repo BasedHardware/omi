@@ -718,7 +718,14 @@ def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, mo
 
 @pytest.mark.parametrize(
     'provenance,eligible',
-    [('device_bound', True), ('legacy', False), ('estimated', False), ('recovered', False), ('historical', False)],
+    [
+        ('device_bound', True),
+        ('unmatched', False),
+        ('legacy', False),
+        ('estimated', False),
+        ('recovered', False),
+        ('historical', False),
+    ],
 )
 def test_batch_tail_clock_requires_device_proof_and_original_fresh_lane(client, monkeypatch, provenance, eligible):
     name = _filename(-86400 if provenance == 'historical' else -1800)
@@ -737,7 +744,8 @@ def test_batch_tail_clock_requires_device_proof_and_original_fresh_lane(client, 
         return router.RecordUploadRoute.BATCH
 
     monkeypatch.setattr(router, 'verify_capture_manifest', lambda *_: None if provenance == 'legacy' else claims)
-    monkeypatch.setattr(router, '_capture_matches_server_conversation', lambda *_a, **_k: True)
+    # The manifest verifies in 'unmatched', but the capture does not match the server conversation.
+    monkeypatch.setattr(router, '_capture_matches_server_conversation', lambda *_a, **_k: provenance != 'unmatched')
     monkeypatch.setattr(router, 'registered_record_response', record_route)
     monkeypatch.setattr(router, 'accept_batch_upload', accept)
     headers = {'X-App-Platform': 'ios', 'X-Device-Id-Hash': '1234abcd'}

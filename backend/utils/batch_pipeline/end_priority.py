@@ -3,7 +3,7 @@
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS
 from config.refactor_modes import mode
 from utils import omi_flags
-from utils.batch_pipeline.contracts import Priority, WorkItem
+from utils.batch_pipeline.contracts import Priority, TAIL_PRIORITY_CONTROL, TAIL_PRIORITY_SERVED, WorkItem
 
 TAIL_PRIORITY_MODE_ENV = 'BATCH_PIPELINE_TAIL_PRIORITY_MODE'
 TAIL_PRIORITY_FLAG_KEY = 'sync_upload_tail_gpu_priority'
@@ -12,9 +12,9 @@ TAIL_PRIORITY_FLAG_KEY = 'sync_upload_tail_gpu_priority'
 def tail_arm(uid: str) -> str:
     """Assign the arm on the existing intake thread, outside the admission transaction."""
     if mode(TAIL_PRIORITY_MODE_ENV, default='serve') != 'serve':
-        return 'control'
+        return TAIL_PRIORITY_CONTROL
     rule = omi_flags.resolve(TAIL_PRIORITY_FLAG_KEY, uid)
-    return 'served' if rule is not None and rule.enabled else 'control'
+    return TAIL_PRIORITY_SERVED if rule is not None and rule.enabled else TAIL_PRIORITY_CONTROL
 
 
 def tail_to_promote(
