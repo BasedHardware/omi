@@ -10287,8 +10287,10 @@ inside the head wait leaves the instant that wait ends
 instant (timers are spread, and at most two timer drains run at once in a
 process). A timer drain that fails is tried again after 2 s and after 5 s more,
 and a drain that failed after publication gets the same timer two seconds
-later. The commit rule is the same, so the log is what it would have been. A
-lost timer leaves the owner to ready discovery.
+later. An owner held at the projection depth gets no timer: maintenance
+re-offers it every pass, and the pass that finds it no longer held sets one.
+The commit rule is the same, so the log is what it would have been. A lost
+timer leaves the owner to ready discovery.
 
 `merge_gone_head_skip`: a ready row commits without the head wait when every
 pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`

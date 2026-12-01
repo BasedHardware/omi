@@ -1041,7 +1041,9 @@ class Pump:
                     # Refused only because a ready row is still inside the head wait: try again when
                     # it ends, instead of at this owner's next unit or the next discovery pass.
                     due = self.merge.wait_due(owner_id)
-                    if due is not None:
+                    # An owner held at the projection depth is re-offered by every maintenance pass
+                    # (each second) and needs no timer; the pass that finds it no longer held sets one.
+                    if due is not None and owner_id not in self.merge.held_owners:
                         self._wait_timers.arm(owner_id, due)
                     return
                 if self.on_committed:

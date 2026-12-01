@@ -662,6 +662,28 @@ def test_pump_a_drain_that_failed_after_publication_is_tried_once_more(monkeypat
     asyncio.run(scenario())
 
 
+def test_pump_an_owner_already_re_offered_every_pass_gets_no_timer(monkeypatch):
+    async def scenario():
+        store, pump = pump_world(monkeypatch, (TIMER,))
+        original = pump.merge.commit_next
+
+        def held_at_depth(owner_id, now):
+            entry = original(owner_id, now)
+            pump.merge.held_owners.add(owner_id)  # As the merge marks an owner at the projection depth cap.
+            return entry
+
+        pump.merge.commit_next = held_at_depth
+        assert await pump.run_once(maintain=False) == 1
+        assert len(pump._wait_timers) == 0  # Maintenance re-offers it each pass.
+        pump.merge.commit_next = original
+        pump.merge.held_owners.discard('owner')
+        await pump.drain_owner('owner')  # The pass that finds it no longer held sets the timer.
+        assert len(pump._wait_timers) == 1
+        await pump._wait_timers.close()
+
+    asyncio.run(scenario())
+
+
 def test_pump_stop_cancels_pending_timers(monkeypatch):
     async def scenario():
         store, pump = pump_world(monkeypatch, (TIMER,))
