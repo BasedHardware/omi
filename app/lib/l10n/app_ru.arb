@@ -4889,7 +4889,6 @@
     "firstMemoryFreeTalkDevice": "Просто говорите. Ваш Omi уже слушает, нажимать кнопки не нужно.",
     "deviceOnboardingSkipStep": "Пропустить этот шаг",
     "playbackSkipForward": "Перемотать вперёд на {seconds} сек.",
-    "accessoryPickerNearestName": "{name} · Ближайшее",
     "voiceProfileNotesOnTheWay": "Ваши заметки отправляются на главный экран",
     "permissionPrimingNotificationsBody": "Omi отправляет сводки разговоров, напоминания о задачах и ответы из ваших приложений. Это можно изменить в настройках в любое время.",
     "consentPromiseNoTraining": "Наши партнёры по ИИ не обучают свои модели на ваших разговорах.",

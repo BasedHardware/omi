@@ -36,12 +36,7 @@ class AccessoryConnectPanel extends StatefulWidget {
 
 class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> {
   late final AccessoryPairingFlow _flow = AccessoryPairingFlow(
-    pick: (skip) =>
-        widget.pick?.call(skip) ??
-        AccessorySetup.instance.pick(
-          preferKnownExcluding: skip,
-          nearestName: context.l10n.accessoryPickerNearestName('{name}'),
-        ),
+    pick: (skip) => widget.pick?.call(skip) ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // Tests inject [connect]; only the real path gives a failed pick's access back.

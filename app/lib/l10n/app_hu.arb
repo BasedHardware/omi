@@ -4950,7 +4950,6 @@
     "firstMemoryFreeTalkDevice": "Csak beszélj. Az Omid már hallgat, nem kell gombot nyomnod.",
     "deviceOnboardingSkipStep": "Lépés kihagyása",
     "playbackSkipForward": "Ugrás előre {seconds} másodpercet",
-    "accessoryPickerNearestName": "{name} · Legközelebbi",
     "voiceProfileNotesOnTheWay": "A jegyzeteid úton vannak a Főoldalra",
     "permissionPrimingNotificationsBody": "Az Omi beszélgetés-összefoglalókat, feladatemlékeztetőket és az alkalmazásaidból érkező válaszokat küld. Ezt bármikor módosíthatod a Beállításokban.",
     "consentPromiseNoTraining": "MI-partnereink nem tanítják a modelljeiket a beszélgetéseiddel.",

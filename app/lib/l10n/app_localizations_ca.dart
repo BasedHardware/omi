@@ -16175,11 +16175,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Desat. S\'ha iniciat una conversa nova.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Més proper';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Silencia / Activa';
 
   @override

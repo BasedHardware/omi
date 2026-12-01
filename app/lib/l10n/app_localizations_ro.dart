@@ -16163,11 +16163,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Salvată. A început o conversație nouă.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Cel mai apropiat';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Dezactivează / Activează sunetul';
 
   @override

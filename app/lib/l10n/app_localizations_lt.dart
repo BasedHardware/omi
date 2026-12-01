@@ -16119,11 +16119,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Išsaugota. Pradėtas naujas pokalbis.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Artimiausias';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Nutildyti / Įjungti garsą';
 
   @override
