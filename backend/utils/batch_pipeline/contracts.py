@@ -70,6 +70,10 @@ def projection_speech_spans(payload: dict, duration: float) -> list[dict[str, fl
     return spans
 
 
+TAIL_PRIORITY_ARM = 'tail_priority_arm'
+TAIL_PRIORITY_ARMS = ('control', 'served')
+
+
 @dataclass(frozen=True)
 class WorkItem:
     segment_id: str

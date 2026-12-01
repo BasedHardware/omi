@@ -1513,6 +1513,14 @@ async def sync_local_files_v2(
                 paths=paths,
                 lane=lane_decision.lane.value,
                 recording_age_seconds=lane_decision.maximum_age_seconds,
+                tail_capture_received_at=(
+                    capture_received_at
+                    if lane_decision.trust is CaptureTimeTrust.DEVICE_BOUND
+                    and lane_decision.lane is SyncLane.FRESH
+                    and not (early_capture_received_at or capture_clock_policy or upload_recovered)
+                    and not any(capture_clock_run_from_path(path) for path in paths)
+                    else None
+                ),
                 source=source.value,
                 should_lock=should_lock,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
