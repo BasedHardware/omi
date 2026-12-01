@@ -1905,3 +1905,89 @@ final class PrivateCoachCitationNavigationTests: XCTestCase {
     XCTAssertTrue(workspace.sources(for: keptTask).allSatisfy(\.sourceRemoved))
   }
 }
+
+// MARK: - DevOps Persona Model (e02s01)
+
+@MainActor
+final class PrivateCoachPersonaTests: XCTestCase {
+  private let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("omi-coach-persona-\(UUID().uuidString)", isDirectory: true)
+    .appendingPathComponent("Private", isDirectory: true)
+  private var opened: CoachStore?
+  private var store: CoachStore { get throws { try XCTUnwrap(opened) } }
+
+  override func setUp() async throws {
+    opened = try CoachStore(directory: directory)
+  }
+
+  override func tearDown() async throws {
+    try? opened?.close()
+    opened = nil
+    try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
+  }
+
+  func testManualProfileSaveRelaunchFieldLimitsAndFailedPersistencePreserveDraft() throws {
+    let store = try self.store
+    let initial = CoachWorkspace(store: store, model: ScriptedCoachModel([]))
+    XCTAssertTrue(initial.persona.isEmpty)
+    XCTAssertEqual(initial.personaDraft, CoachPersona())
+    XCTAssertNil(initial.personaValidationError)
+
+    // 1. Save all four bounded fields (including an exact 512-character boundary value) and verify relaunch restores them.
+    let exact512 = String(repeating: "k", count: CoachPersona.maxFieldCharacters)
+    let savedAt = Date(timeIntervalSince1970: 1_750_000_000)
+    let profile = CoachPersona(
+      role: "Staff DevOps Engineer",
+      stack: exact512,
+      responsibilities: "Own Kubernetes cluster upgrades, Terraform modules, and incident response.",
+      goals: "Cut deployment lead time below 15 minutes with zero-downtime rollouts.",
+      updatedAt: savedAt
+    )
+    XCTAssertTrue(initial.setPersona(profile, now: savedAt))
+    XCTAssertNil(initial.personaValidationError)
+    XCTAssertNil(initial.notice)
+    XCTAssertEqual(initial.persona.role, profile.role)
+    XCTAssertEqual(initial.persona.stack, exact512)
+    XCTAssertEqual(initial.persona.responsibilities, profile.responsibilities)
+    XCTAssertEqual(initial.persona.goals, profile.goals)
+
+    try opened?.close()
+    opened = try CoachStore(directory: directory)
+    let relaunched = CoachWorkspace(store: try self.store, model: ScriptedCoachModel([]))
+    XCTAssertEqual(relaunched.persona, initial.persona)
+    XCTAssertEqual(relaunched.personaDraft, initial.persona)
+
+    // 2. A 513-character value in any field is rejected, reports a visible error, keeps the saved profile intact, and preserves the editable draft.
+    let tooLong513 = String(repeating: "x", count: CoachPersona.maxFieldCharacters + 1)
+    for field in CoachPersonaField.allCases {
+      var invalidDraft = relaunched.persona
+      invalidDraft[field] = tooLong513
+      relaunched.personaDraft = invalidDraft
+      XCTAssertFalse(relaunched.savePersona())
+      XCTAssertNotNil(relaunched.personaValidationError)
+      XCTAssertEqual(relaunched.notice, relaunched.personaValidationError)
+      XCTAssertEqual(relaunched.personaDraft[field], tooLong513, "editable draft must remain intact for \(field)")
+      XCTAssertEqual(relaunched.persona, initial.persona, "saved profile must not be overwritten by invalid \(field)")
+      XCTAssertEqual(try self.store.persona(), initial.persona)
+    }
+    XCTAssertThrowsError(try self.store.savePersona(CoachPersona(role: tooLong513)))
+
+    // 3. Failed storage persistence reports a visible error and retains the user's edited draft without losing it.
+    var unsavedDraft = initial.persona
+    unsavedDraft.goals = "Migrate staging to Argo CD this quarter."
+    relaunched.personaDraft = unsavedDraft
+    try opened?.close()
+    XCTAssertFalse(relaunched.savePersona())
+    XCTAssertEqual(relaunched.personaValidationError, "Could not save your profile.")
+    XCTAssertEqual(relaunched.notice, "Could not save your profile.")
+    XCTAssertEqual(relaunched.personaDraft.goals, "Migrate staging to Argo CD this quarter.")
+    XCTAssertEqual(relaunched.persona, initial.persona)
+
+    // 4. Empty profile is valid and saves cleanly after reopening.
+    opened = try CoachStore(directory: directory)
+    let reopenedAgain = CoachWorkspace(store: try self.store, model: ScriptedCoachModel([]))
+    XCTAssertTrue(reopenedAgain.setPersona(CoachPersona()))
+    XCTAssertTrue(reopenedAgain.persona.isEmpty)
+    XCTAssertEqual(try self.store.persona().isEmpty, true)
+  }
+}
