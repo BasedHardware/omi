@@ -16083,11 +16083,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Gemt. Ny samtale startet.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Nærmeste';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Slå lyd fra / til';
 
   @override

@@ -16147,11 +16147,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Запазено. Започна нов разговор.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Най-близкият';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Заглушаване / Включване';
 
   @override

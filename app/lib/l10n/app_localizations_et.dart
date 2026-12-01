@@ -16085,11 +16085,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Salvestatud. Algas uus vestlus.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Lähim';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Vaigista / Taasta heli';
 
   @override

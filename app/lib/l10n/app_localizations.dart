@@ -28335,12 +28335,6 @@ abstract class AppLocalizations {
   /// **'Saved. New conversation started.'**
   String get deviceOnboardingEndConversationSaved;
 
-  /// Name shown in Apple's accessory picker for the closest of several identical devices (for example several pendants all called 'Omi'). {name} is the device name, like 'Omi'.
-  ///
-  /// In en, this message translates to:
-  /// **'{name} · Nearest'**
-  String accessoryPickerNearestName(String name);
-
   /// Option on the device tour's double-tap screen and its summary: double-tapping the Omi mutes or unmutes the microphone.
   ///
   /// In en, this message translates to:

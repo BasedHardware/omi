@@ -16134,11 +16134,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Opgeslagen. Nieuw gesprek gestart.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Dichtstbijzijnde';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Dempen / Dempen opheffen';
 
   @override

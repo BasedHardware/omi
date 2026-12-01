@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Просто говорете. Вашият Omi вече слуша, не са нужни бутони.",
     "deviceOnboardingSkipStep": "Пропускане на тази стъпка",
     "playbackSkipForward": "Напред с {seconds} секунди",
-    "accessoryPickerNearestName": "{name} · Най-близкият",
     "voiceProfileNotesOnTheWay": "Бележките ви се изпращат към началния екран",
     "permissionPrimingNotificationsBody": "Omi изпраща обобщения на разговори, напомняния за задачи и отговори от приложенията ви. Можете да промените това по всяко време в настройките.",
     "consentPromiseNoTraining": "Партньорите ни в областта на ИИ не обучават моделите си с вашите разговори.",

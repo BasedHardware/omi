@@ -16100,11 +16100,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Tallennettu. Uusi keskustelu alkoi.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Lähin';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Mykistä / poista mykistys';
 
   @override

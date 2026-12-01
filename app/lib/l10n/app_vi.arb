@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Cứ nói tự nhiên. Omi đã nghe rồi, không cần bấm nút nào.",
     "deviceOnboardingSkipStep": "Bỏ qua bước này",
     "playbackSkipForward": "Tiến lên {seconds} giây",
-    "accessoryPickerNearestName": "{name} · Gần nhất",
     "voiceProfileNotesOnTheWay": "Ghi chú của bạn đang được chuyển đến Trang chủ",
     "permissionPrimingNotificationsBody": "Omi gửi bản tóm tắt cuộc trò chuyện, lời nhắc công việc và câu trả lời từ các ứng dụng của bạn. Bạn có thể thay đổi bất cứ lúc nào trong Cài đặt.",
     "consentPromiseNoTraining": "Các đối tác AI của chúng tôi không dùng cuộc trò chuyện của bạn để huấn luyện mô hình.",
