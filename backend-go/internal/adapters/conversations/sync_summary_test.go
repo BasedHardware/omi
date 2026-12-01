@@ -1,7 +1,7 @@
 package conversations
 
 import (
-	"reflect"
+	"maps"
 	"testing"
 	"time"
 
@@ -44,7 +44,7 @@ func TestOrdinarySyncSummaryReceipts(t *testing.T) {
 func TestGoHeldSummarySettlesMatchingSnapshot(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	snapshot := map[string]any{"digest": "fixture", "words": int64(18), "speech_seconds": 35.0, "revision": int64(2)}
+	wantSnapshot := map[string]any{"digest": "fixture", "words": int64(18), "speech_seconds": 35.0, "revision": int64(2)}
 	for _, tc := range []struct {
 		name    string
 		current int64
@@ -58,9 +58,10 @@ func TestGoHeldSummarySettlesMatchingSnapshot(t *testing.T) {
 		{"newer source", 3, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			hold := map[string]any{
 				"held": false, "pending_since": nil, "last_content_at": 123.0,
-				"unprocessed_donor": false, "go_pending_full_snapshot": snapshot,
+				"unprocessed_donor": false, "go_pending_full_snapshot": maps.Clone(wantSnapshot),
 			}
 			row := map[string]any{"sync_content_revision": tc.current, "sync_processing_hold": hold}
 			fields := map[string]any{}
@@ -71,18 +72,34 @@ func TestGoHeldSummarySettlesMatchingSnapshot(t *testing.T) {
 				fields["discarded"] = true
 			}
 			stageSyncSummary(fields, row, Finalization{SyncNotesWrittenAt: &now})
-			want := map[string]any{"held": false, "pending_since": nil, "last_content_at": 123.0, "unprocessed_donor": false}
-			if !tc.rich && !tc.discard {
-				want = nil
+			pending, ok := hold["go_pending_full_snapshot"].(map[string]any)
+			if !ok || !maps.Equal(pending, wantSnapshot) {
+				t.Fatalf("loaded pending snapshot changed: %v", hold)
 			}
+			update, wrote := fields["sync_processing_hold"]
+			if !tc.rich && !tc.discard {
+				if wrote {
+					t.Fatalf("unexpected hold update: %v", update)
+				}
+				return
+			}
+			got, ok := update.(map[string]any)
+			if !ok {
+				t.Fatalf("missing or invalid hold update: %v", update)
+			}
+			want := map[string]any{"held": false, "pending_since": nil, "last_content_at": 123.0, "unprocessed_donor": false}
 			if tc.commit {
+				fullSnapshot, ok := got["full_snapshot"].(map[string]any)
+				if !ok || !maps.Equal(fullSnapshot, wantSnapshot) {
+					t.Fatalf("full snapshot = %v, want %v", got["full_snapshot"], wantSnapshot)
+				}
+				got = maps.Clone(got)
+				delete(got, "full_snapshot")
 				delete(want, "unprocessed_donor")
-				want["full_snapshot"] = snapshot
 				want["late_runs"] = int64(0)
 			}
-			got, _ := fields["sync_processing_hold"].(map[string]any)
-			if !reflect.DeepEqual(got, want) || hold["go_pending_full_snapshot"] == nil {
-				t.Fatalf("hold update = %v, want %v while preserving loaded row", fields["sync_processing_hold"], want)
+			if !maps.Equal(got, want) {
+				t.Fatalf("hold fields = %v, want %v", got, want)
 			}
 		})
 	}
