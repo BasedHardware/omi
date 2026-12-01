@@ -281,6 +281,30 @@ def _prefer_merge_head(
     return head
 
 
+def stage_ready_lease(tx: Transaction, queue_key: str, queue: dict, job: dict, now: float) -> str:
+    """Buffer the ready-to-leased transition after the caller selects and checks the job."""
+    token = uuid.uuid4().hex
+    if (
+        (job.get('projection_binding') or {}).get('native_record')
+        and job['attempt'] == 0
+        and not job.get('admission_refusals')
+    ):
+        job.setdefault('record_first_leased_at', wall_time())
+    job.update(
+        state='leased',
+        token=token,
+        attempt=job['attempt'] + 1,
+        lease_until=now + LEASE_SECONDS,
+    )
+    if not job.get('requires_compute_admission') and not cap_dispatch_enabled(job['owner_id'], 'batch'):
+        # The pump dispatches this lease without admission, so it
+        # is a real commitment: a parked hold must not hide it.
+        job.pop('last_policy_hold', None)
+    tx.put('queues', queue_key, queue)
+    tx.put('jobs', job['segment_id'], job)
+    return token
+
+
 def owns_lease(job: dict, token: str, now: float) -> bool:
     return job.get('state') == 'leased' and job.get('token') == token and job['lease_until'] > now
 
@@ -902,30 +926,12 @@ class Scheduler:
                 if not queue['head']:
                     queue.update(tail='', deficit=0.0, continuing=False)
                     ring.pop(0)
-                token = uuid.uuid4().hex
-                if (
-                    (job.get('projection_binding') or {}).get('native_record')
-                    and job['attempt'] == 0
-                    and not job.get('admission_refusals')
-                ):
-                    job.setdefault('record_first_leased_at', wall_time())
                 cohort_age = (
                     lease_clock - protected_share.capture_end(job)
                     if service is not None and protected_share.eligible(job, lease_clock)
                     else None
                 )
-                job.update(
-                    state='leased',
-                    token=token,
-                    attempt=job['attempt'] + 1,
-                    lease_until=now + LEASE_SECONDS,
-                )
-                if not job.get('requires_compute_admission') and not cap_dispatch_enabled(job['owner_id'], 'batch'):
-                    # The pump dispatches this lease without admission, so it
-                    # is a real commitment: a parked hold must not hide it.
-                    job.pop('last_policy_hold', None)
-                tx.put('queues', queue_key, queue)
-                tx.put('jobs', job['segment_id'], job)
+                token = stage_ready_lease(tx, queue_key, queue, job, now)
                 control[field(int(priority), 'service')] += cost / owner_count
                 item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
                 # defer() refunds the attempt, so an admission-deferred re-lease
