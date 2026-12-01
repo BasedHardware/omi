@@ -9,12 +9,15 @@ from threading import Lock
 from prometheus_client import Counter, Histogram, Gauge
 
 from config import reliability_experiments
-from config.conversations_v3 import SPEECH_LANDED_FIELD
 from database.firestore_write_probe import count_committed_writes, probe_enabled, probe_installed
 from utils.conversations.v3 import policy
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_PATHS
 
 logger = logging.getLogger(__name__)
+
+# Equal to config.conversations_v3.SPEECH_LANDED_FIELD (pinned by a unit test). Not imported: that module
+# reaches database.conversations, and the batch GPU worker imports this module through the write probe.
+SPEECH_LANDED_FIELD = 'v3_speech_landed_at'
 _metric_warning_lock = Lock()
 _metric_warning_logged = False
 

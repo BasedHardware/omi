@@ -1596,3 +1596,13 @@ def test_group_gap_subtracts_unrecorded_reconnect_time(monkeypatch):
     monkeypatch.setattr(outline, 'unrecorded', lambda *_: timedelta(seconds=45))
     assert list(outline.speech_gaps(lines, {}, continuity=True)) == [95]
     assert list(outline.speech_gaps(lines, {}, continuity=False)) == [140]
+
+
+def test_metrics_landing_field_matches_config_without_importing_it():
+    # v3 metrics keeps its own copy so the batch GPU worker's import closure stays clear of config.conversations_v3.
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+    from utils.conversations.v3 import metrics
+
+    assert metrics.SPEECH_LANDED_FIELD == SPEECH_LANDED_FIELD
+    source = open(metrics.__file__, encoding='utf-8').read()
+    assert 'from config.conversations_v3' not in source and 'import config.conversations_v3' not in source
