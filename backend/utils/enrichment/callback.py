@@ -134,6 +134,15 @@ def enrich_conversation(
         # finalizer skips processing that later content.
         return sync_defer(context, 'open_live_target')
 
+    # An ordinary retry for a settled Go revision has no new notes debt.
+    if (
+        not user_selected
+        and not first_week_forced
+        and REPAIR_CONTEXT.get() is None
+        and go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data)
+    ):
+        return sync_result('no_op', deserialize_conversation(conversation_data))
+
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
         context['sync_hold'] = True
         hold_enabled = processing_hold.enabled_for(context)
