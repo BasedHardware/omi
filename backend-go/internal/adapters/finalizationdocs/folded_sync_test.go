@@ -261,6 +261,18 @@ func TestFoldedSyncLeaseRequiresMatchingGenerationAndBothDeletionGuards(t *testi
 	if _, _, err := store.BeginSync(t.Context(), guard, claim); !errors.Is(err, finalization.ErrStale) {
 		t.Fatalf("conversation tombstone = %v", err)
 	}
+	if _, err := bench.Raw.Doc(conversationPath).Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := store.BeginSync(t.Context(), guard, claim)
+	if !errors.Is(err, docstore.ErrMissing) || queue.FromError(err, finalization.CauseStore) != queue.Fence(finalization.CauseStale) {
+		t.Fatalf("missing folded source must fence directly: %v", err)
+	}
+	initializing := claim
+	initializing.Initializing = true
+	if _, _, err := store.BeginSync(t.Context(), guard, initializing); !errors.Is(err, finalization.ErrFoldedUnbound) {
+		t.Fatalf("missing source for initializing claim = %v", err)
+	}
 	bench.Mark(t, req.Ref.Owner, document{"wipe_status": "running"})
 	if _, _, err := store.BeginSync(t.Context(), guard, claim); !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("account deletion marker = %v", err)

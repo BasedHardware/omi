@@ -245,8 +245,11 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 	}
 	var row document
 	version, err := tx.GetVersion(ref, &row)
-	if err != nil || version.IsZero() {
+	if err != nil {
 		return boundSnapshot{ref: ref, err: err}
+	}
+	if version.IsZero() {
+		return boundSnapshot{ref: ref, missing: true}
 	}
 	// A missing source cannot own a folded job. Existing sources still
 	// enroll the tombstone in the same transaction before any use or write.

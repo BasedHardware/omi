@@ -3,6 +3,7 @@ package finalizationdocs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -10,6 +11,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
+
+var errFoldedSourceMissing = fmt.Errorf("folded sync source missing: %w", finalization.ErrStale)
 
 const (
 	foldedCustodyField = finalization.FoldedCustodyField
@@ -60,6 +63,9 @@ func (s Store) withFoldedJob(ctx context.Context, g queue.Guarded, claim finaliz
 		if job == nil {
 			if claim.Initializing {
 				return finalization.ErrFoldedUnbound
+			}
+			if source.missing {
+				return errFoldedSourceMissing
 			}
 			return finalization.ErrStale
 		}

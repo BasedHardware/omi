@@ -37,7 +37,13 @@ func (s Store) BeginSync(ctx context.Context, g queue.Guarded, claim finalizatio
 	if !s.SyncOnly {
 		return false, nil, finalization.ErrInvalid
 	}
-	return s.beginJob(ctx, g, claim)
+	reconcile, source, err := s.beginJob(ctx, g, claim)
+	if errors.Is(err, errFoldedSourceMissing) {
+		// The fenced read proved the source and its folded job are absent.
+		// There is no Firestore lifecycle row for the stale-job handler to close.
+		return false, nil, queue.Classify(docstore.ErrMissing, queue.Fence(finalization.CauseStale))
+	}
+	return reconcile, source, err
 }
 
 func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization.Claim) (bool, map[string]any, error) {
@@ -110,6 +116,7 @@ type boundSnapshot struct {
 	row     document
 	err     error
 	version time.Time
+	missing bool
 }
 
 type boundReader func() boundSnapshot
