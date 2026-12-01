@@ -567,17 +567,9 @@ class OrderedMerge:
                 count,
             )
 
-    def commit_next(self, owner_id: str, now: float, *, release: list[str] | None = None) -> dict | None:
-        """Commit the owner's next result-log row, or return None (see ``_commit_next``).
-
-        A call that commits nothing only because a ready row is still inside the head wait leaves
-        the instant that wait ends for ``wait_due`` (rule merge_wait_timer)."""
-        waiting: dict = {}
-        entry = self._commit_next(owner_id, now, release=release, waiting=waiting)
-        self._note_wait(owner_id, None if entry is not None else waiting.get('due_at'))
-        return entry
-
-    def _commit_next(self, owner_id: str, now: float, *, release: list[str] | None, waiting: dict) -> dict | None:
+    def commit_next(
+        self, owner_id: str, now: float, *, release: list[str] | None = None, waiting: dict | None = None
+    ) -> dict | None:
         """Commit the owner's next result-log row, or return None.
 
         ``release`` (a recovery wake's ``release_set``, consumed in place):
@@ -591,7 +583,17 @@ class OrderedMerge:
         head wait, so it runs (or parks) now instead of blocking newer rows.
 
         Rule merge_gone_head_skip: a ready row skips the head wait when every earlier pending
-        row is gone (``_gone``); the skipped rows append later as late_capture, as after the wait."""
+        row is gone (``_gone``); the skipped rows append later as late_capture, as after the wait.
+
+        Rule merge_wait_timer: a call that commits nothing only because a ready row is still inside
+        the head wait leaves the instant that wait ends for ``wait_due``. ``waiting`` is this
+        method's own argument for that: callers leave it out."""
+        if waiting is None:
+            waiting = {}
+            # By class, not through the instance: a caller's wrapper around this method has no ``waiting``.
+            entry = OrderedMerge.commit_next(self, owner_id, now, release=release, waiting=waiting)
+            self._note_wait(owner_id, None if entry is not None else waiting.get('due_at'))
+            return entry
         key = owner_key(owner_id)
         started = time.monotonic()
         wait = self._head_wait()
@@ -1118,7 +1120,7 @@ class OrderedMerge:
                     log=logger,
                 )
                 self.held_owners.discard(owner_id)
-                return self._commit_next(owner_id, now, release=release, waiting=waiting)
+                return OrderedMerge.commit_next(self, owner_id, now, release=release, waiting=waiting)
             except GoogleAPICallError as error:
                 # A transient probe read keeps the strict result; the next drain probes again.
                 logger.warning(
