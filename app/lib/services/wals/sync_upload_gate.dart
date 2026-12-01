@@ -217,7 +217,8 @@ class SyncUploadGate {
           for (final file in files)
             if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
       };
-      if (waitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
+      final coverageRecovery = files.length == 1 && syncWalCoverageRecoveryDue(files.single.path);
+      if (!coverageRecovery && waitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
 
       final owner = SharedPreferencesUtil().uid;
       final attemptId = _attemptIdFactory();

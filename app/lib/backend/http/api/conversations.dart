@@ -3,6 +3,7 @@ import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'sync_upload_refusal.dart';
 import 'wal_retry_manifest.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'conversation_page_headers.dart';
 export 'conversation_page_headers.dart';
@@ -1109,6 +1110,112 @@ bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapt
     conversationId != null && claimLiveCapture;
 
 final _walRetryManifests = WalRetryManifests(DateTime.now);
+final _walCoverageWaits = WalCoverageWaits(
+  DateTime.now,
+  (key) => SharedPreferencesUtil().getString(key),
+  (key, value) => SharedPreferencesUtil().saveString(key, value),
+);
+
+bool syncWalHasUnresolvedCoverage(String? filePath) =>
+    filePath != null &&
+    filePath.isNotEmpty &&
+    _walCoverageWaits.hasTrackedName(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+
+bool syncWalCoverageRecoveryDue(String? filePath) =>
+    filePath != null &&
+    filePath.isNotEmpty &&
+    _walCoverageWaits.recoveryDue(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+
+bool syncWalCoverageIsPaced(String? filePath) =>
+    filePath != null &&
+    filePath.isNotEmpty &&
+    _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+
+Future<List<Map<String, String>>> _syncFileClaims(List<File> files) async {
+  final claims = <Map<String, String>>[];
+  for (final file in files) {
+    final digest = await sha256.bind(file.openRead()).first;
+    claims.add({'name': file.uri.pathSegments.last, 'sha256': digest.toString()});
+  }
+  return claims;
+}
+
+String _syncProbeBody(String target, List<Map<String, String>> claims) => jsonEncode(
+      wire.GeneratedSyncCaptureManifestRequest(
+        conversationId: target,
+        files: [
+          for (final claim in claims)
+            wire.GeneratedSyncCaptureManifestFile(name: claim['name']!, sha256: claim['sha256']!),
+        ],
+      ).toJson(),
+    );
+
+Future<String?> _probeWalCoverage(
+    String owner, String target, List<Map<String, String>> claims, String bundleKey) async {
+  final nowMs = DateTime.now().millisecondsSinceEpoch;
+  var retryAt = nowMs;
+  var recoveryAt = nowMs + WalCoverageWaits.recoveryAfter.inMilliseconds;
+  for (final claim in claims) {
+    final wait = _walCoverageWaits.waitFor(owner, claim);
+    if (wait == null) continue;
+    retryAt = max(retryAt, min(wait.dueMs, nowMs + WalCoverageWaits.maxWait.inMilliseconds));
+    recoveryAt = min(recoveryAt, WalCoverageWaits.recoveryAt(claim['name']!, wait.firstMs));
+  }
+  if (retryAt > nowMs && recoveryAt > nowMs) {
+    throw SyncUploadHttpException(
+      503,
+      'Recording custody is pending',
+      reasonCode: recordCapturePending,
+      recordingWaitSeconds: max(1, (retryAt - nowMs) ~/ 1000),
+    );
+  }
+  final recovering = recoveryAt <= nowMs;
+  if (recovering && (claims.length != 1 || !await _walCoverageWaits.reserveRecovery(owner, claims.single))) {
+    throw const SyncUploadHttpException(503, 'Recording recovery is pending',
+        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+  }
+  final ticket = _walCoverageWaits.ticketFor(owner, bundleKey);
+  if (!recovering && ticket == null) return null;
+  const deadline = Duration(seconds: 3);
+  final elapsed = Stopwatch()..start();
+  final probe = await makeApiCall(
+    url: '${Env.apiBaseUrl}v2/sync-local-files',
+    method: 'PUT',
+    headers: recovering ? {WalCoverageWaits.recoveryHeader: 'prepare'} : {WalCoverageWaits.header: ticket!},
+    body: _syncProbeBody(target, claims),
+    timeout: const Duration(seconds: 2),
+    retries: 0,
+    retryServerErrors: false,
+    canSend: () => SharedPreferencesUtil().uid == owner && elapsed.elapsed < deadline,
+  ).timeout(deadline, onTimeout: () => null);
+  if (SharedPreferencesUtil().uid != owner || probe?.statusCode == 401 || probe?.statusCode == 403) {
+    throw SyncUploadHttpException(probe?.statusCode == 403 ? 403 : 401, 'Upload authentication failed');
+  }
+  if (recovering) {
+    final grant = probe?.headers[WalCoverageWaits.recoveryHeader];
+    if (probe?.statusCode == 204 && grant != null && WalCoverageWaits.recoveryGrantPattern.hasMatch(grant))
+      return grant;
+    throw const SyncUploadHttpException(503, 'Recording recovery is pending',
+        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+  }
+  if (probe == null ||
+      probe.statusCode != 503 ||
+      probe.headers[WalCoverageWaits.header] != 'wait' ||
+      syncUploadServerWaitReasonCode(probe) != recordCapturePending) {
+    return null;
+  }
+  final retrySeconds = syncUploadServerWaitSeconds(probe);
+  final remaining = (recoveryAt - DateTime.now().millisecondsSinceEpoch) ~/ 1000;
+  if (retrySeconds == null || remaining <= 0) return null;
+  final delay = min(retrySeconds, remaining);
+  await _walCoverageWaits.remember(owner, claims, bundleKey, ticket, delay);
+  throw SyncUploadHttpException(
+    503,
+    'Recording custody is pending',
+    reasonCode: recordCapturePending,
+    recordingWaitSeconds: delay,
+  );
+}
 
 Future<({String? manifest, String key})> _createSyncCaptureManifest(
   List<File> files,
@@ -1116,18 +1223,9 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
   String uploadUrl,
 ) async {
   final owner = SharedPreferencesUtil().uid;
-  final claims = <Map<String, String>>[];
-  for (final file in files) {
-    final digest = await sha256.bind(file.openRead()).first;
-    claims.add({'name': file.uri.pathSegments.last, 'sha256': digest.toString()});
-  }
+  final claims = await _syncFileClaims(files);
   final key = WalRetryManifests.key(owner, PlatformManager.instance.deviceIdHash, uploadUrl, claims);
-  final body = jsonEncode(wire.GeneratedSyncCaptureManifestRequest(
-    conversationId: conversationId,
-    files: [
-      for (final claim in claims) wire.GeneratedSyncCaptureManifestFile(name: claim['name']!, sha256: claim['sha256']!),
-    ],
-  ).toJson());
+  final body = _syncProbeBody(conversationId, claims);
   final handle = owner.isEmpty ? null : _walRetryManifests.take(key);
   final response = await makeApiCall(
     url: '${Env.apiBaseUrl}v2/sync-capture-manifest',
@@ -1158,8 +1256,12 @@ Future<({String? manifest, String key})> _createSyncCaptureManifest(
       throw SyncUploadHttpException(probe?.statusCode == 403 ? 403 : 401, 'Upload authentication failed');
     }
     if (_walRetryManifests.confirmsWait(handle, probe)) {
-      throw SyncUploadHttpException(503, 'Recording custody is pending',
-          reasonCode: recordCapturePending, recordingWaitSeconds: syncUploadServerWaitSeconds(probe!));
+      throw SyncUploadHttpException(
+        503,
+        'Recording custody is pending',
+        reasonCode: recordCapturePending,
+        recordingWaitSeconds: syncUploadServerWaitSeconds(probe!),
+      );
     }
   }
   return (manifest: result.manifest, key: key);
@@ -1354,9 +1456,25 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (query.isNotEmpty) {
       url += '?${query.entries.map((entry) => '${entry.key}=${Uri.encodeQueryComponent(entry.value)}').join('&')}';
     }
-    final capture = shouldRequestSyncCaptureManifest(conversationId, claimLiveCapture)
+    final owner = SharedPreferencesUtil().uid;
+    final device = PlatformManager.instance.deviceIdHash;
+    final target = query['conversation_id'] ?? '-';
+    List<Map<String, String>>? coverageClaims;
+    String? coverageKey, recoveryGrant;
+    if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
+      coverageClaims = await _syncFileClaims(files);
+      coverageKey = WalCoverageWaits.bundleKey(device, url, coverageClaims);
+      recoveryGrant = await _probeWalCoverage(owner, target, coverageClaims, coverageKey);
+    }
+    if (SharedPreferencesUtil().uid != owner) {
+      throw const SyncUploadHttpException(401, 'Upload account changed');
+    }
+    final capture = recoveryGrant == null && shouldRequestSyncCaptureManifest(conversationId, claimLiveCapture)
         ? await _createSyncCaptureManifest(files, conversationId!, url)
         : null;
+    if (SharedPreferencesUtil().uid != owner) {
+      throw const SyncUploadHttpException(401, 'Upload account changed');
+    }
     final captureManifest = capture?.manifest;
     // Measurement only; absent when nothing was parked for this upload.
     final uploadTrace = files.isEmpty ? null : UploadTrace.instance.take(files.first.path);
@@ -1366,25 +1484,59 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       headers: {
         if (captureManifest != null) 'X-Omi-Sync-Capture-Manifest': captureManifest,
         if (captureManifest != null) 'X-Omi-Wal-Retry': '1',
+        if (owner.isNotEmpty) WalCoverageWaits.header: '1',
+        if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
         if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
         if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
         if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
       },
-      headersAtSend: () =>
-          UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled()),
+      headersAtSend: () {
+        if (SharedPreferencesUtil().uid != owner) {
+          throw const SyncUploadHttpException(401, 'Upload account changed');
+        }
+        return UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled());
+      },
       onUploadProgress: onUploadProgress,
     );
 
+    if (SharedPreferencesUtil().uid != owner) {
+      throw const SyncUploadHttpException(401, 'Upload account changed');
+    }
     if (captureManifest != null) _walRetryManifests.remember(capture!.key, response);
+
+    if (SharedPreferencesUtil().uid == owner) {
+      final ticket = response.headers[WalCoverageWaits.header];
+      if (response.statusCode == 503 &&
+          (ticket == 'pending' || _walCoverageWaits.validTicket(ticket)) &&
+          syncUploadServerWaitReasonCode(response) == recordCapturePending) {
+        coverageClaims ??= await _syncFileClaims(files);
+        coverageKey ??= WalCoverageWaits.bundleKey(device, url, coverageClaims);
+        await _walCoverageWaits.remember(
+          owner,
+          coverageClaims,
+          coverageKey,
+          ticket,
+          syncUploadServerWaitSeconds(response) ?? 30,
+        );
+        if (recoveryGrant != null && response.headers[WalCoverageWaits.recoveryHeader] == 'retain') {
+          await _walCoverageWaits.retainLocally(owner, coverageClaims.single);
+        }
+      }
+    }
 
     if (response.statusCode == 200) {
       // Fast-path: server processed synchronously and returned the result. A
       // legacy server can still encode partial work in a 200, which must follow
       // the retry path rather than acknowledging/deleting the local WAL.
-      final completed = SyncLocalFilesResponse.fromGenerated(
-        wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+      final completed = requireCompleteSyncUpload(
+        SyncLocalFilesResponse.fromGenerated(
+          wire.GeneratedSyncLocalFilesResultResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
+        ),
       );
-      return UploadFilesResult.done(requireCompleteSyncUpload(completed));
+      if (coverageClaims != null && coverageKey != null) {
+        await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
+      }
+      return UploadFilesResult.done(completed);
     }
     if (response.statusCode == 202) {
       final start = SyncJobStartResponse.fromGenerated(
@@ -1430,6 +1582,9 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         statusCode: response.statusCode,
       );
     } else if (isSyncRecoveryWindowExceededResponse(response)) {
+      if (recoveryGrant != null && coverageClaims != null && coverageClaims.length == 1) {
+        await _walCoverageWaits.retainLocally(owner, coverageClaims.single);
+      }
       throw const SyncRecoveryWindowExceededException();
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException(

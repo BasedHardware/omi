@@ -763,3 +763,46 @@ async def test_quota_release_reproves_erase_authority_before_counters_change(wor
     with pytest.raises(BatchPrivacyBlocked):
         capacity.erase_file(world.client, reference, UID, fence=fence)
     assert capacity.sample(world.client) == before and len(world.rows('wal_files')) == 2
+
+
+async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(world, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+    paths = world.paths[:1]
+    assert (await world.upload(paths)).status_code == 503
+    assert not world.bucket.rows
+
+    original = handoff.run_blocking
+
+    async def interrupt(executor, function, *args, **kwargs):
+        if function is database.commit:
+            raise asyncio.CancelledError()
+        return await original(executor, function, *args, **kwargs)
+
+    monkeypatch.setattr(handoff, 'run_blocking', interrupt)
+    with pytest.raises(asyncio.CancelledError):
+        await world.upload(paths, coverage_recovery=True)
+    assert len(world.bucket.rows) == 1 and not world.rows('wal_obligations')
+    assert paths[0].exists()
+    assert not any(receipt['state'] == 'accepted' for receipt in world.rows('wal_handoffs').values())
+
+    monkeypatch.setattr(handoff, 'run_blocking', original)
+    object_row = next(iter(world.bucket.rows.values()))
+    raw = object_row['raw']
+    object_row['raw'] = raw[:-1] + bytes([raw[-1] ^ 1])
+    assert (await world.upload(paths, coverage_recovery=True)).status_code == 503
+    assert not world.rows('wal_obligations')
+
+    object_row['raw'] = raw
+    accepted = await world.upload(paths, coverage_recovery=True)
+    assert accepted.status_code == 202
+    job_id = json.loads(accepted.body)['job_id']
+    assert durable_status(world.store, UID, job_id)['status'] == 'processing'
+    assert paths[0].exists()
+    assert len(world.bucket.rows) == len(world.rows('wal_obligations')) == len(world.rows('wal_outbox')) == 1
+    assert sum(row['state'] == 'accepted' for row in world.rows('wal_handoffs').values()) == 1

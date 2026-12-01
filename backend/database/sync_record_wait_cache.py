@@ -99,6 +99,21 @@ def cached_coverage_wait(key: str) -> bool:
         return False
 
 
+def coverage_wait_remaining_seconds(key: str) -> int:
+    """One Redis read. A missing, unbounded or unavailable marker cannot defer audio."""
+    try:
+        return max(0, _marker_client().pttl(_COVERAGE_WAIT_PREFIX + key) // 1000)
+    except Exception:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='coverage_wait_memo',
+            to_mode='coverage_check',
+            reason='unavailable',
+            outcome='degraded',
+        )
+        return 0
+
+
 def remember_coverage_wait(key: str) -> None:
     """Write at most once per TTL, including concurrent checks; never slide expiry."""
     try:

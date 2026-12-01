@@ -1233,6 +1233,14 @@
       "owner": "lifecycle-owner (SCA-1766)",
       "review_by": "2026-12-14"
     },
+    "SYNC_RECORD_COVERAGE_PRECHECK_PERCENT": {
+      "owner": "Goal: Margin (SCA-6052)",
+      "review_by": "2027-01-15"
+    },
+    "SYNC_RECORD_COVERAGE_RECOVERY_PERCENT": {
+      "owner": "Goal: Margin (SCA-6052)",
+      "review_by": "2027-01-15"
+    },
     "SYNC_RECORD_COVERAGE_WAIT_MEMO": {
       "owner": "cl2-fixnow",
       "review_by": "2026-12-11"

@@ -174,6 +174,9 @@ from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ReasonFamily, SyncDispatchFailureReason, reason_label
 from utils.multipart import MultipartMaxPartSizeRoute, SYNC_AUDIO_MAX_PART_SIZE, max_part_size
 from utils.metrics import (
+    OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL,
+    OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL,
+    OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL,
     OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL,
     OMI_SYNC_DISPATCH_FAILURES_TOTAL,
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL,
@@ -278,6 +281,13 @@ from utils.sync.backfill import (
     reserve_backfill_speech,
     retry_after_next_utc_day,
 )
+from config.batch_pipeline_coverage_wait import (
+    coverage_precheck_enabled,
+    coverage_recovery_enabled,
+    coverage_wait_memo_enabled,
+    coverage_wait_retry_after_seconds,
+)
+from database.sync_record_wait_cache import cached_coverage_wait, coverage_wait_remaining_seconds
 from utils.batch_pipeline.live_upload import (
     RecordUploadRoute,
     has_conversation_wait_hint,
@@ -287,6 +297,14 @@ from utils.batch_pipeline.live_upload import (
 from utils.sync.content_id import compute_sync_content_id
 from utils.sync.failure_reason import stamped_failure_kwargs
 from utils.sync.capture_manifest import (
+    COVERAGE_TICKET_SECONDS,
+    RECOVERY_HEADER,
+    is_coverage_recovery_handle,
+    issue_coverage_recovery_handle,
+    verify_coverage_recovery_handle,
+    coverage_names_supported,
+    issue_coverage_ticket,
+    verify_coverage_ticket,
     claim_conversation_manifest,
     issue_capture_manifest,
     issue_retry_handle,
@@ -442,10 +460,38 @@ async def check_sync_retry(
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
     x_device_id_hash: Optional[str] = Header(None, alias='X-Device-Id-Hash'),
     retry_handle: Optional[str] = Header(None, alias='X-Omi-Wal-Retry'),
+    coverage_ticket: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
+    recovery_request: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
 ):
     """Check a live wait after manifest admission. A 204 directs the client to upload."""
     device = resolve_client_device(x_app_platform=x_app_platform, x_device_id_hash=x_device_id_hash)
     claims = [item.model_dump() for item in payload.files]
+    if recovery_request == 'prepare':
+        if device.client_device_id and len(claims) == 1 and coverage_recovery_enabled(uid):
+            try:
+                grant = issue_coverage_recovery_handle(uid, device.client_device_id, payload.conversation_id, claims[0])
+                return Response(status_code=204, headers={RECOVERY_HEADER: grant})
+            except (ValueError, RuntimeError):
+                pass
+        return Response(status_code=204)
+    if isinstance(coverage_ticket, str):
+        if coverage_precheck_enabled(uid) and coverage_wait_memo_enabled():
+            proof = verify_coverage_ticket(
+                coverage_ticket, uid, device.client_device_id, payload.conversation_id, claims
+            )
+            if proof is not None:
+                key, size, expires = proof
+                if await run_blocking(db_executor, cached_coverage_wait, key):
+                    retry = min(int(expires - time.time()), coverage_wait_retry_after_seconds())
+                    if retry > 0:
+                        OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL.inc()
+                        OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL.inc(size)
+                        return JSONResponse(
+                            status_code=503,
+                            headers={'X-Omi-Wal-Coverage': 'wait'},
+                            content={'code': 'record_capture_pending', 'retry_after_seconds': retry},
+                        )
+        return Response(status_code=204)
     if valid_retry_handle(retry_handle, uid, device.client_device_id, payload.conversation_id, claims):
         try:
             wait = await memoized_record_wait(uid, payload.conversation_id)
@@ -794,6 +840,8 @@ async def sync_local_files_v2(
     x_omi_device_model: Optional[str] = Header(None, alias='X-Omi-Device-Model'),
     x_omi_conversation_geolocation: Optional[str] = Header(None, alias='X-Omi-Conversation-Geolocation'),
     x_omi_wal_retry: Optional[str] = Header(None, alias='X-Omi-Wal-Retry', include_in_schema=False),
+    x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
+    x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
     x_omi_upload_trace: Optional[str] = Header(None, alias='X-Omi-Upload-Trace', include_in_schema=False),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
@@ -875,7 +923,18 @@ async def sync_local_files_v2(
                 else privacy_blocked_response()
             )
         conversation_id = None  # No stale record wait, live-owner lookup or explicit binding for unknown time.
-    if repair_identity is None and (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None:
+    recovery_requested = (
+        repair_identity is None
+        and not recovery_hint
+        and len(upload_filenames) == len(files) == 1
+        and is_coverage_recovery_handle(x_omi_wal_coverage_recovery)
+        and coverage_recovery_enabled(uid)
+    )
+    if (
+        repair_identity is None
+        and not recovery_requested
+        and (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None
+    ):
         # The same conversation-level custody wait answered moments ago: repeat
         # it before saving, archiving or decoding these bytes (audio retained).
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
@@ -1250,6 +1309,23 @@ async def sync_local_files_v2(
             )
 
         content_id = await run_blocking(sync_executor, compute_sync_content_id, uid, paths)
+        coverage_recovery = (
+            recovery_requested
+            and not (future_capture or estimated_capture or retained_capture)
+            and client_device_context.client_device_id is not None
+            and isinstance(x_omi_wal_coverage_recovery, str)
+            and verify_coverage_recovery_handle(
+                x_omi_wal_coverage_recovery,
+                uid,
+                client_device_context.client_device_id,
+                supplied_conversation_id or '-',
+                content_id,
+            )
+        )
+        if recovery_requested and not coverage_recovery:
+            if (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None:
+                future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+                return recent_wait
         if repair_identity is not None and not await run_blocking(
             db_executor, repair_upload_owner_matches, uid, content_id, repair_identity
         ):
@@ -1326,8 +1402,37 @@ async def sync_local_files_v2(
                 # A legacy_final_pass_v1 owner is re-homed once legacy is dark.
                 legacy_mode=legacy_mode,
                 evidence=intake_evidence,
+                **({'coverage_recovery': True} if coverage_recovery else {}),
             )
         if isinstance(record_response, JSONResponse):
+            coverage = getattr(record_response, 'retry_coverage', None)
+            if getattr(record_response, 'coverage_wait', False):
+                compatible = x_omi_wal_coverage == '1'
+                OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
+                if compatible and (coverage_precheck_enabled(uid) or coverage_recovery_enabled(uid)):
+                    record_response.headers['X-Omi-Wal-Coverage'] = 'pending'
+            if (
+                x_omi_wal_coverage == '1'
+                and coverage is not None
+                and client_device_context.client_device_id
+                and filenames == upload_filenames
+                and coverage_names_supported(filenames)
+                and coverage_precheck_enabled(uid)
+            ):
+                owner, memo_key, size = coverage
+                issued_at = int(time.time())
+                remaining = await run_blocking(db_executor, coverage_wait_remaining_seconds, memo_key)
+                if remaining > 1:
+                    record_response.headers['X-Omi-Wal-Coverage'] = issue_coverage_ticket(
+                        uid,
+                        client_device_context.client_device_id,
+                        supplied_conversation_id or '-',
+                        content_id,
+                        owner,
+                        memo_key,
+                        size,
+                        issued_at + min(remaining - 1, COVERAGE_TICKET_SECONDS),
+                    )
             # Only this branch has both checked the signed manifest against
             # staged bytes and identified the exact conversation memo writer.
             # An early memo hit has not verified the bytes. A coverage wait can
