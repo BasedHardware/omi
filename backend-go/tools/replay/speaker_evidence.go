@@ -151,19 +151,18 @@ func provedJobdDeparture(run *observation) bool {
 		return false
 	}
 	job := run.GoEvidence["job"]
-	switch run.ConversationID {
-	case "worker-missing-row-fence":
+	if run.ConversationID == "worker-missing-row-fence" {
 		return run.Status == "fenced" && objectField(job, "outcome") == "fenced" &&
 			len(run.ProviderCalls) == 0
-	case "erase-removes-owner-and-jobs":
-		erasure := run.GoEvidence["erasure"]
-		jobs, jobsOK := integerValue(objectField(erasure, "jobs_for_uid"))
-		tenants, tenantsOK := integerValue(objectField(erasure, "tenants_for_uid"))
-		return completedErasure(run) && equalReplayValue(erasure, run.Effects["erasure"]) &&
-			objectField(job, "state") == "completed" && jobsOK && tenantsOK && jobs == 0 && tenants == 0
-	default:
+	}
+	if !isErasureFixture(run.ConversationID) {
 		return false
 	}
+	erasure := run.GoEvidence["erasure"]
+	jobs, jobsOK := integerValue(objectField(erasure, "jobs_for_uid"))
+	tenants, tenantsOK := integerValue(objectField(erasure, "tenants_for_uid"))
+	return completedErasure(run) && equalReplayValue(erasure, run.Effects["erasure"]) &&
+		objectField(job, "state") == "completed" && jobsOK && tenantsOK && jobs == 0 && tenants == 0
 }
 
 func expectsResolverWitness(run *observation) bool {
