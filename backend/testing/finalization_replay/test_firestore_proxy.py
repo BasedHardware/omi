@@ -132,32 +132,36 @@ class FirestoreProxyTests(unittest.TestCase):
             self.skipTest('test.sh supplies the built Go replay comparator')
         proxy = meter_proxy()
         proxy._record_request('commit', firestore.CommitRequest(writes=[{'update': {'name': PRIVACY_NAME}}]))
-        fields = {'memo_token': '323e4567e89b42d3a456426614174000', 'memo_schema': 1}
         doc = {
             'owner_id': 'owner',
             'status': 'completed',
             'conversation': {},
             'effects': {},
-            'derived_documents': {PRIVACY_PATH: fields},
             'seeded_token_hashes': [],
-            'batch_pipeline_privacy': {
-                'seed': {'exists': False, 'fields': {}},
-                'final': {'exists': True, 'fields': fields},
-            },
         }
 
-        def observation():
-            return {**doc, 'cost': {'measured': True, 'firestore_operations': proxy.counts()}}
+        def observation(token):
+            fields = {'memo_token': token, 'memo_schema': 1}
+            return {
+                **doc,
+                'derived_documents': {PRIVACY_PATH: fields},
+                'batch_pipeline_privacy': {
+                    'seed': {'exists': False, 'fields': {}},
+                    'final': {'exists': True, 'fields': fields},
+                },
+                'cost': {'measured': True, 'firestore_operations': proxy.counts()},
+            }
 
-        control = observation()
+        python = observation('323e4567e89b42d3a456426614174000')
+        go_control = observation('423e4567e89b42d3a456426614174000')
         proxy._record_request('run_aggregation_query', privacy_aggregation())
-        candidate = observation()
+        go_candidate = observation('423e4567e89b42d3a456426614174000')
         self.assertEqual(proxy.counts()['batch_pipeline_privacy_document_reads'], 1)
         corpus = Path(__file__).resolve().parents[3] / 'backend-go/tools/replay/corpus/admission-parity.json'
         corpus_bytes = corpus.read_bytes()
         names = [case['name'] for case in json.loads(corpus_bytes)['cases']]
-        cases = [{'name': name, 'python': control, 'go': control} for name in names]
-        cases[1]['go'] = candidate
+        cases = [{'name': name, 'python': python, 'go': go_control} for name in names]
+        cases[1]['go'] = go_candidate
         with TemporaryDirectory() as scratch:
             observations, report = (Path(scratch) / name for name in ('observations.json', 'report.json'))
             observations.write_text(
@@ -172,10 +176,16 @@ class FirestoreProxyTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stderr)
             control_row, aggregation_row, *_ = json.loads(report.read_text(encoding='utf-8'))['cases']
-        self.assertEqual(control_row['differences'], [])
-        self.assertEqual(
+        memo_path = f"/derived_documents/{PRIVACY_PATH.replace('/', '~1')}/memo_token"
+        (reviewed,) = control_row['differences']
+        self.assertEqual(reviewed['path'], memo_path)
+        self.assertTrue(reviewed['reason'])
+        self.assertCountEqual(
             aggregation_row['differences'],
-            [{'path': '/go/firestore_operations/batch_pipeline_privacy_document', 'kind': 'invalid_operations'}],
+            [
+                {'path': memo_path, 'kind': 'different_value'},
+                {'path': '/go/firestore_operations/batch_pipeline_privacy_document', 'kind': 'invalid_operations'},
+            ],
         )
 
     def test_transaction_begin_and_rollback_count_only_rpcs(self):

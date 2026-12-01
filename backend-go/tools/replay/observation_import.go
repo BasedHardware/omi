@@ -117,7 +117,7 @@ func stripPrivateImportDetails(result *report) {
 		cost.Python.TokenBasis = ""
 		cost.Go.TokenBasis = ""
 		public := caseReport{
-			replayCase:  replayCase{Name: id},
+			replayCase:  {Name: id},
 			Cost:        cost,
 			Differences: make([]difference, 0, len(entry.Differences)),
 		}

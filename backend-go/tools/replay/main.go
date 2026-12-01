@@ -74,8 +74,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		private := *testKey != ""
 		if private {
-			if _, err := readOwnerTestKey(*testKey); err != nil {
-				return failure(stderr, err)
+			if _, keyErr := readOwnerTestKey(*testKey); keyErr != nil {
+				return failure(stderr, keyErr)
 			}
 		}
 		raw, err := loadObservationFile(*observations, private)
