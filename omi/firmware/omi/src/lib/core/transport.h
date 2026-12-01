@@ -30,6 +30,7 @@ int transport_off();
  *
  * @param buffer Buffer containing audio data
  * @param size Size of the audio data
+ * @param frame Capture-frame ordinal used to correlate the End checkpoint
  * @return 0 if successful, negative errno code if error
  */
 int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame);

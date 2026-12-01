@@ -233,10 +233,12 @@ static void notify_double_tap(void)
             if (frame) {
                 atomic_inc(&waiting_frames);
             }
-            taps[i] = (struct pending_tap){.conn = conn,
-                                           .frame = frame,
-                                           .due = k_uptime_get() + (frame ? 2000 : 0),
-                                           .phase = frame ? TAP_WAIT_FRAME : TAP_READY};
+            taps[i] = (struct pending_tap){
+                .conn = conn,
+                .frame = frame,
+                .due = k_uptime_get() + (frame ? 2000 : 0),
+                .phase = frame ? TAP_WAIT_FRAME : TAP_READY,
+            };
             k_spin_unlock(&tap_lock, key);
             k_work_reschedule(&tap_work, K_NO_WAIT);
             return;

@@ -273,6 +273,7 @@ int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame)
 {
     ARG_UNUSED(buffer);
     ARG_UNUSED(size);
+    ARG_UNUSED(frame);
     return -ENOTSUP;
 }
 
