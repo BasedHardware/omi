@@ -31,6 +31,9 @@ from llm_gateway.gateway.errors import (
     GatewayProviderRequestRejectedError,
 )
 from llm_gateway.gateway.metrics import (
+    BACKGROUND_FLEX_DECISION_TOTAL,
+    BACKGROUND_FLEX_DISPATCH_TOTAL,
+    FINALIZATION_FLEX_LANES,
     CONV_STRUCTURE_FLEX_FALLBACK_REASON_TOTAL,
     FLEX_FIRST_TOTAL,
     FLEX_FALLBACK_REASON_TOTAL,
@@ -166,14 +169,18 @@ async def execute_chat_completion(
     deadline_monotonic = monotonic() + budget_ms / 1000.0
     flex_deadline = None
     scoped_flex = serving_route.lane_id in BACKGROUND_FLEX_LANES and _enabled(BACKGROUND_FLEX_SWITCH)
-    if (
-        has_background_budget
-        and scoped_flex
-        and _background_flex_applies(resolved_route, serving_route, credential_context, max_provider_attempts)
-    ):
-        reserve_ms = BACKGROUND_FLEX_STANDARD_RESERVE_MS.get(serving_route.lane_id, 45_000)
-        if budget_ms > reserve_ms:
-            flex_deadline = deadline_monotonic - reserve_ms / 1000.0
+    if has_background_budget and scoped_flex:
+        if _background_flex_applies(resolved_route, serving_route, credential_context, max_provider_attempts):
+            reserve_ms = BACKGROUND_FLEX_STANDARD_RESERVE_MS.get(serving_route.lane_id, 45_000)
+            if budget_ms > reserve_ms:
+                flex_deadline = deadline_monotonic - reserve_ms / 1000.0
+            decision = (
+                'eligible' if budget_ms >= reserve_ms + BACKGROUND_FLEX_MIN_ATTEMPT_MS else 'insufficient_headroom'
+            )
+        else:
+            decision = 'excluded'
+        if serving_route.lane_id in FINALIZATION_FLEX_LANES:
+            BACKGROUND_FLEX_DECISION_TOTAL.labels(serving_route.lane_id, decision).inc()
 
     first_failure: FailureClass | None = None
     last_error: GatewayError | None = None
@@ -839,6 +846,8 @@ async def _attempt_provider(
                 failure_class=FailureClass.TIMEOUT_BEFORE_OUTPUT,
             )
         if flex_attempt:
+            if flex_deadline is not None and route.lane_id in FINALIZATION_FLEX_LANES:
+                BACKGROUND_FLEX_DISPATCH_TOTAL.labels(route.lane_id, 'first' if flex_attempts == 1 else 'retry').inc()
             provider_request['service_tier'] = 'flex'
             timeout_ms = (
                 int((flex_deadline - monotonic()) * 1000)

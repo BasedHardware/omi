@@ -42,6 +42,12 @@ ReconciliationOutcome = Literal['requeued', 'enqueue_failed']
 
 _JOURNEYS = frozenset({'chat_response', 'pusher_session', 'capture_finalization'})
 
+_LIVE_CLOSE_FLEX_TERMINAL = Counter(
+    'omi_live_close_flex_terminal_total',
+    'Terminal finalization jobs in the live-close Flex experiment',
+    ['arm', 'outcome'],
+)
+
 # Sibling of omi_journey_terminal_total, deliberately not a label on it (that label set is pinned
 # by the journey SLO and headline contracts). One increment per failure terminal.
 # Tests reload this module; reuse the registered collector instead of registering it twice.
@@ -443,6 +449,9 @@ def record_conversation_finalization_client_terminal(
     """Terminalize a client journey only when its originating client is known."""
 
     def _record() -> None:
+        arm = job.get('flex_arm')
+        if arm in ('control', 'treatment'):
+            _LIVE_CLOSE_FLEX_TERMINAL.labels(arm, bounded_client_journey_outcome(outcome)).inc()
         resolved_client_kind = client_kind
         if resolved_client_kind is None:
             if 'client_platform' not in job:

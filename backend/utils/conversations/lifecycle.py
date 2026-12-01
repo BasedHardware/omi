@@ -45,6 +45,7 @@ from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
     is_listen_finalization_dispatch_configured,
     is_listen_finalization_dispatch_enabled,
+    is_listen_finalization_tasks_configured,
 )
 from utils.conversations.finalization_decision import (
     FinalizationDecisionState,
@@ -1203,6 +1204,7 @@ def request_finalization(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    non_waited_live_close: bool = False,
 ) -> dict[str, Any]:
     """Atomically admit finalization and choose its sole durable handoff route."""
     if trigger is ProcessingTrigger.SILENT_BACKFILL and not require_cloud_tasks:
@@ -1214,6 +1216,21 @@ def request_finalization(
         # Reject before mutating the conversation instead of persisting work
         # that this deployment cannot recover or dispatch.
         raise FinalizationDispatchUnavailable('durable conversation finalization worker is not configured')
+
+    from config.listen_finalization import live_close_flex_arm
+
+    dispatch_enabled = is_listen_finalization_dispatch_enabled()
+    flex_arm = None
+    if (
+        non_waited_live_close
+        and trigger is ProcessingTrigger.CAPTURE_END
+        and not has_byok_keys
+        and not require_cloud_tasks
+        and not dispatch_enabled
+    ):
+        flex_arm = live_close_flex_arm(uid)
+        if flex_arm and not is_listen_finalization_tasks_configured():
+            flex_arm = None
 
     backfill_fence: jobs_db.BackfillAdmissionFence = {}
     if trigger is ProcessingTrigger.SILENT_BACKFILL:
@@ -1233,6 +1250,7 @@ def request_finalization(
             recovery_cutoff=recovery_cutoff if is_recovery_trigger(trigger) else None,
             firestore_client=firestore_client,
             **backfill_fence,
+            **({'flex_arm': flex_arm} if flex_arm else {}),
             require_expired_recording_lease=require_expired_recording_lease,
         )
     except FirestoreContentionExhausted as error:
@@ -1272,7 +1290,8 @@ def request_finalization(
         resumed = jobs_db.resume_blocked_byok_job_for_live_session(intent['job_id'], firestore_client=firestore_client)
         return dict(resumed) | {'route': 'pusher'}
 
-    if not is_listen_finalization_dispatch_enabled():
+    cohort_task = intent.get('flex_arm') == 'treatment' and is_listen_finalization_tasks_configured()
+    if not dispatch_enabled and not cohort_task:
         return dict(intent) | {'route': 'pusher'}
 
     try:

@@ -125,9 +125,7 @@ class GatewayContextChatOpenAI(ChatOpenAI):
         if attribution is not None:
             headers[margin_attribution.HEADER] = attribution
         if self._omi_gateway_feature is not None and self._omi_gateway_feature in background_flex.SCOPED_FEATURES:
-            budget = background_flex.budget_ms(self._omi_gateway_feature)
-            if budget > 0:
-                headers[background_flex.BUDGET_HEADER] = str(budget)
+            headers.update(background_flex.gateway_headers(self._omi_gateway_feature))
         if headers:
             payload['extra_headers'] = headers
 
