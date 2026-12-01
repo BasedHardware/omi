@@ -18,6 +18,12 @@ what it was:
 - Owed rows keep their place behind whatever is queued, their `owed` source label, and the 256-row bound
   (past it the read rediscovers them).
 
+The per-owner drain writes rows between serving passes and owes their follow-ups to the next pass. With the
+interval at `0` another process's read of the same pass usually finds such a row first. With a positive
+interval nothing would, so the drain now starts the follow-ups it owes at once (the targeted path a settled
+walk already uses: same slots, same segment claims, same receipt fences). Only where the interval is above
+zero.
+
 With the interval at `0` (every environment today) nothing changes: every pass reads, and owed rows join
 behind that page.
 
@@ -43,6 +49,9 @@ pacing note would have tripped. With this change the interval only spaces the sa
 - `tests/unit/test_batch_pipeline_followup_desync.py`: a paced pass launches owed rows without a read; with
   the interval at zero owed rows still join behind the discovered page; queued owed rows do not postpone a
   due read; queued discovered rows still do.
+- `tests/unit/test_batch_pipeline_owner_drain.py`: with the interval above zero a drain starts the follow-ups
+  it owes without a serving pass; unset or zero, they wait for the next pass as before.
+- Whole-chain emulator suite (see the PR): baseline against paced, upload closing per account class.
 - Existing follow-up suites unchanged.
 
 ## Rollback

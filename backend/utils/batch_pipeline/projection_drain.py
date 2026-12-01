@@ -25,6 +25,7 @@ from config.batch_pipeline import (
     projection_drain_live_target_backoff_enabled,
     projection_drain_privacy_backoff_enabled,
     projection_drain_privacy_backoff_seconds,
+    projection_followup_discovery_interval_seconds,
     serving_projection_sweep_enabled,
 )
 from config.record_latency import record_followup_wake_enabled
@@ -410,6 +411,10 @@ class OwnerDrains:
                         self.projector.chain_followups = [
                             sid for sid in self.projector.chain_followups if sid not in walk.eager_followups
                         ]
+                if self.projector.chain_followups and projection_followup_discovery_interval_seconds() > 0:
+                    # While the follow-up read is paced no other process's read finds these rows
+                    # soon, so they start now and not at this process's next serving pass.
+                    await self.projector.start_followups(discover=False, include_walk=True)
                 self.projector.schedule_index_flush()
                 if not walk.more:
                     break

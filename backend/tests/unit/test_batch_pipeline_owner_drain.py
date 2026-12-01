@@ -637,6 +637,53 @@ async def test_recent_single_record_followup_wakes_at_persist_without_discovery(
         drains.close()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('interval, started', [(None, False), ('0', False), ('300', True)])
+async def test_a_paced_followup_read_starts_the_rows_a_drain_owes_at_once(monkeypatch, interval, started):
+    """With the follow-up read paced, the rows a drain wrote do not wait for the next serving pass."""
+    name = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS'
+    if interval is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, interval)
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 3)
+    projector = projector_for(log)
+    projector.start_followups = AsyncMock()
+    drains = projection_drain.OwnerDrains(projector)
+    try:
+        await drains.run(BURST)
+        assert log.persist_order == ids
+        if started:
+            projector.start_followups.assert_awaited_with(discover=False, include_walk=True)
+        else:
+            # Unset or zero: owed rows join behind the next discovery page, as before.
+            projector.start_followups.assert_not_awaited()
+        assert projector.chain_followups == ids  # the stand-in took nothing
+    finally:
+        drains.close()
+
+
+@pytest.mark.asyncio
+async def test_rows_a_drain_owes_reach_the_followup_queue_without_a_serving_pass(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '300')
+    log = ResultLog()
+    ids = chain(log, BURST, 'a', 3)
+    projector = projector_for(log)
+    drains = projection_drain.OwnerDrains(projector)
+    try:
+        await drains.run(BURST)
+        followups = projector.followups
+        assert projector.chain_followups == [] and followups is not None
+        assert set(ids) <= set(followups.tasks) | set(followups.targeted_pending)
+    finally:
+        drains.close()
+        if projector.followups is not None:
+            for task in list(projector.followups.tasks.values()):
+                task.cancel()
+            await asyncio.gather(*list(projector.followups.tasks.values()), return_exceptions=True)
+
+
 def test_drain_off_walk_keeps_every_pre_check(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', 'false')
