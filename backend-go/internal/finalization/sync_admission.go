@@ -47,6 +47,11 @@ func (s *Service) scheduleFoldedSync(ctx context.Context, scope *queue.Scope, in
 		}
 		return queue.ErrState
 	}
+	if bound && !job.Initializing {
+		// The fenced plan already verified the binding and the queue no
+		// longer needs activation. A replay only returns the existing intent.
+		return nil
+	}
 	if err := s.Folded.BindFoldedSync(ctx, scope.Admitting(), intent); err != nil {
 		return err
 	}

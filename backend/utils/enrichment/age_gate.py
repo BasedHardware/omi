@@ -90,6 +90,26 @@ def conversation_created_at(row, client):
     return (snapshot.to_dict() or {}).get('created_at') if snapshot.exists else None
 
 
+def expiration_patch(row, client, *, now: float):
+    """Return a parking update for the caller's current, unleased row."""
+    seconds = max_age_seconds()
+    if seconds == 0 or now <= seconds or first_week_open(row, now=now):
+        return None
+    if expired(row, now=now):
+        return park_row(row, now=now)
+    if client is None:
+        from utils.enrichment import outbox
+
+        client = outbox.get_firestore_client()
+    if expired(row, conversation_created_at(row, client), now=now):
+        return park_row(row, now=now)
+    return None
+
+
+def record_parked() -> None:
+    logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
+
+
 def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
     """CAS park only this unleased wake. True means it is durably parked.
 
@@ -102,8 +122,6 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
         return False
     from utils.enrichment import outbox
 
-    resolved = client if client is not None else outbox.get_firestore_client()
-
     def update(old):
         if old is None:
             return old, False
@@ -113,16 +131,10 @@ def park_if_expired(row_id: str, token: str | None, *, now: float | None = None,
             return old, False
         if old.get('lease_until', 0) > current:
             return old, False
-        # Open first-week rows are exempt without needing the conversation's
-        # creation timestamp. Avoid a point read on every 3–7 day sweep visit.
-        if first_week_open(old, now=current):
-            return old, False
-        created = None if expired(old, now=current) else conversation_created_at(old, resolved)
-        if not expired(old, created, now=current):
-            return old, False
-        return park_row(old, now=current), True
+        updated = expiration_patch(old, client, now=current)
+        return (updated, True) if updated else (old, False)
 
     result = outbox.mutate_row(row_id, update, client=client)
     if result:
-        logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
+        record_parked()
     return result

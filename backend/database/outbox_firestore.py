@@ -374,12 +374,14 @@ class FirestoreEnrichmentOutbox:
             return Outcome.STALE
         if blocked:
             return Outcome.DISCARDED
-        from utils.enrichment.age_gate import park_if_expired
+        from utils.enrichment import age_gate
 
-        if park_if_expired(row_id, wake_token, now=now, client=self._bound_client):
-            return Outcome.STALE
-        if not admit(row_id, now=now, token=wake_token):
-            return Outcome.DEFERRED  # Demand processing owns this row's next wake.
+        demand_enabled = enabled()
+        if demand_enabled:
+            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client):
+                return Outcome.STALE
+            if not admit(row_id, now=now, token=wake_token):
+                return Outcome.DEFERRED  # Demand processing owns this row's next wake.
         outbox = _outbox()
         owner = uuid.uuid4().hex
         cache: dict[str, Any] = {}
@@ -395,6 +397,11 @@ class FirestoreEnrichmentOutbox:
                 return old, (Outcome.STALE, None)
             if old.get('lease_until', 0) > now:
                 return old, (Outcome.BUSY, None)
+            if not demand_enabled:
+                # Without a separate scheduler decision, park or claim in one CAS.
+                expired = age_gate.expiration_patch(old, self._bound_client, now=now)
+                if expired:
+                    return expired, (Outcome.STALE, expired)
             row = dict(old)
             outbox.stamp_claim_policy(row, cache, stamps)
             if row.get('sync_hold') and not outbox.processing_hold.enabled_for(row):
@@ -421,6 +428,9 @@ class FirestoreEnrichmentOutbox:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
         if row is None:
             assert outcome is not None
+            return outcome
+        if outcome is Outcome.STALE:
+            age_gate.record_parked()
             return outcome
         if outcome is Outcome.DEFERRED:
             self._rearmed(row)
