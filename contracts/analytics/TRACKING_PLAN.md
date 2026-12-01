@@ -17,6 +17,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | onboardingPermissionResult | Onboarding Permission Result | permission, granted, permanently_denied, services_disabled | active | onboarding-activation-funnel |
 | devicePairingBlocked | Device Pairing Blocked | reason, android_sdk, ios_version | active | onboarding-activation-funnel |
 | deviceScanEmpty | Device Scan Empty | after_seconds | active | onboarding-activation-funnel |
+| deviceScanEmptyDiagnosis | Device Scan Empty Diagnosis | scan_outcome, peripherals_seen | active | device-scan-empty-diagnosis |
 | deviceConnectFailureShown | Device Connect Failure Shown | failure_reason, platform | active | onboarding-activation-funnel |
 | devicePairingSettingsOpened | Device Pairing Settings Opened | failure_reason, platform | active | onboarding-activation-funnel |
 | deviceConnectFailed | Device Connect Failed | error_class | active | onboarding-activation-funnel |
@@ -155,6 +156,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | productJourneyOutcome | Product Journey Outcome | journey, surface, object_id, outcome, failure, duration_ms, result_count | active | mobile-product-outcomes |
 | productValueEvent | Product Value | kind, surface, object_id | active | mobile-product-outcomes |
 | conversationAction | Conversation Action | action, surface | active | mobile-conversation-actions |
+| conversationAskOpened | Conversation Ask Opened | conversation_state | active | mobile-conversation-ask-state |
 | speakerTagPromptsViewed | Speaker Tag Prompts Viewed | prompt_count, first_time | active | speaker-tag-prompts-funnel |
 | speakerTagPromptClipPlayed | Speaker Tag Prompt Clip Played | kind, loaded | active | speaker-tag-prompts-funnel |
 | speakerTagPromptAnswerSubmitted | Speaker Tag Prompt Answer Submitted | kind, answer, clip_played, first_time, succeeded | active | speaker-tag-prompts-funnel |
@@ -190,8 +192,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | subscriptionYearlySwitchSucceeded | Subscription Yearly Switch Succeeded | surface | active | subscription-funnel |
 | subscriptionYearlySwitchFailed | Subscription Yearly Switch Failed | surface, reason | active | subscription-funnel |
 | subscriptionYearlySwitchDismissed | Subscription Yearly Switch Dismissed | surface | active | subscription-funnel |
-| guidedIntroPayoffShown | Guided Intro Payoff Shown | memories_count, answer_source, latency_ms | active | guided-intro-payoff-presence |
-| guidedIntroPayoffContinued | Guided Intro Payoff Continued | none | active | guided-intro-payoff-presence |
+| guidedIntroPayoffShown | Guided Intro Payoff Shown | memories_count, answer_source, latency_ms | deprecated | guided-intro-payoff-presence |
+| guidedIntroPayoffContinued | Guided Intro Payoff Continued | none | deprecated | guided-intro-payoff-presence |
 | onboardingFirstCaptureShown | Onboarding First Capture Shown | none | active | mobile-instrumentation-presence |
 | onboardingFirstCaptureChoiceSelected | Onboarding First Capture Choice Selected | choice | active | mobile-instrumentation-presence |
 | onboardingFirstCaptureRecordingStarted | Onboarding First Capture Recording Started | none | active | mobile-instrumentation-presence |
@@ -235,6 +237,10 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | orphanAudioReclaim | Orphan Audio Reclaim | deleted_files, deleted_bytes, working, unknown_capture_time, capture_too_young, mtime_too_young, outside_documents, pass_cap, sources_changed, referenced, file_changed, sidecar_type, duration_ms, result, census_complete | active | orphan-audio-reclaim |
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
+| batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
+| conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
+| subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
+| conversationManualEnd | Conversation Manual End | result, response_ms | active | mobile-conversation-manual-end |
 
 ## App Review Opportunity decisions
 

@@ -36,6 +36,7 @@ from . import (
     prod_parity,
     prod_snapshot,
     safety,
+    voice_embedding,
 )
 
 # Production service -> harness process name. "backend" stays the name of whatever
@@ -56,6 +57,7 @@ SERVICE_PORT_OFFSETS = {
     "backend-integration": 14,
 }
 BATCH_WORKER_PORT_OFFSET = 15
+VOICE_EMBEDDING_PORT_OFFSET = 9
 LOCAL_MEMORY_CURSOR_SECRET = "omi-local-dev-harness-memory-cursor-secret"
 LOCAL_METRICS_SECRET = "omi-local-dev-harness-metrics-secret"
 LOCAL_ENCRYPTION_SECRET = "omi_local_dev_harness_32_byte_test_secret_not_prod"
@@ -110,6 +112,7 @@ def topology(cfg: config.HarnessConfig) -> prod_parity.Topology:
         llm_gateway_url=cfg.llm_gateway_url,
         redis_host=cfg.redis_host,
         redis_port=cfg.redis_port,
+        voice_embedding_url=voice_embedding_url(cfg) if voice_embedding_unavailable(cfg) is None else "",
     )
 
 
@@ -125,26 +128,6 @@ def _trust_env(cfg: config.HarnessConfig) -> dict[str, str]:
         "REQUESTS_CA_BUNDLE": bundle,  # requests
         local_task_queue.CA_BUNDLE_ENV: bundle,  # harness transports that ignore the ambient environment
     }
-
-
-# Homebrew keeps libopus outside dyld's default search path, and the allowlisted
-# child environment drops any path the developer's shell exported. Without it
-# opuslib cannot load, and every Opus listen session (the pendant's codec) ends
-# at "Codec decoder initialization failed".
-_HOMEBREW_LIBRARY_DIRS = (Path("/opt/homebrew/lib"), Path("/usr/local/lib"))
-
-
-def _native_library_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    source = os.environ if env is None else env
-    if sys.platform != "darwin":
-        return {}
-    inherited = source.get("DYLD_FALLBACK_LIBRARY_PATH", "").strip()
-    if inherited:
-        return {"DYLD_FALLBACK_LIBRARY_PATH": inherited}
-    for directory in _HOMEBREW_LIBRARY_DIRS:
-        if any(directory.glob("libopus.*")):
-            return {"DYLD_FALLBACK_LIBRARY_PATH": str(directory)}
-    return {}
 
 
 def task_queue_secret(cfg: config.HarnessConfig) -> str:
@@ -183,7 +166,7 @@ def task_queue_env(cfg: config.HarnessConfig) -> dict[str, str]:
 def _store_bindings(cfg: config.HarnessConfig) -> dict[str, str]:
     """Emulators, Redis and the storage folder: the same for every process that touches data."""
     return {
-        **_native_library_env(),
+        **config.native_library_env(),
         "PYTHONUNBUFFERED": "1",
         "ENVIRONMENT": "local-dev-harness",
         "OMI_HARNESS_INSTANCE": cfg.instance,
@@ -304,6 +287,33 @@ def batch_worker_env(cfg: config.HarnessConfig, index: int = 0) -> dict[str, str
         }
     )
     return _child_env(cfg, env)
+
+
+def voice_embedding_unavailable(cfg: config.HarnessConfig) -> str | None:
+    """Why the speaker-embedding service cannot start here, or None when it can. It shares the batch worker's
+    model runtime; its model is public, so unlike the batch worker it needs no model access token."""
+    if batch_worker_python(cfg) is None:
+        return (
+            f"no model runtime at {BATCH_WORKER_PYTHON} "
+            "(build it from backend/scripts/diarization_eval/requirements-eval.txt)"
+        )
+    return None
+
+
+def voice_embedding_url(cfg: config.HarnessConfig) -> str:
+    return f"http://127.0.0.1:{cfg.backend_port + VOICE_EMBEDDING_PORT_OFFSET}"
+
+
+def voice_embedding_env(cfg: config.HarnessConfig) -> dict[str, str]:
+    return _child_env(
+        cfg,
+        {
+            voice_embedding.PORT_ENV: str(cfg.backend_port + VOICE_EMBEDDING_PORT_OFFSET),
+            voice_embedding.WORK_DIR_ENV: str(cfg.layout.services_dir / "voice-embedding"),
+            # Clips are a few seconds long; leave the cores to the batch workers.
+            voice_embedding.THREADS_ENV: "2",
+        },
+    )
 
 
 def record_seal_worker_enabled() -> bool:
@@ -480,6 +490,17 @@ def processes(cfg: config.HarnessConfig) -> list[Process]:
                     backend_import=True,
                 )
             )
+    if voice_embedding_unavailable(cfg) is None:
+        result.append(
+            Process(
+                "voice-embedding",
+                [str(batch_worker_python(cfg)), "-m", "dev_harness.voice_embedding"],
+                backend_dir,
+                cfg.backend_port + VOICE_EMBEDDING_PORT_OFFSET,
+                voice_embedding_env(cfg),
+                backend_import=True,
+            )
+        )
     if record_seal_worker_enabled():
         result.append(
             Process(
@@ -508,7 +529,9 @@ def processes(cfg: config.HarnessConfig) -> list[Process]:
 
 def is_process(name: str) -> bool:
     """A process only this profile starts and that has no HTTP health route of its own."""
-    return name in ("task-queue", "scheduler", "record-seal-worker") or name.startswith("batch-worker")
+    return name in ("task-queue", "scheduler", "record-seal-worker", "voice-embedding") or name.startswith(
+        "batch-worker"
+    )
 
 
 def health_checks(cfg: config.HarnessConfig) -> dict[str, tuple[str | None, dict[str, str] | None]]:
@@ -541,6 +564,12 @@ def start_notes(cfg: config.HarnessConfig) -> list[str]:
     if reason is not None:
         notes.append(
             f"batch-worker: not started ({reason}). Phone and pendant recordings stay 'Transcribing' until it runs."
+        )
+    reason = voice_embedding_unavailable(cfg)
+    if reason is not None:
+        notes.append(
+            f"voice-embedding: not started ({reason}). Speakers are numbered per recorded unit and never "
+            "joined across a conversation or matched to a named person."
         )
     return notes
 

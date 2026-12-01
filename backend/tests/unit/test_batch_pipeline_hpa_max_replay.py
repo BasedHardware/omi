@@ -134,7 +134,10 @@ def _replay(recommendations, config):
 
 
 def test_max_of_two_dominates_ready_only_and_never_starves_below_capacity_ceiling():
-    config = _replay_config()
+    # Pin the floor this window last exercised (6): it proves the signal design, and at the
+    # live floor of 12 (2026-12-01) a ready-only fleet never starves in this 1 Nov window, so
+    # the final assertion would have nothing left to detect.
+    config = dict(_replay_config(), min_replicas=6)
     epochs, actual, chain, pool = _load_series()
 
     def ready_only_rec(t):

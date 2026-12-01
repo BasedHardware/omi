@@ -13,8 +13,10 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/telemetry/ring_fleet_observations.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -30,6 +32,8 @@ class OmiDeviceConnection extends DeviceConnection {
   final PendantRingCustody _custody;
 
   RingInfo? _lastRingInfo;
+  RingFleetObservations? fleetRing;
+  BleAudioCodec? fleetRingCodec;
   bool _livePersistEnabled = false;
   int _ringEffectiveCaps = 0;
   Object? _custodyToken;
@@ -143,6 +147,8 @@ class OmiDeviceConnection extends DeviceConnection {
     _livePersistEnabled = false;
     _ringEffectiveCaps = 0;
     _lastRingInfo = null;
+    fleetRing = null;
+    fleetRingCodec = null;
     _custodyToken = null;
     unawaited(_custodyNotifySub?.cancel());
     _custodyNotifySub = null;
@@ -204,6 +210,7 @@ class OmiDeviceConnection extends DeviceConnection {
             if (mark != null) {
               final before = _custody.diagnosticMarkStateByDevice[device.id];
               _custody.observeLiveMark(device.id, epoch, mark);
+              RecordingTransferCoordinator.instance.wakeRingFromBle(device.id);
               final after = _custody.diagnosticMarkStateByDevice[device.id];
               final reason = !_livePersistEnabled
                   ? RingDiagnosticReason.notEnabled
@@ -236,6 +243,7 @@ class OmiDeviceConnection extends DeviceConnection {
               _lastRingInfo = info;
               _noteInfoDropped(info);
               _custody.noteInfo(device.id, epoch, info);
+              if (info.unreadPackets > 0) RecordingTransferCoordinator.instance.wakeRingFromBle(device.id);
             }
           }
         },
@@ -491,11 +499,11 @@ class OmiDeviceConnection extends DeviceConnection {
           final codecId = codecValue[0];
           switch (codecId) {
             case 1:
-              return BleAudioCodec.pcm8;
+              return fleetRingCodec = BleAudioCodec.pcm8;
             case 20:
-              return BleAudioCodec.opus;
+              return fleetRingCodec = BleAudioCodec.opus;
             case 21:
-              return BleAudioCodec.opusFS320;
+              return fleetRingCodec = BleAudioCodec.opusFS320;
             default:
               Logger.debug('OmiDeviceConnection: Unknown codec id: $codecId, defaulting to pcm8');
               return BleAudioCodec.pcm8;
@@ -746,8 +754,13 @@ class OmiDeviceConnection extends DeviceConnection {
 
   @override
   Future<RingInfo?> performGetRingInfo() async {
+    final epoch = _custodyEpoch;
+    final observations = fleetRing;
     final info = await _enqueueStorageCommand(() => _getRingInfoLocked());
     if (info != null) _lastRingInfo = info;
+    if (info != null && epoch == _custodyEpoch && identical(observations, fleetRing)) {
+      observations?.observe(info);
+    }
     return info;
   }
 
@@ -1378,7 +1391,22 @@ class OmiDeviceConnection extends DeviceConnection {
     if ((features & OmiFeatures.captureMute) == 0) return;
     await transport.writeCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid, [muted ? 1 : 0]);
     final confirmed = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
-    if (confirmed.length != 1 || confirmed.single != (muted ? 1 : 0)) {
+    final observedMuted = confirmed.length != 1
+        ? null
+        : switch (confirmed.single) {
+            0 => false,
+            1 => true,
+            _ => null,
+          };
+    RingCustodyDiagnostics.shared.event(
+      device.id,
+      RingDiagnosticEvent.captureMuteReadback,
+      epoch: _custodyEpoch,
+      requestedMuted: muted,
+      observedMuted: observedMuted,
+      reason: observedMuted == muted ? RingDiagnosticReason.none : RingDiagnosticReason.commandFailed,
+    );
+    if (observedMuted != muted) {
       throw StateError('Device did not confirm capture mute');
     }
   }

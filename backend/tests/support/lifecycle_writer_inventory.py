@@ -17,6 +17,8 @@ FIELD_SITES = {
         ('_acknowledge', 'status', 'ConversationStatus.processing', ('status',)),
     ],
     'database/batch_summary_debt.py': [
+        # A new batch projection can settle a historical, proved handoff.
+        ('arm_projection_summary', 'finalization_status', "'completed'", ('finalization_status',)),
         ('arm_projection_summary', 'summary_due_at', "candidate['summary_due_at']", ('summary_due_at',)),
         (
             'arm_projection_summary',
@@ -127,7 +129,26 @@ FIELD_SITES = {
         ),
     ],
     # Client polling adapter only; never writes conversation lifecycle status.
+    # 'completed' answers a settled handoff (SCA-5807 phase 2); 'processing' a held one.
     'database/record_wal_handoff.py': [
+        (
+            'status',
+            'status',
+            "'completed'",
+            (
+                'failed_segments',
+                'job_id',
+                'lane',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'status',
+                'successful_segments',
+                'total_files',
+                'total_segments',
+            ),
+        ),
         (
             'status',
             'status',
@@ -159,11 +180,14 @@ FIELD_SITES = {
                 'structured',
                 'summary_covers_through',
                 'title_locked',
+                'v3_backfill_attempts',
+                'v3_backfill_process_pending',
                 'v3_notes_written',
                 'v3_process_attempts',
                 'v3_process_failed',
                 'v3_process_failure_reason',
                 'v3_process_fingerprint',
+                'v3_process_pending',
                 'v3_rewrites',
             ),
         ),
@@ -205,6 +229,7 @@ FIELD_SITES = {
         ('plan_partitions', 'status', "'pending'", ('documents', 'forced_cut', 'since', 'status', 'until')),
         ('resume_run', 'status', "'pending'", ('status',)),
         ('resume_run', 'status', "(run or {}).get('status')", ('outcome', 'status')),
+        ('run_step', 'status', "'blocked'", ('notes_failed', 'notes_processed', 'notes_remaining', 'reason', 'status')),
         ('run_step', 'status', "'blocked'", ('reason', 'status')),
         ('run_step', 'status', "'committed'", ('status',)),
         ('run_step', 'status', "'deriving'", ('code_sha', 'status')),
@@ -297,7 +322,7 @@ FIELD_SITES = {
             ),
         ),
     ],
-    'utils/conversations/v3/service.py': [
+    'utils/conversations/v3/rederive_plan.py': [
         (
             '_retire_patch',
             'summary_due_at',
@@ -313,7 +338,47 @@ FIELD_SITES = {
                 'v3_rederive_live_run',
             ),
         ),
-        ('reconcile.plan', 'status', "prior['status']", ('status',)),
+    ],
+    'utils/conversations/v3/service.py': [
+        ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
+        ('_plan_projection.build', 'status', "prior['status']", ('status',)),
+        # Unmatched native Finish tiles stay addressable with their stale work settled.
+        (
+            'reconcile',
+            'status',
+            "'completed'",
+            (
+                'home_hidden',
+                'manual_end',
+                'status',
+                'summary_due_at',
+                'summary_retryable',
+                'sync_content_revision',
+                'tile_state',
+                'v3_created_pending',
+                'v3_derived',
+                'v3_process_pending',
+                'v3_unlocked',
+            ),
+        ),
+        (
+            'reconcile',
+            'summary_due_at',
+            'None',
+            (
+                'home_hidden',
+                'manual_end',
+                'status',
+                'summary_due_at',
+                'summary_retryable',
+                'sync_content_revision',
+                'tile_state',
+                'v3_created_pending',
+                'v3_derived',
+                'v3_process_pending',
+                'v3_unlocked',
+            ),
+        ),
         ('recording_short_path.guarded', 'status', 'ConversationStatus.completed', ('status',)),
     ],
     'utils/batch_pipeline/empty_transcription.py': [
@@ -327,7 +392,6 @@ FIELD_SITES = {
     ],
     # Home visibility defaults and response metadata only; no lifecycle writes.
     'database/home_feed.py': [
-        ('_visible', 'status', "'completed'", ('status',)),
         (
             'feed.project',
             'status',
@@ -352,15 +416,6 @@ FIELD_SITES = {
                 'summary_available',
                 'title',
             ),
-        ),
-    ],
-    # Read-only gate input for the member-notes wait; no lifecycle document write.
-    'utils/episodes/member_notes.py': [
-        (
-            'before_notes',
-            'status',
-            "getattr(conversation, 'status', None)",
-            ('finalization_job_id', 'id', 'record_lane_owner', 'source', 'status'),
         ),
     ],
     # Close acceptance wire response only; no lifecycle document write.
@@ -1213,15 +1268,39 @@ FIELD_SITES = {
         ),
         (
             '_complete_server_batch_capture_txn',
+            'finalization_status',
+            "'completed'",
+            (
+                'finalization_status',
+                'home_transcription_deadline_at',
+                'home_transcription_pending_at',
+                'relevance_decision',
+                'status',
+            ),
+        ),
+        (
+            '_complete_server_batch_capture_txn',
             'home_transcription_deadline_at',
             'now + timedelta(seconds=home_transcription_deadline_seconds())',
-            ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
+            (
+                'finalization_status',
+                'home_transcription_deadline_at',
+                'home_transcription_pending_at',
+                'relevance_decision',
+                'status',
+            ),
         ),
         (
             '_complete_server_batch_capture_txn',
             'home_transcription_pending_at',
             'now',
-            ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
+            (
+                'finalization_status',
+                'home_transcription_deadline_at',
+                'home_transcription_pending_at',
+                'relevance_decision',
+                'status',
+            ),
         ),
         # Zero-preview server-batch transaction: job terminal, conversation
         # terminal/relevance update, and the relevance input snapshot.
@@ -1248,7 +1327,13 @@ FIELD_SITES = {
             '_complete_server_batch_capture_txn',
             'status',
             "'completed'",
-            ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
+            (
+                'finalization_status',
+                'home_transcription_deadline_at',
+                'home_transcription_pending_at',
+                'relevance_decision',
+                'status',
+            ),
         ),
         ('_complete_server_batch_capture_txn', 'status', "'completed'", ('status',)),
         (
@@ -1784,6 +1869,8 @@ FIELD_SITES = {
         ('recover_deferred_processing_failure_txn', 'status', "'completed'", ('deferred', 'status')),
     ],
     'database/conversations.py': [
+        # A confirmed discard settles only the conversation's projection.
+        ('_settle_discarded_finalization_projection', 'finalization_status', "'completed'", ('finalization_status',)),
         ('claim_conversation_status._claim', 'status', 'claimed_status.value', ('status',)),
         ('claim_conversation_status_in_txn', 'status', 'claimed_status', ('status',)),
         ('claim_conversation_status_in_txn', 'terminal_family', 'terminal_family', ('terminal_family',)),
@@ -1849,93 +1936,6 @@ FIELD_SITES = {
                 'updated_at',
             ),
         )
-    ],
-    # Live membership repair uses the existing episode states, under the
-    # recorded-timeline fence; it never changes conversation/audio status.
-    'database/episode_live_members.py': [
-        (
-            'place.commit',
-            'status',
-            "'closed'",
-            (
-                'close_reason',
-                'closed_at',
-                'home_needs_prepare',
-                'pending_boundary',
-                'provisional_items',
-                'recorded_end',
-                'state_version',
-                'status',
-                'summary_needs_regeneration',
-            ),
-        ),
-        ('place.commit', 'status', "'dropped'", ('status',)),
-        (
-            'place.commit',
-            'status',
-            "'live'",
-            (
-                'close_reason',
-                'closed_at',
-                'conversation_ids',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'started_at',
-                'state_version',
-                'status',
-            ),
-        ),
-    ],
-    'database/episode_recorded_components.py': [
-        ('_state', 'status', "'closed'", ('closed_at', 'member_activity', 'recorded_end', 'state_version', 'status')),
-        ('attach.commit', 'recorded_merged_into', "owner['id']", ('recorded_merged_into', 'state_version')),
-    ],
-    'database/episode_timeline.py': [
-        (
-            '_attach_recorded_window.attach',
-            'status',
-            "'closed'",
-            (
-                'close_reason',
-                'closed_at',
-                'conversation_ids',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'recovered_conversation_ids',
-                'started_at',
-                'state_version',
-                'status',
-            ),
-        ),
-        (
-            'resume_recorded.resume',
-            'status',
-            "'live'",
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'state_version', 'status', 'wrap_up_requested_at'),
-        ),
-        (
-            'resume_recorded.resume',
-            'wrap_up_requested_at',
-            'None',
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'state_version', 'status', 'wrap_up_requested_at'),
-        ),
-    ],
-    'database/episodes.py': [
-        ('_closed_fields', 'status', "'closed'", ('close_reason', 'closed_at', 'status')),
-        (
-            '_reopen',
-            'status',
-            "'live'",
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'status', 'wrap_up_requested_at'),
-        ),
-        (
-            '_reopen',
-            'wrap_up_requested_at',
-            'None',
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'status', 'wrap_up_requested_at'),
-        ),
     ],
     'database/fair_use.py': [
         ('renew_fair_use_warning.apply', 'stage', "'warning'", ('stage',)),
@@ -3256,9 +3256,32 @@ FIELD_SITES = {
                 'policy',
                 'policy_source',
                 'protocol_version',
+                'provider_eligibility_source',
+                'provider_eligible_at',
                 'state',
                 'stt_route',
                 'token',
+            ),
+        )
+    ],
+    # SCA-5986: the overflow pump moves a waited GPU unit to provider_pending in the admission shape.
+    'utils/batch_pipeline/overflow_pump.py': [
+        (
+            'move_in_transaction',
+            'state',
+            'PENDING',
+            (
+                'attempt',
+                'available_at',
+                'lease_until',
+                'merge_pending',
+                'next',
+                'policy',
+                'requires_compute_admission',
+                'state',
+                'stt_route',
+                'token',
+                'vendor_overflow',
             ),
         )
     ],
@@ -3439,13 +3462,12 @@ FIELD_SITES = {
         ('waive_short_clip_summary_debt', 'summary_due_at', 'None', ('summary_due_at',))
     ],
     'utils/conversations/process_conversation.py': [
+        ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
+        ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
+        ('_process_conversation_steps', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_budget_waiting', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.processing', ('status',)),
-        ('process_conversation', 'status', 'ConversationStatus.completed', ('status',)),
-        ('process_conversation', 'status', 'ConversationStatus.completed', ('status',)),
-        ('process_conversation', 'status', 'ConversationStatus.completed', ('status',)),
-        ('process_user_expression_measurement_callback', 'status', 'task_status', ('status',)),
     ],
     'utils/conversations/summary_delivery.py': [
         (
@@ -3477,7 +3499,12 @@ FIELD_SITES = {
             'current + deadline_seconds()',
             ('summary_blocked_reason', 'summary_due_at', 'summary_empty_failures', 'summary_empty_rearms'),
         ),
-        ('stamp_projection_debt', 'summary_due_at', 'accepted + deadline_seconds()', ('summary_due_at',)),
+        (
+            'stamp_projection_debt',
+            'summary_due_at',
+            'accepted + summary_deadline_seconds(write)',
+            ('summary_due_at',),
+        ),
         ('stamp_projection_debt', 'summary_first_pending_at', 'accepted', ('summary_first_pending_at',)),
     ],
     # The one settled stamp every completed-status writer splats or applies (not the claim's family).
@@ -3671,193 +3698,6 @@ FIELD_SITES = {
                 'weighted_tokens',
             ),
         )
-    ],
-    # Per-blocker scheduling metadata only; no recording lifecycle transition.
-    'utils/episodes/compose_wait.py': [
-        (
-            'observation_updates',
-            'compose_transcript_wait_observations',
-            'merged',
-            (
-                'compose_transcript_wait_observations',
-                'compose_transcript_wait_started_at',
-                'compose_transcript_wait_until',
-            ),
-        ),
-    ],
-    'utils/episodes/composer.py': [
-        (
-            '_compose',
-            'composed_fingerprint',
-            'fingerprint(members)',
-            (
-                'compose_deferred_at',
-                'composed_fingerprint',
-                'composed_member_ids',
-                'composed_notes',
-                'composer_version',
-                'summary_needs_regeneration',
-            ),
-        ),
-        (
-            '_compose.finish',
-            'composed_fingerprint',
-            'print_',
-            (
-                'compose_deferred_at',
-                'compose_failures',
-                'composed_at',
-                'composed_fingerprint',
-                'composed_member_ids',
-                'composed_notes',
-                'composer_version',
-                'summary_needs_regeneration',
-                'usage',
-            ),
-        ),
-        (
-            '_write_single_member.finish',
-            'composed_fingerprint',
-            'print_',
-            (
-                'compose_deferred_at',
-                'compose_failures',
-                'composed_at',
-                'composed_fingerprint',
-                'composed_member_ids',
-                'composed_notes',
-                'composer_version',
-                'summary_needs_regeneration',
-            ),
-        ),
-    ],
-    'utils/episodes/home_read.py': [
-        ('project_episode', 'status', "'completed'", ('status',)),
-        (
-            'project_episode',
-            'status',
-            'status',
-            ('emoji', 'finished_at', 'gist', 'id', 'started_at', 'status', 'title'),
-        ),
-    ],
-    'utils/episodes/service.py': [
-        ('_close', 'status', "'dropped'", ('status',)),
-        ('_reconcile', 'status', "'kept' if task_id else 'dropped'", ('status',)),
-        ('dismiss_item', 'status', "'dismissed'", ('status',)),
-        (
-            'new_episode',
-            'status',
-            "'live'",
-            (
-                'applied',
-                'bullets',
-                'calendar_identity',
-                'close_reason',
-                'closed_at',
-                'closing_conversation_id',
-                'conversation_ids',
-                'created_at',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'moments',
-                'open_questions',
-                'pending_boundary',
-                'people',
-                'primary_conversation_id',
-                'provisional_items',
-                'sources',
-                'started_at',
-                'state_updated_at',
-                'status',
-                'title',
-                'usage',
-                'wrap_up_requested_at',
-            ),
-        ),
-        (
-            'new_episode',
-            'wrap_up_requested_at',
-            'None',
-            (
-                'applied',
-                'bullets',
-                'calendar_identity',
-                'close_reason',
-                'closed_at',
-                'closing_conversation_id',
-                'conversation_ids',
-                'created_at',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'moments',
-                'open_questions',
-                'pending_boundary',
-                'people',
-                'primary_conversation_id',
-                'provisional_items',
-                'sources',
-                'started_at',
-                'state_updated_at',
-                'status',
-                'title',
-                'usage',
-                'wrap_up_requested_at',
-            ),
-        ),
-        (
-            'to_wire',
-            'status',
-            "episode.get('status') or 'closed'",
-            (
-                'bullets',
-                'close_reason',
-                'closed_at',
-                'compose_deferred',
-                'conversation_ids',
-                'follow_ups',
-                'id',
-                'last_activity_at',
-                'lede',
-                'moments',
-                'people',
-                'provisional_items',
-                'sources',
-                'started_at',
-                'state_updated_at',
-                'status',
-                'timer_started_at',
-                'title',
-            ),
-        ),
-        (
-            'to_wire',
-            'status',
-            "item.get('status') or 'provisional'",
-            (
-                'action_item_id',
-                'conversation_id',
-                'created_at',
-                'due_at',
-                'explicit',
-                'id',
-                'kind',
-                'segment_offset',
-                'status',
-                'text',
-            ),
-        ),
-        ('wrap_up', 'wrap_up_requested_at', 'now', ('wrap_up_requested_at',)),
-    ],
-    'utils/episodes/state.py': [
-        ('apply_update', 'status', "'dropped'", ('status',)),
-        (
-            'apply_update',
-            'status',
-            "'provisional'",
-            ('action_item_id', 'conversation_id', 'created_at', 'id', 'segment_offset', 'status'),
-        ),
     ],
     'utils/fair_use.py': [
         (
@@ -4486,10 +4326,6 @@ FIELD_SITES = {
     'utils/other/endpoints.py': [
         ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
     ],
-    'utils/other/hume.py': [
-        ('HumeClient.request_user_expression_mersurement', 'status', 'resp.status_code', ('message', 'status')),
-        ('HumeJobCallbackModel.__init__', 'status', 'status', ('status',)),
-    ],
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))
     ],
@@ -4850,6 +4686,10 @@ KNOWN_TERMINAL_WRITERS = {
             'commit_projection.commit',
         ): 'known_extra_writer: lifecycle v3 projection; lease/revision/claim fenced',
         (
+            'database/conversations_v3.py',
+            'undo_backfill_group.undo',
+        ): 'known_extra_writer: backfill undo restores converted donors and removes backfill copies; backfill lease fenced',
+        (
             'utils/conversations/v3/service.py',
             'recording_short_path.guarded',
         ): 'in-memory completion projection after lifecycle.complete',
@@ -4910,7 +4750,7 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/conversations/lifecycle.py', 'transition'): 'owner',
         ('utils/conversations/process_conversation.py', '_store_budget_waiting'): 'unclassified',
         ('utils/conversations/process_conversation.py', '_store_deferred_conversation'): 'owner',
-        ('utils/conversations/process_conversation.py', 'process_conversation'): 'unclassified',
+        ('utils/conversations/process_conversation.py', '_process_conversation_steps'): 'unclassified',
         ('scripts/staging/replay.py', 'StagingFirestoreSeeder.seed_capture'): 'unclassified',
         ('utils/dream_canary.py', 'seed'): 'unclassified',
         ('utils/imports/limitless.py', 'process_limitless_import'): 'unclassified',

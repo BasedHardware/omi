@@ -244,6 +244,7 @@ class VirtualenvExclusionTests(unittest.TestCase):
         for relative in (
             "backend/.venv/lib/python3.11/site-packages/google/cloud/firestore_v1/client.py",
             "backend/.openapi-venv/lib/python3.11/site-packages/fake_firestore/client.py",
+            "backend/.venv-eval/lib/python3.11/site-packages/google/cloud/firestore_v1/client.py",
         ):
             self.assertTrue(_excluded(relative), relative)
 
@@ -262,7 +263,7 @@ class VirtualenvExclusionTests(unittest.TestCase):
 
 class LiteralCollectionTests(GuardFixture):
     def test_generated_python_environments_do_not_hide_first_party_work_state(self) -> None:
-        for environment in ('.venv', '.openapi-venv'):
+        for environment in ('.venv', '.openapi-venv', '.venv-eval'):
             dependency = self.root / 'backend' / environment / 'lib' / 'site-packages' / 'client.py'
             dependency.parent.mkdir(parents=True)
             dependency.write_text('def read(client, collection_id):\n    return client.collection(collection_id)\n')

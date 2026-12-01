@@ -10,19 +10,24 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// Home offers the choice only when the server reports room for waiting recordings.
+/// Activity offers the choice only when the server reports room for waiting recordings.
 class ProcessingBacklogChoiceCard extends StatelessWidget {
   const ProcessingBacklogChoiceCard({super.key});
 
-  NumberFormat _percentFormat(BuildContext context) =>
-      NumberFormat.decimalPattern(Localizations.localeOf(context).toLanguageTag())..maximumFractionDigits = 0;
+  static bool hasContent(UsageProvider? usage) => usage?.subscription?.processingBacklog?.isWaitingChoice == true;
+
+  NumberFormat _percentFormat(BuildContext context) => NumberFormat.decimalPattern(
+        Localizations.localeOf(context).toLanguageTag(),
+      )..maximumFractionDigits = 0;
 
   void _openConfirmation(BuildContext context) {
     if (!context.mounted) return;
     final label = context.l10n.processingAction;
-    unawaited(_confirm(context).catchError((Object error, StackTrace stack) {
-      OmiButton.reportOnPressedError(error, stack, label: label);
-    }));
+    unawaited(
+      _confirm(context).catchError((Object error, StackTrace stack) {
+        OmiButton.reportOnPressedError(error, stack, label: label);
+      }),
+    );
   }
 
   Future<void> _confirm(BuildContext context) async {
@@ -31,10 +36,14 @@ class ProcessingBacklogChoiceCard extends StatelessWidget {
     bool isCurrent() =>
         context.mounted && identical(context.read<UsageProvider?>(), usage) && usage.backlogDecisionSession == session;
     final l10n = context.l10n;
-    final hours = NumberFormat.decimalPattern(Localizations.localeOf(context).toLanguageTag())
-      ..maximumFractionDigits = 1;
+    final hours = NumberFormat.decimalPattern(
+      Localizations.localeOf(context).toLanguageTag(),
+    )..maximumFractionDigits = 1;
     final percent = _percentFormat(context);
-    ({String hours, String percent, bool exceedsRemaining}) displayEstimate(ProcessingBacklog backlog) => (
+    ({String hours, String percent, bool exceedsRemaining}) displayEstimate(
+      ProcessingBacklog backlog,
+    ) =>
+        (
           hours: hours.format(backlog.estimatedHours),
           percent: percent.format(backlog.estimatedPercent.round()),
           exceedsRemaining: backlog.exceedsRemaining,
@@ -83,24 +92,35 @@ class ProcessingBacklogChoiceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (backlog, submitting) = context.select<UsageProvider?, (ProcessingBacklog?, bool)>(
-      (usage) => (usage?.subscription?.processingBacklog, usage?.isProcessingBacklog ?? false),
+      (usage) => (
+        usage?.subscription?.processingBacklog,
+        usage?.isProcessingBacklog ?? false,
+      ),
     );
     if (backlog == null || !backlog.isWaitingChoice) {
       return const SizedBox.shrink();
     }
     final l10n = context.l10n;
-    final percent = _percentFormat(context).format(backlog.estimatedPercent.round());
+    final percent = _percentFormat(
+      context,
+    ).format(backlog.estimatedPercent.round());
     return Padding(
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
+      padding: const EdgeInsets.symmetric(vertical: OmiSpacing.sm),
       child: DecoratedBox(
-        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
+        decoration: BoxDecoration(
+          color: OmiColors.surface1,
+          borderRadius: OmiRadius.mdAll,
+        ),
         child: Padding(
           padding: const EdgeInsets.all(OmiSpacing.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                l10n.processingWaiting(OmiDuration.long(backlog.waitingSeconds, l10n), percent),
+                l10n.processingWaiting(
+                  OmiDuration.long(backlog.waitingSeconds, l10n),
+                  percent,
+                ),
                 style: OmiType.subhead,
               ),
               const SizedBox(height: OmiSpacing.sm),

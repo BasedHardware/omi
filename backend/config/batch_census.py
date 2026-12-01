@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from config.policy.sweep_age import PROVIDER_RUNNING_RECOVERY_SECONDS
+
 COLLECTION = 'COLLECTION'
 COLLECTION_GROUP = 'COLLECTION_GROUP'
 
@@ -438,7 +440,7 @@ JOB_ENTRIES = (
         reasons=DEAD_REASONS,
     ),
     _job('provider_pending', ceiling=400_000, alarm=_FRESH_ALARM, age_alarm_seconds=604800),
-    _job('provider_running', ceiling=50_000, alarm=_FRESH_ALARM, age_alarm_seconds=21600),
+    _job('provider_running', ceiling=50_000, alarm=_FRESH_ALARM, age_alarm_seconds=PROVIDER_RUNNING_RECOVERY_SECONDS),
     _job('provider_superseded', clock='superseded_at', ceiling=50_000),
     _job(
         'record_recovery_waiting',
@@ -788,6 +790,7 @@ JOB_STATE_MODULES = (
     'utils/batch_pipeline/retry_policy.py',
     'utils/batch_pipeline/provider_stt.py',
     'utils/batch_pipeline/provider_stt_admission.py',
+    'utils/batch_pipeline/overflow_pump.py',
     'utils/batch_pipeline/record_seal_nojob.py',
     'utils/batch_pipeline/record_lease_append.py',
     'utils/batch_pipeline/merge.py',

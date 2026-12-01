@@ -3843,7 +3843,6 @@
     },
     "microphoneAccess": "مائیکروفون کی رسائی",
     "recordAudioConversations": "آڈیو کی بات چیت ریکارڈ کریں",
-    "microphoneAccessDescription": "Omi کو آپ کی بات چیت ریکارڈ کرنے اور نقول فراہم کرنے کے لیے مائیکروفون کی رسائی کی ضرورت ہے۔",
     "screenRecording": "اسکرین ریکارڈنگ",
     "captureSystemAudioFromMeetings": "میٹنگز سے سسٹم آڈیو کیپچر کریں",
     "screenRecordingDescription": "Omi کو اپنے براؤزر پر مبنی میٹنگز سے سسٹم آڈیو کیپچر کرنے کے لیے اسکرین ریکارڈنگ کی اجازت کی ضرورت ہے۔",
@@ -3956,10 +3955,6 @@
     "reconnecting": "دوبارہ جڑ رہے ہیں…",
     "@reconnecting": {
         "description": "Status when reconnecting to audio"
-    },
-    "recordingPaused": "ریکارڈنگ موقوف",
-    "@recordingPaused": {
-        "description": "Status when recording is paused"
     },
     "recordingActive": "ریکارڈنگ فعال",
     "@recordingActive": {
@@ -5485,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "فون پر آڈیو محفوظ کریں",
+    "storeAudioOnPhone": "آڈیو فون پر رکھیں",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5493,13 +5488,9 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "تمام آڈیو ریکارڈنگز اپنے فون پر مقامی طور پر محفوظ رکھیں۔ جب غیر فعال ہو تو اسٹوریج کی جگہ بچانے کے لیے صرف ناکام اپ لوڈز رکھے جاتے ہیں۔",
+    "storeAudioDescription": "حالیہ گفتگوئیں آپ کے فون سے فوراً چلتی ہیں۔ Omi گزشتہ 7 دن کا آڈیو، 2 GB تک، رکھتا ہے اور جو آڈیو ابھی اپ لوڈ نہیں ہوا اسے ہمیشہ رکھتا ہے۔ سب کچھ رکھنے کے لیے ہمیشہ منتخب کریں۔",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
-    },
-    "enableLocalStorage": "مقامی اسٹوریج فعال کریں",
-    "@enableLocalStorage": {
-        "description": "enableLocalStorage label"
     },
     "cloudStorageEnabled": "کلاؤڈ اسٹوریج فعال کیا گیا",
     "@cloudStorageEnabled": {
@@ -8587,10 +8578,6 @@
     "@searchTranscriptOrSummary": {
         "description": "Placeholder text for search field in conversation detail page"
     },
-    "myGoal": "میرا مقصد",
-    "@myGoal": {
-        "description": "Default title for a new goal in the goal tracker widget"
-    },
     "appNotAvailable": "افسوس! ایسا لگتا ہے کہ جو ایپ آپ تلاش کر رہے ہیں وہ دستیاب نہیں ہے۔",
     "@appNotAvailable": {
         "description": "Error message shown when a deep-linked app cannot be found"
@@ -9355,7 +9342,7 @@
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "ڈیوائس کو چلانے کے لیے دبائے رکھیں جب تک یہ کمپن نہ کرے۔",
+    "pairingDescOmi": "بٹن کو دبائے رکھیں، یہاں تک کہ Omi وائبریٹ کرے۔ سرخ روشنی کا مطلب ہے کہ یہ آن ہے اور جوڑنے کے لیے تیار ہے۔",
     "@pairingDescOmi": {
         "description": "Pairing description for Omi device"
     },
@@ -9704,49 +9691,13 @@
     "@deleteSynced": {
         "description": "Menu option to delete synced recordings"
     },
-    "deleteSyncedFiles": "ہم آہنگ ریکارڈنگز حذف کریں",
-    "@deleteSyncedFiles": {
-        "description": "Dialog title for deleting synced files"
-    },
-    "deleteSyncedFilesMessage": "یہ ریکارڈنگز پہلے سے آپ کے فون میں ہم آہنگ ہو چکی ہیں۔ یہ تبدیل نہیں ہو سکتا۔",
-    "@deleteSyncedFilesMessage": {
-        "description": "Confirmation message for deleting synced files"
-    },
-    "syncedFilesDeleted": "ہم آہنگ ریکارڈنگز حذف ہو گئیں",
-    "@syncedFilesDeleted": {
-        "description": "Snackbar message after synced files deleted"
-    },
     "deletePending": "زیرِ التوا حذف کریں",
     "@deletePending": {
         "description": "Menu option to delete pending recordings"
     },
-    "deletePendingFiles": "زیرِ التوا ریکارڈنگز حذف کریں",
-    "@deletePendingFiles": {
-        "description": "Dialog title for deleting pending files"
-    },
-    "deletePendingFilesWarning": "یہ ریکارڈنگز آپ کے فون میں ہم آہنگ نہیں ہوئیں اور ہمیشہ کے لیے ضائع ہوں گی۔ یہ تبدیل نہیں ہو سکتا۔",
-    "@deletePendingFilesWarning": {
-        "description": "Warning message for deleting pending files"
-    },
-    "pendingFilesDeleted": "زیرِ التوا ریکارڈنگز حذف ہو گئیں",
-    "@pendingFilesDeleted": {
-        "description": "Snackbar message after pending files deleted"
-    },
-    "deleteAllFiles": "تمام ریکارڈنگز حذف کریں",
-    "@deleteAllFiles": {
-        "description": "Dialog title for deleting all files"
-    },
     "deleteAll": "سب حذف کریں",
     "@deleteAll": {
         "description": "Menu option to delete all recordings"
-    },
-    "deleteAllFilesWarning": "یہ ہم آہنگ اور زیرِ التوا دونوں ریکارڈنگز حذف کرے گا۔ زیرِ التوا ریکارڈنگز ہم آہنگ نہیں ہوئیں اور ہمیشہ کے لیے ضائع ہوں گی۔ یہ تبدیل نہیں ہو سکتا۔",
-    "@deleteAllFilesWarning": {
-        "description": "Warning message for deleting all files"
-    },
-    "allFilesDeleted": "تمام ریکارڈنگز حذف ہو گئیں",
-    "@allFilesDeleted": {
-        "description": "Snackbar message after all files deleted"
     },
     "nFiles": "{count} ریکارڈنگز",
     "@nFiles": {
@@ -9760,18 +9711,6 @@
     "manageStorage": "اسٹوریج منظم کریں",
     "@manageStorage": {
         "description": "Menu option and sheet title for managing recording storage"
-    },
-    "safelyBackedUp": "تیار کی گئی بات چیتیں",
-    "@safelyBackedUp": {
-        "description": "Description for synced files in manage storage sheet"
-    },
-    "notYetSynced": "ابھی آپ کے فون میں ہم آہنگ نہیں ہوا",
-    "@notYetSynced": {
-        "description": "Description for pending files in manage storage sheet"
-    },
-    "clearAll": "سب صاف کریں",
-    "@clearAll": {
-        "description": "Button label to clear all files"
     },
     "phoneKeypad": "کی پیڈ",
     "@phoneKeypad": {
@@ -10429,7 +10368,7 @@
     "deviceOnboardingStatusTurningOff": "بند ہو رہا ہے…",
     "deviceOnboardingDoubleTapTitle": "ڈبل ٹیپ حسبِ ضرورت ترتیب دیں",
     "deviceOnboardingEndConversation": "گفتگو ختم کریں",
-    "deviceOnboardingEndConversationDesc": "موجودہ گفتگو محفوظ کر کے ختم کریں",
+    "deviceOnboardingEndConversationDesc": "اس گفتگو کو محفوظ کر کے نئی گفتگو شروع کرتا ہے",
     "deviceOnboardingMuteUnmute": "میوٹ / ان میوٹ",
     "deviceOnboardingMuteUnmuteDesc": "مائیکروفون آن یا آف کریں",
     "deviceOnboardingStarConversation": "جاری گفتگو کو سٹار کریں",
@@ -10439,8 +10378,8 @@
     "deviceOnboardingContinue": "جاری رکھیں",
     "deviceOnboardingFinish": "مکمل کریں",
     "deviceOnboardingIntroTitle": "اپنے Omi کو جانیں",
-    "deviceOnboardingIntroSubtitle": "لائیو ٹرانسکرپشن، سوال پوچھنے اور ڈبل ٹیپ شارٹ کٹ کو آزمائیں۔",
-    "deviceOnboardingIntroDuration": "تقریباً 1 منٹ",
+    "deviceOnboardingIntroSubtitle": "ایک مختصر عملی تعارف۔",
+    "deviceOnboardingIntroDuration": "تقریباً 2 منٹ",
     "quoteJumpToTime": "{duration} پر جائیں",
     "quoteShowSources": "ذرائع دکھائیں",
     "jumpToLatestMessage": "تازہ ترین پیغام پر جائیں",
@@ -10622,8 +10561,6 @@
     "moreOptions": "مزید اختیارات",
     "filterByDate": "تاریخ کے مطابق فلٹر کریں",
     "memoryGraph": "یادداشت کا گراف",
-    "guidedVoiceExperience": "{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here's what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here's what I'll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn't transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn't start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}",
-    "voiceIntroduction": "{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don't want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}",
     "voiceRecognitionStatus": "{status, select, ready{آواز شناخت کے لیے تیار ہے} saved_sample_awaiting_embedding{نمونہ محفوظ ہے؛ آواز کی پروسیسنگ ابھی درکار ہے} not_learned{آواز سیکھی نہیں گئی} other{آواز کی حالت نامعلوم ہے}}",
     "tagSpeakerIncludingLaterSpeech": "اس اسپیکر کی بعد کی گفتگو بھی ٹیگ کریں",
     "updateSummaryWithNewNames": "نئے ناموں کے ساتھ خلاصہ اپ ڈیٹ کریں",
@@ -10899,7 +10836,6 @@
     "speakerTagPromptDontKnow": "کوئی جسے میں نہیں جانتا",
     "speakerTagPromptNotSure": "یقین نہیں",
     "speakerTagPromptPlayClip": "کلپ چلائیں",
-    "speakerTagPromptProgress": "{current}/{total}",
     "speakerTagPromptSaveVoicesTitle": "جن لوگوں کا نام آپ دیں ان کی آوازیں یاد رکھیں",
     "speakerTagPromptSaveVoicesBody": "Omi اگلی بار پہچاننے کے لیے آواز کا ایک مختصر نمونہ رکھتا ہے۔ آپ اسے کسی بھی وقت ترتیبات میں تبدیل کر سکتے ہیں۔",
     "speakerTagPromptThanks": "شکریہ! Omi آوازیں پہچاننے میں مزید بہتر ہو جائے گا۔",
@@ -11537,7 +11473,6 @@
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "ماہانہ بل کیا جائے گا",
     "paywallTrialBilledYearly": "سالانہ بل کیا جائے گا",
-    "paywallTrialSaveAmount": "{amount} بچائیں",
     "paywallTrialCta": "{price} میں شروع کریں",
     "paywallTrialCodeHint": "Omi Pro کوڈ ہے؟ اسے اگلی اسکرین پر درج کریں۔",
     "paywallTrialCancelNote": "کسی بھی وقت منسوخ کریں۔ کوئی فیس نہیں، کوئی جرمانہ نہیں۔",
@@ -11559,7 +11494,7 @@
     "syncDetailsTransferSpeed": "منتقلی کی رفتار",
     "syncDetailsWaitingOnOmi": "Omi پر منتظر",
     "syncDetailsWaitingOnPhone": "اس فون پر منتظر",
-    "syncDetailsTranscribing": "اپ لوڈ ہو گیا، سرور کا انتظار ہے",
+    "syncDetailsTranscribing": "ٹرانسکرائب ہو رہا ہے",
     "syncDetailsAudioFiles": "آڈیو فائلیں",
     "syncDetailsServerJobs": "سرور جابز (مکمل / کل)",
     "syncDetailsCopy": "سپورٹ کے لیے تفصیلات کاپی کریں",
@@ -11600,8 +11535,6 @@
     "onboardingOmiNotOrdered": "ابھی آرڈر نہیں کیا",
     "onboardingOmiOrdered": "میں نے آرڈر کر دیا ہے",
     "onboardingPermissionTapToFix": "ٹھیک کرنے کے لیے ٹیپ کریں",
-    "homePendingTitle": "گفتگوئیں آ رہی ہیں",
-    "homePendingCatchingUp": "پچھلی آڈیو پر کارروائی ہو رہی ہے",
     "onTheWayTitle": "راستے میں",
     "onTheWayAlmostReady": "تقریباً تیار",
     "onTheWayRecordingCount": "{count, plural, =1{1 ریکارڈنگ} other{{count} ریکارڈنگز}}",
@@ -11872,7 +11805,6 @@
     "syncDeleteKeptUploading": "کچھ حصے اب بھی اپلوڈ ہو رہے ہیں اور محفوظ رکھے گئے ہیں",
     "syncRejectionServer": "سرور نے مسترد کیا",
     "syncRejectionTooLarge": "بہت بڑا",
-    "deviceOnPhoneQueue": "فون پر {duration}",
     "syncCardUploadsPaused": "اپلوڈز چند لمحے کے لیے روک دیے گئے ہیں — یہ خودکار طور پر دوبارہ شروع ہوں گے",
     "episodeContinues": "“{title}” جاری ہے",
     "episodeLiveSince": "· {time} سے",
@@ -11882,8 +11814,6 @@
     "livePreviewNoEngineBody": "آپ کے الفاظ کہنے کے ایک دو منٹ بعد یہاں ظاہر ہوتے ہیں۔",
     "livePreviewOnPhoneDivider": "ابھی، اس فون پر",
     "livePreviewTurnOnLiveText": "براہِ راست متن آن کریں",
-    "deviceCatchUpOnItsWay": "راستے میں ہے",
-    "deviceCatchUpWhenOnline": "آن لائن ہونے پر",
     "onTheWayUploadsByItself": "خود بخود اپ لوڈ ہو جاتا ہے۔ جیسے ہی یہ پہنچتا ہے، بات چیتیں بنتی جاتی ہیں۔",
     "onTheWayUploadsWhenOnline": "جیسے ہی آپ دوبارہ آن لائن ہوں گے، خود بخود اپ لوڈ ہو جائے گا۔ جیسے ہی یہ پہنچتا ہے، بات چیتیں بنتی جاتی ہیں۔",
     "onTheWayDayUploading": "اپ لوڈ ہو رہا ہے",
@@ -11915,8 +11845,6 @@
     "syncStallAlertBody": "آپ کے Omi سے {hours} گھنٹوں سے زیادہ کوئی ریکارڈنگ سنک نہیں ہوئی۔ اپنے ڈیوائس کا کنکشن چیک کرنے کے لیے Omi کھولیں۔",
     "activityAttentionSyncStalledTitle": "Omi سنک نہیں ہو رہا",
     "activityAttentionSyncStalledSubtitle": "{hours} گھنٹوں سے زیادہ کوئی ریکارڈنگ سنک نہیں ہوئی",
-    "dailyRecapsOnHome": "ہوم پر روزانہ خلاصے",
-    "dailyRecapsOnHomeDescription": "ہوم کے اوپر اپنے تازہ ترین خلاصے دکھائیں۔",
     "yearlySwitchTitle": "سالانہ پر منتقل کریں",
     "yearlySwitchRowSavings": "سال میں {amount} بچائیں",
     "yearlySwitchHomeTitle": "سالانہ ادائیگی سے سال میں {amount} بچائیں",
@@ -11936,7 +11864,6 @@
     "chatAppsCodeExpiredMessageIn": "نیا کوڈ حاصل کریں اور اسے {app} سے بھیجیں۔",
     "episodeWritingNotes": "نوٹس لکھے جا رہے ہیں…",
     "homeStepTranscribing": "ٹرانسکرائب ہو رہا ہے…",
-    "homeRecordingsCount": "{count, plural, one{{count} ریکارڈنگ} other{{count} ریکارڈنگز}}",
     "episodeWritingNotesDetail": "پہلے ٹرانسکرپٹ مکمل کر رہے ہیں۔ آپ یہ صفحہ چھوڑ سکتے ہیں۔",
     "episodeCoversUpTo": "{time} تک · ختم ہونے پر مکمل نوٹس",
     "liveTranscribedUpTo": "{time} تک ٹرانسکرائب ہوا",
@@ -11962,7 +11889,6 @@
     "episodeOnDeviceNotesFootnote": "آپ بولتے وقت آپ کے فون پر تیار ہوتی ہیں۔ مکمل نوٹس حتمی نقل کے ساتھ آئیں گے۔",
     "episodeOnThisPhone": "اس فون پر",
     "livePreviewNoEngineTitle": "محفوظ طریقے سے ریکارڈ ہو رہا ہے",
-    "onTheWayCatchingUp": "{duration} کا کام مکمل ہو رہا ہے",
     "onTheWayDetailsForSupport": "سپورٹ کے لیے تفصیلات",
     "homeNoiseFoldHidden": "{count, plural, =1{1 مختصر کلپ چھپایا گیا} other{{count} مختصر کلپس چھپائے گئے}}",
     "homeNoiseFoldShow": "دکھائیں",
@@ -12325,5 +12251,144 @@
     "playStripePlanPaused": "آپ کا {plan} پلان روک دیا گیا ہے۔",
     "firmwareNewestSupportedForDevice": "آپ کا ڈیوائس پہلے ہی سپورٹ شدہ تازہ ترین فرم ویئر ورژن پر ہے",
     "firmwareSyncRecordingsFirstTitle": "پہلے اپنی ریکارڈنگز سنک کریں",
-    "firmwareSyncRecordingsFirstMessage": "کچھ ریکارڈنگز ابھی آپ کے ڈیوائس پر ہیں۔ انہیں فون پر سنک ہونے دیں، پھر اپڈیٹ شروع کریں۔"
+    "firmwareSyncRecordingsFirstMessage": "کچھ ریکارڈنگز ابھی آپ کے ڈیوائس پر ہیں۔ انہیں فون پر سنک ہونے دیں، پھر اپڈیٹ شروع کریں۔",
+    "batteryRestartToRefresh": "ریفریش کرنے کے لیے Omi کو دوبارہ شروع کریں",
+    "onTheWayAllowanceHeldTitle": "آپ کے منٹ تجدید ہونے پر {date} کو پروسیس ہوں گے",
+    "onTheWayAllowanceHeldUpgrade": "یا پلان اپ گریڈ کے ساتھ انہیں فوراً پروسیس کریں",
+    "onTheWayDayProcessesOn": "{date} کو پروسیس ہوں گے",
+    "transcriptHoldLineHint": "بولنے والے کا نام رکھنے کے لیے کسی سطر کو دبا کر رکھیں۔",
+    "experimentalDesign": "تجرباتی ڈیزائن",
+    "experimentalDesignDescription": "ریلیز سے پہلے نیا ڈیزائن آزمائیں۔",
+    "endConversationShort": "ختم",
+    "storageUploadedTitle": "پہلے ہی اپ لوڈ ہو چکا ہے",
+    "storageUploadedSubtitle": "ٹرانسکرپٹ ہو چکا ہے۔ فون سے کاپی ہٹانے پر کچھ بھی ضائع نہیں ہوگا۔",
+    "storageFreeUpSpace": "جگہ خالی کریں",
+    "storageNotUploadedTitle": "ابھی اپ لوڈ نہیں ہوا",
+    "storageOnThisPhone": "اس فون پر",
+    "storageOnYourOmi": "آپ کے Omi پر",
+    "storageOnPhoneAndOmi": "اس فون پر {phone} · آپ کے Omi پر {device}",
+    "storageNotUploadedWarning": "حذف کرنے سے یہ آڈیو ہمیشہ کے لیے ختم ہو جائے گا۔",
+    "storageDeleteEverything": "سب کچھ حذف کریں",
+    "storageFreeUpTitle": "{duration} کی جگہ خالی کریں؟",
+    "storageFreeUpMessage": "جو آڈیو پہلے ہی ٹرانسکرپٹ ہو چکا ہے اس کی اس فون والی کاپی حذف ہو جائے گی۔ آپ کی بات چیتیں باقی رہیں گی۔",
+    "storageDeletePendingTitle": "{duration} آڈیو حذف کریں؟",
+    "storageDeletePendingMessage": "یہ آڈیو اپ لوڈ نہیں ہوا، اس لیے اسے واپس حاصل نہیں کیا جا سکتا۔ حذف ہونے کے دوران سنکنگ رک جائے گی۔",
+    "storageDeleteAllTitle": "تمام {duration} آڈیو حذف کریں؟",
+    "storageDeleteAllMessage": "اس میں {duration} شامل ہے جو اپ لوڈ نہیں ہوا اور واپس حاصل نہیں ہو سکتا۔ حذف ہونے کے دوران سنکنگ رک جائے گی۔",
+    "storageDeleteAllUploadedMessage": "اس فون پر محفوظ ہر ریکارڈنگ حذف ہو جائے گی۔ آپ کی بات چیتیں باقی رہیں گی۔",
+    "storageClearStopping": "سنکنگ روکی جا رہی ہے…",
+    "storageClearDeleting": "حذف کیا جا رہا ہے… {progress}",
+    "storageClearVerifying": "چیک کیا جا رہا ہے کہ کیا باقی ہے…",
+    "storageClearDone": "{duration} حذف ہو گیا",
+    "storageClearPartial": "{deleted} حذف ہو گیا۔ {remaining} حذف نہیں ہو سکا۔",
+    "storageClearOmiUnreachable": "{duration} ابھی بھی آپ کے Omi پر ہے۔ اسے کنیکٹ کریں اور دوبارہ کوشش کریں۔",
+    "storageClearFailed": "حذف نہیں ہو سکا۔ دوبارہ کوشش کریں۔",
+    "syncDetailsBeingChecked": "محفوظ شدہ گفتگوؤں کی بیک اپ کاپیاں",
+    "homeLockedTitle": "{count, plural, =1{1 ریکارڈنگ انتظار میں ہے} other{{count} ریکارڈنگز انتظار میں ہیں}}",
+    "homeLockedSubtitle": "محفوظ رکھی گئی · پڑھنے کے لیے ان لاک کریں",
+    "homeLockedSubtitleNoPlans": "آپ کے کوٹے کے ری سیٹ ہونے تک محفوظ رکھی گئی",
+    "homeTakingLonger": "عام طور سے زیادہ وقت لگ رہا ہے",
+    "homeFinishingOpensWhenReady": "تیار ہوتے ہی کھل جائے گی",
+    "activityOnThisPhone": "اس فون پر",
+    "activityOnThisPhoneSummary": "{count, plural, =1{1 ریکارڈنگ، صرف اس فون پر محفوظ ہے} other{{count} ریکارڈنگز، صرف اس فون پر محفوظ ہیں}}",
+    "activityTranscribeAll": "سب ٹرانسکرائب کریں",
+    "homeRowCouldNotFinish": "“{title}” مکمل نہیں ہو سکی",
+    "homeRowCouldNotFinishUntitled": "ایک بات چیت مکمل نہیں ہو سکی",
+    "homeRecordingCouldNotSend": "ایک ریکارڈنگ بھیجی نہیں جا سکی",
+    "cancelCheckMyOmi": "میرا Omi چیک کریں",
+    "playbackSkipBack": "{seconds} سیکنڈ پیچھے",
+    "pairingHavingTrouble": "پریشانی ہو رہی ہے؟",
+    "deviceNotUploading": "اپ لوڈ نہیں ہو رہا",
+    "permissionPrimingBlocked": "یہ سیٹنگز میں بند ہے۔ اسے استعمال کرنے کے لیے وہاں آن کریں۔",
+    "localAudioKeepRecent": "گزشتہ 7 دن",
+    "permissionPrimingLocationCta": "لوکیشن کی اجازت دیں",
+    "pairingConnecting": "کنیکٹ ہو رہا ہے…",
+    "pairingLookingForOmi": "آپ کا Omi تلاش کیا جا رہا ہے…",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 ریکارڈنگ اس فون پر محفوظ ہے۔ Omi خودکار طور پر دوبارہ کوشش کرے گا۔} other{{count} ریکارڈنگز اس فون پر محفوظ ہیں۔ Omi خودکار طور پر دوبارہ کوشش کرے گا۔}}",
+    "firstMemoryCouldNotStart": "Omi سننا شروع نہیں کر سکا۔ آپ ابھی اسے چھوڑ سکتے ہیں۔",
+    "playbackSpeedChange": "رفتار کو {speed} پر تبدیل کریں",
+    "localAudioKeepAlways": "ہمیشہ",
+    "deviceOnboardingDoubleTapMute": "میوٹ / ان میوٹ",
+    "consentPromisesTitle": "آپ کی گفتگو آپ ہی کی رہتی ہے",
+    "firstMemoryGotYourVoice": "آپ کی آواز پہچان لی گئی",
+    "paywallTrialPerMonth": "{price}/ماہ",
+    "firstMemoryKeepTalking": "بات کرتے رہیں…",
+    "pairingPickerClosed": "پیئرنگ ونڈو بند کر دی گئی۔",
+    "syncCardNoNewRecordings": "سنک کرنے کے لیے کوئی نئی ریکارڈنگ نہیں",
+    "paywallTrialBilledYearlyAt": "سالانہ {price} چارج ہوگا",
+    "localAudioKeepRecentConfirmTitle": "صرف گزشتہ 7 دن رکھیں؟",
+    "pairingSetupFailed": "سیٹ اپ مکمل نہیں ہوا۔ اپنی ڈیوائس کو فون کے قریب رکھیں اور دوبارہ کوشش کریں۔",
+    "consentPromiseOpenSource": "Omi اوپن سورس ہے، اس لیے کوئی بھی دیکھ سکتا ہے کہ یہ کیا کرتا ہے۔",
+    "deviceCatchUpFromOmi": "آپ کے Omi سے",
+    "paywallTrialSavePercent": "{percent}% بچائیں",
+    "localAudioKeepDays": "{days} دن",
+    "permissionPrimingNotificationsSample": "Sam کے ساتھ آپ کی چیٹ: بھیجنے کے لیے 3 فالو اپس",
+    "firstMemoryListeningDevice": "آپ کے Omi کے ذریعے سن رہا ہے",
+    "permissionPrimingBackgroundTitle": "Omi کو پس منظر میں کام کرنے دیں",
+    "deviceAlsoCatchingUp": "آپ کے Omi سے بھی منتقل ہو رہا ہے",
+    "localAudioKeepCurrentSubtitle": "آپ کی موجودہ سیٹنگ۔ اسے تبدیل کرنے کے لیے نیچے ایک انتخاب کریں۔",
+    "firstMemoryFreeTalkDevice": "بس بات کریں۔ آپ کا Omi پہلے ہی سن رہا ہے، کسی بٹن کی ضرورت نہیں۔",
+    "deviceOnboardingSkipStep": "یہ مرحلہ چھوڑ دیں",
+    "consentPromiseNoTraining": "ہمارے AI پارٹنرز آپ کی گفتگو سے اپنے ماڈلز کو تربیت نہیں دیتے۔",
+    "speakerTalkTime": "بات کرنے کا وقت {duration}",
+    "deviceSafeOnPhone": "اس فون پر محفوظ",
+    "firstMemoryFreeTalkHints": "مثال کے طور پر: آپ کس کام پر ہیں، تفریح کے لیے کیا کرتے ہیں، یا اس ہفتے کس سے ملیں گے۔",
+    "pairingReadyTitle": "آپ کا Omi تیار ہے",
+    "uploadsNotGoingThrough": "اپ لوڈ نہیں ہو رہے",
+    "pairingAddDeviceHint": "اپنی ڈیوائس آن کریں اور اسے فون کے قریب رکھیں، پھر ڈیوائس شامل کریں پر ٹیپ کریں۔",
+    "pairingAddDevice": "ڈیوائس شامل کریں",
+    "localAudioKeepRecentConfirmMessage": "7 دن سے پرانا آڈیو اس فون سے ہٹا دیا جائے گا۔ آپ کی گفتگوئیں برقرار رہیں گی، اور Omi کے کلاؤڈ میں محفوظ آڈیو بھی وہیں رہے گا۔",
+    "speakerClipPlay": "{time} پر کلپ چلائیں",
+    "syncDetailsCouldNotUpload": "اپ لوڈ نہیں ہو سکا",
+    "firstMemoryFreeTalkPhone": "بس بات کریں۔ فی الحال Omi آپ کے فون کے ذریعے سن رہا ہے۔",
+    "consentPromiseEncrypted": "منتقلی اور محفوظ ہونے کے دوران خفیہ کردہ۔",
+    "paywallTrialYearlyTerms": "{days} دن مفت، پھر {perMonth}/ماہ، سالانہ {price} چارج ہوگا",
+    "deviceUploadingQueue": "{duration} اپ لوڈ ہو رہا ہے",
+    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ پہلے اسے مکمل کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
+    "speakerClipStop": "کلپ روکیں",
+    "localAudioKeepAlwaysSubtitle": "ہر ریکارڈنگ اس فون پر رہتی ہے۔",
+    "firstMemoryTranscriptPlaceholder": "آپ کی باتیں بولتے وقت یہاں نظر آئیں گی۔",
+    "pairingPickerUnavailable": "پیئرنگ ونڈو نہیں کھل سکی۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔",
+    "pairingLookingForDevice": "آپ کی ڈیوائس تلاش کی جا رہی ہے…",
+    "localAudioKeepRecentConfirmAction": "پرانا آڈیو ہٹائیں",
+    "firstMemoryMicrophoneNeeded": "آپ کو سننے کے لیے Omi کو مائیکروفون درکار ہے۔",
+    "firstMemoryAllowMicrophone": "مائیکروفون کی اجازت دیں",
+    "permissionPrimingLocationSample": "Sam کے ساتھ کافی · شہر کا مرکز",
+    "firstMemoryListeningPhone": "آپ کے فون کے ذریعے سن رہا ہے",
+    "permissionPrimingLocationTitle": "یاد رکھیں کہ باتیں کہاں ہوئیں",
+    "firstMemoryFreeTalkTitle": "Omi کو اپنے ہفتے کے بارے میں بتائیں",
+    "onTheWayMovingFromOmi": "آڈیو آپ کے Omi سے اس فون پر منتقل ہو رہا ہے۔ آڈیو پہنچتے ہی گفتگوئیں ظاہر ہوتی جائیں گی۔",
+    "pairingConnectFailed": "کنیکٹ نہیں ہو سکا۔ دیکھیں کہ اس کی روشنی سرخ ہے اور یہ فون کے پاس ہے، یا کوئی دوسرا آلہ منتخب کریں۔",
+    "permissionPrimingLocationBody": "Omi ہر گفتگو کی جگہ نوٹ کرتا ہے تاکہ آپ بعد میں جگہ کے لحاظ سے اسے تلاش کر سکیں۔ آپ اسے کسی بھی وقت سیٹنگز میں تبدیل کر سکتے ہیں۔",
+    "deviceOnboardingEndConversationSaved": "محفوظ ہو گیا۔ نئی گفتگو شروع ہو گئی۔",
+    "permissionPrimingNotificationsCta": "اطلاعات کی اجازت دیں",
+    "localAudioKeepUntilDeleted": "جب تک آپ حذف نہ کریں",
+    "pairingHoldCloseTitle": "Omi کو اپنے فون کے قریب رکھیں",
+    "consentPromiseDeleteAnytime": "کسی بھی گفتگو یا اپنا تمام ڈیٹا کسی بھی وقت حذف کریں۔",
+    "permissionPrimingNotificationsTitle": "تیار ہوتے ہی فالو اپس حاصل کریں",
+    "pairingConnected": "کنیکٹ ہو گیا",
+    "localAudioKeepRecentSubtitle": "حالیہ گفتگوئیں فوراً چلتی ہیں۔ 2 GB تک۔",
+    "playbackSkipForward": "{seconds} سیکنڈ آگے",
+    "voiceProfileNotesOnTheWay": "آپ کے نوٹس ہوم پر جا رہے ہیں",
+    "permissionPrimingNotificationsBody": "Omi گفتگو کے خلاصے، کاموں کی یاددہانیاں اور آپ کی ایپس کے جوابات بھیجتا ہے۔ آپ اسے کسی بھی وقت سیٹنگز میں تبدیل کر سکتے ہیں۔",
+    "pairingWakeStepPress": "بٹن کو دبائے رکھیں، یہاں تک کہ Omi وائبریٹ کرے۔",
+    "pairingWakeStepLight": "سرخ روشنی دیکھیں، جو مسلسل جل رہی ہو یا جھپک رہی ہو۔ سرخ روشنی کا مطلب ہے کہ یہ آن ہے اور جوڑنے کے لیے تیار ہے۔ پہلے سے سرخ ہے؟ آپ تیار ہیں۔",
+    "pairingWakeStepClose": "اسے اپنے فون کے پاس رکھیں، پھر جاری رکھیں پر ٹیپ کریں۔",
+    "pairingChooseDifferentDevice": "کوئی دوسرا آلہ منتخب کریں",
+    "pairingStillConnecting": "ابھی بھی کنیکٹ ہو رہا ہے… دیکھیں کہ اس کی روشنی سرخ ہے اور یہ فون کے بالکل پاس ہے۔",
+    "pairingSwitchingDevice": "اس آلے کو روک رہے ہیں…",
+    "pairingHelpTitle": "جوڑنے میں مدد",
+    "pairingHelpLightTitle": "روشنی کا مطلب",
+    "pairingHelpLightRed": "سرخ: آن ہے اور جوڑنے کے لیے تیار ہے",
+    "pairingHelpLightBlinking": "جھپکتی سرخ: آن ہے اور فون کے گھڑی سیٹ کرنے کا انتظار کر رہا ہے",
+    "pairingHelpLightBlue": "نیلی: فون سے کنیکٹ ہے",
+    "pairingHelpLightOff": "کوئی روشنی نہیں: بند ہے یا بیٹری خالی ہے۔ اسے چند منٹ چارج کریں۔",
+    "pairingHelpPowerTitle": "آن اور آف کرنا",
+    "pairingHelpTurnOn": "آن کرنے کے لیے: بٹن کو دبائے رکھیں، یہاں تک کہ Omi وائبریٹ کرے۔",
+    "pairingHelpTurnOff": "آف کرنے کے لیے: بٹن کو 3 سیکنڈ تک دبائے رکھیں۔",
+    "pairingHelpWaitAfterOff": "ابھی ابھی آف کیا ہے؟ دوبارہ آن کرنے سے پہلے چند سیکنڈ انتظار کریں۔",
+    "pairingHelpStillTitle": "ابھی بھی کنیکٹ نہیں ہو رہا؟",
+    "pairingHelpKeepClose": "Omi کو فون کے بالکل پاس رکھیں اور بلوٹوتھ آن رکھیں۔",
+    "pairingHelpRestart": "Omi کو آف کرکے دوبارہ آن کریں، پھر دوبارہ کوشش کریں۔",
+    "pairingHelpOtherDevices": "کوئی دوسرا آلہ استعمال کر رہے ہیں؟ تمام معاون آلات دیکھیں"
 }

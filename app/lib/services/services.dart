@@ -9,6 +9,7 @@ import 'package:flutter_sound/flutter_sound.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/mic/mic_arbiter.dart';
 import 'package:omi/services/mic/native_mic_recorder_service.dart';
 import 'package:omi/services/sockets.dart';
@@ -46,8 +47,14 @@ class ServiceManager {
           )
         : sm._mic;
     sm._device = DeviceService();
+    // iOS 18+: saved devices move to Apple's accessory setup on the first launch after the update;
+    // reconnect the saved one as soon as that finishes rather than waiting for the next trigger.
+    AccessorySetup.instance.listen();
+    AccessorySetup.instance.events.where((event) => event.name == 'migrationFinished').listen((event) {
+      if (event.ids('migrated').isNotEmpty) unawaited(sm._device.reconnectSavedDevice('accessory_migrated'));
+    });
     sm._socket = SocketServicePool();
-    sm._wal = WalService();
+    sm._wal = WalService(fleetConnection: sm._device.connectionFor);
 
     return sm;
   }

@@ -505,7 +505,7 @@ def payment_router(monkeypatch):
         stripe_subscription_id='sub_prepaid',
         current_period_end=NOW + 30 * DAY,
     )
-    monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: row)
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kwargs: row)
     monkeypatch.setattr(payment.users_db, 'set_user_cancellation_feedback', lambda *a: pytest.fail('stored'))
     modified = []
 

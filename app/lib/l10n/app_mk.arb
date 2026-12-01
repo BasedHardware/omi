@@ -3843,7 +3843,6 @@
     },
     "microphoneAccess": "Приступ на микрофон",
     "recordAudioConversations": "Запиши аудио разговори",
-    "microphoneAccessDescription": "Omi треба приступ на микрофон за да запише твои разговори и да обезбеди транскрипции.",
     "screenRecording": "Снимање на екран",
     "captureSystemAudioFromMeetings": "Прилози системски аудио од состаноци",
     "screenRecordingDescription": "Omi треба дозвола за снимање на екран за да прилози системски аудио од твои состаноци преку веб-прелистувач.",
@@ -3956,10 +3955,6 @@
     "reconnecting": "Повторно поврзување…",
     "@reconnecting": {
         "description": "Status when reconnecting to audio"
-    },
-    "recordingPaused": "Снимањето е паузирано",
-    "@recordingPaused": {
-        "description": "Status when recording is paused"
     },
     "recordingActive": "Снимањето е активно",
     "@recordingActive": {
@@ -5485,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Складирај аудио на телефонот",
+    "storeAudioOnPhone": "Чувај аудио на телефонот",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5493,13 +5488,9 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Задржи ги сите аудио снимки складирани локално на твој телефон. Кога е деактивирано, само неуспешните преноси се задржуваат за да заштедиш простор за складирање.",
+    "storeAudioDescription": "Неодамнешните разговори се репродуцираат веднаш од телефонот. Omi ги чува снимките од последните 7 дена (до 2 GB) и секогаш го чува аудиото што сè уште не е прикачено. Изберете „Секогаш“ за да задржите сè.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
-    },
-    "enableLocalStorage": "Активирај локално складирање",
-    "@enableLocalStorage": {
-        "description": "enableLocalStorage label"
     },
     "cloudStorageEnabled": "Облачно складирање активирано",
     "@cloudStorageEnabled": {
@@ -8587,10 +8578,6 @@
     "@searchTranscriptOrSummary": {
         "description": "Placeholder text for search field in conversation detail page"
     },
-    "myGoal": "Мојата цел",
-    "@myGoal": {
-        "description": "Default title for a new goal in the goal tracker widget"
-    },
     "appNotAvailable": "Ој! Изгледа дека апликацијата што ја бараш не е достапна.",
     "@appNotAvailable": {
         "description": "Error message shown when a deep-linked app cannot be found"
@@ -9355,7 +9342,7 @@
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "Притисни и држи го уредот додека не трепери за да го вклучиш.",
+    "pairingDescOmi": "Притискајте го копчето додека Omi не завибрира. Црвеното светло значи дека е вклучен и подготвен за спарување.",
     "@pairingDescOmi": {
         "description": "Pairing description for Omi device"
     },
@@ -9704,49 +9691,13 @@
     "@deleteSynced": {
         "description": "Menu option to delete synced recordings"
     },
-    "deleteSyncedFiles": "Избриши синхронизирани записи",
-    "@deleteSyncedFiles": {
-        "description": "Dialog title for deleting synced files"
-    },
-    "deleteSyncedFilesMessage": "Овие записи веќе се синхронизирани на твојот телефон. Ова не може да се откаже.",
-    "@deleteSyncedFilesMessage": {
-        "description": "Confirmation message for deleting synced files"
-    },
-    "syncedFilesDeleted": "Синхронизирани записи избришани",
-    "@syncedFilesDeleted": {
-        "description": "Snackbar message after synced files deleted"
-    },
     "deletePending": "Избриши во очекување",
     "@deletePending": {
         "description": "Menu option to delete pending recordings"
     },
-    "deletePendingFiles": "Избриши записи во очекување",
-    "@deletePendingFiles": {
-        "description": "Dialog title for deleting pending files"
-    },
-    "deletePendingFilesWarning": "Овие записи НЕ се синхронизирани на твојот телефон и трајно ќе се изгубат. Ова не може да се откаже.",
-    "@deletePendingFilesWarning": {
-        "description": "Warning message for deleting pending files"
-    },
-    "pendingFilesDeleted": "Записи во очекување избришани",
-    "@pendingFilesDeleted": {
-        "description": "Snackbar message after pending files deleted"
-    },
-    "deleteAllFiles": "Избриши ги сите записи",
-    "@deleteAllFiles": {
-        "description": "Dialog title for deleting all files"
-    },
     "deleteAll": "Избриши сите",
     "@deleteAll": {
         "description": "Menu option to delete all recordings"
-    },
-    "deleteAllFilesWarning": "Ќе ги избришеш и синхронизираните и записите во очекување. Записите во очекување НЕ се синхронизирани и трајно ќе се изгубат. Ова не може да се откаже.",
-    "@deleteAllFilesWarning": {
-        "description": "Warning message for deleting all files"
-    },
-    "allFilesDeleted": "Сите записи избришани",
-    "@allFilesDeleted": {
-        "description": "Snackbar message after all files deleted"
     },
     "nFiles": "{count} записи",
     "@nFiles": {
@@ -9760,18 +9711,6 @@
     "manageStorage": "Управување со складирање",
     "@manageStorage": {
         "description": "Menu option and sheet title for managing recording storage"
-    },
-    "safelyBackedUp": "Создадени разговори",
-    "@safelyBackedUp": {
-        "description": "Description for synced files in manage storage sheet"
-    },
-    "notYetSynced": "Сé уште не е синхронизирано на твојот телефон",
-    "@notYetSynced": {
-        "description": "Description for pending files in manage storage sheet"
-    },
-    "clearAll": "Исчисти сё",
-    "@clearAll": {
-        "description": "Button label to clear all files"
     },
     "phoneKeypad": "Табела со броеви",
     "@phoneKeypad": {
@@ -10429,7 +10368,7 @@
     "deviceOnboardingStatusTurningOff": "Се исклучува…",
     "deviceOnboardingDoubleTapTitle": "Прилагодете го двојниот допир",
     "deviceOnboardingEndConversation": "Заврши разговор",
-    "deviceOnboardingEndConversationDesc": "Зачувај и заврши го тековниот разговор",
+    "deviceOnboardingEndConversationDesc": "Го зачувува овој разговор и започнува нов",
     "deviceOnboardingMuteUnmute": "Исклучи / вклучи звук",
     "deviceOnboardingMuteUnmuteDesc": "Вклучи или исклучи го микрофонот",
     "deviceOnboardingStarConversation": "Означи го разговорот со ѕвезда",
@@ -10439,8 +10378,8 @@
     "deviceOnboardingContinue": "Продолжи",
     "deviceOnboardingFinish": "Заврши",
     "deviceOnboardingIntroTitle": "Запознајте се со вашиот Omi",
-    "deviceOnboardingIntroSubtitle": "Пробајте живо транскрибирање, поставување прашање и кратенката со двојно допрување.",
-    "deviceOnboardingIntroDuration": "Околу 1 минута",
+    "deviceOnboardingIntroSubtitle": "Кратка практична обиколка.",
+    "deviceOnboardingIntroDuration": "Околу 2 минути",
     "quoteJumpToTime": "Оди на {duration}",
     "quoteShowSources": "Прикажи извори",
     "jumpToLatestMessage": "Оди до последната порака",
@@ -10622,8 +10561,6 @@
     "moreOptions": "Повеќе опции",
     "filterByDate": "Филтрирај по датум",
     "memoryGraph": "Граф на спомени",
-    "guidedVoiceExperience": "{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here's what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here's what I'll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn't transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn't start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}",
-    "voiceIntroduction": "{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don't want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}",
     "voiceRecognitionStatus": "{status, select, ready{Гласот е подготвен за препознавање} saved_sample_awaiting_embedding{Примерокот е зачуван, се чека обработка на гласот} not_learned{Гласот не е научен} other{Статусот на гласот е непознат}}",
     "tagSpeakerIncludingLaterSpeech": "Означи го и подоцнежниот говор на овој говорник",
     "updateSummaryWithNewNames": "Ажурирај го резимето со новите имиња",
@@ -10899,7 +10836,6 @@
     "speakerTagPromptDontKnow": "Некој што не го познавам",
     "speakerTagPromptNotSure": "Не сум сигурен",
     "speakerTagPromptPlayClip": "Пушти го исечокот",
-    "speakerTagPromptProgress": "{current} од {total}",
     "speakerTagPromptSaveVoicesTitle": "Запомни ги гласовите на луѓето што ги именуваш",
     "speakerTagPromptSaveVoicesBody": "Omi чува краток примерок од гласот за да ги препознае следниот пат. Ова можете да го промените во секое време во Поставки.",
     "speakerTagPromptThanks": "Ви благодариме! Omi ќе ги препознава гласовите сè подобро.",
@@ -11537,7 +11473,6 @@
     "paywallTrialFeatureAsk": "Неограничен Ask Omi",
     "paywallTrialBilledMonthly": "Се наплаќа месечно",
     "paywallTrialBilledYearly": "Се наплаќа годишно",
-    "paywallTrialSaveAmount": "Заштедете {amount}",
     "paywallTrialCta": "Започнете за {price}",
     "paywallTrialCodeHint": "Имате код за Omi Pro? Внесете го на следниот екран.",
     "paywallTrialCancelNote": "Откажете во секое време. Без надоместоци, без казни.",
@@ -11559,7 +11494,7 @@
     "syncDetailsTransferSpeed": "Брзина на пренос",
     "syncDetailsWaitingOnOmi": "Чека на Omi",
     "syncDetailsWaitingOnPhone": "Чека на овој телефон",
-    "syncDetailsTranscribing": "Прикачено, се чека серверот",
+    "syncDetailsTranscribing": "Се транскрибира",
     "syncDetailsAudioFiles": "Аудио датотеки",
     "syncDetailsServerJobs": "Задачи на серверот (завршени / вкупно)",
     "syncDetailsCopy": "Копирај ги деталите за поддршка",
@@ -11600,8 +11535,6 @@
     "onboardingOmiNotOrdered": "Сè уште не сум нарачал",
     "onboardingOmiOrdered": "Го нарачав",
     "onboardingPermissionTapToFix": "Допрете за да поправите",
-    "homePendingTitle": "Разговори на пат",
-    "homePendingCatchingUp": "Ги обработуваме претходните аудиозаписи",
     "onTheWayTitle": "На пат",
     "onTheWayAlmostReady": "Речиси готово",
     "onTheWayRecordingCount": "{count, plural, =1{1 снимка} other{{count} снимки}}",
@@ -11872,7 +11805,6 @@
     "syncDeleteKeptUploading": "Некои делови сè уште се прикачуваат и беа задржани",
     "syncRejectionServer": "Одбиено од серверот",
     "syncRejectionTooLarge": "Преголемо",
-    "deviceOnPhoneQueue": "{duration} на телефонот",
     "syncCardUploadsPaused": "Качувањата се привремено паузирани — ќе продолжат автоматски",
     "episodeContinues": "Продолжува „{title}“",
     "episodeLiveSince": "· од {time}",
@@ -11882,8 +11814,6 @@
     "livePreviewNoEngineBody": "Твоите зборови се појавуваат тука минута-две откако ќе ги изговориш.",
     "livePreviewOnPhoneDivider": "Токму сега, на овој телефон",
     "livePreviewTurnOnLiveText": "Вклучи текст во живо",
-    "deviceCatchUpOnItsWay": "на пат",
-    "deviceCatchUpWhenOnline": "кога ќе сте онлайн",
     "onTheWayUploadsByItself": "Се прикачува автоматски. Разговорите се пополнуваат штом ќе стигнат записите.",
     "onTheWayUploadsWhenOnline": "Се прикачува автоматски штом ќе се поврзете повторно. Разговорите се пополнуваат штом ќе стигнат записите.",
     "onTheWayDayUploading": "Се прикачува",
@@ -11915,8 +11845,6 @@
     "syncStallAlertBody": "Повеќе од {hours} часа нема синхронизирано снимки од вашиот Omi. Отворете Omi за да ја проверите врската на уредот.",
     "activityAttentionSyncStalledTitle": "Omi не се синхронизира",
     "activityAttentionSyncStalledSubtitle": "Повеќе од {hours} часа нема синхронизирано снимки",
-    "dailyRecapsOnHome": "Дневни резимеа на Почетна",
-    "dailyRecapsOnHomeDescription": "Прикажи ги најновите резимеа на врвот на Почетна.",
     "yearlySwitchTitle": "Префрли на годишно",
     "yearlySwitchRowSavings": "Заштедете {amount} годишно",
     "yearlySwitchHomeTitle": "Заштедете {amount} годишно со годишно плаќање",
@@ -11936,7 +11864,6 @@
     "chatAppsCodeExpiredMessageIn": "Добијте нов код и испратете го од {app}.",
     "episodeWritingNotes": "Пишуваме белешки…",
     "homeStepTranscribing": "Транскрибираме…",
-    "homeRecordingsCount": "{count, plural, one{{count} запис} other{{count} записи}}",
     "episodeWritingNotesDetail": "Прво ја завршуваме транскрипцијата. Може да ја напуштите страницата.",
     "episodeCoversUpTo": "Опфаќа до {time} · целосни белешки на крајот",
     "liveTranscribedUpTo": "Транскрибирано до {time}",
@@ -11962,7 +11889,6 @@
     "episodeOnDeviceNotesFootnote": "Се создаваат на твојот телефон додека зборуваш. Целосните белешки доаѓаат со конечната транскрипција.",
     "episodeOnThisPhone": "На овој телефон",
     "livePreviewNoEngineTitle": "Безбедно снима",
-    "onTheWayCatchingUp": "{duration} во обработка",
     "onTheWayDetailsForSupport": "Детали за поддршка",
     "homeNoiseFoldHidden": "{count, plural, =1{Скриен е 1 краток клип} other{Скриени се {count} кратки клипови}}",
     "homeNoiseFoldShow": "Прикажи",
@@ -12325,5 +12251,144 @@
     "playStripePlanPaused": "Вашиот план {plan} е паузиран.",
     "firmwareNewestSupportedForDevice": "Вашиот уред веќе ја користи најновата поддржана верзија на фирмверот",
     "firmwareSyncRecordingsFirstTitle": "Прво синхронизирајте ги вашите записи",
-    "firmwareSyncRecordingsFirstMessage": "Некои записи се уште се на вашиот уред. Оставете ги да ја завршат синхронизацијата со телефонот, а потоа започнете со ажурирањето."
+    "firmwareSyncRecordingsFirstMessage": "Некои записи се уште се на вашиот уред. Оставете ги да ја завршат синхронизацијата со телефонот, а потоа започнете со ажурирањето.",
+    "batteryRestartToRefresh": "Рестартирајте го Omi за освежување",
+    "onTheWayAllowanceHeldTitle": "Ќе се обработат на {date}, кога ќе се обноват вашите минути",
+    "onTheWayAllowanceHeldUpgrade": "Или обработете ги веднаш со надградба на планот",
+    "onTheWayDayProcessesOn": "Обработка на {date}",
+    "transcriptHoldLineHint": "Притиснете и задржете ред за да именувате кој зборува.",
+    "experimentalDesign": "Експериментален дизајн",
+    "experimentalDesignDescription": "Испробајте го новиот дизајн пред објавување.",
+    "endConversationShort": "Заврши",
+    "storageUploadedTitle": "Веќе е подигнато",
+    "storageUploadedSubtitle": "Транскрибирано. Отстранувањето на копијата од телефонот не губи ништо.",
+    "storageFreeUpSpace": "Ослободи простор",
+    "storageNotUploadedTitle": "Сè уште не е подигнато",
+    "storageOnThisPhone": "На овој телефон",
+    "storageOnYourOmi": "На вашиот Omi",
+    "storageOnPhoneAndOmi": "На овој телефон {phone} · На вашиот Omi {device}",
+    "storageNotUploadedWarning": "Бришењето го губи ова аудио засекогаш.",
+    "storageDeleteEverything": "Избриши сè",
+    "storageFreeUpTitle": "Ослободи {duration}?",
+    "storageFreeUpMessage": "Го отстранува копијата од телефонот на веќе транскрибирано аудио. Вашите разговори остануваат.",
+    "storageDeletePendingTitle": "Избриши {duration} аудио?",
+    "storageDeletePendingMessage": "Ова аудио не е подигнато, па не може да се врати. За време на бришењето синхронизацијата се паузира.",
+    "storageDeleteAllTitle": "Избриши сите {duration} аудио?",
+    "storageDeleteAllMessage": "Вклучува {duration} што не е подигнато и не може да се врати. За време на бришењето синхронизацијата се паузира.",
+    "storageDeleteAllUploadedMessage": "Ги отстранува сите снимки зачувани на овој телефон. Вашите разговори остануваат.",
+    "storageClearStopping": "Синхронизацијата се запира…",
+    "storageClearDeleting": "Се брише… {progress}",
+    "storageClearVerifying": "Се проверува што остана…",
+    "storageClearDone": "Избришано {duration}",
+    "storageClearPartial": "Избришано {deleted}. {remaining} не можеше да се избрише.",
+    "storageClearOmiUnreachable": "{duration} сè уште е на вашиот Omi. Поврзете го и обидете се повторно.",
+    "storageClearFailed": "Не можеше да се избрише. Обидете се повторно.",
+    "syncDetailsBeingChecked": "Резервни копии од зачуваните разговори",
+    "homeLockedTitle": "{count, plural, =1{1 запис чека} other{{count} записи чекаат}}",
+    "homeLockedSubtitle": "Зачувани безбедно · отклучи за читање",
+    "homeLockedSubtitleNoPlans": "Зачувани безбедно додека не се обнови вашиот лимит",
+    "homeTakingLonger": "Потребно е повеќе време од вообичаено",
+    "homeFinishingOpensWhenReady": "Ќе се отвори штом ќе биде подготвено",
+    "activityOnThisPhone": "На овој телефон",
+    "activityOnThisPhoneSummary": "{count, plural, =1{1 запис, зачуван само на овој телефон} other{{count} записи, зачувани само на овој телефон}}",
+    "activityTranscribeAll": "Транскрибирај ги сите",
+    "homeRowCouldNotFinish": "„{title}“ не можеше да се заврши",
+    "homeRowCouldNotFinishUntitled": "Разговорот не можеше да се заврши",
+    "homeRecordingCouldNotSend": "Записот не можеше да се испрати",
+    "cancelCheckMyOmi": "Провери го мојот Omi",
+    "playbackSkipBack": "Премотај {seconds} секунди наназад",
+    "pairingHavingTrouble": "Имате проблеми?",
+    "deviceNotUploading": "Не се прикачува",
+    "permissionPrimingBlocked": "Ова е исклучено во Поставки. Вклучете го таму за да го користите.",
+    "localAudioKeepRecent": "Последни 7 дена",
+    "permissionPrimingLocationCta": "Дозволи локација",
+    "pairingConnecting": "Се поврзува…",
+    "pairingLookingForOmi": "Се бара вашиот Omi…",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 снимка е безбедна на овој телефон. Omi автоматски продолжува да се обидува.} other{{count} снимки се безбедни на овој телефон. Omi автоматски продолжува да се обидува.}}",
+    "firstMemoryCouldNotStart": "Omi не успеа да започне со слушање. Засега може да го прескокнете ова.",
+    "playbackSpeedChange": "Промени ја брзината на {speed}",
+    "localAudioKeepAlways": "Секогаш",
+    "deviceOnboardingDoubleTapMute": "Исклучи / вклучи звук",
+    "consentPromisesTitle": "Вашите разговори остануваат ваши",
+    "firstMemoryGotYourVoice": "Гласот е препознаен",
+    "paywallTrialPerMonth": "{price}/мес.",
+    "firstMemoryKeepTalking": "Продолжете да зборувате…",
+    "pairingPickerClosed": "Прозорецот за спарување беше затворен.",
+    "syncCardNoNewRecordings": "Нема нови снимки за синхронизирање",
+    "paywallTrialBilledYearlyAt": "Годишна наплата од {price}",
+    "localAudioKeepRecentConfirmTitle": "Да се зачуваат само последните 7 дена?",
+    "pairingSetupFailed": "Поставувањето не заврши. Држете го уредот блиску до телефонот и обидете се повторно.",
+    "consentPromiseOpenSource": "Omi е со отворен код, па секој може да провери што прави.",
+    "deviceCatchUpFromOmi": "од вашиот Omi",
+    "paywallTrialSavePercent": "Заштедете {percent}%",
+    "localAudioKeepDays": "{days} дена",
+    "permissionPrimingNotificationsSample": "Вашиот разговор со Sam: 3 следни чекори за испраќање",
+    "firstMemoryListeningDevice": "Слуша преку вашиот Omi",
+    "permissionPrimingBackgroundTitle": "Оставете Omi да работи во заднина",
+    "deviceAlsoCatchingUp": "исто така се префрла од вашиот Omi",
+    "localAudioKeepCurrentSubtitle": "Вашата тековна поставка. Изберете една од опциите подолу за да ја промените.",
+    "firstMemoryFreeTalkDevice": "Само зборувајте. Вашиот Omi веќе слуша, не се потребни копчиња.",
+    "deviceOnboardingSkipStep": "Прескокни го овој чекор",
+    "consentPromiseNoTraining": "Нашите партнери за ВИ не ги обучуваат своите модели со вашите разговори.",
+    "speakerTalkTime": "Време на зборување {duration}",
+    "deviceSafeOnPhone": "безбедно на овој телефон",
+    "firstMemoryFreeTalkHints": "На пример: на што работите, што правите за забава или кого ќе видите оваа недела.",
+    "pairingReadyTitle": "Вашиот Omi е подготвен",
+    "uploadsNotGoingThrough": "Прикачувањата не поминуваат",
+    "pairingAddDeviceHint": "Вклучете го уредот и држете го блиску до телефонот, па допрете „Додај уред“.",
+    "pairingAddDevice": "Додај уред",
+    "localAudioKeepRecentConfirmMessage": "Аудиото постаро од 7 дена ќе биде отстрането од овој телефон. Разговорите ќе останат, а аудиото што Omi го чува во облакот ќе остане таму.",
+    "speakerClipPlay": "Пушти го клипот на {time}",
+    "syncDetailsCouldNotUpload": "Не може да се прикачи",
+    "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
+    "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
+    "paywallTrialYearlyTerms": "{days} дена бесплатно, потоа {perMonth}/мес., годишна наплата од {price}",
+    "deviceUploadingQueue": "Се прикачува {duration}",
+    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.",
+    "speakerClipStop": "Запри го клипот",
+    "localAudioKeepAlwaysSubtitle": "Секоја снимка останува на овој телефон.",
+    "firstMemoryTranscriptPlaceholder": "Вашите зборови ќе се појавуваат тука додека зборувате.",
+    "pairingPickerUnavailable": "Прозорецот за спарување не може да се отвори. Обидете се повторно по кратко време.",
+    "pairingLookingForDevice": "Се бара вашиот уред…",
+    "localAudioKeepRecentConfirmAction": "Отстрани постаро аудио",
+    "firstMemoryMicrophoneNeeded": "На Omi ѝ треба микрофонот за да ве слуша.",
+    "firstMemoryAllowMicrophone": "Дозволи микрофон",
+    "permissionPrimingLocationSample": "Кафе со Sam · Центар",
+    "firstMemoryListeningPhone": "Слуша преку вашиот телефон",
+    "permissionPrimingLocationTitle": "Запомнете каде се случиле работите",
+    "firstMemoryFreeTalkTitle": "Раскажете му на Omi за вашата недела",
+    "onTheWayMovingFromOmi": "Аудиото се префрла од вашиот Omi на овој телефон. Разговорите се дополнуваат кога ќе пристигне.",
+    "pairingConnectFailed": "Не може да се поврзе. Проверете дали светлото е црвено и дали уредот е до телефонот, или изберете друг уред.",
+    "permissionPrimingLocationBody": "Omi бележи каде се одржал секој разговор, за подоцна да можете да го најдете според местото. Ова може да го промените во секое време во Поставки.",
+    "deviceOnboardingEndConversationSaved": "Зачувано. Започна нов разговор.",
+    "permissionPrimingNotificationsCta": "Дозволи известувања",
+    "localAudioKeepUntilDeleted": "Додека не ги избришете",
+    "pairingHoldCloseTitle": "Држете го Omi блиску до телефонот",
+    "consentPromiseDeleteAnytime": "Избришете кој било разговор или сите ваши податоци во секое време.",
+    "permissionPrimingNotificationsTitle": "Добијте ги потсетниците штом бидат подготвени",
+    "pairingConnected": "Поврзано",
+    "localAudioKeepRecentSubtitle": "Неодамнешните разговори се репродуцираат веднаш. До 2 GB.",
+    "playbackSkipForward": "Премотај {seconds} секунди нанапред",
+    "voiceProfileNotesOnTheWay": "Вашите белешки се на пат кон Почетна",
+    "permissionPrimingNotificationsBody": "Omi испраќа резимеа од разговори, потсетници за задачи и одговори од вашите апликации. Ова може да го промените во секое време во Поставки.",
+    "pairingWakeStepPress": "Притискајте го копчето додека Omi не завибрира.",
+    "pairingWakeStepLight": "Проверете дали свети или трепка црвено светло. Црвеното значи дека уредот е вклучен и подготвен за спарување. Веќе свети црвено? Подготвени сте.",
+    "pairingWakeStepClose": "Држете го до телефонот, па допрете Продолжи.",
+    "pairingChooseDifferentDevice": "Изберете друг уред",
+    "pairingStillConnecting": "Сè уште се поврзува… Проверете дали светлото е црвено и дали уредот е веднаш до телефонот.",
+    "pairingSwitchingDevice": "Се прекинува поврзувањето со овој уред…",
+    "pairingHelpTitle": "Помош за спарување",
+    "pairingHelpLightTitle": "Што значи светлото",
+    "pairingHelpLightRed": "Црвено: вклучен и подготвен за спарување",
+    "pairingHelpLightBlinking": "Трепка црвено: вклучен и чека телефонот да го постави часовникот",
+    "pairingHelpLightBlue": "Сино: поврзан со телефонот",
+    "pairingHelpLightOff": "Нема светло: исклучен е или батеријата е празна. Полнете го неколку минути.",
+    "pairingHelpPowerTitle": "Вклучување и исклучување",
+    "pairingHelpTurnOn": "Вклучување: притискајте го копчето додека Omi не завибрира.",
+    "pairingHelpTurnOff": "Исклучување: држете го копчето 3 секунди.",
+    "pairingHelpWaitAfterOff": "Штотуку го исклучивте? Почекајте неколку секунди пред повторно да го вклучите.",
+    "pairingHelpStillTitle": "Сè уште не се поврзува?",
+    "pairingHelpKeepClose": "Вклучете Bluetooth и држете го Omi веднаш до телефонот.",
+    "pairingHelpRestart": "Исклучете го Omi и повторно вклучете го, па обидете се пак.",
+    "pairingHelpOtherDevices": "Користите друг уред? Видете ги сите поддржани уреди"
 }

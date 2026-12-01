@@ -1035,6 +1035,241 @@ def ready_followup(followup, monkeypatch):
     return f, authority
 
 
+def test_stale_persisted_hint_captures_same_privacy_proof_as_fresh_ready_read(ready_followup, monkeypatch):
+    from database.batch_privacy_attempt import batch_privacy_attempt
+
+    f, _ = ready_followup
+    store = f.projector.store
+    job, ready, _ = store.read('head')
+    stale = {**ready, 'projection_state': 'persisted', 'projection': {'state': 'persisted'}}
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":100,"projection_attempt_hint_reuse":0}')
+    with batch_privacy_attempt():
+        fresh = f.runner.read_persisted('head', prior={})
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":100,"projection_attempt_hint_reuse":100}')
+    store.read = Mock(side_effect=AssertionError('discovery hint caused a redundant read'))
+    store.policy.reset_mock()
+    hint = projection_followup.DiscoveryHint(job, stale, ProjectionPolicy.from_dict(job['policy_parts']['projection']))
+    with batch_privacy_attempt():
+        reused = f.runner.read_persisted('head', prior={}, discovery_hint=hint)
+    assert reused.entry == fresh.entry == ready
+    assert fresh.proof is not None and reused.proof is not None
+    assert (reused.proof.ids, reused.proof.version) == (fresh.proof.ids, fresh.proof.version)
+    store.read.assert_not_called()
+    store.policy.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reason,marker', [('conversation_deleted', 'deleted'), ('account_deleted', 'refusal')])
+async def test_synthetic_privacy_policy_still_runs_store_policy_and_blocks(ready_followup, monkeypatch, reason, marker):
+    from database import batch_pipeline_projection
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    f, _ = ready_followup
+    store = f.projector.store
+    store.client.rows[store.ref('jobs', 'head').path].pop('policy_parts')
+    load = Mock(side_effect=BatchPrivacyBlocked(reason))
+    monkeypatch.setattr(batch_pipeline_projection, 'load_stage_policy', load)
+    synthetic, _, _ = store.read('head')
+    assert synthetic[f'_projection_privacy_{marker}']
+    assert projection_followup.pinned_projection_policy(synthetic) is None
+    load.reset_mock()
+    store.policy = Mock(wraps=ProjectionStore.policy.__get__(store))
+    assert await f.run('head') == 'blocked'
+    store.policy.assert_called_once_with('head')
+    assert load.call_count == 2  # The hint read and the authoritative policy lookup.
+    store.check.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_discovery_hint_with_missing_binding_is_blocked(ready_followup):
+    f, _ = ready_followup
+    store = f.projector.store
+    job, entry, _ = store.read('head')
+    del job['projection_binding']
+    f.runner.hints['head'] = projection_followup.DiscoveryHint(job, entry)
+    store.read = Mock(side_effect=AssertionError('unexpected fresh hint read'))
+    assert await f.run('head') == 'blocked'
+    store.check.assert_not_called()
+    f.runner.forget_page('head')
+    assert 'head' not in f.runner.hints
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('enrich', [False, True])
+async def test_attempt_hint_lever_restores_fresh_read_and_each_policy_lookup(
+    ready_followup, monkeypatch, enabled, enrich
+):
+    import json
+
+    f, _ = ready_followup
+    store = f.projector.store
+    job, entry, _ = store.read('head')
+    entry.update(projection_state='persisted', projection={'state': 'persisted'})
+    if enrich:
+        entry['projection'].update(conversation_id='synthetic', enrichment_required=True, language='en')
+    store.client.rows[store.ref('results', 'head').path] = entry
+    pinned = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+    f.runner.hints['head'] = projection_followup.DiscoveryHint(job, entry, pinned)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'projection_attempt_hint_reuse': 100 if enabled else 0}))
+    events = []
+    read, check = store.read, store.check
+    store.read = Mock(side_effect=lambda sid: events.append('read') or read(sid))
+    store.check = Mock(side_effect=lambda session: events.append('check') or check(session))
+    store.policy = Mock(side_effect=lambda sid: events.append('policy') or pinned)
+
+    def step(segment, *args, policy=None, **kwargs):
+        assert (policy is not None) == enabled
+        assert (policy or store.policy(segment)) == pinned
+        return {'outcome': 'success'}
+
+    store.ready = Mock(side_effect=step)
+    store.mark_enrichment = Mock(side_effect=step)
+    f.projector.complete_content.side_effect = step
+    assert await f.run('head') == 'completed'
+    assert events == (['check'] if enabled else ['read', 'policy', 'check', 'policy', 'policy', 'policy'])
+    (store.mark_enrichment if enrich else store.ready).assert_called_once()
+
+
+@pytest.mark.parametrize('reason', ['proof', 'claimed_sibling'])
+def test_discovery_hint_does_not_replace_read_on_coalescing_paths(ready_followup, monkeypatch, reason):
+    f, _ = ready_followup
+    store = f.projector.store
+    job, entry, _ = store.read('head')
+    store.read = Mock(wraps=store.read)
+    if reason == 'claimed_sibling':
+        monkeypatch.setenv('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', 'true')
+    prior = {f.binding: None} if reason == 'proof' else {}
+    pinned = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+    assert (
+        f.runner.read_persisted(
+            'head', prior=prior, discovery_hint=projection_followup.DiscoveryHint(job, entry, pinned)
+        ).entry
+        == entry
+    )
+    store.read.assert_called_once_with('head')
+    store.policy.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_followup_outcome_by_source_preserves_existing_counter(followup):
+    runner = followup.runner
+    runner.candidates = Mock(return_value=['discovery'])
+    runner._run = AsyncMock(return_value='completed')
+    sources = ('discovered', 'owed', 'targeted', 'requeued')
+    counters = [projection_followup.OUTCOMES_BY_SOURCE.labels('completed', source)._value for source in sources]
+    before = [counter.get() for counter in counters]
+    existing = projection_followup.OUTCOMES.labels('completed')._value
+    existing_before = existing.get()
+    await runner.schedule(tail=['owed'])
+    await runner.schedule(priority=['targeted'], discover=False)
+    runner.requeue_sibling('requeued')
+    runner.launch()
+    while runner.tasks:
+        await asyncio.gather(*list(runner.tasks.values()))
+        await asyncio.sleep(0)
+    assert [counter.get() for counter in counters] == [value + 1 for value in before]
+    assert existing.get() == existing_before + len(sources)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_read_only_check_owner_lever_restores_original_read_order(ready_followup, monkeypatch, enabled):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    f, _ = ready_followup
+    store = f.projector.store
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"projection_check_lazy_owner":{100 if enabled else 0}}}')
+    reads = []
+    get = StrictFirestoreDocument.get
+
+    def read(ref, transaction=None, **kwargs):
+        if transaction is not None:
+            reads.append(ref.path)
+        return get(ref, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    session = store.session('head', f.binding, 1000)
+    with pytest.raises(ProjectionReplay):
+        store.check(session)
+    expected = [session.job_ref.path, session.result_ref.path]
+    if not enabled:
+        expected.append(session.owner_ref.path)
+    expected.append(session.ledger_ref.path)
+    assert reads[: len(expected)] == expected
+    assert reads.count(session.owner_ref.path) == (0 if enabled else 1)
+
+
+@pytest.mark.parametrize('path', ['assignment', 'persist_empty', 'project_alias'])
+def test_replay_capable_write_paths_keep_owner_in_transaction(ready_followup, monkeypatch, path):
+    from database import batch_pipeline_source_projection
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    f, _ = ready_followup
+    store = f.projector.store
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"projection_check_lazy_owner":100}')
+    session = store.session('head', f.binding, 1000)
+    reads = []
+    get = StrictFirestoreDocument.get
+
+    def read(ref, transaction=None, **kwargs):
+        if transaction is not None and ref.path == session.owner_ref.path:
+            reads.append(transaction)
+        return get(ref, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    job = f.jobs['head']
+    item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+    if path == 'assignment':
+
+        def assign(*args, before_assign, **kwargs):
+            before_assign(store.client.transaction())
+
+        monkeypatch.setattr(projection.conversations_db, 'assign_sync_conversation', assign)
+        with pytest.raises(ProjectionReplay):
+            f.projector.assign_record_silence(item, f.binding, session)
+    elif path == 'persist_empty':
+        with pytest.raises(ProjectionReplay):
+            session.persist_empty()
+    else:
+        from dataclasses import replace
+
+        monkeypatch.setattr(batch_pipeline_source_projection, 'current', lambda *args, **kwargs: None)
+        item = replace(item, source_reuse_key='a' * 64)
+        assert batch_pipeline_source_projection.project_alias(store, item, f.binding, 1000, policy=session.policy)
+    assert reads == [store.client.transactions[-1]]
+
+
+def test_quarantine_hold_counts_only_committed_field_changes(ready_followup, monkeypatch):
+    from copy import deepcopy
+
+    from database.batch_pipeline_projection_finish import HOLD_FIELD_CHANGES
+
+    f, _ = ready_followup
+    store = f.projector.store
+    head = store.client.rows[store.ref('results', 'head').path]
+    head['projection_state'] = 'persisted'
+    head['projection_finish_due_at'] = -1.0
+    head['projection_finish_backoff_step'] = 2
+    store.client.rows[store.ref('results', 'later').path]['projection']['state'] = 'quarantined'
+    changed = ('projection_state', 'projection_finish_backoff_step', 'projection_followup_due_at')
+    fields = (*changed, 'projection_finish_due_at')
+    before = {field: HOLD_FIELD_CHANGES.labels(field)._value.get() for field in fields}
+    run = store.run
+
+    def retry(commit, **kwargs):
+        # The strict fixture applies writes immediately. Isolate the discarded attempt's rows.
+        with monkeypatch.context() as discarded:
+            discarded.setattr(store.client, 'rows', deepcopy(store.client.rows))
+            commit.to_wrap(store.client.transaction())
+        assert all(HOLD_FIELD_CHANGES.labels(field)._value.get() == before[field] for field in fields)
+        return run(commit, **kwargs)
+
+    monkeypatch.setattr(store, 'run', retry)
+    assert store.hold_for_quarantine('head', f.binding, 1001)
+    for field in fields:
+        assert HOLD_FIELD_CHANGES.labels(field)._value.get() == before[field] + (field in changed)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'case',
@@ -1398,7 +1633,8 @@ async def test_failed_claimant_does_not_duplicate_a_queued_targeted_recovery(fol
         task = Task(started[-1] if started else None)
         return task
 
-    def run(segment):
+    def run(segment, *, source):
+        assert source == 'targeted'
         started.append(segment)
 
         async def noop():

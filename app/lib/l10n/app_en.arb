@@ -3901,7 +3901,6 @@
     },
     "microphoneAccess": "Microphone Access",
     "recordAudioConversations": "Record audio conversations",
-    "microphoneAccessDescription": "Omi needs microphone access to record your conversations and provide transcriptions.",
     "screenRecording": "Screen Recording",
     "captureSystemAudioFromMeetings": "Capture system audio from meetings",
     "screenRecordingDescription": "Omi needs screen recording permission to capture system audio from your browser-based meetings.",
@@ -4014,10 +4013,6 @@
     "reconnecting": "Reconnecting…",
     "@reconnecting": {
         "description": "Status when reconnecting to audio"
-    },
-    "recordingPaused": "Recording Paused",
-    "@recordingPaused": {
-        "description": "Status when recording is paused"
     },
     "recordingActive": "Recording Active",
     "@recordingActive": {
@@ -5582,21 +5577,17 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Store Audio on Phone",
+    "storeAudioOnPhone": "Keep audio on phone",
     "@storeAudioOnPhone": {
-        "description": "Settings label for storing audio locally on phone"
+        "description": "Offline Sync storage settings row title and page title: how long recordings stay on this phone. Its value reads 'Last 7 days', 'Always' or 'Off'."
     },
     "on": "On",
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Keep all audio recordings stored locally on your phone. When disabled, only failed uploads are kept to save storage space.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "@storeAudioDescription": {
-        "description": "storeAudioDescription label"
-    },
-    "enableLocalStorage": "Enable Local Storage",
-    "@enableLocalStorage": {
-        "description": "enableLocalStorage label"
+        "description": "Footer under the two 'Keep audio on phone' choices, explaining what each keeps."
     },
     "cloudStorageEnabled": "Cloud storage enabled",
     "@cloudStorageEnabled": {
@@ -8684,10 +8675,6 @@
     "@searchTranscriptOrSummary": {
         "description": "Placeholder text for search field in conversation detail page"
     },
-    "myGoal": "My goal",
-    "@myGoal": {
-        "description": "Default title for a new goal in the goal tracker widget"
-    },
     "appNotAvailable": "Oops! Looks like the app you are looking for is not available.",
     "@appNotAvailable": {
         "description": "Error message shown when a deep-linked app cannot be found"
@@ -9472,15 +9459,15 @@
     "pairNewDevice": "Pair new device",
     "dontSeeYourDevice": "Don't see your device?",
     "reportAnIssue": "Report an Issue",
-    "pairingTitleOmi": "Turn On Omi",
+    "pairingTitleOmi": "Turn on Omi",
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "Press and hold the device until it vibrates to turn it on.",
+    "pairingDescOmi": "Press the button until Omi vibrates. A red light means it's on and ready to pair.",
     "@pairingDescOmi": {
-        "description": "Pairing description for Omi device"
+        "description": "Instructions for turning on the Omi pendant, in the connection guide."
     },
-    "pairingTitleOmiDevkit": "Put Omi DevKit in Pairing Mode",
+    "pairingTitleOmiDevkit": "Put Omi DevKit in pairing mode",
     "@pairingTitleOmiDevkit": {
         "description": "Pairing title for Omi DevKit"
     },
@@ -9488,7 +9475,7 @@
     "@pairingDescOmiDevkit": {
         "description": "Pairing description for Omi DevKit"
     },
-    "pairingTitleOmiGlass": "Turn On Omi Glass",
+    "pairingTitleOmiGlass": "Turn on Omi Glass",
     "@pairingTitleOmiGlass": {
         "description": "Pairing title for Omi Glass"
     },
@@ -9496,7 +9483,7 @@
     "@pairingDescOmiGlass": {
         "description": "Pairing description for Omi Glass"
     },
-    "pairingTitlePlaudNote": "Put Plaud Note in Pairing Mode",
+    "pairingTitlePlaudNote": "Put Plaud Note in pairing mode",
     "@pairingTitlePlaudNote": {
         "description": "Pairing title for Plaud Note"
     },
@@ -9504,7 +9491,7 @@
     "@pairingDescPlaudNote": {
         "description": "Pairing description for Plaud Note"
     },
-    "pairingTitleBee": "Put Bee in Pairing Mode",
+    "pairingTitleBee": "Put Bee in pairing mode",
     "@pairingTitleBee": {
         "description": "Pairing title for Bee device"
     },
@@ -9512,7 +9499,7 @@
     "@pairingDescBee": {
         "description": "Pairing description for Bee device"
     },
-    "pairingTitleLimitless": "Put Limitless in Pairing Mode",
+    "pairingTitleLimitless": "Put Limitless in pairing mode",
     "@pairingTitleLimitless": {
         "description": "Pairing title for Limitless device"
     },
@@ -9520,7 +9507,7 @@
     "@pairingDescLimitless": {
         "description": "Pairing description for Limitless device"
     },
-    "pairingTitleFriendPendant": "Put Friend Pendant in Pairing Mode",
+    "pairingTitleFriendPendant": "Put Friend Pendant in pairing mode",
     "@pairingTitleFriendPendant": {
         "description": "Pairing title for Friend Pendant"
     },
@@ -9528,7 +9515,7 @@
     "@pairingDescFriendPendant": {
         "description": "Pairing description for Friend Pendant"
     },
-    "pairingTitleFieldy": "Put Fieldy in Pairing Mode",
+    "pairingTitleFieldy": "Put Fieldy in pairing mode",
     "@pairingTitleFieldy": {
         "description": "Pairing title for Fieldy device"
     },
@@ -9544,7 +9531,7 @@
     "@pairingDescAppleWatch": {
         "description": "Pairing description for Apple Watch"
     },
-    "pairingTitleNeoOne": "Put Neo One in Pairing Mode",
+    "pairingTitleNeoOne": "Put Neo One in pairing mode",
     "@pairingTitleNeoOne": {
         "description": "Pairing title for Neo One device"
     },
@@ -9825,49 +9812,13 @@
     "@deleteSynced": {
         "description": "Menu option to delete synced recordings"
     },
-    "deleteSyncedFiles": "Delete Synced Recordings",
-    "@deleteSyncedFiles": {
-        "description": "Dialog title for deleting synced files"
-    },
-    "deleteSyncedFilesMessage": "These recordings have already been synced to your phone. This can't be undone.",
-    "@deleteSyncedFilesMessage": {
-        "description": "Confirmation message for deleting synced files"
-    },
-    "syncedFilesDeleted": "Synced recordings deleted",
-    "@syncedFilesDeleted": {
-        "description": "Snackbar message after synced files deleted"
-    },
     "deletePending": "Delete Pending",
     "@deletePending": {
         "description": "Menu option to delete pending recordings"
     },
-    "deletePendingFiles": "Delete Pending Recordings",
-    "@deletePendingFiles": {
-        "description": "Dialog title for deleting pending files"
-    },
-    "deletePendingFilesWarning": "These recordings have NOT been synced to your phone and will be permanently lost. This can't be undone.",
-    "@deletePendingFilesWarning": {
-        "description": "Warning message for deleting pending files"
-    },
-    "pendingFilesDeleted": "Pending recordings deleted",
-    "@pendingFilesDeleted": {
-        "description": "Snackbar message after pending files deleted"
-    },
-    "deleteAllFiles": "Delete All Recordings",
-    "@deleteAllFiles": {
-        "description": "Dialog title for deleting all files"
-    },
     "deleteAll": "Delete All",
     "@deleteAll": {
         "description": "Menu option to delete all recordings"
-    },
-    "deleteAllFilesWarning": "This will delete both synced and pending recordings. Pending recordings have NOT been synced and will be permanently lost. This can't be undone.",
-    "@deleteAllFilesWarning": {
-        "description": "Warning message for deleting all files"
-    },
-    "allFilesDeleted": "All recordings deleted",
-    "@allFilesDeleted": {
-        "description": "Snackbar message after all files deleted"
     },
     "nFiles": "{count} recordings",
     "@nFiles": {
@@ -9881,18 +9832,6 @@
     "manageStorage": "Manage Storage",
     "@manageStorage": {
         "description": "Menu option and sheet title for managing recording storage"
-    },
-    "safelyBackedUp": "Conversations created",
-    "@safelyBackedUp": {
-        "description": "Description for synced files in manage storage sheet"
-    },
-    "notYetSynced": "Not yet synced to your phone",
-    "@notYetSynced": {
-        "description": "Description for pending files in manage storage sheet"
-    },
-    "clearAll": "Clear All",
-    "@clearAll": {
-        "description": "Button label to clear all files"
     },
     "phoneKeypad": "Keypad",
     "@phoneKeypad": {
@@ -11089,7 +11028,7 @@
     "@deviceTutorial": {
         "description": "Row label that opens the interactive Omi device tutorial (Settings and the connected-device page)"
     },
-    "deviceOnboardingTranscriptionTitle": "Speak Into Your Omi",
+    "deviceOnboardingTranscriptionTitle": "Speak into your Omi",
     "@deviceOnboardingTranscriptionTitle": {
         "description": "Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo"
     },
@@ -11105,7 +11044,7 @@
     "@deviceOnboardingStartSpeaking": {
         "description": "Tutorial step 1 placeholder in the live transcript area before any speech is detected"
     },
-    "deviceOnboardingAskQuestionTitle": "Ask Omi a Question",
+    "deviceOnboardingAskQuestionTitle": "Ask Omi a question",
     "@deviceOnboardingAskQuestionTitle": {
         "description": "Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press"
     },
@@ -11121,11 +11060,11 @@
     "@deviceOnboardingListening": {
         "description": "Tutorial step 2 status chip while Omi is actively listening to the question"
     },
-    "deviceOnboardingTurnOffTitle": "Turn Off",
+    "deviceOnboardingTurnOffTitle": "Turn off",
     "@deviceOnboardingTurnOffTitle": {
         "description": "Tutorial step 3 title while waiting for the user to power the device off"
     },
-    "deviceOnboardingTurnOnTitle": "Turn On",
+    "deviceOnboardingTurnOnTitle": "Turn on",
     "@deviceOnboardingTurnOnTitle": {
         "description": "Tutorial step 3 title while waiting for the user to power the device back on"
     },
@@ -11157,17 +11096,17 @@
     "@deviceOnboardingStatusTurningOff": {
         "description": "Tutorial step 3 status chip while the device is powering off"
     },
-    "deviceOnboardingDoubleTapTitle": "Customize Double Tap",
+    "deviceOnboardingDoubleTapTitle": "Customize double tap",
     "@deviceOnboardingDoubleTapTitle": {
         "description": "Tutorial step 4 title — configure the device double-tap action"
     },
-    "deviceOnboardingEndConversation": "End Conversation",
+    "deviceOnboardingEndConversation": "End conversation",
     "@deviceOnboardingEndConversation": {
         "description": "Tutorial step 4 double-tap option title — end the current conversation"
     },
-    "deviceOnboardingEndConversationDesc": "Save and end current conversation",
+    "deviceOnboardingEndConversationDesc": "Saves this conversation and starts a new one",
     "@deviceOnboardingEndConversationDesc": {
-        "description": "Tutorial step 4 double-tap option description for End Conversation"
+        "description": "Description under the 'End conversation' option on the device tour's double-tap screen: what double-tapping the Omi does when this option is chosen."
     },
     "deviceOnboardingMuteUnmute": "Mute / Unmute",
     "@deviceOnboardingMuteUnmute": {
@@ -11177,7 +11116,7 @@
     "@deviceOnboardingMuteUnmuteDesc": {
         "description": "Tutorial step 4 double-tap option description for Mute/Unmute"
     },
-    "deviceOnboardingStarConversation": "Star Ongoing Conversation",
+    "deviceOnboardingStarConversation": "Star ongoing conversation",
     "@deviceOnboardingStarConversation": {
         "description": "Tutorial step 4 double-tap option title — star the ongoing conversation"
     },
@@ -11201,17 +11140,17 @@
     "@deviceOnboardingFinish": {
         "description": "Onboarding tutorial final button label to complete the tutorial"
     },
-    "deviceOnboardingIntroTitle": "Get to Know Your Omi",
+    "deviceOnboardingIntroTitle": "Get to know your Omi",
     "@deviceOnboardingIntroTitle": {
         "description": "Onboarding intro screen title shown before the device tutorial steps"
     },
-    "deviceOnboardingIntroSubtitle": "Try live transcription, asking a question, and the double-tap shortcut.",
+    "deviceOnboardingIntroSubtitle": "A quick hands-on tour.",
     "@deviceOnboardingIntroSubtitle": {
-        "description": "Onboarding intro screen subtitle explaining the tutorial"
+        "description": "Subtitle on the first screen of the Omi device tour, under the title 'Get to know your Omi'. The tour shows how to ask a question with the button, set the double-tap shortcut, and turn the device off and on."
     },
-    "deviceOnboardingIntroDuration": "About 1 minute",
+    "deviceOnboardingIntroDuration": "About 2 minutes",
     "@deviceOnboardingIntroDuration": {
-        "description": "Onboarding intro screen estimated duration hint"
+        "description": "Small duration note under the subtitle on the first screen of the Omi device tour: how long the tour takes."
     },
     "quoteJumpToTime": "Jump to {duration}",
     "@quoteJumpToTime": {
@@ -11861,16 +11800,6 @@
     "memoryGraph": "Memory graph",
     "@memoryGraph": {
         "description": "Accessible name for the memories graph button"
-    },
-    "guidedVoiceExperience": "{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here's what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here's what I'll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn't transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn't start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}",
-    "voiceIntroduction": "{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don't want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}",
-    "@voiceIntroduction": {
-        "description": "Guided voice introduction copy. English source fallback pending translation review.",
-        "placeholders": {
-            "part": {
-                "type": "String"
-            }
-        }
     },
     "voiceRecognitionStatus": "{status, select, ready{Voice ready for recognition} saved_sample_awaiting_embedding{Sample saved; voice processing still needed} not_learned{Voice not learned} other{Voice status unknown}}",
     "@voiceRecognitionStatus": {
@@ -13135,18 +13064,6 @@
     "@speakerTagPromptPlayClip": {
         "description": "Accessibility label for the play button of the audio clip"
     },
-    "speakerTagPromptProgress": "{current} of {total}",
-    "@speakerTagPromptProgress": {
-        "description": "Progress indicator, e.g. 2 of 4",
-        "placeholders": {
-            "current": {
-                "type": "int"
-            },
-            "total": {
-                "type": "int"
-            }
-        }
-    },
     "speakerTagPromptSaveVoicesTitle": "Remember voices of people you name",
     "@speakerTagPromptSaveVoicesTitle": {
         "description": "Label of an on/off switch to remember voices of people the user names"
@@ -13367,9 +13284,9 @@
             }
         }
     },
-    "deviceOnboardingVoiceReplyTitle": "Hear Omi's Answers",
+    "deviceOnboardingVoiceReplyTitle": "Hear Omi's answers",
     "deviceOnboardingVoiceReplySample": "I've got it. Your next meeting starts in twenty minutes.",
-    "deviceOnboardingAllSetTitle": "You're All Set",
+    "deviceOnboardingAllSetTitle": "You're all set",
     "deviceOnboardingAllSetSubtitle": "Tap a row to review or change it.",
     "deviceOnboardingAllSetSinglePressBadge": "1×",
     "deviceOnboardingAllSetDoublePressBadge": "2×",
@@ -16148,15 +16065,6 @@
     "@paywallTrialBilledYearly": {
         "description": "Paywall plan card footnote"
     },
-    "paywallTrialSaveAmount": "Save {amount}",
-    "@paywallTrialSaveAmount": {
-        "description": "Paywall plan card saving; amount is a formatted price",
-        "placeholders": {
-            "amount": {
-                "type": "String"
-            }
-        }
-    },
     "paywallTrialCta": "Try for {price}",
     "@paywallTrialCta": {
         "description": "Paywall primary button; price is a currency-safe formatted zero amount supplied by the catalog formatter",
@@ -16285,9 +16193,9 @@
     "@syncDetailsWaitingOnPhone": {
         "description": "Sync details row label: audio on the phone that has not been uploaded yet."
     },
-    "syncDetailsTranscribing": "Uploaded, awaiting server",
+    "syncDetailsTranscribing": "Transcribing",
     "@syncDetailsTranscribing": {
-        "description": "Sync details stage label for uploaded audio awaiting a confirmed server outcome."
+        "description": "Status for recordings the server received and is turning into conversations. Shown on sync rows, On the Way and the sync details sheet."
     },
     "syncDetailsAudioFiles": "Audio files",
     "@syncDetailsAudioFiles": {
@@ -16460,14 +16368,6 @@
     "onboardingPermissionTapToFix": "Tap to fix",
     "@onboardingPermissionTapToFix": {
         "description": "Onboarding permissions: shown on a denied permission card; tapping opens Settings"
-    },
-    "homePendingTitle": "Conversations on the way",
-    "@homePendingTitle": {
-        "description": "Home row title while recordings are still turning into conversations"
-    },
-    "homePendingCatchingUp": "Catching up on earlier audio",
-    "@homePendingCatchingUp": {
-        "description": "Home row title when a long backlog of recordings is still being processed"
     },
     "onTheWayTitle": "On the Way",
     "@onTheWayTitle": {
@@ -17846,13 +17746,6 @@
     "@syncRejectionTooLarge": {
         "description": "The audio file is too large to upload"
     },
-    "deviceOnPhoneQueue": "{duration} on phone",
-    "@deviceOnPhoneQueue": {
-        "description": "Audio queued on the phone waiting to upload, with its duration",
-        "placeholders": {
-            "duration": {}
-        }
-    },
     "syncCardUploadsPaused": "Uploads paused for a moment — they'll resume automatically",
     "@syncCardUploadsPaused": {
         "description": "Upload cooldown copy for a per-account dispatch hold, not server capacity"
@@ -17897,14 +17790,6 @@
     "livePreviewTurnOnLiveText": "Turn on live text",
     "@livePreviewTurnOnLiveText": {
         "description": "Link to the speech settings where the platform can deep-link to them."
-    },
-    "deviceCatchUpOnItsWay": "on its way",
-    "@deviceCatchUpOnItsWay": {
-        "description": "Lowercase caption on the Device Settings 'Catching up' stat tile, under a duration like '8h 14m': the recordings are uploading by themselves. A chevron follows; tapping opens the On the Way page."
-    },
-    "deviceCatchUpWhenOnline": "when online",
-    "@deviceCatchUpWhenOnline": {
-        "description": "Lowercase caption on the Device Settings 'Catching up' stat tile, under a duration like '8h 14m', while the phone has no internet: the recordings will upload once it is back online. A chevron follows."
     },
     "onTheWayUploadsByItself": "Uploads by itself. Conversations fill in as it lands.",
     "@onTheWayUploadsByItself": {
@@ -18063,14 +17948,6 @@
             }
         }
     },
-    "dailyRecapsOnHome": "Daily Recaps on Home",
-    "@dailyRecapsOnHome": {
-        "description": "Developer Settings toggle title: show the Daily Recaps row on Home"
-    },
-    "dailyRecapsOnHomeDescription": "Show your latest recaps at the top of Home.",
-    "@dailyRecapsOnHomeDescription": {
-        "description": "Subtitle for the Daily Recaps on Home toggle in Developer Settings"
-    },
     "yearlySwitchTitle": "Switch to Yearly",
     "@yearlySwitchTitle": {
         "description": "Title of the sheet, row and button that switch a monthly subscription to the same plan billed yearly"
@@ -18182,15 +18059,6 @@
     "homeStepTranscribing": "Transcribing…",
     "@homeStepTranscribing": {
         "description": "Home processing row subtitle while a recording is being transcribed."
-    },
-    "homeRecordingsCount": "{count, plural, =1{1 recording} other{{count} recordings}}",
-    "@homeRecordingsCount": {
-        "description": "Home processing row subtitle giving how many recordings one row stands for.",
-        "placeholders": {
-            "count": {
-                "type": "int"
-            }
-        }
     },
     "episodeWritingNotesDetail": "Finishing the transcript first. You can leave this page.",
     "@episodeWritingNotesDetail": {
@@ -18346,15 +18214,6 @@
     "livePreviewNoEngineTitle": "Recording safely",
     "@livePreviewNoEngineTitle": {
         "description": "No-engine preview card title."
-    },
-    "onTheWayCatchingUp": "{duration} catching up",
-    "@onTheWayCatchingUp": {
-        "description": "Headline of the On the Way page: how much recorded audio is still uploading or being turned into conversations. {duration} is like '8h 14m'.",
-        "placeholders": {
-            "duration": {
-                "type": "String"
-            }
-        }
     },
     "onTheWayDetailsForSupport": "Details for support",
     "@onTheWayDetailsForSupport": {
@@ -19360,5 +19219,705 @@
     "firmwareSyncRecordingsFirstMessage": "Some recordings are still on your device. Let them finish syncing to your phone, then start the update.",
     "@firmwareSyncRecordingsFirstMessage": {
         "description": "Dialog body explaining that recordings must finish syncing from the pendant to the phone before the firmware update can start."
+    },
+    "batteryRestartToRefresh": "Restart Omi to refresh",
+    "@batteryRestartToRefresh": {
+        "description": "Short caption under the Battery value (shown as a dash) in Omi device settings when the pendant's near-empty battery reading looks stuck after charging. Tells the user that restarting the Omi pendant refreshes the reading. Omi is the product name; keep it untranslated."
+    },
+    "onTheWayAllowanceHeldTitle": "Will process on {date} when your minutes renew",
+    "@onTheWayAllowanceHeldTitle": {
+        "description": "On the Way row title: uploaded recordings are waiting for the monthly transcription minutes to renew on the given short date (for example 'Dec 1'). Says when, never what the user cannot do.",
+        "placeholders": {
+            "date": {
+                "type": "String",
+                "example": "Dec 1"
+            }
+        }
+    },
+    "onTheWayAllowanceHeldUpgrade": "Or process them right away with a plan upgrade",
+    "@onTheWayAllowanceHeldUpgrade": {
+        "description": "Subtitle under the waiting-for-minutes row on On the Way; tapping the row opens the plans page."
+    },
+    "onTheWayDayProcessesOn": "Processes {date}",
+    "@onTheWayDayProcessesOn": {
+        "description": "Short status at the right of one day's row on On the Way: that day's uploaded recordings will process on the given short date when monthly minutes renew.",
+        "placeholders": {
+            "date": {
+                "type": "String",
+                "example": "Dec 1"
+            }
+        }
+    },
+    "transcriptHoldLineHint": "Press and hold a line to name who's speaking.",
+    "@transcriptHoldLineHint": {
+        "description": "Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android."
+    },
+    "experimentalDesign": "Experimental Design",
+    "@experimentalDesign": {
+        "description": "Developer Settings toggle title: turn on the experimental look of Home and conversations"
+    },
+    "experimentalDesignDescription": "Try the new design before it's released.",
+    "@experimentalDesignDescription": {
+        "description": "Subtitle for the Experimental Design toggle in Developer Settings"
+    },
+    "endConversationShort": "End",
+    "@endConversationShort": {
+        "description": "Short label of the button that ends the conversation in progress, in a bar beside Pause and Ask Omi; keep it to one short word"
+    },
+    "storageUploadedTitle": "Already uploaded",
+    "@storageUploadedTitle": {
+        "description": "Manage Storage sheet (Offline Sync): row title for audio files kept on the phone whose upload is done and whose conversations exist."
+    },
+    "storageUploadedSubtitle": "Transcribed. Removing the phone copy loses nothing.",
+    "@storageUploadedSubtitle": {
+        "description": "Manage Storage sheet: explains under 'Already uploaded' that deleting these phone copies is safe."
+    },
+    "storageFreeUpSpace": "Free up space",
+    "@storageFreeUpSpace": {
+        "description": "Manage Storage sheet: button that deletes the phone copies of already-uploaded audio. Short button label."
+    },
+    "storageNotUploadedTitle": "Not uploaded yet",
+    "@storageNotUploadedTitle": {
+        "description": "Manage Storage sheet: row title for audio that has not been uploaded to Omi's servers yet (on the phone or still on the Omi wearable)."
+    },
+    "storageOnThisPhone": "On this phone",
+    "@storageOnThisPhone": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."
+    },
+    "storageOnYourOmi": "On your Omi",
+    "@storageOnYourOmi": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name."
+    },
+    "storageOnPhoneAndOmi": "On this phone {phone} · On your Omi {device}",
+    "@storageOnPhoneAndOmi": {
+        "description": "Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.",
+        "placeholders": {
+            "phone": {
+                "type": "String"
+            },
+            "device": {
+                "type": "String"
+            }
+        }
+    },
+    "storageNotUploadedWarning": "Deleting loses this audio for good.",
+    "@storageNotUploadedWarning": {
+        "description": "Manage Storage sheet: warning under 'Not uploaded yet' that deleting it cannot be undone and the audio is never transcribed."
+    },
+    "storageDeleteEverything": "Delete everything",
+    "@storageDeleteEverything": {
+        "description": "Manage Storage sheet: full-width destructive button that deletes every stored recording (uploaded or not)."
+    },
+    "storageFreeUpTitle": "Free up {duration}?",
+    "@storageFreeUpTitle": {
+        "description": "Confirm dialog title before deleting phone copies of already-uploaded audio. {duration} is like '440h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageFreeUpMessage": "Removes this phone's copy of audio that's already transcribed. Your conversations stay.",
+    "@storageFreeUpMessage": {
+        "description": "Confirm dialog body for Free up space."
+    },
+    "storageDeletePendingTitle": "Delete {duration} of audio?",
+    "@storageDeletePendingTitle": {
+        "description": "Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeletePendingMessage": "This audio hasn't been uploaded, so it can't be recovered. Syncing pauses while it's deleted.",
+    "@storageDeletePendingMessage": {
+        "description": "Confirm dialog body before deleting not-yet-uploaded audio."
+    },
+    "storageDeleteAllTitle": "Delete all {duration} of audio?",
+    "@storageDeleteAllTitle": {
+        "description": "Confirm dialog title before deleting every stored recording. {duration} is like '520h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeleteAllMessage": "Includes {duration} that hasn't been uploaded and can't be recovered. Syncing pauses while it's deleted.",
+    "@storageDeleteAllMessage": {
+        "description": "Confirm dialog body for Delete everything when some audio is not uploaded yet. {duration} is like '82h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeleteAllUploadedMessage": "Removes every recording kept on this phone. Your conversations stay.",
+    "@storageDeleteAllUploadedMessage": {
+        "description": "Confirm dialog body for Delete everything when all stored audio is already uploaded."
+    },
+    "storageClearStopping": "Stopping sync…",
+    "@storageClearStopping": {
+        "description": "Progress sheet while Manage Storage stops uploads and the Omi transfer before deleting."
+    },
+    "storageClearDeleting": "Deleting… {progress}",
+    "@storageClearDeleting": {
+        "description": "Progress sheet while deleting recordings. {progress} is an already-formatted count like '1,240 / 4,937' (files deleted / total). Keep {progress} at the end.",
+        "placeholders": {
+            "progress": {
+                "type": "String"
+            }
+        }
+    },
+    "storageClearVerifying": "Checking what's left…",
+    "@storageClearVerifying": {
+        "description": "Progress sheet after deleting, while the app re-reads phone and Omi storage to confirm."
+    },
+    "storageClearDone": "Deleted {duration}",
+    "@storageClearDone": {
+        "description": "Confirmation toast after a successful delete. {duration} is like '82h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageClearPartial": "Deleted {deleted}. {remaining} couldn't be deleted.",
+    "@storageClearPartial": {
+        "description": "Error toast when only part of the audio was deleted. {deleted} and {remaining} are durations like '71h'.",
+        "placeholders": {
+            "deleted": {
+                "type": "String"
+            },
+            "remaining": {
+                "type": "String"
+            }
+        }
+    },
+    "storageClearOmiUnreachable": "{duration} is still on your Omi. Connect it and try again.",
+    "@storageClearOmiUnreachable": {
+        "description": "Error toast when audio on the Omi wearable could not be deleted because it was not connected or did not confirm. {duration} is like '11h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageClearFailed": "Couldn't delete. Try again.",
+    "@storageClearFailed": {
+        "description": "Error toast when nothing could be deleted."
+    },
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
+    "@syncDetailsBeingChecked": {
+        "description": "Sync details sheet row label: copies of conversations the server already saved, kept on the phone until the server confirms nothing is missing. Followed by a duration."
+    },
+    "consentPromisesTitle": "Your conversations stay yours",
+    "@consentPromisesTitle": {
+        "description": "Title of the first-run data and privacy consent step, above four short privacy promises."
+    },
+    "consentPromiseEncrypted": "Encrypted in transit and at rest.",
+    "@consentPromiseEncrypted": {
+        "description": "Privacy promise on the consent step: user data is encrypted while sent and while stored."
+    },
+    "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
+    "@consentPromiseOpenSource": {
+        "description": "Privacy promise on the consent step: the app's code is public."
+    },
+    "consentPromiseDeleteAnytime": "Delete any conversation, or all your data, anytime.",
+    "@consentPromiseDeleteAnytime": {
+        "description": "Privacy promise on the consent step: the user can delete conversations or all their data from the app."
+    },
+    "consentPromiseNoTraining": "Our AI partners don't train their models on your conversations.",
+    "@consentPromiseNoTraining": {
+        "description": "Privacy promise on the consent step: the third-party AI providers do not use the user's conversations to train their models."
+    },
+    "permissionPrimingBlocked": "This is turned off in Settings. Turn it on there to use it.",
+    "@permissionPrimingBlocked": {
+        "description": "Warning on a first-run permission screen when the permission was denied before and can only be changed in the phone's Settings."
+    },
+    "permissionPrimingNotificationsTitle": "Get your follow-ups the moment they're ready",
+    "@permissionPrimingNotificationsTitle": {
+        "description": "Title of the first-run screen that asks to allow notifications."
+    },
+    "permissionPrimingNotificationsBody": "Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.",
+    "@permissionPrimingNotificationsBody": {
+        "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
+    },
+    "permissionPrimingNotificationsCta": "Allow notifications",
+    "@permissionPrimingNotificationsCta": {
+        "description": "Button on the first-run notifications screen that opens the system permission prompt."
+    },
+    "permissionPrimingNotificationsSample": "Your chat with Sam: 3 follow-ups to send",
+    "@permissionPrimingNotificationsSample": {
+        "description": "Example notification text shown in an illustration of a phone notification. Sam is a sample first name."
+    },
+    "permissionPrimingLocationTitle": "Remember where things happened",
+    "@permissionPrimingLocationTitle": {
+        "description": "Title of the first-run screen that asks to allow location access."
+    },
+    "permissionPrimingLocationBody": "Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.",
+    "@permissionPrimingLocationBody": {
+        "description": "Body of the first-run location permission screen: why Omi uses location."
+    },
+    "permissionPrimingLocationCta": "Allow location",
+    "@permissionPrimingLocationCta": {
+        "description": "Button on the first-run location screen that opens the system permission prompt."
+    },
+    "permissionPrimingLocationSample": "Coffee with Sam · Downtown",
+    "@permissionPrimingLocationSample": {
+        "description": "Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name."
+    },
+    "permissionPrimingBackgroundTitle": "Keep Omi working in the background",
+    "@permissionPrimingBackgroundTitle": {
+        "description": "Title of the first-run Android screen that asks to allow background activity."
+    },
+    "pairingHavingTrouble": "Having trouble?",
+    "@pairingHavingTrouble": {
+        "description": "Button on the pairing screens that opens the connection guide."
+    },
+    "pairingHoldCloseTitle": "Hold Omi close to your phone",
+    "@pairingHoldCloseTitle": {
+        "description": "Title of the pairing screen while the phone looks for the Omi device."
+    },
+    "pairingLookingForOmi": "Looking for your Omi…",
+    "@pairingLookingForOmi": {
+        "description": "Status on the pairing screen while the system accessory picker is opening."
+    },
+    "pairingConnecting": "Connecting…",
+    "@pairingConnecting": {
+        "description": "Status on the pairing screen after the user picked their Omi, while it connects."
+    },
+    "pairingConnected": "Connected",
+    "@pairingConnected": {
+        "description": "Status on the pairing screen once the Omi is connected."
+    },
+    "pairingPickerClosed": "The pairing window was closed.",
+    "@pairingPickerClosed": {
+        "description": "Status on the pairing screen after the user closed the system accessory picker without choosing a device."
+    },
+    "pairingReadyTitle": "Your Omi is ready",
+    "@pairingReadyTitle": {
+        "description": "Title on the pairing screen once the Omi device is connected."
+    },
+    "firstMemoryListeningDevice": "Listening through your Omi",
+    "@firstMemoryListeningDevice": {
+        "description": "Status pill on the first-run recording step when audio comes from the Omi wearable."
+    },
+    "firstMemoryListeningPhone": "Listening through your phone",
+    "@firstMemoryListeningPhone": {
+        "description": "Status pill on the first-run recording step when audio comes from the phone microphone."
+    },
+    "firstMemoryMicrophoneNeeded": "Omi needs your microphone to hear you.",
+    "@firstMemoryMicrophoneNeeded": {
+        "description": "Message on the first-run recording step when microphone access is not allowed yet."
+    },
+    "firstMemoryAllowMicrophone": "Allow microphone",
+    "@firstMemoryAllowMicrophone": {
+        "description": "Button on the first-run recording step that asks for microphone access."
+    },
+    "firstMemoryCouldNotStart": "Omi couldn't start listening. You can skip this for now.",
+    "@firstMemoryCouldNotStart": {
+        "description": "Message on the first-run recording step when recording could not start."
+    },
+    "firstMemoryFreeTalkTitle": "Tell Omi about your week",
+    "@firstMemoryFreeTalkTitle": {
+        "description": "Title of the first-run step where the user talks freely to Omi for the first time."
+    },
+    "firstMemoryFreeTalkDevice": "Just talk. Your Omi is already listening, no buttons needed.",
+    "@firstMemoryFreeTalkDevice": {
+        "description": "Instruction on the first-run talking step when audio comes from the Omi wearable."
+    },
+    "firstMemoryFreeTalkPhone": "Just talk. For now Omi listens through your phone.",
+    "@firstMemoryFreeTalkPhone": {
+        "description": "Instruction on the first-run talking step when audio comes from the phone microphone (no wearable)."
+    },
+    "firstMemoryFreeTalkHints": "For example: what you're working on, what you do for fun, or who you'll see this week.",
+    "@firstMemoryFreeTalkHints": {
+        "description": "Small grey example topics under the instruction on the first-run talking step."
+    },
+    "firstMemoryTranscriptPlaceholder": "Your words show up here as you talk.",
+    "@firstMemoryTranscriptPlaceholder": {
+        "description": "Placeholder inside the live transcript box before any words have been heard."
+    },
+    "pairingAddDevice": "Add Device",
+    "@pairingAddDevice": {
+        "description": "Button on the device Connect page (iPhone, iOS 18 and later) that opens Apple's accessory sheet to choose a nearby wearable to pair."
+    },
+    "pairingAddDeviceHint": "Turn on your device and hold it close to your phone, then tap Add Device.",
+    "@pairingAddDeviceHint": {
+        "description": "Instruction above the Add Device button on the device Connect page. 'Add Device' is the button's label."
+    },
+    "pairingLookingForDevice": "Looking for your device…",
+    "@pairingLookingForDevice": {
+        "description": "Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable."
+    },
+    "pairingConnectFailed": "Couldn't connect. Check that its light is red and it's next to your phone, or choose a different device.",
+    "@pairingConnectFailed": {
+        "description": "Shown on the pairing screen when the picked device did not connect."
+    },
+    "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
+    "@pairingPickerUnavailable": {
+        "description": "Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows."
+    },
+    "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
+    "@pairingSetupFailed": {
+        "description": "Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows."
+    },
+    "deviceOnboardingSkipStep": "Skip this step",
+    "@deviceOnboardingSkipStep": {
+        "description": "Small button on a step of the device tutorial (ask Omi a question) that moves on without completing the step, e.g. when no reply comes."
+    },
+    "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
+    "@voiceProfileNotesOnTheWay": {
+        "description": "Toast after the reader finishes the Teach Omi your voice page (opened from Home or Settings): what they said is being turned into a conversation that will appear on the Home screen."
+    },
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+    "@voiceProfileRecordingInProgress": {
+        "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted."
+    },
+    "playbackSkipBack": "Back {seconds} seconds",
+    "@playbackSkipBack": {
+        "description": "Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.",
+        "placeholders": {
+            "seconds": {
+                "type": "String"
+            }
+        }
+    },
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "@playbackSkipForward": {
+        "description": "Screen-reader name and tooltip of the audio player's button that jumps forward in the recording. {seconds} is a number such as 15.",
+        "placeholders": {
+            "seconds": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerTalkTime": "Talk time {duration}",
+    "@speakerTalkTime": {
+        "description": "Line in the sheet that names a speaker: how long this person spoke in the conversation. {duration} is a short length such as '4m 12s'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerClipPlay": "Play clip at {time}",
+    "@speakerClipPlay": {
+        "description": "Screen-reader name of the play button next to a short audio clip of a speaker's voice, in the sheet that names a speaker. {time} is the position in the recording such as '4:12'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerClipStop": "Stop clip",
+    "@speakerClipStop": {
+        "description": "Screen-reader name of the button that stops a speaker's voice clip that is playing, in the sheet that names a speaker."
+    },
+    "playbackSpeedChange": "Change speed to {speed}",
+    "@playbackSpeedChange": {
+        "description": "Screen-reader name of the audio player's speed button, which changes the playback speed on each tap (1x, 1.5x, 2x, then back to 1x). Says what the next tap does. {speed} is the speed it will change to, such as '1.5×'.",
+        "placeholders": {
+            "speed": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceCatchUpFromOmi": "from your Omi",
+    "@deviceCatchUpFromOmi": {
+        "description": "Device page stat tile caption under 'Catching up' and a duration: the audio is moving from the Omi pendant to this phone right now."
+    },
+    "deviceNotUploading": "Not uploading",
+    "@deviceNotUploading": {
+        "description": "Device page stat tile label when uploads keep failing because of a server or account error. Shown above a duration of audio that has not uploaded."
+    },
+    "deviceSafeOnPhone": "safe on this phone",
+    "@deviceSafeOnPhone": {
+        "description": "Device page stat tile caption under 'Not uploading' or 'Waiting for internet' and a duration: reassures that the recorded audio is kept on this phone."
+    },
+    "deviceUploadingQueue": "{duration} uploading",
+    "@deviceUploadingQueue": {
+        "description": "Device page stat tile second caption: how much phone audio is uploading normally. {duration} is a short duration like '12m' or '1h 5m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "@onTheWayMovingFromOmi": {
+        "description": "On the Way page header while audio is transferring from the Omi pendant to the phone."
+    },
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "@uploadsNotGoingThrough": {
+        "description": "Title shown on On the Way, Offline Sync and Activity when uploads keep failing because of a server or account error (not the user's fault)."
+    },
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "@uploadsSafeOnPhone": {
+        "description": "Subtitle under 'Uploads aren't going through': how many recordings are kept on the phone while uploads fail, and that the app retries automatically.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "@syncDetailsCouldNotUpload": {
+        "description": "Sync details sheet row label for phone audio that could not upload because uploads keep failing. Followed by a duration."
+    },
+    "localAudioKeepRecent": "Last 7 days",
+    "@localAudioKeepRecent": {
+        "description": "'Keep audio on phone' choice and row value: keep the last 7 days of recordings on this phone (up to 2 GB)."
+    },
+    "localAudioKeepAlways": "Always",
+    "@localAudioKeepAlways": {
+        "description": "'Keep audio on phone' choice and row value: keep every recording on this phone."
+    },
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "@localAudioKeepRecentSubtitle": {
+        "description": "Subtitle under the 'Last 7 days' choice for keeping audio on the phone."
+    },
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone.",
+    "@localAudioKeepAlwaysSubtitle": {
+        "description": "Subtitle under the 'Always' choice for keeping audio on the phone."
+    },
+    "syncCardNoNewRecordings": "No new recordings to sync",
+    "@syncCardNoNewRecordings": {
+        "description": "Offline Sync status card title when the only recordings left on the phone are backup copies of conversations that are already saved: calm, with no claim that everything has uploaded."
+    },
+    "deviceAlsoCatchingUp": "catching up from your Omi",
+    "@deviceAlsoCatchingUp": {
+        "description": "Device page stat tile second caption, after 'Not uploading · {duration} · safe on this phone': audio is also moving from the Omi pendant to the phone right now."
+    },
+    "localAudioKeepDays": "{days} days",
+    "@localAudioKeepDays": {
+        "description": "'Keep audio on phone' row value and current-setting label for an older install that removes synced audio after a number of days. {days} is a whole number like 30.",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            }
+        }
+    },
+    "localAudioKeepUntilDeleted": "Until you delete it",
+    "@localAudioKeepUntilDeleted": {
+        "description": "'Keep audio on phone' row value and current-setting label for an older install that keeps synced audio on the phone until the user deletes it."
+    },
+    "localAudioKeepCurrentSubtitle": "Your current setting. Choose one below to change it.",
+    "@localAudioKeepCurrentSubtitle": {
+        "description": "Subtitle under the read-only current-setting row on the 'Keep audio on phone' page, above the two choices."
+    },
+    "localAudioKeepRecentConfirmTitle": "Keep only the last 7 days?",
+    "@localAudioKeepRecentConfirmTitle": {
+        "description": "Confirmation dialog title before switching 'Keep audio on phone' to 'Last 7 days', which removes older audio from the phone."
+    },
+    "localAudioKeepRecentConfirmMessage": "Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.",
+    "@localAudioKeepRecentConfirmMessage": {
+        "description": "Confirmation dialog message before switching to 'Last 7 days': older audio leaves the phone; conversations and cloud copies are kept."
+    },
+    "localAudioKeepRecentConfirmAction": "Remove older audio",
+    "@localAudioKeepRecentConfirmAction": {
+        "description": "Destructive confirm button in the 'Keep only the last 7 days?' dialog."
+    },
+    "homeLockedTitle": "{count, plural, =1{1 recording waiting} other{{count} recordings waiting}}",
+    "@homeLockedTitle": {
+        "description": "Title of the one Home row that stands for everything over the plan's limit on a day: locked conversations and held recordings together, so the noun is 'recording' for both. {count} is how many.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "homeLockedSubtitle": "Kept safe · unlock to read",
+    "@homeLockedSubtitle": {
+        "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
+    },
+    "homeLockedSubtitleNoPlans": "Kept safe until your allowance resets",
+    "@homeLockedSubtitleNoPlans": {
+        "description": "Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button)."
+    },
+    "homeTakingLonger": "Taking longer than usual",
+    "@homeTakingLonger": {
+        "description": "Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'."
+    },
+    "homeFinishingOpensWhenReady": "Opens as soon as it's ready",
+    "@homeFinishingOpensWhenReady": {
+        "description": "Short toast when the reader taps the 'Finishing up…' Home row before the conversation they just ended exists on the server."
+    },
+    "activityOnThisPhone": "On this phone",
+    "@activityOnThisPhone": {
+        "description": "Section header in Activity listing recordings kept only on this phone: waiting to be transcribed, or ones that could not be sent. Shown in capitals like the other Activity headers."
+    },
+    "activityOnThisPhoneSummary": "{count, plural, =1{1 recording, kept only on this phone} other{{count} recordings, kept only on this phone}}",
+    "@activityOnThisPhoneSummary": {
+        "description": "Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "activityTranscribeAll": "Transcribe all",
+    "@activityTranscribeAll": {
+        "description": "Button beside the 'On this phone' header in Activity: sends every waiting recording to be transcribed."
+    },
+    "homeRowCouldNotFinish": "Couldn't finish “{title}”",
+    "@homeRowCouldNotFinish": {
+        "description": "Short toast on Home when a conversation the reader was looking at fails and moves from Home to Activity. {title} is the conversation's title. A 'View' button opens Activity.",
+        "placeholders": {
+            "title": {
+                "type": "String"
+            }
+        }
+    },
+    "homeRowCouldNotFinishUntitled": "A conversation couldn't finish",
+    "@homeRowCouldNotFinishUntitled": {
+        "description": "Short toast on Home when an untitled conversation the reader was looking at fails and moves to Activity. A 'View' button opens Activity."
+    },
+    "homeRecordingCouldNotSend": "A recording couldn't be sent",
+    "@homeRecordingCouldNotSend": {
+        "description": "Short toast on Home when a recording from this phone fails to upload and moves from Home to Activity. A 'View' button opens Activity."
+    },
+    "cancelCheckMyOmi": "Check My Omi",
+    "@cancelCheckMyOmi": {
+        "description": "Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page."
+    },
+    "firstMemoryKeepTalking": "Keep talking…",
+    "@firstMemoryKeepTalking": {
+        "description": "Small label beside the progress bar on the onboarding voice step while Omi is still learning the speaker's voice. Encourages them to keep speaking."
+    },
+    "firstMemoryGotYourVoice": "Got your voice",
+    "@firstMemoryGotYourVoice": {
+        "description": "Label with a check mark beside the full progress bar on the onboarding voice step: Omi has heard enough to learn the speaker's voice. The step then moves on by itself."
+    },
+    "paywallTrialPerMonth": "{price}/mo",
+    "@paywallTrialPerMonth": {
+        "description": "Big price on a paywall plan card, as a per-month amount. {price} is a formatted amount like 'US$22.49'. Keep it short; it sits in a half-width card.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "paywallTrialBilledYearlyAt": "Billed yearly at {price}",
+    "@paywallTrialBilledYearlyAt": {
+        "description": "Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "paywallTrialSavePercent": "Save {percent}%",
+    "@paywallTrialSavePercent": {
+        "description": "Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.",
+        "placeholders": {
+            "percent": {
+                "type": "int"
+            }
+        }
+    },
+    "paywallTrialYearlyTerms": "{days} days free, then {perMonth}/mo, billed yearly at {price}",
+    "@paywallTrialYearlyTerms": {
+        "description": "Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            },
+            "perMonth": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceOnboardingEndConversationSaved": "Saved. New conversation started.",
+    "@deviceOnboardingEndConversationSaved": {
+        "description": "Shown for a moment in the device tour after the user double-taps their Omi with 'End conversation' chosen: the current conversation was saved and a new one began. Must fit one line."
+    },
+    "deviceOnboardingDoubleTapMute": "Mute / unmute",
+    "@deviceOnboardingDoubleTapMute": {
+        "description": "Option on the device tour's double-tap screen and its summary: double-tapping the Omi mutes or unmutes the microphone."
+    },
+    "pairingWakeStepPress": "Press the button until Omi vibrates.",
+    "@pairingWakeStepPress": {
+        "description": "Step 1 of 3 on the 'Turn on Omi' onboarding screen, before pairing: how to switch the Omi pendant on."
+    },
+    "pairingWakeStepLight": "Look for a red light, steady or blinking. Red means it's on and ready to pair. Already red? You're set.",
+    "@pairingWakeStepLight": {
+        "description": "Step 2 of 3 on the 'Turn on Omi' screen: the pendant's light turns red when it is on but not yet connected to a phone. Reassures users that red is expected, not an error."
+    },
+    "pairingWakeStepClose": "Keep it next to your phone, then tap Continue.",
+    "@pairingWakeStepClose": {
+        "description": "Step 3 of 3 on the 'Turn on Omi' screen. 'Continue' is the button below."
+    },
+    "pairingChooseDifferentDevice": "Choose a different device",
+    "@pairingChooseDifferentDevice": {
+        "description": "Button on the pairing screen when the picked device did not connect (or is taking long): opens the system device picker again so the user can pick another device."
+    },
+    "pairingStillConnecting": "Still connecting… Check that its light is red and it's right next to your phone.",
+    "@pairingStillConnecting": {
+        "description": "Status line on the pairing screen when connecting to the picked Omi takes longer than about 20 seconds."
+    },
+    "pairingSwitchingDevice": "Stopping this device…",
+    "@pairingSwitchingDevice": {
+        "description": "Status line on the pairing screen right after the user chose a different device while one was still connecting; the device picker opens next."
+    },
+    "pairingHelpTitle": "Pairing help",
+    "@pairingHelpTitle": {
+        "description": "Title of the troubleshooting sheet opened from 'Having trouble?' while pairing an Omi pendant."
+    },
+    "pairingHelpLightTitle": "What the light means",
+    "@pairingHelpLightTitle": {
+        "description": "Section heading in the pairing help sheet: meanings of the pendant's light colors."
+    },
+    "pairingHelpLightRed": "Red: on and ready to pair",
+    "@pairingHelpLightRed": {
+        "description": "Pairing help, light colors: a steady red light means the pendant is on but not connected to a phone yet."
+    },
+    "pairingHelpLightBlinking": "Blinking red: on, and waiting for your phone to set its clock",
+    "@pairingHelpLightBlinking": {
+        "description": "Pairing help, light colors: a blinking red light means the pendant is on and needs to connect to a phone to set its clock."
+    },
+    "pairingHelpLightBlue": "Blue: connected to your phone",
+    "@pairingHelpLightBlue": {
+        "description": "Pairing help, light colors: blue means connected."
+    },
+    "pairingHelpLightOff": "No light: off, or the battery is empty. Charge it for a few minutes.",
+    "@pairingHelpLightOff": {
+        "description": "Pairing help, light colors: no light at all."
+    },
+    "pairingHelpPowerTitle": "Turning it on and off",
+    "@pairingHelpPowerTitle": {
+        "description": "Section heading in the pairing help sheet."
+    },
+    "pairingHelpTurnOn": "Turn on: press the button until Omi vibrates.",
+    "@pairingHelpTurnOn": {
+        "description": "Pairing help: how to switch the pendant on."
+    },
+    "pairingHelpTurnOff": "Turn off: hold the button for 3 seconds.",
+    "@pairingHelpTurnOff": {
+        "description": "Pairing help: how to switch the pendant off."
+    },
+    "pairingHelpWaitAfterOff": "Just turned it off? Wait a few seconds before turning it on again.",
+    "@pairingHelpWaitAfterOff": {
+        "description": "Pairing help: a press right after switching off is ignored for a moment."
+    },
+    "pairingHelpStillTitle": "Still not connecting?",
+    "@pairingHelpStillTitle": {
+        "description": "Section heading in the pairing help sheet."
+    },
+    "pairingHelpKeepClose": "Keep Omi right next to your phone, with Bluetooth on.",
+    "@pairingHelpKeepClose": {
+        "description": "Pairing help tip."
+    },
+    "pairingHelpRestart": "Turn Omi off and on again, then try again.",
+    "@pairingHelpRestart": {
+        "description": "Pairing help tip."
+    },
+    "pairingHelpOtherDevices": "Using another device? See all supported devices",
+    "@pairingHelpOtherDevices": {
+        "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
     }
 }

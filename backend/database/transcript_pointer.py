@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,7 +26,7 @@ import zlib
 from cachetools import TTLCache
 
 from config import object_lake as config
-from database import _client
+from database import _client, transcript_multipart
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from utils import encryption
 from utils.other import object_lake, space_keys
@@ -138,12 +139,69 @@ def _memo() -> _Memo:
     return memo
 
 
+# Deferred offload (SCA-2918): a caller that must size its writes before it may upload anything (the v3 locked-closure
+# batch cap) prepares under deferred_offloads(). offload_or_inline then runs its exact admission and inline-threshold
+# test, but a transcript it would upload gets a stand-in pointer instead, and the upload is recorded for
+# upload_deferred. The stand-in is structurally valid (object_lake._parse_ref limits) and its encoding is at least as
+# large as any real pointer for that conversation, so sizing on it never under-counts; it must never be written.
+_DEFERRED: ContextVar[list | None] = ContextVar('transcript_pointer_deferred', default=None)
+# object_lake's limits are read at use (test stubs replace the module in sys.modules): bytes up to the data-class
+# limit plus 64 KiB, and the largest dek_version, as _parse_ref allows.
+_STAND_IN_DEK_VERSION = 0xFFFFFFFF
+
+
+@contextmanager
+def deferred_offloads():
+    """Yield the list of uploads that preparation inside this block deferred (see upload_deferred)."""
+    pending: list = []
+    token = _DEFERRED.set(pending)
+    try:
+        yield pending
+    finally:
+        _DEFERRED.reset(token)
+
+
+def _stand_in_pointer(uid, conversation_id, index) -> dict:
+    digest = f'{index:064x}'
+    return object_lake.LakeObjectRef(
+        config.bucket(),
+        f'{config.release()}/spaces/{uid}/transcript/{conversation_id}/{digest}',
+        digest,
+        object_lake.MAX_PLAINTEXT_BYTES['transcript'] + 65536,
+        'transcript',
+        _STAND_IN_DEK_VERSION,
+    ).to_pointer_dict()
+
+
+def upload_deferred(pending: list, rows: list) -> None:
+    """Upload what deferred_offloads recorded for ``rows`` and put each real pointer where its stand-in is.
+
+    Only stand-ins still present in ``rows`` are uploaded, exactly as offload_or_inline would have (memo first)."""
+    stand_ins = {_stand_in_pointer(uid, cid, index)['key']: index for index, (uid, cid, _, _) in enumerate(pending)}
+    for row in rows:
+        value = row.get('transcript_segments')
+        index = stand_ins.get(value.get('key')) if isinstance(value, dict) else None
+        if index is None:
+            continue
+        uid, conversation_id, plaintext, source_digest = pending[index]
+        try:
+            ref = _memo().uploaded[(uid, conversation_id, source_digest)]
+        except KeyError:
+            ref = _upload_candidate(uid, conversation_id, plaintext, source_digest, cache_decoded=True)
+        row['transcript_segments'] = ref.to_pointer_dict()
+
+
 def clear_memo() -> None:
     """Release plaintext, including at the end of an owning operation/test."""
     _MEMO.set(None)
 
 
 def _ref(uid, pointer):
+    if transcript_multipart.is_multipart(pointer):
+        try:
+            return transcript_multipart.Manifest.parse(pointer)
+        except transcript_multipart.InvalidMultipartTranscript as error:
+            raise TranscriptPointerFetchError('Invalid multipart transcript manifest') from error
     ref = object_lake.LakeObjectRef.from_pointer_dict(dict(pointer))
     if ref.key.split('/')[2] != uid or ref.data_class != 'transcript':
         raise object_lake.LakeObjectCorrupt('Transcript pointer owner or class mismatch')
@@ -160,12 +218,32 @@ def _memo_key(uid, ref):
     return uid, ref
 
 
+def _document_key(uid, ref):
+    if isinstance(ref, transcript_multipart.Manifest):
+        return uid, 'firestore', ref.conversation_id
+    return uid, ref.bucket, ref.key.rsplit('/', 1)[0]
+
+
+def _enabled_pointer(uid, pointer):
+    if not transcript_multipart.is_multipart(pointer) and not config.read_enabled():
+        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
+    return _ref(uid, pointer)
+
+
 def preload_pointer(uid, pointer) -> None:
     if _client.in_transaction_body():
         raise TranscriptPointerUnloaded(uid, pointer)
-    if not config.read_enabled():
-        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
-    ref = _ref(uid, pointer)
+    ref = _enabled_pointer(uid, pointer)
+    if isinstance(ref, transcript_multipart.Manifest):
+        from utils.conversations.speaker_grouping_storage import MultipartSegments
+
+        try:
+            value = MultipartSegments(ref.decode(uid))
+        except (ValueError, TypeError, RecursionError, zlib.error) as error:
+            raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error
+        _memo().decoded[_memo_key(uid, ref)] = value
+        return
+
     try:
         plaintext = object_lake.get_space_object(ref)
         value = json.loads(plaintext)
@@ -182,9 +260,7 @@ def preload_pointer(uid, pointer) -> None:
 
 
 def resolve_pointer(uid: str, pointer: Mapping) -> list:
-    if not config.read_enabled():
-        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
-    ref = _ref(uid, pointer)
+    ref = _enabled_pointer(uid, pointer)
     key = _memo_key(uid, ref)
     memo = _memo()
     try:
@@ -307,6 +383,10 @@ def offload_or_inline(
     plaintext = json.dumps(segments).encode('utf-8')
     if len(zlib.compress(plaintext)) <= config.inline_max_bytes():
         return inline
+    deferred = _DEFERRED.get()
+    if deferred is not None:
+        deferred.append((uid, conversation_id, plaintext, source_digest))
+        return _stand_in_pointer(uid, conversation_id, len(deferred) - 1)
     memo = _memo()
     key = uid, conversation_id, source_digest
     try:
@@ -366,15 +446,11 @@ def run_preloaded_operation(operation, *args, **kwargs):
             except TranscriptPointerUnloaded as error:
                 unloaded = error
                 ref = _ref(error.uid, error.pointer)
-                document = error.uid, ref.bucket, ref.key.rsplit('/', 1)[0]
+                document = _document_key(error.uid, ref)
                 # Undo/merge may intentionally read multiple historical versions
                 # of one document. Keep every version used by this attempt;
                 # only an unused predecessor can be superseded by a new ref.
-                superseded = [
-                    key
-                    for key in preloaded
-                    if (key[0], key[1].bucket, key[1].key.rsplit('/', 1)[0]) == document and key not in memo.resolved
-                ]
+                superseded = [key for key in preloaded if _document_key(*key) == document and key not in memo.resolved]
                 if superseded:
                     content_changes += 1
                     for key in superseded:

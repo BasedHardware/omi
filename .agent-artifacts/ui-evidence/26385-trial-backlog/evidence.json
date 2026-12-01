@@ -2,16 +2,16 @@
   "version": 1,
   "images": [
     {
-      "file": "001-mobile-android-processing-backlog.png",
-      "platform": "mobile-android",
-      "description": "Home offers to process waiting recordings after the server reports available allowance (Flutter widget harness, Android theme, synthetic data)",
+      "file": "001-mobile-ios-activity-backlog.png",
+      "platform": "mobile-ios",
+      "description": "Activity shows the waiting-recordings action on a 393×852 iOS-themed Flutter widget fixture with an empty feed and synthetic allowance.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "002-mobile-android-processing-confirmation.png",
-      "platform": "mobile-android",
-      "description": "Confirmation shows the allowance estimate and leaves excess recordings waiting (Flutter widget harness, Android theme, synthetic data)",
+      "file": "002-mobile-ios-activity-backlog-confirmation.png",
+      "platform": "mobile-ios",
+      "description": "The same widget fixture shows the allowance estimate, overflow behavior, and both confirmation choices.",
       "captured_by": "agent",
       "source": "visual-audit"
     }

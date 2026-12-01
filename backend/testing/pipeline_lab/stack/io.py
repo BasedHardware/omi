@@ -49,13 +49,16 @@ def plain(value: Any) -> Any:
     return json.loads(dumps(value))
 
 
-def write_json(path: Path, value: Any) -> Path:
+def write_json(path: Path, value: Any, *, compact: bool = False) -> Path:
     path = Path(path)
     private_subdir(path.parent)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-        stream.write(dumps(value, indent=1))
+        if compact:
+            stream.write(json.dumps(value, default=_default, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
+        else:
+            stream.write(dumps(value, indent=1))
         stream.write('\n')
     os.replace(tmp, path)
     return path

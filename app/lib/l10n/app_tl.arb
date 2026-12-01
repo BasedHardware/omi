@@ -3843,7 +3843,6 @@
     },
     "microphoneAccess": "Microphone Access",
     "recordAudioConversations": "I-record ang audio conversations",
-    "microphoneAccessDescription": "Kailangan ng Omi ang microphone access upang i-record ang iyong mga conversation at magbigay ng mga transcription.",
     "screenRecording": "Screen Recording",
     "captureSystemAudioFromMeetings": "Kunin ang system audio mula sa mga meeting",
     "screenRecordingDescription": "Kailangan ng Omi ng screen recording permission upang kunin ang system audio mula sa iyong browser-based na mga meeting.",
@@ -3956,10 +3955,6 @@
     "reconnecting": "Nag-reconnect…",
     "@reconnecting": {
         "description": "Status when reconnecting to audio"
-    },
-    "recordingPaused": "Recording na Iniwas",
-    "@recordingPaused": {
-        "description": "Status when recording is paused"
     },
     "recordingActive": "Recording na Aktibo",
     "@recordingActive": {
@@ -5485,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Mag-store ng Audio sa Phone",
+    "storeAudioOnPhone": "Itago ang audio sa phone",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5493,13 +5488,9 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Panatilihin ang lahat ng audio recordings na naka-store nang lokal sa iyong phone. Kapag naka-disable, ang mga nabigong uploads lamang ang iniingatan upang makatipid ng storage space.",
+    "storeAudioDescription": "Agad na mapapatugtog sa phone mo ang mga kamakailang pag-uusap. Itinatago ng Omi ang huling 7 araw, hanggang 2 GB, at palaging itinatago ang audio na hindi pa naa-upload. Piliin ang Palagi para itago ang lahat.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
-    },
-    "enableLocalStorage": "I-enable ang Local Storage",
-    "@enableLocalStorage": {
-        "description": "enableLocalStorage label"
     },
     "cloudStorageEnabled": "Cloud storage enabled",
     "@cloudStorageEnabled": {
@@ -8587,10 +8578,6 @@
     "@searchTranscriptOrSummary": {
         "description": "Placeholder text for search field in conversation detail page"
     },
-    "myGoal": "Ang Aking Layunin",
-    "@myGoal": {
-        "description": "Default title for a new goal in the goal tracker widget"
-    },
     "appNotAvailable": "Oops! Mukhang ang app na hinahanap mo ay hindi available.",
     "@appNotAvailable": {
         "description": "Error message shown when a deep-linked app cannot be found"
@@ -9355,7 +9342,7 @@
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "Pindutin at panatilihin ang device hanggang sa mag-vibrate upang i-on ito.",
+    "pairingDescOmi": "Pindutin ang button hanggang mag-vibrate ang Omi. Ibig sabihin ng pulang ilaw ay naka-on ito at handa nang ipares.",
     "@pairingDescOmi": {
         "description": "Pairing description for Omi device"
     },
@@ -9704,49 +9691,13 @@
     "@deleteSynced": {
         "description": "Menu option to delete synced recordings"
     },
-    "deleteSyncedFiles": "Tanggalin ang Synced Recordings",
-    "@deleteSyncedFiles": {
-        "description": "Dialog title for deleting synced files"
-    },
-    "deleteSyncedFilesMessage": "Ang mga recording na ito ay nag-sync na sa iyong phone. Hindi ito mababawi.",
-    "@deleteSyncedFilesMessage": {
-        "description": "Confirmation message for deleting synced files"
-    },
-    "syncedFilesDeleted": "Ang synced recordings ay nakatanggal",
-    "@syncedFilesDeleted": {
-        "description": "Snackbar message after synced files deleted"
-    },
     "deletePending": "Tanggalin ang Pending",
     "@deletePending": {
         "description": "Menu option to delete pending recordings"
     },
-    "deletePendingFiles": "Tanggalin ang Pending Recordings",
-    "@deletePendingFiles": {
-        "description": "Dialog title for deleting pending files"
-    },
-    "deletePendingFilesWarning": "Ang mga recording na ito ay HINDI nag-sync sa iyong phone at permanent na mawawala. Hindi ito mababawi.",
-    "@deletePendingFilesWarning": {
-        "description": "Warning message for deleting pending files"
-    },
-    "pendingFilesDeleted": "Ang pending recordings ay nakatanggal",
-    "@pendingFilesDeleted": {
-        "description": "Snackbar message after pending files deleted"
-    },
-    "deleteAllFiles": "Tanggalin ang Lahat ng Recordings",
-    "@deleteAllFiles": {
-        "description": "Dialog title for deleting all files"
-    },
     "deleteAll": "Tanggalin Ang Lahat",
     "@deleteAll": {
         "description": "Menu option to delete all recordings"
-    },
-    "deleteAllFilesWarning": "Ito ay magtanggal ng parehong synced at pending recordings. Ang pending recordings ay HINDI nag-sync at permanent na mawawala. Hindi ito mababawi.",
-    "@deleteAllFilesWarning": {
-        "description": "Warning message for deleting all files"
-    },
-    "allFilesDeleted": "Ang lahat ng recordings ay nakatanggal",
-    "@allFilesDeleted": {
-        "description": "Snackbar message after all files deleted"
     },
     "nFiles": "{count} recordings",
     "@nFiles": {
@@ -9760,18 +9711,6 @@
     "manageStorage": "Pamahalaan ang Storage",
     "@manageStorage": {
         "description": "Menu option and sheet title for managing recording storage"
-    },
-    "safelyBackedUp": "Mga conversation na nalikha",
-    "@safelyBackedUp": {
-        "description": "Description for synced files in manage storage sheet"
-    },
-    "notYetSynced": "Hindi pa nag-sync sa iyong phone",
-    "@notYetSynced": {
-        "description": "Description for pending files in manage storage sheet"
-    },
-    "clearAll": "Burahin Ang Lahat",
-    "@clearAll": {
-        "description": "Button label to clear all files"
     },
     "phoneKeypad": "Keypad",
     "@phoneKeypad": {
@@ -10429,7 +10368,7 @@
     "deviceOnboardingStatusTurningOff": "Pinapatay…",
     "deviceOnboardingDoubleTapTitle": "I-customize ang Double Tap",
     "deviceOnboardingEndConversation": "Tapusin ang Usapan",
-    "deviceOnboardingEndConversationDesc": "I-save at tapusin ang kasalukuyang usapan",
+    "deviceOnboardingEndConversationDesc": "Sine-save ang pag-uusap na ito at nagsisimula ng bago",
     "deviceOnboardingMuteUnmute": "I-mute / I-unmute",
     "deviceOnboardingMuteUnmuteDesc": "I-on o i-off ang mikropono",
     "deviceOnboardingStarConversation": "I-star ang Kasalukuyang Usapan",
@@ -10439,8 +10378,8 @@
     "deviceOnboardingContinue": "Magpatuloy",
     "deviceOnboardingFinish": "Tapusin",
     "deviceOnboardingIntroTitle": "Kilalanin ang Iyong Omi",
-    "deviceOnboardingIntroSubtitle": "Subukan ang live transcription, magtanong, at ang double-tap shortcut.",
-    "deviceOnboardingIntroDuration": "Mga 1 minuto",
+    "deviceOnboardingIntroSubtitle": "Maikling gabay sa paggamit.",
+    "deviceOnboardingIntroDuration": "Mga 2 minuto",
     "quoteJumpToTime": "Pumunta sa {duration}",
     "quoteShowSources": "Ipakita ang mga pinagmulan",
     "jumpToLatestMessage": "Tumalon sa pinakabagong mensahe",
@@ -10622,8 +10561,6 @@
     "moreOptions": "Higit pang mga opsyon",
     "filterByDate": "I-filter ayon sa petsa",
     "memoryGraph": "Graph ng mga alaala",
-    "guidedVoiceExperience": "{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here's what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here's what I'll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn't transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn't start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}",
-    "voiceIntroduction": "{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don't want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}",
     "voiceRecognitionStatus": "{status, select, ready{Handa na ang boses para makilala} saved_sample_awaiting_embedding{Na-save ang sample; kailangan pa ng pagproseso ng boses} not_learned{Hindi pa natutunan ang boses} other{Hindi alam ang katayuan ng boses}}",
     "tagSpeakerIncludingLaterSpeech": "I-tag din ang susunod na pananalita ng speaker na ito",
     "updateSummaryWithNewNames": "I-update ang buod gamit ang mga bagong pangalan",
@@ -10899,7 +10836,6 @@
     "speakerTagPromptDontKnow": "Taong hindi ko kilala",
     "speakerTagPromptNotSure": "Hindi sigurado",
     "speakerTagPromptPlayClip": "I-play ang clip",
-    "speakerTagPromptProgress": "{current} sa {total}",
     "speakerTagPromptSaveVoicesTitle": "Tandaan ang boses ng mga taong pinangalanan mo",
     "speakerTagPromptSaveVoicesBody": "Nagtatago ang Omi ng maikling sample ng boses para makilala sila sa susunod. Mababago mo ito anumang oras sa Settings.",
     "speakerTagPromptThanks": "Salamat! Mas gagaling ang Omi sa pagkilala ng mga boses.",
@@ -11537,7 +11473,6 @@
     "paywallTrialFeatureAsk": "Walang limitasyong Ask Omi",
     "paywallTrialBilledMonthly": "Sisingilin buwan-buwan",
     "paywallTrialBilledYearly": "Sisingilin taun-taon",
-    "paywallTrialSaveAmount": "Makatipid ng {amount}",
     "paywallTrialCta": "Simulan sa {price}",
     "paywallTrialCodeHint": "May Omi Pro code ka? Ilagay ito sa susunod na screen.",
     "paywallTrialCancelNote": "Magkansela anumang oras. Walang bayad, walang multa.",
@@ -11559,7 +11494,7 @@
     "syncDetailsTransferSpeed": "Bilis ng paglipat",
     "syncDetailsWaitingOnOmi": "Naghihintay sa Omi mo",
     "syncDetailsWaitingOnPhone": "Naghihintay sa phone na ito",
-    "syncDetailsTranscribing": "Na-upload, naghihintay sa server",
+    "syncDetailsTranscribing": "Ginagawang transcript",
     "syncDetailsAudioFiles": "Mga audio file",
     "syncDetailsServerJobs": "Mga server job (tapos / kabuuan)",
     "syncDetailsCopy": "Kopyahin ang mga detalye para sa support",
@@ -11600,8 +11535,6 @@
     "onboardingOmiNotOrdered": "Hindi pa naka-order",
     "onboardingOmiOrdered": "Na-order ko na",
     "onboardingPermissionTapToFix": "I-tap para ayusin",
-    "homePendingTitle": "Paparating na ang mga usapan",
-    "homePendingCatchingUp": "Hinahabol ang naunang audio",
     "onTheWayTitle": "Paparating",
     "onTheWayAlmostReady": "Halos handa na",
     "onTheWayRecordingCount": "{count, plural, =1{1 recording} other{{count} recording}}",
@@ -11872,7 +11805,6 @@
     "syncDeleteKeptUploading": "Ang ilang bahagi ay kasalukuyang ina-upload at pinanatili",
     "syncRejectionServer": "Tinanggihan ng server",
     "syncRejectionTooLarge": "Masyadong malaki",
-    "deviceOnPhoneQueue": "{duration} sa telepono",
     "syncCardUploadsPaused": "Pansamantalang naka-pause ang mga upload — awtomatikong magpapatuloy ang mga ito",
     "episodeContinues": "Nagpapatuloy sa “{title}”",
     "episodeLiveSince": "· mula {time}",
@@ -11882,8 +11814,6 @@
     "livePreviewNoEngineBody": "Lalabas ang mga salita mo dito isa hanggang dalawang minuto pagkatapos mong sabihin.",
     "livePreviewOnPhoneDivider": "Ngayon lang, sa teleponong ito",
     "livePreviewTurnOnLiveText": "I-on ang live text",
-    "deviceCatchUpOnItsWay": "paparating na",
-    "deviceCatchUpWhenOnline": "kapag online na",
     "onTheWayUploadsByItself": "Mag-a-upload mag-isa. Nabubuo ang mga pag-uusap habang dumarating.",
     "onTheWayUploadsWhenOnline": "Mag-a-upload mag-isa kapag online ka na ulit. Nabubuo ang mga pag-uusap habang dumarating.",
     "onTheWayDayUploading": "Nag-a-upload",
@@ -11915,8 +11845,6 @@
     "syncStallAlertBody": "Walang recording mula sa iyong Omi na na-sync nang mahigit {hours} oras. Buksan ang Omi para tingnan ang koneksyon ng iyong device.",
     "activityAttentionSyncStalledTitle": "Hindi nagri-sync ang Omi",
     "activityAttentionSyncStalledSubtitle": "Walang naka-sync na recording nang mahigit {hours} oras",
-    "dailyRecapsOnHome": "Daily Recaps sa Home",
-    "dailyRecapsOnHomeDescription": "Ipakita ang pinakabagong recaps sa itaas ng Home.",
     "yearlySwitchTitle": "Lumipat sa Taunan",
     "yearlySwitchRowSavings": "Makatipid ng {amount} bawat taon",
     "yearlySwitchHomeTitle": "Makatipid ng {amount} bawat taon kapag taunan",
@@ -11936,7 +11864,6 @@
     "chatAppsCodeExpiredMessageIn": "Kumuha ng bagong code at ipadala ito mula sa {app}.",
     "episodeWritingNotes": "Isinusulat ang mga tala…",
     "homeStepTranscribing": "Tinatranscribe…",
-    "homeRecordingsCount": "{count, plural, one{1 recording} other{{count} na recording}}",
     "episodeWritingNotesDetail": "Tinatapos muna ang transcript. Maaari kang umalis sa pahinang ito.",
     "episodeCoversUpTo": "Hanggang {time} · buong tala kapag natapos",
     "liveTranscribedUpTo": "Na-transcribe hanggang {time}",
@@ -11962,7 +11889,6 @@
     "episodeOnDeviceNotesFootnote": "Nakasulat sa phone mo habang nagsasalita ka. Dumarating ang kumpletong tala kasama ng panghuling transcript.",
     "episodeOnThisPhone": "Sa phone na ito",
     "livePreviewNoEngineTitle": "Ligtas na nagre-record",
-    "onTheWayCatchingUp": "Humahabol pa ng {duration}",
     "onTheWayDetailsForSupport": "Mga detalye para sa support",
     "homeNoiseFoldHidden": "{count, plural, =1{Nakatago ang 1 maikling clip} other{Nakatago ang {count} maikling clip}}",
     "homeNoiseFoldShow": "Ipakita",
@@ -12325,5 +12251,144 @@
     "playStripePlanPaused": "Naka-pause ang iyong {plan} plan.",
     "firmwareNewestSupportedForDevice": "Ang iyong device ay nasa pinakabagong firmware version na kayang suportahan nito",
     "firmwareSyncRecordingsFirstTitle": "I-sync muna ang iyong mga recording",
-    "firmwareSyncRecordingsFirstMessage": "May mga recording pa na nasa iyong device. Hayaang matapos munang i-sync ang mga ito sa iyong phone, pagkatapos ay simulan ang pag-update."
+    "firmwareSyncRecordingsFirstMessage": "May mga recording pa na nasa iyong device. Hayaang matapos munang i-sync ang mga ito sa iyong phone, pagkatapos ay simulan ang pag-update.",
+    "batteryRestartToRefresh": "I-restart ang Omi upang i-refresh",
+    "onTheWayAllowanceHeldTitle": "Ipo-proseso sa {date} kapag mag-renew na ang iyong mga minuto",
+    "onTheWayAllowanceHeldUpgrade": "O mag-plan upgrade para maiproseso agad ang mga ito",
+    "onTheWayDayProcessesOn": "Maiiproseso sa {date}",
+    "transcriptHoldLineHint": "Pindutin nang matagal ang isang linya para pangalanan kung sino ang nagsasalita.",
+    "experimentalDesign": "Eksperimental na disenyo",
+    "experimentalDesignDescription": "Subukan ang bagong disenyo bago ito ilabas.",
+    "endConversationShort": "Tapusin",
+    "storageUploadedTitle": "Na-upload na",
+    "storageUploadedSubtitle": "Na-transcribe na. Walang mawawala kapag tinanggal ang kopya sa telepono.",
+    "storageFreeUpSpace": "Palayain ang espasyo",
+    "storageNotUploadedTitle": "Hindi pa na-upload",
+    "storageOnThisPhone": "Sa teleponong ito",
+    "storageOnYourOmi": "Sa Omi mo",
+    "storageOnPhoneAndOmi": "Sa teleponong ito {phone} · Sa Omi mo {device}",
+    "storageNotUploadedWarning": "Kapag tinanggal, tuluyang mawawala ang audio na ito.",
+    "storageDeleteEverything": "Tanggalin lahat",
+    "storageFreeUpTitle": "Palayain ang {duration}?",
+    "storageFreeUpMessage": "Tinatanggal ang kopya ng audio sa teleponong naka-transcribe na. Mananatili ang mga pag-uusap mo.",
+    "storageDeletePendingTitle": "Tanggalin ang {duration} na audio?",
+    "storageDeletePendingMessage": "Hindi pa na-upload ang audio na ito, kaya hindi ito maibabalik. Pansamantalang hihinto ang pag-sync habang tinatanggal ito.",
+    "storageDeleteAllTitle": "Tanggalin lahat ng {duration} na audio?",
+    "storageDeleteAllMessage": "Kasama rito ang {duration} na hindi pa na-upload at hindi maibabalik. Pansamantalang hihinto ang pag-sync habang tinatanggal ito.",
+    "storageDeleteAllUploadedMessage": "Tinatanggal lahat ng recording na nakaimbak sa teleponong ito. Mananatili ang mga pag-uusap mo.",
+    "storageClearStopping": "Humihinto ang pag-sync…",
+    "storageClearDeleting": "Tinatanggal… {progress}",
+    "storageClearVerifying": "Tinitingnan kung ano ang natitira…",
+    "storageClearDone": "Tinanggal ang {duration}",
+    "storageClearPartial": "Tinanggal ang {deleted}. Hindi matanggal ang {remaining}.",
+    "storageClearOmiUnreachable": "Nasa Omi mo pa rin ang {duration}. Ikonekta ito at subukan ulit.",
+    "storageClearFailed": "Hindi natanggal. Subukan ulit.",
+    "syncDetailsBeingChecked": "Mga backup ng naka-save na pag-uusap",
+    "homeLockedTitle": "{count, plural, =1{1 recording na naghihintay} other{{count} na recording na naghihintay}}",
+    "homeLockedSubtitle": "Ligtas na nakaimbak · i-unlock para basahin",
+    "homeLockedSubtitleNoPlans": "Ligtas na nakatago hanggang sa mag-reset ang iyong allowance",
+    "homeTakingLonger": "Mas matagal kaysa karaniwan",
+    "homeFinishingOpensWhenReady": "Bubuksan agad kapag handa na",
+    "activityOnThisPhone": "Sa teleponong ito",
+    "activityOnThisPhoneSummary": "{count, plural, =1{1 recording, nakaimbak lang sa teleponong ito} other{{count} recording, nakaimbak lang sa teleponong ito}}",
+    "activityTranscribeAll": "I-transcribe ang lahat",
+    "homeRowCouldNotFinish": "Hindi natapos ang “{title}”",
+    "homeRowCouldNotFinishUntitled": "Hindi natapos ang isang pag-uusap",
+    "homeRecordingCouldNotSend": "Hindi naipadala ang isang recording",
+    "cancelCheckMyOmi": "Tingnan ang Aking Omi",
+    "playbackSkipBack": "Bumalik ng {seconds} segundo",
+    "pairingHavingTrouble": "Nagkakaproblema?",
+    "deviceNotUploading": "Hindi nag-a-upload",
+    "permissionPrimingBlocked": "Naka-off ito sa Mga Setting. I-on ito roon para magamit.",
+    "localAudioKeepRecent": "Huling 7 araw",
+    "permissionPrimingLocationCta": "Payagan ang lokasyon",
+    "pairingConnecting": "Kumokonekta…",
+    "pairingLookingForOmi": "Hinahanap ang Omi mo…",
+    "uploadsSafeOnPhone": "{count, plural, =1{Ligtas sa phone na ito ang 1 recording. Kusang susubukan ulit ng Omi.} other{Ligtas sa phone na ito ang {count} recording. Kusang susubukan ulit ng Omi.}}",
+    "firstMemoryCouldNotStart": "Hindi makapagsimulang makinig ang Omi. Puwede mo muna itong laktawan.",
+    "playbackSpeedChange": "Baguhin ang bilis sa {speed}",
+    "localAudioKeepAlways": "Palagi",
+    "deviceOnboardingDoubleTapMute": "I-mute / I-unmute",
+    "consentPromisesTitle": "Nananatiling sa iyo ang mga pag-uusap mo",
+    "firstMemoryGotYourVoice": "Nakilala na ang boses mo",
+    "paywallTrialPerMonth": "{price}/buwan",
+    "firstMemoryKeepTalking": "Magpatuloy sa pagsasalita…",
+    "pairingPickerClosed": "Isinara ang window ng pagpapares.",
+    "syncCardNoNewRecordings": "Walang bagong recording na isi-sync",
+    "paywallTrialBilledYearlyAt": "Sisingilin taun-taon ng {price}",
+    "localAudioKeepRecentConfirmTitle": "Huling 7 araw lang ang itago?",
+    "pairingSetupFailed": "Hindi natapos ang setup. Ilapit ang device mo sa phone at subukan ulit.",
+    "consentPromiseOpenSource": "Open source ang Omi, kaya puwedeng tingnan ng kahit sino kung ano ang ginagawa nito.",
+    "deviceCatchUpFromOmi": "mula sa Omi mo",
+    "paywallTrialSavePercent": "Makatipid ng {percent}%",
+    "localAudioKeepDays": "{days} araw",
+    "permissionPrimingNotificationsSample": "Chat mo kay Sam: 3 follow-up na ipapadala",
+    "firstMemoryListeningDevice": "Nakikinig gamit ang Omi mo",
+    "permissionPrimingBackgroundTitle": "Panatilihing gumagana ang Omi sa background",
+    "deviceAlsoCatchingUp": "kumukuha rin mula sa Omi mo",
+    "localAudioKeepCurrentSubtitle": "Kasalukuyan mong setting ito. Pumili sa ibaba para baguhin.",
+    "firstMemoryFreeTalkDevice": "Magsalita ka lang. Nakikinig na ang Omi mo, hindi na kailangang pindutin ang anumang button.",
+    "deviceOnboardingSkipStep": "Laktawan ang hakbang na ito",
+    "consentPromiseNoTraining": "Hindi ginagamit ng aming mga AI partner ang mga pag-uusap mo para sanayin ang kanilang mga modelo.",
+    "speakerTalkTime": "Oras ng pagsasalita {duration}",
+    "deviceSafeOnPhone": "ligtas sa phone na ito",
+    "firstMemoryFreeTalkHints": "Halimbawa: kung ano ang ginagawa mo, ano ang kinahihiligan mo, o sino ang makikita mo ngayong linggo.",
+    "pairingReadyTitle": "Handa na ang Omi mo",
+    "uploadsNotGoingThrough": "Hindi natutuloy ang mga upload",
+    "pairingAddDeviceHint": "I-on ang device at ilapit ito sa phone mo, pagkatapos ay i-tap ang Magdagdag ng Device.",
+    "pairingAddDevice": "Magdagdag ng Device",
+    "localAudioKeepRecentConfirmMessage": "Aalisin sa phone na ito ang audio na mas luma sa 7 araw. Mananatili ang mga pag-uusap mo pati ang audio na itinatago ng Omi sa cloud.",
+    "speakerClipPlay": "I-play ang clip sa {time}",
+    "syncDetailsCouldNotUpload": "Hindi na-upload",
+    "firstMemoryFreeTalkPhone": "Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.",
+    "consentPromiseEncrypted": "Naka-encrypt habang ipinapadala at nakaimbak.",
+    "paywallTrialYearlyTerms": "{days} araw na libre, pagkatapos ay {perMonth}/buwan, sisingilin taun-taon ng {price}",
+    "deviceUploadingQueue": "Nag-a-upload ng {duration}",
+    "voiceProfileRecordingInProgress": "Nagre-record ng pag-uusap ang Omi ngayon. Tapusin muna ito, saka bumalik para ituro sa Omi ang boses mo.",
+    "speakerClipStop": "Ihinto ang clip",
+    "localAudioKeepAlwaysSubtitle": "Nananatili sa phone na ito ang bawat recording.",
+    "firstMemoryTranscriptPlaceholder": "Lalabas dito ang mga sinasabi mo habang nagsasalita ka.",
+    "pairingPickerUnavailable": "Hindi mabuksan ang window ng pagpapares. Subukan ulit pagkalipas ng ilang sandali.",
+    "pairingLookingForDevice": "Hinahanap ang device mo…",
+    "localAudioKeepRecentConfirmAction": "Alisin ang lumang audio",
+    "firstMemoryMicrophoneNeeded": "Kailangan ng Omi ang mikropono mo para marinig ka.",
+    "firstMemoryAllowMicrophone": "Payagan ang mikropono",
+    "permissionPrimingLocationSample": "Kape kasama si Sam · Downtown",
+    "firstMemoryListeningPhone": "Nakikinig gamit ang phone mo",
+    "permissionPrimingLocationTitle": "Tandaan kung saan nangyari ang mga bagay",
+    "firstMemoryFreeTalkTitle": "Ikuwento sa Omi ang linggo mo",
+    "onTheWayMovingFromOmi": "Inililipat ang audio mula sa Omi mo papunta sa phone na ito. Lalabas ang mga pag-uusap habang dumarating ang mga ito.",
+    "pairingConnectFailed": "Hindi makakonekta. Tiyaking pula ang ilaw nito at nasa tabi ito ng iyong telepono, o pumili ng ibang device.",
+    "permissionPrimingLocationBody": "Itinatala ng Omi kung saan naganap ang bawat pag-uusap para mahanap mo ito sa ibang pagkakataon ayon sa lugar. Puwede mo itong baguhin anumang oras sa Mga Setting.",
+    "deviceOnboardingEndConversationSaved": "Na-save. Nagsimula na ang bagong pag-uusap.",
+    "permissionPrimingNotificationsCta": "Payagan ang mga notification",
+    "localAudioKeepUntilDeleted": "Hanggang burahin mo",
+    "pairingHoldCloseTitle": "Ilapit ang Omi sa phone mo",
+    "consentPromiseDeleteAnytime": "Burahin ang anumang pag-uusap o lahat ng data mo anumang oras.",
+    "permissionPrimingNotificationsTitle": "Matanggap agad ang mga follow-up kapag handa na",
+    "pairingConnected": "Nakakonekta",
+    "localAudioKeepRecentSubtitle": "Agad na mapapatugtog ang mga kamakailang pag-uusap. Hanggang 2 GB.",
+    "playbackSkipForward": "Sumulong ng {seconds} segundo",
+    "voiceProfileNotesOnTheWay": "Papunta na sa Home ang mga tala mo",
+    "permissionPrimingNotificationsBody": "Nagpapadala ang Omi ng mga buod ng pag-uusap, paalala sa gawain, at mga tugon mula sa mga app mo. Puwede mo itong baguhin anumang oras sa Mga Setting.",
+    "pairingWakeStepPress": "Pindutin ang button hanggang mag-vibrate ang Omi.",
+    "pairingWakeStepLight": "Hanapin ang pulang ilaw, tuloy-tuloy man o kumikislap. Ibig sabihin ng pula ay naka-on ito at handa nang ipares. Pula na ba? Handa ka na.",
+    "pairingWakeStepClose": "Ilagay ito sa tabi ng iyong telepono, pagkatapos ay i-tap ang Magpatuloy.",
+    "pairingChooseDifferentDevice": "Pumili ng ibang device",
+    "pairingStillConnecting": "Kumokonekta pa rin… Tiyaking pula ang ilaw nito at nasa tabi mismo ito ng iyong telepono.",
+    "pairingSwitchingDevice": "Ihihinto ang device na ito…",
+    "pairingHelpTitle": "Tulong sa pagpapares",
+    "pairingHelpLightTitle": "Kahulugan ng ilaw",
+    "pairingHelpLightRed": "Pula: naka-on at handa nang ipares",
+    "pairingHelpLightBlinking": "Kumikislap na pula: naka-on at naghihintay na itakda ng iyong telepono ang orasan nito",
+    "pairingHelpLightBlue": "Asul: nakakonekta sa iyong telepono",
+    "pairingHelpLightOff": "Walang ilaw: naka-off o ubos na ang baterya. I-charge ito nang ilang minuto.",
+    "pairingHelpPowerTitle": "Pag-on at pag-off",
+    "pairingHelpTurnOn": "Para i-on: pindutin ang button hanggang mag-vibrate ang Omi.",
+    "pairingHelpTurnOff": "Para i-off: pindutin nang matagal ang button nang 3 segundo.",
+    "pairingHelpWaitAfterOff": "Kaka-off lang ba nito? Maghintay ng ilang segundo bago ito i-on ulit.",
+    "pairingHelpStillTitle": "Hindi pa rin makakonekta?",
+    "pairingHelpKeepClose": "Ilagay ang Omi sa tabi mismo ng iyong telepono at tiyaking naka-on ang Bluetooth.",
+    "pairingHelpRestart": "I-off at i-on ulit ang Omi, pagkatapos ay subukan ulit.",
+    "pairingHelpOtherDevices": "Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device"
 }

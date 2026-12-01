@@ -155,7 +155,11 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     if not service.recovery:
         # Contract (d): a switched-off target answers 409, never 503 (fast 5xx throttles the queue).
         return retry_response(RetryReason.KILL_SWITCH_OFF)
-    job = await run_blocking(db_executor, service.store.run, lambda tx: tx.get('jobs', body.segment_id))
+
+    def read_recovery_job(tx):
+        return tx.get('jobs', body.segment_id)
+
+    job = await run_blocking(db_executor, service.store.run, read_recovery_job)
     if not job:
         return {'status': 'held'}
     started = time.monotonic()
@@ -179,7 +183,12 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     if outcome in {'recovered', 'reconciled'}:
         started = time.monotonic()
         try:
-            await service.reconcile_async(owner_id=job['owner_id'], recovered=body.segment_id, owner_only=True)
+            await service.reconcile_async(
+                owner_id=job['owner_id'],
+                recovered=body.segment_id,
+                owner_only=True,
+                run_held_expiry=False,
+            )
         finally:
             logger.info(
                 'event=batch_recovery_stage stage=post_recovery duration_seconds=%.3f', time.monotonic() - started
@@ -271,7 +280,7 @@ async def gpu_idle(body: IdleRequest):
 
 @router.post('/reconcile', include_in_schema=False)
 async def reconcile(body: WorkerRequest):
-    await body.service().reconcile_async(recover_quarantine=True)
+    await body.service().reconcile_async(recover_quarantine=True, run_held_expiry=False)
     return {'status': 'reconciled'}
 
 
@@ -282,7 +291,7 @@ async def metrics():
         await run_blocking(db_executor, service.metrics.refresh, service.store, time.time())
     else:
         # Periodic maintenance uses the leader lease; per-unit policy decides follow-ups.
-        await service.reconcile_async(periodic=True)
+        await service.reconcile_async(periodic=True, run_held_expiry=False)
     return Response(generate_latest(), headers={'Content-Type': CONTENT_TYPE_LATEST})
 
 

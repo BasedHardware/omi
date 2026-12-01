@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 
 from config.refactor_modes import default_on
+from database.speaker_evidence_verification import record_checked_sweep
 from database.action_item_fence import fenced_action_item_commit
 from database.home_feed_writer import suppress_during_account_erasure
 import logging
@@ -19,6 +20,7 @@ from database._client import get_data_plane_firestore_client, run_transactional
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
 from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
+from database import transcript_multipart
 from database.staged_promote_cache import invalidate_around_write
 from database.apps import apps_collection, PUBLIC_APPROVED_APPS_CACHE_KEY, search_apps_db
 from database.redis_db import delete_app_cache_by_id, delete_generic_cache
@@ -144,6 +146,10 @@ def _sweep_speaker_evidence(uid: str, data_plane: Any, delete_collection: Callab
     try:
         owner = data_plane.collection('users').document(uid)
         for conversation in owner.collection('conversations').list_documents():
+            parts = conversation.collection(transcript_multipart.COLLECTION)
+            delete_collection(parts, client=data_plane)
+            if next(iter(parts.list_documents()), None) is not None:
+                raise RuntimeError('transcript parts survived account erasure')
             evidence = conversation.collection('speaker_evidence')
             delete_collection(evidence, client=data_plane)
             if verify:
@@ -162,5 +168,6 @@ def _sweep_speaker_evidence(uid: str, data_plane: Any, delete_collection: Callab
         metrics.SWEEP_CHECKED.inc()
         if found_survivor:
             raise RuntimeError('speaker evidence survived account erasure')
+        record_checked_sweep(uid)
     else:
         metrics.SWEEP_DISABLED.inc()

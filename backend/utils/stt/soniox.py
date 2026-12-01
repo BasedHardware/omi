@@ -65,6 +65,8 @@ logger = logging.getLogger(__name__)
 SONIOX_SERVICE_NAME: Final = 'soniox'
 SONIOX_WS_URL: Final = os.getenv('SONIOX_WS_URL', 'wss://stt-rt.soniox.com/transcribe-websocket')
 SONIOX_MODEL: Final = os.getenv('SONIOX_MODEL', 'stt-rt-v6')
+# With no text left non-final, a retained word is whole once this much audio after it is processed.
+WORD_SETTLED_SECONDS: Final = 1.0
 # Soniox closes any socket that receives neither audio nor keepalive for 20s.
 # VAD gating routinely holds audio back for longer than that, so idle sockets die
 # as 408 request_timeout unless we fill the gap ourselves.
@@ -482,7 +484,17 @@ class SafeSonioxSocket(STTSocket):
         except Exception:
             pass
         # Idempotent: covers a receive task cancelled before it ever started.
+        self._record_spend_close()
+
+    def _record_spend_close(self) -> None:
         telemetry_call(self, '_connected_meter', 'flush', close=True)
+        telemetry_call(
+            self,
+            '_demand_wire',
+            'close_spend',
+            text_seen=self.stream_end.text_seen,
+            connected_seconds=getattr(getattr(self, '_connected_meter', None), 'closed_seconds', None),
+        )
 
     def disable_capture_axis_diagnostics(self) -> None:
         self._capture_axis = None
@@ -721,6 +733,7 @@ class SafeSonioxSocket(STTSocket):
                     self.stream_end.note_text()
                 if tokens:
                     self._handle_tokens(tokens)
+                self._release_finished_word(msg, tokens)
 
                 if msg.get('finished'):
                     self._done_event.set()
@@ -749,6 +762,7 @@ class SafeSonioxSocket(STTSocket):
             try:
                 self._flush_pending()
             finally:
+                self._record_spend_close()
                 self._done_event.set()
 
     def _flush_pending(self, ready: Optional[List[Dict[str, Any]]] = None) -> None:
@@ -761,6 +775,35 @@ class SafeSonioxSocket(STTSocket):
                 ready.append(segment)
             else:
                 self._stream_transcript([segment])
+
+    def _release_finished_word(self, msg: Dict[str, Any], tokens: List[Any]) -> None:
+        """Deliver the retained word as soon as this response shows it is whole.
+
+        Final tokens arrive in batches that can end mid-word, so the last word waits for its
+        boundary. The next final token is one proof of it, but before a pause that token is the
+        speaker's next sentence. The same response already carries the proof: its non-final
+        tokens are what follows the finals, so a leading space there ends the word; and with
+        no text left non-final, audio processed well past the word ends it too.
+        """
+        pending = self._pending_segment
+        if pending is None:
+            return
+        for token in tokens:
+            if not isinstance(token, dict) or token.get('is_final'):
+                continue
+            if token.get('translation_status') == 'translation':
+                continue
+            text = str(token.get('text') or '')
+            if not text.strip():
+                continue
+            if text[0].isspace():
+                self._flush_pending()
+            return
+        processed_ms = msg.get('total_audio_proc_ms')
+        if isinstance(processed_ms, bool) or not isinstance(processed_ms, (int, float)):
+            return
+        if processed_ms / 1000.0 - (pending['end'] + self._preseconds) >= WORD_SETTLED_SECONDS:
+            self._flush_pending()
 
     def _handle_tokens(self, tokens: List[Any]) -> None:
         ready: List[Dict[str, Any]] = []

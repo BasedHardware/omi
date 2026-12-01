@@ -3843,7 +3843,6 @@
     },
     "microphoneAccess": "Dostop do mikrofona",
     "recordAudioConversations": "Snemanje audio pogovorov",
-    "microphoneAccessDescription": "Omi potrebuje dostop do mikrofona za snemanje vaših pogovorov in zagotavljanje prepisov.",
     "screenRecording": "Snemanje zaslona",
     "captureSystemAudioFromMeetings": "Zajemanje sistemskega zvoka s srečanj",
     "screenRecordingDescription": "Omi potrebuje dovoljenježe za snemanje zaslona, da bi zajel sistemski zvok iz vaših srečanj v brskalnikih.",
@@ -3956,10 +3955,6 @@
     "reconnecting": "Ponovno povezovanje…",
     "@reconnecting": {
         "description": "Status when reconnecting to audio"
-    },
-    "recordingPaused": "Snemanje je ustavljeno",
-    "@recordingPaused": {
-        "description": "Status when recording is paused"
     },
     "recordingActive": "Snemanje je aktivno",
     "@recordingActive": {
@@ -5485,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Shranite avdio na telefon",
+    "storeAudioOnPhone": "Hrani zvok v telefonu",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5493,13 +5488,9 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Ohranite vse avdio posnetke shranjene lokalno na telefonu. Če je onemogočeno, se samo neuspeli prenosi ohranijo za varčevanje s prostorom.",
+    "storeAudioDescription": "Nedavni pogovori se takoj predvajajo iz telefona. Omi hrani zadnjih 7 dni, do 2 GB, in vedno hrani zvok, ki še ni bil naložen. Izberite »Vedno«, da hranite vse.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
-    },
-    "enableLocalStorage": "Omogočite lokalno shranjevanje",
-    "@enableLocalStorage": {
-        "description": "enableLocalStorage label"
     },
     "cloudStorageEnabled": "Oblačno shranjevanje je omogočeno",
     "@cloudStorageEnabled": {
@@ -8587,10 +8578,6 @@
     "@searchTranscriptOrSummary": {
         "description": "Placeholder text for search field in conversation detail page"
     },
-    "myGoal": "Moj cilj",
-    "@myGoal": {
-        "description": "Default title for a new goal in the goal tracker widget"
-    },
     "appNotAvailable": "Ojej! Izgleda, da aplikacija, ki jo iščete, ni dostopna.",
     "@appNotAvailable": {
         "description": "Error message shown when a deep-linked app cannot be found"
@@ -9355,7 +9342,7 @@
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "Drži in pritisni napravo, dokler se ne zatrese, da jo vključiš.",
+    "pairingDescOmi": "Pritisnite gumb in ga držite, dokler Omi ne zavibrira. Rdeča lučka pomeni, da je naprava vklopljena in pripravljena za seznanitev.",
     "@pairingDescOmi": {
         "description": "Pairing description for Omi device"
     },
@@ -9704,49 +9691,13 @@
     "@deleteSynced": {
         "description": "Menu option to delete synced recordings"
     },
-    "deleteSyncedFiles": "Izbriši sinhronizirane posnetke",
-    "@deleteSyncedFiles": {
-        "description": "Dialog title for deleting synced files"
-    },
-    "deleteSyncedFilesMessage": "Ti posnetki so bili že sinhronizirani s tvojim telefonom. Tega ni mogoče razveljaviti.",
-    "@deleteSyncedFilesMessage": {
-        "description": "Confirmation message for deleting synced files"
-    },
-    "syncedFilesDeleted": "Sinhronizirani posnetki so izbrisani",
-    "@syncedFilesDeleted": {
-        "description": "Snackbar message after synced files deleted"
-    },
     "deletePending": "Izbriši čakajoče",
     "@deletePending": {
         "description": "Menu option to delete pending recordings"
     },
-    "deletePendingFiles": "Izbriši čakajoče posnetke",
-    "@deletePendingFiles": {
-        "description": "Dialog title for deleting pending files"
-    },
-    "deletePendingFilesWarning": "Ti posnetki NISO bili sinhronizirani s tvojim telefonom in bodo trajno izgubljeni. Tega ni mogoče razveljaviti.",
-    "@deletePendingFilesWarning": {
-        "description": "Warning message for deleting pending files"
-    },
-    "pendingFilesDeleted": "Čakajoči posnetki so izbrisani",
-    "@pendingFilesDeleted": {
-        "description": "Snackbar message after pending files deleted"
-    },
-    "deleteAllFiles": "Izbriši vse posnetke",
-    "@deleteAllFiles": {
-        "description": "Dialog title for deleting all files"
-    },
     "deleteAll": "Izbriši vse",
     "@deleteAll": {
         "description": "Menu option to delete all recordings"
-    },
-    "deleteAllFilesWarning": "To bo izbrisalo tako sinhronizirane kot čakajoče posnetke. Čakajoči posnetki NISO bili sinhronizirani in bodo trajno izgubljeni. Tega ni mogoče razveljaviti.",
-    "@deleteAllFilesWarning": {
-        "description": "Warning message for deleting all files"
-    },
-    "allFilesDeleted": "Vsi posnetki so izbrisani",
-    "@allFilesDeleted": {
-        "description": "Snackbar message after all files deleted"
     },
     "nFiles": "{count} posnetkov",
     "@nFiles": {
@@ -9760,18 +9711,6 @@
     "manageStorage": "Upravljaj shramba",
     "@manageStorage": {
         "description": "Menu option and sheet title for managing recording storage"
-    },
-    "safelyBackedUp": "Ustvarjeni pogovori",
-    "@safelyBackedUp": {
-        "description": "Description for synced files in manage storage sheet"
-    },
-    "notYetSynced": "Še ni sinhronizirano s tvojim telefonom",
-    "@notYetSynced": {
-        "description": "Description for pending files in manage storage sheet"
-    },
-    "clearAll": "Počisti vse",
-    "@clearAll": {
-        "description": "Button label to clear all files"
     },
     "phoneKeypad": "Tipkovnica",
     "@phoneKeypad": {
@@ -10429,7 +10368,7 @@
     "deviceOnboardingStatusTurningOff": "Izklapljam …",
     "deviceOnboardingDoubleTapTitle": "Prilagodite dvojni tap",
     "deviceOnboardingEndConversation": "Končaj pogovor",
-    "deviceOnboardingEndConversationDesc": "Shrani in končaj trenutni pogovor",
+    "deviceOnboardingEndConversationDesc": "Shrani ta pogovor in začne novega",
     "deviceOnboardingMuteUnmute": "Utišaj / Vklopi zvok",
     "deviceOnboardingMuteUnmuteDesc": "Vklopi ali izklopi mikrofon",
     "deviceOnboardingStarConversation": "Označi pogovor z zvezdico",
@@ -10439,8 +10378,8 @@
     "deviceOnboardingContinue": "Naprej",
     "deviceOnboardingFinish": "Končaj",
     "deviceOnboardingIntroTitle": "Spoznajte svoj Omi",
-    "deviceOnboardingIntroSubtitle": "Preizkusite živo transkripcijo, postavite vprašanje in bližnjico z dvojnim dotikom.",
-    "deviceOnboardingIntroDuration": "Približno 1 minuta",
+    "deviceOnboardingIntroSubtitle": "Kratek praktični vodič.",
+    "deviceOnboardingIntroDuration": "Približno 2 minuti",
     "quoteJumpToTime": "Skoči na {duration}",
     "quoteShowSources": "Pokaži vire",
     "jumpToLatestMessage": "Skoči na najnovejše sporočilo",
@@ -10622,8 +10561,6 @@
     "moreOptions": "Več možnosti",
     "filterByDate": "Filtriraj po datumu",
     "memoryGraph": "Graf spominov",
-    "guidedVoiceExperience": "{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here's what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here's what I'll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn't transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn't start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}",
-    "voiceIntroduction": "{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don't want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}",
     "voiceRecognitionStatus": "{status, select, ready{Glas je pripravljen za prepoznavanje} saved_sample_awaiting_embedding{Vzorec shranjen, potrebna je še obdelava glasu} not_learned{Glas ni naučen} other{Stanje glasu ni znano}}",
     "tagSpeakerIncludingLaterSpeech": "Označi tudi poznejši govor tega govorca",
     "updateSummaryWithNewNames": "Posodobi povzetek z novimi imeni",
@@ -10899,7 +10836,6 @@
     "speakerTagPromptDontKnow": "Nekdo, ki ga ne poznam",
     "speakerTagPromptNotSure": "Nisem prepričan",
     "speakerTagPromptPlayClip": "Predvajaj posnetek",
-    "speakerTagPromptProgress": "{current} od {total}",
     "speakerTagPromptSaveVoicesTitle": "Zapomni si glasove oseb, ki jih poimenuješ",
     "speakerTagPromptSaveVoicesBody": "Omi shrani kratek vzorec glasu, da jih naslednjič prepozna. To lahko kadar koli spremenite v Nastavitvah.",
     "speakerTagPromptThanks": "Hvala! Omi bo glasove prepoznaval vedno bolje.",
@@ -11537,7 +11473,6 @@
     "paywallTrialFeatureAsk": "Neomejeno Ask Omi",
     "paywallTrialBilledMonthly": "Mesečno zaračunavanje",
     "paywallTrialBilledYearly": "Letno zaračunavanje",
-    "paywallTrialSaveAmount": "Prihranite {amount}",
     "paywallTrialCta": "Začnite za {price}",
     "paywallTrialCodeHint": "Imate kodo Omi Pro? Vnesite jo na naslednjem zaslonu.",
     "paywallTrialCancelNote": "Prekličite kadar koli. Brez stroškov, brez kazni.",
@@ -11559,7 +11494,7 @@
     "syncDetailsTransferSpeed": "Hitrost prenosa",
     "syncDetailsWaitingOnOmi": "Čaka na Omi",
     "syncDetailsWaitingOnPhone": "Čaka na tem telefonu",
-    "syncDetailsTranscribing": "Naloženo, čaka na strežnik",
+    "syncDetailsTranscribing": "Prepisovanje",
     "syncDetailsAudioFiles": "Zvočne datoteke",
     "syncDetailsServerJobs": "Opravila strežnika (končana / skupaj)",
     "syncDetailsCopy": "Kopiraj podrobnosti za podporo",
@@ -11600,8 +11535,6 @@
     "onboardingOmiNotOrdered": "Še nisem naročil/a",
     "onboardingOmiOrdered": "Naročil/a sem ga",
     "onboardingPermissionTapToFix": "Tapnite za popravilo",
-    "homePendingTitle": "Pogovori na poti",
-    "homePendingCatchingUp": "Obdelujemo prejšnji zvok",
     "onTheWayTitle": "Na poti",
     "onTheWayAlmostReady": "Skoraj pripravljeno",
     "onTheWayRecordingCount": "{count, plural, =1{1 posnetek} other{Posnetkov: {count}}}",
@@ -11872,7 +11805,6 @@
     "syncDeleteKeptUploading": "Nekateri deli se še nalagajo in so bili ohranjeni",
     "syncRejectionServer": "Zavrnjeno s strani strežnika",
     "syncRejectionTooLarge": "Preveliko",
-    "deviceOnPhoneQueue": "{duration} na telefonu",
     "syncCardUploadsPaused": "Nalaganje je za trenutek zaustavljeno — samodejno se bo nadaljevalo",
     "episodeContinues": "Nadaljevanje „{title}“",
     "episodeLiveSince": "· od {time}",
@@ -11882,8 +11814,6 @@
     "livePreviewNoEngineBody": "Tvoje besede se tu pokažejo eno do dve minuti po izreku.",
     "livePreviewOnPhoneDivider": "Pravkar, na tem telefonu",
     "livePreviewTurnOnLiveText": "Vklopi besedilo v živo",
-    "deviceCatchUpOnItsWay": "na poti",
-    "deviceCatchUpWhenOnline": "ko boste povezani",
     "onTheWayUploadsByItself": "Nalaga se samodejno. Pogovori se dopolnjujejo, ko posnetki prihajajo.",
     "onTheWayUploadsWhenOnline": "Nalaga se samodejno, ko boste spet povezani. Pogovori se dopolnjujejo, ko posnetki prihajajo.",
     "onTheWayDayUploading": "Nalaganje",
@@ -11915,8 +11845,6 @@
     "syncStallAlertBody": "Več kot {hours} ur ni bilo sinhroniziranih posnetkov z vašega Omi. Odprite Omi in preverite povezavo naprave.",
     "activityAttentionSyncStalledTitle": "Omi se ne sinhronizira",
     "activityAttentionSyncStalledSubtitle": "Več kot {hours} ur ni bilo sinhroniziranih posnetkov",
-    "dailyRecapsOnHome": "Dnevni povzetki na začetnem zaslonu",
-    "dailyRecapsOnHomeDescription": "Prikaži najnovejše povzetke na vrhu začetnega zaslona.",
     "yearlySwitchTitle": "Preklopi na letno",
     "yearlySwitchRowSavings": "Prihranite {amount} na leto",
     "yearlySwitchHomeTitle": "Prihranite {amount} na leto z letnim plačilom",
@@ -11936,7 +11864,6 @@
     "chatAppsCodeExpiredMessageIn": "Pridobite novo kodo in jo pošljite iz aplikacije {app}.",
     "episodeWritingNotes": "Pišemo zapiske…",
     "homeStepTranscribing": "Prepisujemo…",
-    "homeRecordingsCount": "{count, plural, one{{count} posnetek} two{{count} posnetka} few{{count} posnetki} other{{count} posnetkov}}",
     "episodeWritingNotesDetail": "Najprej dokončujemo prepis. To stran lahko zapustite.",
     "episodeCoversUpTo": "Do {time} · popolni zapiski ob koncu",
     "liveTranscribedUpTo": "Prepisano do {time}",
@@ -11962,7 +11889,6 @@
     "episodeOnDeviceNotesFootnote": "Nastajajo na tvojem telefonu, medtem ko govoriš. Popolne opombe pridejo s končnim prepisom.",
     "episodeOnThisPhone": "V tem telefonu",
     "livePreviewNoEngineTitle": "Varno snema",
-    "onTheWayCatchingUp": "{duration} na poti",
     "onTheWayDetailsForSupport": "Podrobnosti za podporo",
     "homeNoiseFoldHidden": "{count, plural, =1{1 kratek posnetek skrit} other{{count} kratkih posnetkov skritih}}",
     "homeNoiseFoldShow": "Prikaži",
@@ -12325,5 +12251,144 @@
     "playStripePlanPaused": "Vaš paket {plan} je začasno ustavljen.",
     "firmwareNewestSupportedForDevice": "Vaša naprava že uporablja najnovejšo podprto različico firmwareja",
     "firmwareSyncRecordingsFirstTitle": "Najprej sinhronizirajte posnetke",
-    "firmwareSyncRecordingsFirstMessage": "Nekateri posnetki so še na vaši napravi. Počakajte, da se dokonča sinhroniziranje s telefonom, nato pa začnite posodobitev."
+    "firmwareSyncRecordingsFirstMessage": "Nekateri posnetki so še na vaši napravi. Počakajte, da se dokonča sinhroniziranje s telefonom, nato pa začnite posodobitev.",
+    "batteryRestartToRefresh": "Ponovno zaženite Omi, da osvežite podatke",
+    "onTheWayAllowanceHeldTitle": "Obdelani bodo {date}, ko se obnovijo vaše minute",
+    "onTheWayAllowanceHeldUpgrade": "Ali pa jih obdelajte takoj z nadgradnjo paketa",
+    "onTheWayDayProcessesOn": "Obdelani bodo {date}",
+    "transcriptHoldLineHint": "Pritisnite in pridržite vrstico, da poimenujete, kdo govori.",
+    "experimentalDesign": "Poskusni dizajn",
+    "experimentalDesignDescription": "Preizkusite novi videz pred izidom.",
+    "endConversationShort": "Končaj",
+    "storageUploadedTitle": "Že naloženo",
+    "storageUploadedSubtitle": "Prepisano. Z odstranitvijo kopije na telefonu ne izgubite ničesar.",
+    "storageFreeUpSpace": "Sprosti prostor",
+    "storageNotUploadedTitle": "Še ni naloženo",
+    "storageOnThisPhone": "Na tem telefonu",
+    "storageOnYourOmi": "Na vašem Omi",
+    "storageOnPhoneAndOmi": "Na tem telefonu {phone} · Na vašem Omi {device}",
+    "storageNotUploadedWarning": "Z brisanjem se ta zvok trajno izgubi.",
+    "storageDeleteEverything": "Izbriši vse",
+    "storageFreeUpTitle": "Sprosti {duration}?",
+    "storageFreeUpMessage": "Odstrani kopijo že prepisanega zvoka na tem telefonu. Vaši pogovori ostanejo ohranjeni.",
+    "storageDeletePendingTitle": "Izbriši {duration} zvoka?",
+    "storageDeletePendingMessage": "Ta zvok ni naložen, zato ga ni mogoče obnoviti. Med brisanjem se sinhronizacija zaustavi.",
+    "storageDeleteAllTitle": "Izbriši vseh {duration} zvoka?",
+    "storageDeleteAllMessage": "Vključuje {duration} zvoka, ki ni naložen in ga ni mogoče obnoviti. Med brisanjem se sinhronizacija zaustavi.",
+    "storageDeleteAllUploadedMessage": "Odstrani vse posnetke, shranjene na tem telefonu. Vaši pogovori ostanejo ohranjeni.",
+    "storageClearStopping": "Ustavljanje sinhronizacije…",
+    "storageClearDeleting": "Brisanje… {progress}",
+    "storageClearVerifying": "Preverjanje, kaj je ostalo…",
+    "storageClearDone": "Izbrisano {duration}",
+    "storageClearPartial": "Izbrisano {deleted}. {remaining} ni bilo mogoče izbrisati.",
+    "storageClearOmiUnreachable": "{duration} je še vedno na vašem Omi. Povežite ga in poskusite znova.",
+    "storageClearFailed": "Brisanje ni uspelo. Poskusite znova.",
+    "syncDetailsBeingChecked": "Varnostne kopije shranjenih pogovorov",
+    "homeLockedTitle": "{count, plural, =1{1 čakajoči posnetek} other{Čakajoči posnetki: {count}}}",
+    "homeLockedSubtitle": "Varno shranjeno · odklenite za branje",
+    "homeLockedSubtitleNoPlans": "Varno shranjeno, dokler se vaša omejitev ne obnovi",
+    "homeTakingLonger": "Traja dlje kot običajno",
+    "homeFinishingOpensWhenReady": "Odpre se takoj, ko bo pripravljen",
+    "activityOnThisPhone": "Na tem telefonu",
+    "activityOnThisPhoneSummary": "{count, plural, =1{1 posnetek, shranjen samo na tem telefonu} other{{count} posnetkov, shranjenih samo na tem telefonu}}",
+    "activityTranscribeAll": "Prepiši vse",
+    "homeRowCouldNotFinish": "Ni bilo mogoče dokončati „{title}“",
+    "homeRowCouldNotFinishUntitled": "Pogovora ni bilo mogoče dokončati",
+    "homeRecordingCouldNotSend": "Posnetka ni bilo mogoče poslati",
+    "cancelCheckMyOmi": "Preveri moj Omi",
+    "playbackSkipBack": "Nazaj za {seconds} sekund",
+    "pairingHavingTrouble": "Imate težave?",
+    "deviceNotUploading": "Nalaganje ni mogoče",
+    "permissionPrimingBlocked": "To je izklopljeno v nastavitvah. Tam to vklopite, da ga lahko uporabljate.",
+    "localAudioKeepRecent": "Zadnjih 7 dni",
+    "permissionPrimingLocationCta": "Dovoli dostop do lokacije",
+    "pairingConnecting": "Povezovanje …",
+    "pairingLookingForOmi": "Iskanje naprave Omi …",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 posnetek je varno shranjen v tem telefonu. Omi samodejno poskuša znova.} other{Posnetki so varno shranjeni v tem telefonu. Število posnetkov: {count}. Omi samodejno poskuša znova.}}",
+    "firstMemoryCouldNotStart": "Omi ni mogel začeti poslušati. Za zdaj lahko ta korak preskočite.",
+    "playbackSpeedChange": "Spremeni hitrost na {speed}",
+    "localAudioKeepAlways": "Vedno",
+    "deviceOnboardingDoubleTapMute": "Utišaj / Vklopi zvok",
+    "consentPromisesTitle": "Vaši pogovori ostanejo vaši",
+    "firstMemoryGotYourVoice": "Tvoj glas je prepoznan",
+    "paywallTrialPerMonth": "{price}/mes.",
+    "firstMemoryKeepTalking": "Nadaljuj z govorom…",
+    "pairingPickerClosed": "Okno za povezovanje je bilo zaprto.",
+    "syncCardNoNewRecordings": "Ni novih posnetkov za sinhronizacijo",
+    "paywallTrialBilledYearlyAt": "Letni obračun: {price}",
+    "localAudioKeepRecentConfirmTitle": "Želite obdržati samo zadnjih 7 dni?",
+    "pairingSetupFailed": "Nastavitev ni bila dokončana. Naprava naj bo blizu telefona, nato poskusite znova.",
+    "consentPromiseOpenSource": "Omi je odprtokoden, zato lahko vsak preveri, kaj počne.",
+    "deviceCatchUpFromOmi": "iz naprave Omi",
+    "paywallTrialSavePercent": "Prihraniš {percent}%",
+    "localAudioKeepDays": "{days} dni",
+    "permissionPrimingNotificationsSample": "Vaš klepet s Samom: 3 nadaljnji koraki za pošiljanje",
+    "firstMemoryListeningDevice": "Poslušanje prek naprave Omi",
+    "permissionPrimingBackgroundTitle": "Omi naj deluje tudi v ozadju",
+    "deviceAlsoCatchingUp": "prenaša se tudi iz naprave Omi",
+    "localAudioKeepCurrentSubtitle": "Vaša trenutna nastavitev. Spremenite jo tako, da izberete eno od spodnjih možnosti.",
+    "firstMemoryFreeTalkDevice": "Samo govorite. Vaša naprava Omi že posluša, zato vam ni treba pritisniti nobenega gumba.",
+    "deviceOnboardingSkipStep": "Preskoči ta korak",
+    "consentPromiseNoTraining": "Naši partnerji za umetno inteligenco svojih modelov ne učijo na vaših pogovorih.",
+    "speakerTalkTime": "Čas govora {duration}",
+    "deviceSafeOnPhone": "varno shranjeno v tem telefonu",
+    "firstMemoryFreeTalkHints": "Na primer: na čem delate, kaj radi počnete v prostem času ali koga boste videli ta teden.",
+    "pairingReadyTitle": "Vaša naprava Omi je pripravljena",
+    "uploadsNotGoingThrough": "Nalaganje ne deluje",
+    "pairingAddDeviceHint": "Vklopite napravo in jo približajte telefonu, nato tapnite »Dodaj napravo«.",
+    "pairingAddDevice": "Dodaj napravo",
+    "localAudioKeepRecentConfirmMessage": "Zvok, starejši od 7 dni, bo odstranjen iz tega telefona. Pogovori bodo ostali, prav tako zvok, ki ga Omi hrani v oblaku.",
+    "speakerClipPlay": "Predvajaj izsek pri {time}",
+    "syncDetailsCouldNotUpload": "Nalaganje ni uspelo",
+    "firstMemoryFreeTalkPhone": "Samo govorite. Za zdaj Omi posluša prek telefona.",
+    "consentPromiseEncrypted": "Šifrirano med prenosom in shranjevanjem.",
+    "paywallTrialYearlyTerms": "{days} dni brezplačno, nato {perMonth}/mes., letni obračun: {price}",
+    "deviceUploadingQueue": "{duration} se nalaga",
+    "voiceProfileRecordingInProgress": "Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.",
+    "speakerClipStop": "Ustavi izsek",
+    "localAudioKeepAlwaysSubtitle": "Vsi posnetki ostanejo v tem telefonu.",
+    "firstMemoryTranscriptPlaceholder": "Med govorom se bodo vaše besede prikazale tukaj.",
+    "pairingPickerUnavailable": "Okna za povezovanje ni bilo mogoče odpreti. Poskusite znova čez trenutek.",
+    "pairingLookingForDevice": "Iskanje naprave …",
+    "localAudioKeepRecentConfirmAction": "Odstrani starejši zvok",
+    "firstMemoryMicrophoneNeeded": "Omi potrebuje dostop do mikrofona, da vas lahko sliši.",
+    "firstMemoryAllowMicrophone": "Dovoli mikrofon",
+    "permissionPrimingLocationSample": "Kava s Samom · Središče mesta",
+    "firstMemoryListeningPhone": "Poslušanje prek telefona",
+    "permissionPrimingLocationTitle": "Zapomnite si, kje so se stvari zgodile",
+    "firstMemoryFreeTalkTitle": "Povejte Omi, kakšen je bil vaš teden",
+    "onTheWayMovingFromOmi": "Zvok se prenaša iz naprave Omi v ta telefon. Pogovori se bodo prikazovali sproti, ko prispejo.",
+    "pairingConnectFailed": "Povezava ni uspela. Preverite, ali lučka sveti rdeče in ali je naprava ob telefonu, ali pa izberite drugo napravo.",
+    "permissionPrimingLocationBody": "Omi zabeleži, kje je potekal posamezen pogovor, da ga lahko pozneje najdete po kraju. To lahko kadar koli spremenite v nastavitvah.",
+    "deviceOnboardingEndConversationSaved": "Shranjeno. Začel se je nov pogovor.",
+    "permissionPrimingNotificationsCta": "Dovoli obvestila",
+    "localAudioKeepUntilDeleted": "Do izbrisa",
+    "pairingHoldCloseTitle": "Približajte Omi telefonu",
+    "consentPromiseDeleteAnytime": "Kadar koli izbrišite kateri koli pogovor ali vse svoje podatke.",
+    "permissionPrimingNotificationsTitle": "Obvestila o nadaljnjih korakih prejmite takoj, ko so pripravljena",
+    "pairingConnected": "Povezano",
+    "localAudioKeepRecentSubtitle": "Nedavni pogovori se predvajajo takoj. Do 2 GB.",
+    "playbackSkipForward": "Naprej za {seconds} sekund",
+    "voiceProfileNotesOnTheWay": "Vaši zapiski so na poti na začetni zaslon",
+    "permissionPrimingNotificationsBody": "Omi pošilja povzetke pogovorov, opomnike za opravila in odgovore iz vaših aplikacij. To lahko kadar koli spremenite v nastavitvah.",
+    "pairingWakeStepPress": "Pritisnite gumb in ga držite, dokler Omi ne zavibrira.",
+    "pairingWakeStepLight": "Poiščite rdečo lučko, ki sveti neprekinjeno ali utripa. Rdeča pomeni, da je naprava vklopljena in pripravljena za seznanitev. Je že rdeča? Vse je pripravljeno.",
+    "pairingWakeStepClose": "Držite jo ob telefonu, nato tapnite Nadaljuj.",
+    "pairingChooseDifferentDevice": "Izberi drugo napravo",
+    "pairingStillConnecting": "Še vedno se povezuje… Preverite, ali lučka sveti rdeče in ali je naprava tik ob telefonu.",
+    "pairingSwitchingDevice": "Ustavljanje te naprave…",
+    "pairingHelpTitle": "Pomoč pri seznanjanju",
+    "pairingHelpLightTitle": "Kaj pomeni lučka",
+    "pairingHelpLightRed": "Rdeča: vklopljena in pripravljena za seznanitev",
+    "pairingHelpLightBlinking": "Utripajoča rdeča: vklopljena in čaka, da telefon nastavi uro",
+    "pairingHelpLightBlue": "Modra: povezana s telefonom",
+    "pairingHelpLightOff": "Brez lučke: naprava je izklopljena ali je baterija prazna. Polnite jo nekaj minut.",
+    "pairingHelpPowerTitle": "Vklop in izklop",
+    "pairingHelpTurnOn": "Vklop: pritisnite gumb in ga držite, dokler Omi ne zavibrira.",
+    "pairingHelpTurnOff": "Izklop: držite gumb 3 sekunde.",
+    "pairingHelpWaitAfterOff": "Ste jo pravkar izklopili? Pred ponovnim vklopom počakajte nekaj sekund.",
+    "pairingHelpStillTitle": "Se še vedno ne poveže?",
+    "pairingHelpKeepClose": "Omi držite tik ob telefonu, pri čemer naj bo Bluetooth vklopljen.",
+    "pairingHelpRestart": "Izklopite in znova vklopite Omi, nato poskusite znova.",
+    "pairingHelpOtherDevices": "Uporabljate drugo napravo? Oglejte si vse podprte naprave"
 }

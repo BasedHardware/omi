@@ -1,27 +1,37 @@
 """Conversation summary persistence and content-scoped retry fences."""
 
 from database import conversations_v3_leases as leases
-from utils.conversations.v3.live import FINISH_WINDOW_FIELD
+from database.conversations_v3_fence import permits_native_source, wake_repairs
+from utils.conversations.v3.finish_stamp import (
+    FINALIZATION_FINISH_OBSERVED_AT,
+    FINALIZATION_JOB_PATH,
+    finalization_finish_stamp,
+)
+from utils.conversations.v3.live import FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD, finish_stamp_sample
 from utils.conversations.v3 import metrics
 
 import hashlib
 import json
+import logging
 import math
 import time
 from datetime import datetime, timedelta, timezone
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from database import conversations, conversations_v3 as store
+from database import conversations, conversations_v3 as store, redis_db
 from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
+
+logger = logging.getLogger(__name__)
 
 _LIVE_INPUT_SCOPE = (
     'id',
@@ -48,6 +58,28 @@ def _observe_first_notes(row):
             _lane(row), summary_delivery.processed_latencies(row.get('finished_at'), row.get('arrival_at'), time.time())
         )
     )
+
+
+def _claim_finalization_finish(tx, collection, stamp, now):
+    """Claim this request on its source recording so regrouped output rows share one observation."""
+    source_id = stamp.get('recording_id')
+    at = stamp.get('at')
+    anchor = finalization_finish_stamp(at, now)
+    if not anchor or not isinstance(source_id, str) or not source_id or '/' in source_id:
+        return None
+    source = collection.document(source_id)
+    fields = ['recording', 'v3_manual_end', 'deleted', FINISH_STAMP_FIELD, FINALIZATION_FINISH_OBSERVED_AT]
+    recording = source.get(transaction=tx, field_paths=fields).to_dict() or {}
+    if (
+        recording.get('recording') is not True
+        or recording.get('v3_manual_end') is not True
+        or conversations.is_soft_deleted(recording)
+        or recording.get(FINISH_STAMP_FIELD) != anchor
+        or recording.get(FINALIZATION_FINISH_OBSERVED_AT) == at
+    ):
+        return None
+    tx.update(source, {FINALIZATION_FINISH_OBSERVED_AT: at})
+    return finish_stamp_sample(anchor, now)
 
 
 def _live_scope(row):
@@ -134,6 +166,39 @@ def _strict_live_append(frozen, current):
     return True
 
 
+_STALE_NATIVE_SOURCE = object()
+
+
+def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
+    """Check a foreground native source before paid work; persist any stale rearm."""
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+    held = leases.lease_ref(client, uid, 'summary-' + cid)
+
+    repairs = []
+
+    @firestore.transactional
+    def admit(tx):
+        repairs.clear()
+        snapshot = ref.get(transaction=tx)
+        lease = held.get(transaction=tx).to_dict() or {}
+        row = snapshot.to_dict() or {}
+        return bool(
+            snapshot.exists
+            and snapshot.update_time == revision
+            and python_owns_finalization(row)
+            and lease.get('token') == token
+            and lease.get('until')
+            and lease['until'] > datetime.now(timezone.utc)
+            and row.get(policy.NATIVE_MANUAL_BINDING)
+            and permits_native_source(tx, client, uid, row, repairs=repairs)
+        )
+
+    result = admit(client.transaction())
+    wake_repairs(uid, repairs)
+    return result
+
+
 def store_summary(uid, cid, token, revision, structured, covers, *, live_input=None, firestore_client=None):
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
@@ -156,13 +221,16 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
     settle_enabled = terminal_settled.serving(uid)
     first_notes = {}
 
+    repairs = []
+
     @firestore.transactional
     def persist(tx):
+        repairs.clear()
         first_notes.clear()
         snapshot = ref.get(transaction=tx)
         deletion = account_deletion_document(uid, firestore_client=client).get(transaction=tx)
         if account_deletion_marker_blocks_access(
-            marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('status')
+            marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
             raise Conflict('account_deletion')
         lease = held.get(transaction=tx).to_dict() or {}
@@ -187,6 +255,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             return False
         if snapshot.update_time != revision:
             raise Conflict('summary_source_changed')
+        if not permits_native_source(tx, client, uid, current, repairs=repairs):
+            return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
             patch['structured']['title'] = (current.get('structured') or {}).get('title', '')
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
@@ -207,12 +277,16 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         )
         terminal_settled.stamp(current, open_lock, now=datetime.now(timezone.utc), enabled=settle_enabled)
         settled = current.get('v3_derived') and (bool(open_lock) or current.get('status') != 'in_progress')
+        has_notes = present(structured)
+        visibility_receipt = policy.native_manual_notes_receipt(current) if settled and has_notes else None
+        clearing = cleared_native_visibility(current, has_notes=has_notes)
         if settled and not current.get('v3_notes_written'):
             first_notes.update(current)
         # On-open notes are a notes write too: a row whose background notes failed and the user then
         # opened owes the same single created delivery once it is visible and completed.
         armed = bool(
             settled
+            and not clearing
             and policy.created_eligible(
                 {**current, **open_lock, 'v3_notes_written': True, 'v3_process_failed': False, 'tile_state': 'done'}
             )
@@ -230,12 +304,17 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                     else {}
                 ),
                 **({'v3_notes_written': True} if settled else {}),
+                **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
                 **({'v3_created_pending': True} if armed else {}),
+                **clearing,
             },
         )
         return armed
 
     armed = run_preloaded_transaction_with_contention_retry(client, persist)
+    wake_repairs(uid, repairs)
+    if armed is _STALE_NATIVE_SOURCE:
+        raise Conflict('summary_source_changed')
     if first_notes:
         _observe_first_notes(first_notes)
     return armed
@@ -256,9 +335,24 @@ def settle_processing(
     notes=False,
     content_hash=None,
     word_floor_outcomes: tuple[bool, bool] | None = None,
+    tail_words: int | None = None,
+    memory_hash: str | None = None,
     firestore_client=None,
 ):
     """Settle one processing attempt; `notes` marks a completed notes write (arms the created delivery).
+
+    ``memory_hash`` is set when this pass left memory extraction out for its own stage
+    (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
+    pass read, in the same transaction that marks the summary done. None (always, unless the account's
+    stages are split) writes nothing.
+
+    Reliability experiment ``live_words_cascade``: ``tail_words`` is not None when the notes just written
+    read the phone's live tail of the End that closed this conversation (``note_summary_tail`` has
+    stamped the count). Stored speech that landed while the pass ran normally fails the settle
+    (``processing_source_changed``) and the notes are written again. When the grouping pass marked every
+    such landing as speech the tail had already shown the notes (``v3_tail_absorbed``), the settle stands
+    instead and covers the conversation as it is now. None (always, when the experiment is off) keeps the
+    baseline rule.
 
     A settle is not a failure, so it clears the content-scoped attempt budget: the budget counts
     consecutive failures, and a later pass on unchanged content must start from zero instead of
@@ -266,11 +360,18 @@ def settle_processing(
     conversation-created delivery obligation.
     """
     client = firestore_client or store.get_firestore_client()
-    ref = store.user_conversations(client, uid).document(cid)
+    collection = store.user_conversations(client, uid)
+    ref = collection.document(cid)
     held = leases.lease_ref(client, uid, 'summary-' + cid)
+    # The committed attempt's Finish-to-visible sample; each attempt of the transaction body resets it.
+    finish_latency: list = []
+
+    repairs = []
 
     @firestore.transactional
     def settle(tx):
+        finish_latency.clear()
+        repairs.clear()
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
         lease = held.get(transaction=tx).to_dict() or {}
@@ -290,10 +391,15 @@ def settle_processing(
                 if not row.get('v3_backfill_process_pending'):
                     tx.update(ref, {'v3_process_retry_after': datetime.now(timezone.utc) + PROCESS_DECLINE_BACKOFF})
                 return False, False, None, False, None, None
+        if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
+            return _STALE_NATIVE_SOURCE
+        absorbed_landing = False
         if not skipped and not row.get('deleted') and row.get('sync_content_revision') != revision:
             decoded = store.decode_row(uid, snapshot)
             if not content_hash or processing_hash(decoded) != content_hash:
-                raise Conflict('processing_source_changed')
+                if tail_words is None or not tail_absorbed(row, revision):
+                    raise Conflict('processing_source_changed')
+                absorbed_landing = True
         written = bool(notes and not skipped and not row.get('deleted'))
         armed = written and policy.created_eligible(
             {**row, 'v3_notes_written': True, 'v3_process_failed': False, 'v3_process_pending': False}
@@ -311,7 +417,6 @@ def settle_processing(
             and row.get('manual_end')
             and not row.get('backfilled')
             and not row.get('discarded')
-            and not row.get('v3_manual_end_home_counted')
         ):
             # Same row filters as the Home feed (database/home_feed._visible) for a derived row.
             visible = (
@@ -319,8 +424,21 @@ def settle_processing(
                 and not is_relevance_discarded(row)
                 and conversations.is_visible_conversation(row, hide_home=True, presentation=True)
             )
-            kind = row.get('kind') if row.get('kind') in metrics.MANUAL_END_KINDS else 'other'
-            manual_visibility = ('visible' if visible else 'hidden', kind)
+            first_home_settle = not row.get('v3_manual_end_home_counted')
+            if first_home_settle:
+                kind = row.get('kind') if row.get('kind') in metrics.MANUAL_END_KINDS else 'other'
+                manual_visibility = ('visible' if visible else 'hidden', kind)
+            stamp = row.get(FINISH_STAMP_FIELD)
+            sample = None
+            if visible and isinstance(stamp, dict):
+                now = datetime.now(timezone.utc)
+                if stamp.get('path') == FINALIZATION_JOB_PATH:
+                    if written or row.get('v3_notes_written'):
+                        sample = _claim_finalization_finish(tx, collection, stamp, now)
+                elif first_home_settle:
+                    sample = finish_stamp_sample(stamp, now)
+            if sample is not None:
+                finish_latency.append(sample)
         tx.update(
             ref,
             {
@@ -331,7 +449,11 @@ def settle_processing(
                 'v3_process_failed': False,
                 'v3_process_failure_reason': None,
                 'summary_retryable': False,
-                **({'summary_covers_through': covers} if not skipped and not row.get('deleted') else {}),
+                **(
+                    {'summary_covers_through': row.get('finished_at') if absorbed_landing else covers}
+                    if not skipped and not row.get('deleted')
+                    else {}
+                ),
                 **(
                     {'title_locked': True}
                     if not skipped and not row.get('home_hidden') and (row.get('structured') or {}).get('title')
@@ -339,6 +461,7 @@ def settle_processing(
                 ),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
+                **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
                 # First settlement only: a late rewrite re-settles the same row and must not count again.
                 **({'v3_manual_end_home_counted': True} if manual_visibility is not None else {}),
             },
@@ -353,9 +476,11 @@ def settle_processing(
             decline.reason if decline is not None else None,
         )
 
-    armed, settled, manual_visibility, finish_settled, outcome, skipped_reason = (
-        run_preloaded_transaction_with_contention_retry(client, settle)
-    )
+    result = run_preloaded_transaction_with_contention_retry(client, settle)
+    wake_repairs(uid, repairs)
+    if result is _STALE_NATIVE_SOURCE:
+        raise Conflict('processing_source_changed')
+    armed, settled, manual_visibility, finish_settled, outcome, skipped_reason = result
     if skipped_reason is not None:
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('processing_skipped_' + skipped_reason).inc())
     if outcome is not None:
@@ -368,9 +493,72 @@ def settle_processing(
         metrics.safe_metric(lambda: metrics.MANUAL_END_HOME.labels(*manual_visibility).inc())
     if finish_settled:
         metrics.safe_metric(lambda: metrics.FINISH_NO_POINTER.labels('settled').inc())
+    for path, seconds in finish_latency:
+        metrics.safe_metric(lambda: metrics.FINISH_TO_VISIBLE.labels(path).observe(seconds))
     if settled and word_floor_outcomes is not None:
         metrics.safe_metric(lambda: metrics.observe_word_floor(*word_floor_outcomes))
     return armed
+
+
+TAIL_WORDS_FIELD = 'v3_summary_tail_words'
+TAIL_ABSORBED_FIELD = 'v3_tail_absorbed'
+TAIL_SINCE_FIELD = 'v3_summary_tail_since'
+
+
+def tail_absorbed(row, revision) -> bool:
+    """Whether every change of ``row`` since ``revision`` is stored speech its notes already read as live tail.
+
+    The grouping pass stamps ``v3_tail_absorbed`` = {from, to} when a landing adds no words beyond the tail
+    credit: the revisions ``from``..``to`` differ only by such landings. A landing that goes beyond it
+    moves the revision on without the stamp, so the stamp no longer reaches the current revision.
+    """
+    mark = row.get(TAIL_ABSORBED_FIELD)
+    if not isinstance(mark, dict) or not isinstance(revision, int):
+        return False
+    start, end = mark.get('from'), mark.get('to')
+    return (
+        isinstance(start, int) and isinstance(end, int) and start <= revision <= end == row.get('sync_content_revision')
+    )
+
+
+def note_summary_tail(uid, cid, token, words, since=None, *, firestore_client=None) -> bool:
+    """Stamp how many words of the phone's live tail the notes just stored used (a number, never text).
+
+    Reliability experiment ``live_words_cascade``. Written by the summary pass under its lease before it
+    writes the notes, because the batch text for the same speech usually lands seconds later, before the
+    pass settles: the grouping pass must already find the count to know that speech is not new to the
+    notes. Returns True when it wrote; a row whose count already equals ``words`` (a conversation without
+    a tail included) is left alone.
+    """
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+    held = leases.lease_ref(client, uid, 'summary-' + cid)
+
+    @firestore.transactional
+    def note(tx):
+        row = ref.get(transaction=tx).to_dict() or {}
+        lease = held.get(transaction=tx).to_dict() or {}
+        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
+            return False
+        if not row or not python_owns_finalization(row) or row.get('deleted'):
+            return False
+        marked = row.get(TAIL_ABSORBED_FIELD) is not None
+        same = int(row.get(TAIL_WORDS_FIELD) or 0) == int(words) and row.get(TAIL_SINCE_FIELD) == since
+        if same and not marked:
+            return False
+        # A mark left by an earlier summary of this conversation says nothing about this one.
+        tx.update(
+            ref,
+            {
+                TAIL_WORDS_FIELD: int(words),
+                # When the first of those words was spoken: stored speech from there on is the tail's.
+                TAIL_SINCE_FIELD: since,
+                **({TAIL_ABSORBED_FIELD: None} if marked else {}),
+            },
+        )
+        return True
+
+    return note(client.transaction())
 
 
 def show_summary_stored(uid, cid, token, *, firestore_client=None):
@@ -498,6 +686,178 @@ def finish_created(uid, cid, attempt, *, delivered, dropped=False, firestore_cli
     return run_preloaded_transaction_with_contention_retry(client, finish)
 
 
+MEMORY_CLAIM = timedelta(minutes=5)
+MEMORY_MAX_ATTEMPTS = 5
+MEMORY_PAGE = 64
+MEMORY_PENDING_FIELD = 'v3_memory_pending'
+
+
+def memory_patch(content_hash):
+    """Arm one memory extraction for the content a summary pass just read (a later pass arms it again)."""
+    return {
+        MEMORY_PENDING_FIELD: True,
+        'v3_memory_hash': content_hash,
+        'v3_memory_attempts': 0,
+        'v3_memory_claim_until': None,
+    }
+
+
+_MEMORY_CLEARED = {MEMORY_PENDING_FIELD: False, 'v3_memory_claim_until': None}
+
+
+MEMORY_LOCK_SECONDS = 300
+_RELEASE_MEMORY_LOCK = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('del', KEYS[1])
+else
+    return 0
+end
+"""
+
+
+def _memory_lock_key(uid):
+    return f'users:{uid}:v3_memory_extraction_lock'
+
+
+def acquire_memory_lock(uid, token) -> bool:
+    """One memory extraction per owner at a time (utils/conversations/v3/memory.py), in Redis.
+
+    Extractions for one owner contend on the owner's memory state: run together they lose each other's
+    compare-and-set and repeat their model calls. That costs retries, never data, so this fails open: an
+    unreachable Redis lets the extraction run. The lock expires by itself after ``MEMORY_LOCK_SECONDS``.
+    """
+    try:
+        return redis_db.r.set(_memory_lock_key(uid), token, ex=MEMORY_LOCK_SECONDS, nx=True) is not None
+    except Exception as error:
+        logger.warning('event=v3_memory_lock outcome=unavailable exception_type=%s', type(error).__name__)
+        return True
+
+
+def release_memory_lock(uid, token) -> None:
+    """Release the owner's lock only while this token holds it."""
+    try:
+        redis_db.r.eval(_RELEASE_MEMORY_LOCK, 1, _memory_lock_key(uid), token)
+    except Exception as error:
+        logger.warning('event=v3_memory_lock outcome=release_failed exception_type=%s', type(error).__name__)
+
+
+def pending_memory(uid, *, firestore_client=None):
+    """Owed memory extractions for one owner: ``(conversation id, content hash, attempts)``, bounded.
+
+    Collection-scoped like ``pending_created``. Left out: a row whose summary is owed again (that
+    summary's settle arms the extraction for the final text) and a row another worker is extracting now.
+    """
+    client = firestore_client or store.get_firestore_client()
+    query = store.user_conversations(client, uid).where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+    now = datetime.now(timezone.utc)
+    owed = []
+    page = query
+    while True:
+        page_size = MEMORY_PAGE - len(owed)
+        snapshots = list(page.limit(page_size).stream())
+        for snapshot in snapshots:
+            row = snapshot.to_dict() or {}
+            claimed = row.get('v3_memory_claim_until')
+            if (
+                python_owns_finalization(row)
+                and not row.get('v3_process_pending')
+                and not (isinstance(claimed, datetime) and claimed > now)
+            ):
+                owed.append((snapshot.id, row.get('v3_memory_hash'), int(row.get('v3_memory_attempts') or 0)))
+        if len(owed) >= MEMORY_PAGE or len(snapshots) < page_size:
+            return owed
+        page = query.start_after(snapshots[-1])
+
+
+class _Claimed:
+    """Falsy outcome of ``claim_memory``: another worker holds a live claim on the extraction."""
+
+    def __bool__(self):
+        return False
+
+
+CLAIMED = _Claimed()
+
+
+def claim_memory(uid, cid, *, firestore_client=None):
+    """Claim one owed memory extraction; returns ``(attempt, content hash, row)``, ``CLAIMED`` or None.
+
+    The claim is the extraction's only lock on the conversation, so the summary of the same
+    conversation never waits for it. ``row`` is the decoded conversation the claim read: what the
+    extraction reads. ``CLAIMED``: another worker holds a live claim. None: nothing to do now, because
+    nothing is owed, or a summary rewrite is owed (the marker stays for that rewrite's settle), or the
+    row stopped qualifying or ran out of attempts, which drops the obligation.
+    """
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+    dropped = []
+
+    @firestore.transactional
+    def claim(tx):
+        dropped.clear()
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        if not snapshot.exists or not python_owns_finalization(row) or not row.get(MEMORY_PENDING_FIELD):
+            return None
+        if row.get('v3_process_pending'):
+            return None
+        now = datetime.now(timezone.utc)
+        if not policy.memory_eligible(row):
+            tx.update(ref, _MEMORY_CLEARED)
+            dropped.append('dropped_ineligible')
+            return None
+        if row.get('v3_memory_claim_until') and row['v3_memory_claim_until'] > now:
+            return CLAIMED
+        attempt = int(row.get('v3_memory_attempts') or 0) + 1
+        if attempt > MEMORY_MAX_ATTEMPTS:
+            # Bounds an extraction that keeps failing so it never cycles the owner's tasks forever.
+            tx.update(ref, _MEMORY_CLEARED)
+            dropped.append('dropped_exhausted')
+            return None
+        tx.update(ref, {'v3_memory_attempts': attempt, 'v3_memory_claim_until': now + MEMORY_CLAIM})
+        return attempt, row.get('v3_memory_hash'), snapshot
+
+    result = run_preloaded_transaction_with_contention_retry(client, claim)
+    for outcome in dropped:
+        metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels(outcome).inc())
+    if not result:
+        return result
+    attempt, content_hash, snapshot = result
+    return attempt, content_hash, store.decode_row(uid, snapshot)
+
+
+def finish_memory(uid, cid, attempt, content_hash, *, extracted, firestore_client=None):
+    """Clear the obligation after an extraction, or release the claim after a failure.
+
+    Fenced by the attempt number and the content hash: a summary that settled while the extraction ran
+    armed the marker again (attempts back to zero, a new hash), and that newer obligation is left owed,
+    so the memories always end up extracted from the text of the last settled summary.
+    Returns True when this call cleared the marker.
+    """
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+
+    @firestore.transactional
+    def finish(tx):
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        if (
+            not snapshot.exists
+            or not python_owns_finalization(row)
+            or not row.get(MEMORY_PENDING_FIELD)
+            or int(row.get('v3_memory_attempts') or 0) != attempt
+            or row.get('v3_memory_hash') != content_hash
+        ):
+            return False
+        if extracted:
+            tx.update(ref, _MEMORY_CLEARED)
+            return True
+        tx.update(ref, {'v3_memory_claim_until': None})
+        return False
+
+    return run_preloaded_transaction_with_contention_retry(client, finish)
+
+
 def processing_hash(row):
     return hashlib.sha256(
         json.dumps(
@@ -505,6 +865,11 @@ def processing_hash(row):
                 'segments': (row or {}).get('transcript_segments') or [],
                 'manual_end': bool((row or {}).get('manual_end')),
                 'kind': (row or {}).get('kind') or 'conversation',
+                **(
+                    {policy.NATIVE_MANUAL_BINDING: row[policy.NATIVE_MANUAL_BINDING]}
+                    if row and row.get(policy.NATIVE_MANUAL_BINDING)
+                    else {}
+                ),
             },
             sort_keys=True,
             default=str,
@@ -526,20 +891,78 @@ class _Terminal:
 TERMINAL = _Terminal()
 
 
-def begin_processing(uid, row, token, *, force=False, firestore_client=None):
-    """Claim one processing pass: True when it began, TERMINAL when the row is already exhausted.
+def acquire_open_summary(uid, cid, *, firestore_client=None):
+    """Hand off a preemptible notes pass and refund its attempt in the same transaction."""
 
-    False means the row cannot be processed right now (missing, deleted or locked). The budget
-    counts consecutive attempts on one content fingerprint: `settle_processing` clears it on
-    success, so only a run of failures can reach the terminal outcome.
-    """
+    def refund(client, tx):
+        ref = store.user_conversations(client, uid).document(cid)
+        row = (
+            ref.get(
+                transaction=tx,
+                field_paths=[
+                    'v3_process_pending',
+                    'v3_process_attempts',
+                    'deleted',
+                    'is_locked',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                ],
+            ).to_dict()
+            or {}
+        )
+        _refund_processing_attempt(tx, ref, row)
+
+    return leases.acquire(uid, 'summary-' + cid, promote_llm=True, on_promote=refund, firestore_client=firestore_client)
+
+
+def _refund_processing_attempt(tx, ref, row):
+    attempts = row.get('v3_process_attempts') or 0
+    if (
+        row.get('v3_process_pending')
+        and attempts > 0
+        and not (row.get('deleted') or row.get('is_locked'))
+        and python_owns_finalization(row)
+    ):
+        tx.update(ref, {'v3_process_attempts': attempts - 1})
+
+
+def refund_processing_attempt(uid, row, token, *, firestore_client=None):
+    """Refund a policy yield only while this worker owns the charged summary attempt."""
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
     held = leases.lease_ref(client, uid, 'summary-' + row['id'])
     fingerprint = processing_hash(row)
 
     @firestore.transactional
+    def refund(tx):
+        current = ref.get(transaction=tx).to_dict() or {}
+        lease = held.get(transaction=tx).to_dict() or {}
+        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
+            raise Conflict('lease_lost')
+        if current.get('v3_process_fingerprint') == fingerprint:
+            _refund_processing_attempt(tx, ref, current)
+
+    run_preloaded_transaction_with_contention_retry(client, refund)
+
+
+def begin_processing(uid, row, token, *, force=False, backfill_prior=None, firestore_client=None):
+    """Claim one processing pass: True when it began, TERMINAL when the row is already exhausted.
+
+    False means the row cannot be processed right now (missing, deleted or locked). The budget
+    counts consecutive attempts on one content fingerprint: `settle_processing` clears it on
+    success, so only a run of failures can reach the terminal outcome. Backfill callers can
+    capture the fields changed by this attempt so a blocked admission can restore them.
+    """
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(row['id'])
+    held = leases.lease_ref(client, uid, 'summary-' + row['id'])
+    fingerprint = processing_hash(row)
+
+    repairs = []
+
+    @firestore.transactional
     def begin(tx):
+        repairs.clear()
         current = ref.get(transaction=tx).to_dict() or {}
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or lease.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= datetime.now(
@@ -547,6 +970,12 @@ def begin_processing(uid, row, token, *, force=False, firestore_client=None):
         ):
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
+            return False
+        if (
+            policy.NATIVE_MANUAL_BINDING in row
+            and row.get(policy.NATIVE_MANUAL_BINDING) != current.get(policy.NATIVE_MANUAL_BINDING)
+            or not permits_native_source(tx, client, uid, current, repairs=repairs)
+        ):
             return False
         if (
             not force
@@ -562,23 +991,25 @@ def begin_processing(uid, row, token, *, force=False, firestore_client=None):
         if attempts >= 2:
             tx.update(ref, failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted'))
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
-        tx.update(
-            ref,
-            {
-                'v3_process_fingerprint': fingerprint,
-                'v3_process_attempts': attempts + 1,
-                **({'v3_process_retry_after': None} if current.get('v3_process_retry_after') else {}),
-                'v3_process_failed': False,
-                'v3_process_failure_reason': None,
-                'summary_retryable': False,
-                'tile_state': 'writing',
-                'status': 'processing',
-                'v3_process_pending': True,
-            },
-        )
+        patch = {
+            'v3_process_fingerprint': fingerprint,
+            'v3_process_attempts': attempts + 1,
+            **({'v3_process_retry_after': None} if current.get('v3_process_retry_after') else {}),
+            'v3_process_failed': False,
+            'v3_process_failure_reason': None,
+            'summary_retryable': False,
+            'tile_state': 'writing',
+            'status': 'processing',
+            'v3_process_pending': True,
+        }
+        if backfill_prior is not None:
+            backfill_prior.clear()
+            backfill_prior.update({key: current.get(key, firestore.DELETE_FIELD) for key in patch})
+        tx.update(ref, patch)
         return True
 
     result = run_preloaded_transaction_with_contention_retry(client, begin)
+    wake_repairs(uid, repairs)
     if result == 'failed':
         metrics.safe_metric(lambda: metrics.terminal_failure('attempts_exhausted'))
     if result in ('failed', 'terminal'):
@@ -604,10 +1035,12 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
 
     settle_enabled = terminal_settled.serving(uid)
     failed_row = {}
+    repairs = []
 
     @firestore.transactional
     def fail(tx):
         failed_row.clear()
+        repairs.clear()
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
         lease = held.get(transaction=tx).to_dict() or {}
@@ -618,6 +1051,8 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         if row.get('is_locked'):
             tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'v3_process_failed': False})
             return False
+        if not permits_native_source(tx, client, uid, row, repairs=repairs):
+            return _STALE_NATIVE_SOURCE
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')
@@ -632,11 +1067,35 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         return not row.get('v3_process_failed')
 
     changed = run_preloaded_transaction_with_contention_retry(client, fail)
+    wake_repairs(uid, repairs)
+    if changed is _STALE_NATIVE_SOURCE:
+        raise Conflict('processing_source_changed')
     if changed:
         metrics.safe_metric(lambda: metrics.terminal_failure('processing'))
         if failed_row:
             metrics.safe_metric(lambda: summary_delivery.SETTLED_UNSUMMARIZED.labels(_lane(failed_row), 'failed').inc())
     return changed
+
+
+def park_backfill_processing(uid, cid, token, prior, *, firestore_client=None):
+    """Restore a blocked backfilled attempt without consuming a live processing try."""
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+    held = leases.lease_ref(client, uid, 'summary-' + cid)
+
+    @firestore.transactional
+    def park(tx):
+        row = ref.get(transaction=tx).to_dict() or {}
+        lease = held.get(transaction=tx).to_dict() or {}
+        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
+            raise Conflict('lease_lost')
+        if row.get('backfilled') and row.get('v3_process_pending') and not row.get('deleted'):
+            patch = {**prior}
+            if row.get('v3_backfill_process_pending'):
+                patch['v3_process_pending'] = False
+            tx.update(ref, patch)
+
+    run_preloaded_transaction_with_contention_retry(client, park)
 
 
 def settle_backfill_processing(uid, cid, *, failed, max_attempts, firestore_client=None):
