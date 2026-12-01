@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
@@ -302,16 +304,47 @@ void main() {
       expect(capture.preview!.phase, LivePreviewPhase.inactive);
     });
 
-    test("the server's words lead; the dictation is still matched on them alone", () async {
-      final page = _page(capture, expectDevice: true);
+    test("the server's words lead; the dictation is matched on them alone", () async {
+      final conversations = ConversationProvider(isSignedIn: () => false);
+      final page = PipelineActivationCapture.withProviders(capture, conversations, HomeProvider(),
+          expectDevice: true, standalone: true);
       expect(await page.start(), ActivationStart.listening);
       await pumpEventQueue();
-      capture.conversationStartedAt = DateTime.now();
-      capture.hear();
-      capture.notifyListeners();
-      expect(page.liveText.value, startsWith('Let us go through the quarterly numbers.'));
-      final result = await page.finish(timeout: const Duration(milliseconds: 10));
-      expect(result.transcript, 'Let us go through the quarterly numbers.');
+      final began = DateTime.now();
+      capture.conversationStartedAt = began;
+      capture.segments = [
+        TranscriptSegment(
+          id: 's1',
+          text: 'Quarterly numbers.',
+          speaker: 'SPEAKER_00',
+          isUser: true,
+          personId: null,
+          translations: [],
+          start: 0,
+          end: 2,
+        ),
+      ];
+      // The phone heard words the server's transcript will never hold. They show, after the server's.
+      engine.emit('p1', 'zebra quantum marmalade xylophone', false,
+          startedAt: began.add(const Duration(seconds: 20)), endedAt: began.add(const Duration(seconds: 22)));
+      await pumpEventQueue();
+      expect(page.liveText.value, 'Quarterly numbers. zebra quantum marmalade xylophone');
+      // Matched on the shown text, the dictation's conversation would be refused: only 2 of its
+      // first 6 words are in it.
+      final finishing = page.finish(timeout: const Duration(seconds: 2));
+      conversations.conversations = [
+        ServerConversation(
+          id: 'dictation',
+          createdAt: began,
+          startedAt: began,
+          structured: Structured('Quarterly numbers', 'Going through the numbers'),
+          transcriptSegments: capture.segments,
+        ),
+      ];
+      conversations.notifyListeners();
+      final result = await finishing;
+      expect(result.title, 'Quarterly numbers', reason: "the dictation's conversation was found");
+      expect(result.transcript, 'Quarterly numbers.');
     });
   });
 

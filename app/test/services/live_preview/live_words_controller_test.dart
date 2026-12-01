@@ -268,10 +268,13 @@ void main() {
       preview.setScreenCapture(true, language: 'en');
       await pumpEventQueue();
       preview.endCapture();
+      await pumpEventQueue();
       expect(preview.phase, LivePreviewPhase.inactive);
+      expect(engine.stops, 1, reason: 'the screen-started recogniser is stopped, not leaked');
       preview.setScreenCapture(true, language: 'en');
       await pumpEventQueue();
       expect(preview.phase, LivePreviewPhase.streaming);
+      expect(engine.startedLanguages, hasLength(2));
     });
   });
 

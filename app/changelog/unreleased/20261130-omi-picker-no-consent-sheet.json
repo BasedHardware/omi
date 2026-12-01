@@ -1,4 +1,4 @@
 {
-  "change": "Pairing your Omi no longer asks to find nearby accessories first, and offers the Omi held next to your phone.",
+  "change": "Pairing your Omi goes straight to the pairing sheet, and shows the Omi you are holding next to your phone.",
   "platforms": ["ios"]
 }
