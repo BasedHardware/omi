@@ -41,6 +41,7 @@ VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
+DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -159,6 +160,18 @@ EXPERIMENTS = {
         'yet included) runs the stage in the current task, counted as a fallback. Handlers never read the switch: '
         'they do whatever is owed, so switching an account either way strands nothing. Off, every stage runs '
         'inside the grouping task on the shared queue, as before.'
+    ),
+    DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
+        'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
+        'pin_untrusted: not in single-language mode, recent live speech in a language batch Parakeet cannot '
+        'transcribe). When the declared language of the upload (the conversation\'s, else the user\'s) is itself a '
+        'known language Parakeet cannot serve, it stays the declaration and the inherited language, so the '
+        'upload is admitted on the vendor route (policy.stt_route provider, provider_reason '
+        'unsupported_language) with no language probe and none of its units is leased to a GPU worker. A '
+        'supported or unknown declaration is still dropped and classified on audio. Serving intake and shadow '
+        'intake decide through one helper (unsupported_declaration_kept). Off, every declaration of such a user '
+        'is dropped: the upload is admitted as multi on the GPU route, each unit is probed, and a unit the probe '
+        'names unsupported is refused by the worker and waits for the recovery sweep.'
     ),
 }
 

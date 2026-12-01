@@ -21,8 +21,9 @@ from config.batch_pipeline_language import (
     admission_language_exclusion_enabled,
     admission_language_sample_enabled,
     batch_admission_language,
-    pin_untrusted,
+    declared_language,
     profile_inherited_language,
+    unsupported_declaration_kept,
 )
 from config.batch_pipeline_vendor_overflow import legacy_capacity_fallback_enabled
 from config.policy import BatchUnitPolicy, resolve_batch_policy
@@ -142,13 +143,6 @@ def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
         return language, reason
     logger.info('event=batch_admission_language outcome=reclassified reason=%s', reason)
     return 'multi', 'unknown_multilingual_conversation'
-
-
-def _declared_language(target: dict, user: dict) -> str:
-    """The conversation-or-user declaration; 'multi' for a multilingual-profile user, whose pin is not evidence."""
-    if pin_untrusted(user):
-        return 'multi'
-    return normalized_stt_language(target.get('language') or user.get('language'))
 
 
 def _sampled_refusal(target: dict, user: dict, evidence, reason: str = 'unknown_multilingual_conversation') -> None:
@@ -857,13 +851,16 @@ async def accept_upload(
                     total_files=len(paths),
                     lane=lane,
                 )
-        language = _declared_language(target, user)
+        # Experiment declared_unsupported_language_route: a multilingual-profile user's declared language that
+        # Parakeet cannot serve stays the declaration, so the route below is the vendor's from admission.
+        keep_unsupported = await unsupported_declaration_kept(target, user, uid)
+        language = declared_language(target, user, keep_unsupported)
         # Switch-off retains legacy sync's input; new custody inherits known
         # context. Previous batch receipts above always keep their original lane.
         prefs = user.get('transcription_preferences') or {}
         input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
         inherit = language_inheritance_enabled()
-        inherited = profile_inherited_language(target, user, inherit)
+        inherited = profile_inherited_language(target, user, inherit, keep_unsupported)
         if inherited:
             language = inherited
             if language_class(inherited) == 'supported':

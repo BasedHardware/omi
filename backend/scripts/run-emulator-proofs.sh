@@ -135,6 +135,13 @@ run_proof "batch projection follow-up (silent ready, rollback and mixed completi
   tests/integration/test_batch_pipeline_projection_followup_firestore.py \
   tests/integration/test_batch_pipeline_silence_sizing_firestore.py
 
+# Two accounts in one database, one admitted to declared_unsupported_language_route: a real upload of a
+# multilingual-profile user who declares Japanese takes the vendor route at admission (no probe, nothing in
+# the GPU ring, text written); the account outside the experiment is admitted as multi on the GPU route.
+run_proof "batch intake: a declared unsupported language keeps its vendor route (experiment off against on)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_batch_declared_unsupported_language_route_firestore.py
+
 run_proof "held-partial cursor concurrency (advance and wrap fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_held_partial_cursor_emulator.py
 
