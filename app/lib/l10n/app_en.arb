@@ -19988,10 +19988,6 @@
     "@connectAiPromptClaudeDetail": {
         "description": "Detail line under the Claude row on the connect page: how long connecting takes."
     },
-    "connectAiPromptAgentDetail": "Claude Code, Codex, Cursor, and more",
-    "@connectAiPromptAgentDetail": {
-        "description": "Detail line under the 'Other Agent' row on the connect page: examples of coding agents (product names, keep as is)."
-    },
     "connectAiPromptNoAiTools": "I Don't Use AI Tools",
     "@connectAiPromptNoAiTools": {
         "description": "Button at the bottom of the connect page for users who do not use AI tools; closes the page."
@@ -20013,5 +20009,9 @@
                 "type": "String"
             }
         }
+    },
+    "connectAgentTileWaiting": "Waiting",
+    "@connectAgentTileWaiting": {
+        "description": "Short state under an AI agent's logo tile: Omi made a key for the agent, but the agent has not used it yet."
     }
 }

@@ -112,7 +112,8 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
     }
   }
 
-  bool get _agentConnected => _connections.agentKeys[ComputerAgent.other] != null;
+  /// Any agent holds a key made here or earlier (waiting or in use).
+  bool get _agentConnected => _connections.agentKeys.isNotEmpty;
 
   bool get _anyConnected => _connections.chatGptConnected || _connections.claudeConnected || _agentConnected;
 
@@ -124,11 +125,13 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
       'chatgpt': _connections.chatGptConnected,
       'claude': _connections.claudeConnected,
       'agent': _agentConnected,
+      'agents': [for (final agent in _connections.agentKeys.keys) agent.name],
     });
     Navigator.of(context).pop(outcome);
   }
 
-  void _tapped(String option) => widget.track('Connect AI Prompt Option Tapped', {'option': option});
+  void _tapped(String option, {ComputerAgent? agent}) =>
+      widget.track('Connect AI Prompt Option Tapped', {'option': option, if (agent != null) 'agent': agent.name});
 
   Future<void> _openChatGpt() async {
     _tapped('chatgpt');
@@ -144,9 +147,8 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
     await _load();
   }
 
-  Future<void> _openAgent() async {
-    _tapped('agent');
-    const agent = ComputerAgent.other;
+  Future<void> _openAgent(ComputerAgent agent) async {
+    _tapped('agent', agent: agent);
     final key = _connections.agentKeys[agent];
     if (key == null) {
       await showAgentKeySheet(context, agent: agent, service: _service, onDiscarded: () {
@@ -170,7 +172,6 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final connections = _connections;
-    final agentKey = connections.agentKeys[ComputerAgent.other];
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -209,7 +210,7 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
                       children: [
                         _row(
                           key: 'connect_ai_prompt_chatgpt',
-                          mark: 'GPT',
+                          logo: AgentLogos.chatGpt,
                           title: chatGptBrandName,
                           detail: l10n.connectAiPromptChatGptDetail,
                           connected: connections.chatGptConnected && !connections.chatGptNeedsReconnect,
@@ -217,23 +218,19 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
                         ),
                         _row(
                           key: 'connect_ai_prompt_claude',
-                          mark: 'Cl',
+                          logo: AgentLogos.claude,
                           title: claudeBrandName,
                           detail: l10n.connectAiPromptClaudeDetail,
                           connected: connections.claudeConnected,
                           onTap: _openClaude,
                         ),
-                        _row(
-                          key: 'connect_ai_prompt_agent',
-                          icon: Icons.terminal,
-                          title: l10n.connectAgentOtherAgent,
-                          detail: agentKey != null && agentKey.lastUsedAt == null
-                              ? l10n.connectAgentWaiting
-                              : l10n.connectAiPromptAgentDetail,
-                          connected: agentKey?.lastUsedAt != null,
-                          onTap: _openAgent,
-                        ),
                       ],
+                    ),
+                    const SizedBox(height: OmiSpacing.lg),
+                    AgentGridSection(
+                      connections: connections,
+                      onTap: _openAgent,
+                      keyPrefix: 'connect_ai_prompt_agent',
                     ),
                   ],
                 ),
@@ -263,8 +260,7 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
 
   Widget _row({
     required String key,
-    String mark = '',
-    IconData? icon,
+    required String logo,
     required String title,
     required String detail,
     required bool connected,
@@ -272,7 +268,7 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
   }) {
     return OmiSettingsRow(
       key: ValueKey(key),
-      leading: AgentMonogram(mark, icon: icon, size: 40),
+      leading: AgentLogo(logo, size: 40),
       title: title,
       subtitle: connected ? context.l10n.connected : detail,
       trailing: connected ? Icon(Icons.check_circle, color: OmiColors.success, size: 22) : null,

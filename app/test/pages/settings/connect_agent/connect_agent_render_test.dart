@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/widgets/ask_agent_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
+import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../../../helpers/sfpro_font_fixtures.dart';
@@ -86,6 +87,13 @@ void main() {
 
   Future<void> writeFrame(WidgetTester tester, String name) async {
     if (output.isEmpty) return;
+    // Logo PNGs decode off the fake clock: let them land before the frame is captured.
+    await tester.runAsync(() async {
+      for (final element in find.byType(Image).evaluate()) {
+        await precacheImage((element.widget as Image).image, element);
+      }
+    });
+    await tester.pump();
     await tester.runAsync(() async {
       final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final image = await render.toImage(pixelRatio: 3);
@@ -122,6 +130,25 @@ void main() {
     await settle(tester);
     return backend;
   }
+
+  testWidgets('P1 Connect AI prompt', (tester) async {
+    final backend = FakeAgentBackend();
+    await pump(tester, backend, home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}));
+    await shoot(tester, 'p1-connect-ai-prompt');
+  });
+
+  testWidgets('P2 Connect AI prompt with ChatGPT connected and Codex waiting', (tester) async {
+    final backend = FakeAgentBackend(chatGptConnected: true, keys: {'Codex': null});
+    await pump(tester, backend, home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}));
+    await shoot(tester, 'p2-connect-ai-prompt-connected');
+  });
+
+  testWidgets('P3 Claude sheet', (tester) async {
+    await pump(tester, FakeAgentBackend());
+    await tester.tap(find.byKey(const ValueKey('connect_agent_claude')));
+    await settle(tester);
+    await shoot(tester, 'p3-claude-connect-sheet');
+  });
 
   testWidgets('1 hub', (tester) async {
     await pump(

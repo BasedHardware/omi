@@ -16263,9 +16263,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectAiPromptClaudeDetail => 'About a minute';
 
   @override
-  String get connectAiPromptAgentDetail => 'Claude Code, Codex, Cursor, and more';
-
-  @override
   String get connectAiPromptNoAiTools => 'I Don\'t Use AI Tools';
 
   @override
@@ -16277,4 +16274,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String connectAiPromptSettingsHint(String destination) {
     return 'You can connect anytime in Settings › $destination.';
   }
+
+  @override
+  String get connectAgentTileWaiting => 'Waiting';
 }

@@ -4938,8 +4938,8 @@
     "connectAiPromptSubtitle": "Connect once, then ask about your conversations, memories, and tasks.",
     "connectAiPromptChatGptDetail": "One tap",
     "connectAiPromptClaudeDetail": "About a minute",
-    "connectAiPromptAgentDetail": "Claude Code, Codex, Cursor, and more",
     "connectAiPromptNoAiTools": "I Don't Use AI Tools",
     "connectClaudeClientIdHint": "If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.",
-    "connectAiPromptSettingsHint": "You can connect anytime in Settings › {destination}."
+    "connectAiPromptSettingsHint": "You can connect anytime in Settings › {destination}.",
+    "connectAgentTileWaiting": "Waiting"
 }

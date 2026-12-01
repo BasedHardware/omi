@@ -11,6 +11,47 @@
 
 import 'package:flutter/widgets.dart';
 
+class $AssetsAgentLogosGen {
+  const $AssetsAgentLogosGen();
+
+  /// File path: assets/agent_logos/chatgpt.png
+  AssetGenImage get chatgpt =>
+      const AssetGenImage('assets/agent_logos/chatgpt.png');
+
+  /// File path: assets/agent_logos/claude.png
+  AssetGenImage get claude =>
+      const AssetGenImage('assets/agent_logos/claude.png');
+
+  /// File path: assets/agent_logos/cursor.png
+  AssetGenImage get cursor =>
+      const AssetGenImage('assets/agent_logos/cursor.png');
+
+  /// File path: assets/agent_logos/grok.png
+  AssetGenImage get grok => const AssetGenImage('assets/agent_logos/grok.png');
+
+  /// File path: assets/agent_logos/hermes.png
+  AssetGenImage get hermes =>
+      const AssetGenImage('assets/agent_logos/hermes.png');
+
+  /// File path: assets/agent_logos/instinct.png
+  AssetGenImage get instinct =>
+      const AssetGenImage('assets/agent_logos/instinct.png');
+
+  /// File path: assets/agent_logos/muse.png
+  AssetGenImage get muse => const AssetGenImage('assets/agent_logos/muse.png');
+
+  /// File path: assets/agent_logos/omi.png
+  AssetGenImage get omi => const AssetGenImage('assets/agent_logos/omi.png');
+
+  /// File path: assets/agent_logos/openclaw.png
+  AssetGenImage get openclaw =>
+      const AssetGenImage('assets/agent_logos/openclaw.png');
+
+  /// List of all assets
+  List<AssetGenImage> get values =>
+      [chatgpt, claude, cursor, grok, hermes, instinct, muse, omi, openclaw];
+}
+
 class $AssetsCompetitorLogosGen {
   const $AssetsCompetitorLogosGen();
 
@@ -466,6 +507,7 @@ class $AssetsTestGen {
 }
 
 abstract final class Assets {
+  static const $AssetsAgentLogosGen agentLogos = $AssetsAgentLogosGen();
   static const $AssetsCompetitorLogosGen competitorLogos =
       $AssetsCompetitorLogosGen();
   static const $AssetsImagesGen images = $AssetsImagesGen();

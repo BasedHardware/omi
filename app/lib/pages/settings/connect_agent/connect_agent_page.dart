@@ -152,7 +152,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                     children: [
                       OmiSettingsRow(
                         key: const ValueKey('connect_agent_chatgpt'),
-                        leading: const AgentMonogram('GPT'),
+                        leading: AgentLogo(AgentLogos.chatGpt),
                         title: chatGptBrandName,
                         subtitle: connections.chatGptNeedsReconnect
                             ? l10n.chatGptNeedsReconnect
@@ -164,7 +164,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                       ),
                       OmiSettingsRow(
                         key: const ValueKey('connect_agent_claude'),
-                        leading: const AgentMonogram('Cl'),
+                        leading: AgentLogo(AgentLogos.claude),
                         title: claudeBrandName,
                         subtitle: connections.claudeConnected ? l10n.connected : null,
                         trailing: connections.claudeConnected ? null : _connectButton(_openClaude),
@@ -173,13 +173,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                     ],
                   ),
                   const SizedBox(height: OmiSpacing.xl),
-                  OmiSettingsGroup(
-                    header: l10n.connectAgentComputerAgents,
-                    headerSubtitle: l10n.connectAgentComputerAgentsSubtitle,
-                    children: [
-                      for (final agent in ComputerAgent.values) _agentRow(context, agent, connections),
-                    ],
-                  ),
+                  AgentGridSection(connections: connections, onTap: _openAgent),
                   const SizedBox(height: OmiSpacing.xl),
                   Center(
                     child: OmiButton.tertiary(
@@ -192,30 +186,6 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                 ],
               ),
             ),
-    );
-  }
-
-  Widget _agentRow(BuildContext context, ComputerAgent agent, AgentConnections connections) {
-    final l10n = context.l10n;
-    final key = connections.agentKeys[agent];
-    final name = agent.brandName ?? l10n.connectAgentOtherAgent;
-    String? subtitle;
-    if (key != null) {
-      final lastUsed = key.lastUsedAt;
-      // A key the agent has never used means the prompt was not run yet, not that it is connected.
-      subtitle = lastUsed == null
-          ? l10n.connectAgentWaiting
-          : '${l10n.connectAgentKeyActive} · ${l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()))}';
-    }
-    return OmiSettingsRow(
-      key: ValueKey('connect_agent_${agent.name}'),
-      leading: agent.brandName == null
-          ? const AgentMonogram('', icon: Icons.terminal)
-          : AgentMonogram(agent.brandName!.substring(0, 2)),
-      title: name,
-      subtitle: subtitle,
-      trailing: key == null ? _connectButton(() => _openAgent(agent)) : null,
-      onTap: () => _openAgent(agent),
     );
   }
 

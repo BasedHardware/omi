@@ -28563,12 +28563,6 @@ abstract class AppLocalizations {
   /// **'About a minute'**
   String get connectAiPromptClaudeDetail;
 
-  /// Detail line under the 'Other Agent' row on the connect page: examples of coding agents (product names, keep as is).
-  ///
-  /// In en, this message translates to:
-  /// **'Claude Code, Codex, Cursor, and more'**
-  String get connectAiPromptAgentDetail;
-
   /// Button at the bottom of the connect page for users who do not use AI tools; closes the page.
   ///
   /// In en, this message translates to:
@@ -28586,6 +28580,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You can connect anytime in Settings › {destination}.'**
   String connectAiPromptSettingsHint(String destination);
+
+  /// Short state under an AI agent's logo tile: Omi made a key for the agent, but the agent has not used it yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting'**
+  String get connectAgentTileWaiting;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
