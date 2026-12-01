@@ -194,7 +194,8 @@ answered: `outcome`, `titled`, `has_notes`, `discarded`, `recordings`), `queue` 
 loopback counts: `created`, `ran`, `retries`, `refused`, `dropped`) or `home_paging` (`visible_once`:
 Home paged to its end shows every visible conversation once). Each row is optionally checked at an instant
 (`at`; its verdict evidence is what that instant saw: `result.json` `checkpoints` keep each one's facts) and
-named (`label`). Every field of one row must hold for the same conversation.
+named (`label`). Use `holders: 0` to check that no conversation owns the recording at that instant.
+Use an empty `speech` list to script audio that resolves without words.
 `expected_failure: {"reason", "checks": [labels], "strict": true}` marks a known bug; the fix PR deletes it.
 
 **Queues, switches and failures.** By default a loopback queue has no limit, a task takes no time and a failed
@@ -445,6 +446,7 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `finish_next_opens_before_close` | a pendant pause: the next recording opens before the current one closes, then Finish | SCA-4385 class |
 | `finish_after_second_close` | A closes, B closes two minutes later, then Finish must finish B, not A's still-live window | #26288, SCA-4434 |
 | `reconnect_successor_lands_late` | a reconnect mid-speech: the next recording's transcript lands 11 minutes later and joins the open conversation, with no notes before it lands | #26749 |
+| `sync_files_after_newer_speech` | device sync uploads an older talk as two files. The newer card locks between arrivals, and the older talk stays off Home until its extended deadline | v3 device-sync split |
 | `finish_on_visible_conversation` | Finish on a closed conversation already on Home: a 404, and Home keeps its title and notes | #26241, #26242 |
 | `finish_double_tap` | two Finish taps: one conversation, one fast-finish STT call | #26208 |
 | `finish_no_closed_recording` | Finish with nothing to finish does not cut the next recording | #26288 |

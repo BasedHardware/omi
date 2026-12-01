@@ -255,8 +255,6 @@ def evaluate(
     if label is None:
         return CheckResult(check, False, 'the Finish cut no recording')
     holders = [c for c in live if label in c['recordings']]
-    if not holders:
-        return CheckResult(check, False, f'no conversation holds {label}')
     fields = dict(check.fields)
     if 'holders' in fields:
         want = fields.pop('holders')
@@ -264,6 +262,8 @@ def evaluate(
             return CheckResult(check, False, f'holders={len(holders)} (want {want})')
         if not fields:
             return CheckResult(check, True, f'{label} in {len(holders)} conversation(s)')
+    if not holders:
+        return CheckResult(check, False, f'no conversation holds {label}')
     misses = {c['handle']: _matches(c, fields) for c in holders}
     good = [handle for handle, miss in misses.items() if not miss]
     if good:

@@ -342,7 +342,7 @@ class MemoryQuery:
     def start_after(self, snapshot):
         return self.copy(after=snapshot.reference.path)
 
-    def stream(self):
+    def stream(self, **_options):  # retry/timeout options change nothing in memory
         self.calls.append((self.filters, self.cap, self.after))
         result = []
         for path, row in self.rows.items():

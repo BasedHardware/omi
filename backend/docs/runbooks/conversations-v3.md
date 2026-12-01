@@ -70,18 +70,24 @@ Order of a rollout:
 
 Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
 (`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
-(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`);
+(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
+`redrive_fallback`, `redrive_failed`);
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
 Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
-The five-minute sweep redrives old, unclaimed memory markers even with the rule off. It uses separate task
-names from normal hand-offs, so retention of an exhausted task name cannot block recovery. Keep the
-memory queue and handler available while those obligations drain.
+The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
+regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
+the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
+name cannot block recovery.
+The sweep tries the memory queue first (`redriven`) and uses the builder
+queue when the memory queue returns NotFound (`redrive_fallback`). Any other enqueue failure, including
+failure to create the fallback task, increments `redrive_failed` and leaves the marker for a later sweep.
+Repeated `redrive_failed` across sweep intervals warrants checking queue availability and dispatch errors.
 
-Before rolling back to an image older than the memory route, deactivate the rule and confirm the memory queue
-has no pending or retrying deliveries and the memory sweep is no longer redriving work. A pre-split revision
-answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency rollback,
-return to a memory-capable image to resume recovery of outstanding markers.
+Before rolling back to an image older than the memory route, deactivate the rule, confirm there are no pending
+or retrying memory deliveries on either queue, and confirm the sweep is no longer redriving work. A pre-split
+revision answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency
+rollback, return to a memory-capable image to resume recovery of outstanding markers.
 
 Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
 `backend/deploy/cloud_run_gmp_sync.yaml`).
@@ -462,9 +468,25 @@ from the later of the stretch's last speech and when that speech landed
 live transcript write and sync assignment, and only when the speech changed). A
 batch of old speech from
 offline sync then waits the lock delay after landing instead of locking on
-arrival. Custom timing (either setting differs from 300) always uses this clock.
+arrival. For owners on `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags or `*`; empty by
+default, so every pass is main's) that holds for an older stretch of device-sync files too: only the newest stretch
+may stay open, so when one device's synced old speech lands behind newer speech from that
+device, no transcribed audio covers the silence gap after it and nothing has placed it yet,
+live passes leave it out and keep its recordings pending until the lock delay after
+its last landing. Live, batch and rotation captures, and synced speech behind only another
+device's speech, keep their schedule. The deadline is stored on the recordings
+(`v3_settle_until`), so the wait holds after the newer conversation locks and leaves the
+loaded page; the pass chain does not count those held recordings as owed work. When the
+pending page is full, the loader also looks for a held file's off-page pending siblings of the
+same device by capture time (metadata only, at most 32 documents per pass); one it finds holds
+the stretch until both share a page, up to 15 minutes past the deadline, and a lookup that cannot
+finish or fails holds nothing. A `settlement_deadline` task wakes the builder at each held deadline (and each minute
+past one while a sibling is missing) and is retried while the builder lease is busy; a wake that
+cannot be created keeps the pass chain going until a later pass creates it. `omi_conversations_v3_settle_older_total` counts passes that hold an
+older stretch. Custom timing (either setting differs from 300) always uses this clock.
 At the default timing, `CONVERSATIONS_V3_SETTLE_ON_LANDING` (default on) selects it;
-set it to `off` to count from the last speech again. Backfill and re-derive keep the
+set it to `off` to count from the last speech again. At any timing, `off` also turns the
+older-stretch settlement off (no hold, no settlement wake, `has_pending` is main's). Backfill and re-derive keep the
 recorded clock.
 
 The recording-speaker picker for a derived conversation reads and edits only

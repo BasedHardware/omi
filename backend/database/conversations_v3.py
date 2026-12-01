@@ -14,6 +14,7 @@ import time
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
@@ -28,6 +29,7 @@ from database.conversations_v3_projection_budget import (
     partition_rows,
 )
 from database._client import firestore_failure_reason, get_firestore_client
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import transcript_multipart, transcript_part_retirement, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
@@ -75,15 +77,33 @@ from config.conversations_v3 import (
     commit_lease_renewal_enabled,
     multipart_backfill_bound,
     multipart_transcript_write_enabled,
+    settle_older_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
 )
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
-from utils.conversations.v3.outline import SUCCESSOR_HOLD
+from utils.conversations.v3.outline import (
+    SETTLE_UNTIL,
+    SUCCESSOR_HOLD,
+    UNLOADED_PENDING_SIBLING,
+    capture_span_without_transcript,
+    device_sync_landing,
+    instant,
+    shifted,
+)
 from utils.conversations import terminal_settled
-from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
+from utils.conversations.v3 import (
+    SIBLING_SECONDS,
+    Conflict,
+    SiblingReads,
+    UnlockedPage,
+    metrics,
+    policy,
+    preview_wakes,
+    request_log_trace_id,
+)
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -854,6 +874,163 @@ def _select_unlocked(state, existing, limit, page):
     return ordered[: min(limit, DERIVED_LIMIT)]
 
 
+# The held-sibling lookup reads SIBLING_PAGE pending capture-index documents at a time, against the pass's
+# SiblingReads allowance (a query counts one read even when it returns nothing), each query within
+# SIBLING_QUERY_SECONDS.
+SIBLING_PAGE = 16
+SIBLING_QUERY_SECONDS = 3.0
+
+
+def _hold_for_pending_siblings(
+    coll,
+    recordings,
+    unreadable,
+    *,
+    quarantined,
+    budget,
+    now,
+    silence_gap,
+    lock_delay,
+    margin,
+    skip_terminal,
+):
+    """Keep a held device-sync file waiting while a pending sibling of its talk sits off the page.
+
+    Pending order is ``v3_pending_since``, not capture order: on a full page, a held sync file's neighbouring file
+    of the same talk can sit off the page, and its stretch would settle without it. Seeds are unplaced device-sync
+    files with a known device whose old speech landed within the lock delay, or that store a settlement deadline.
+    Each cluster reads pending captures that start within ``margin`` of its capture span (never ``finished_at``,
+    which can be a late upload's arrival), on the existing ``conversations_v3_pending_capture_continuation`` index.
+    Only one of its device's captures found there that the span reaches within the silence gap marks the cluster's
+    seeds UNLOADED_PENDING_SIBLING, so the stretch waits (bounded by ``policy.TRANSCRIPT_WAIT``) until both share a
+    page. A lookup that cannot finish (the pass's read allowance is spent) or fails (a read, a capture field it cannot
+    parse) marks nothing, so the stretch keeps main's plan; a failure also ends the lookup for the rest of the pass,
+    every later load attempt included (``budget.failed``). It only reads capture metadata: it never decodes a
+    sibling or adds it to the pass, and it never fails the pass.
+    """
+    if budget.failed:
+        return
+    if budget.deadline is None:
+        budget.deadline = time.monotonic() + SIBLING_SECONDS
+    try:
+        for device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+            left, right = shifted(c_start, -margin), shifted(c_end, margin)
+            if left is None or right is None:
+                continue  # a window it cannot place: no lookup, main's plan
+            if (
+                budget.left > 0
+                and _pending_sibling(
+                    coll,
+                    recordings,
+                    unreadable,
+                    quarantined=quarantined,
+                    budget=budget,
+                    device=device,
+                    spans=[capture_span_without_transcript(row, lock_delay) for row in members],
+                    left=left,
+                    right=right,
+                    silence_gap=silence_gap,
+                    lock_delay=lock_delay,
+                    skip_terminal=skip_terminal,
+                )
+                is True
+            ):
+                for row in members:
+                    row[UNLOADED_PENDING_SIBLING] = True
+    except Exception as error:  # an optional lookup: the pass goes on with main's plan
+        budget.failed, budget.left = True, 0
+        logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
+        record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
+
+
+def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+    """The held device-sync seeds on the page, clustered per device by capture time: ``(device, start, end, rows)``."""
+    seeds = []
+    for row in recordings.values():
+        device = row.get('client_device_id')
+        if row.get('claims') or not device_sync_landing(row) or not isinstance(device, str) or not device:
+            continue
+        landed = instant(row.get('v3_speech_landed_at'))
+        start, end = capture_span_without_transcript(row, lock_delay)
+        if start is None or end is None:
+            continue
+        if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
+            landed is not None and now - landed < lock_delay and landed - end >= lock_delay
+        ):
+            seeds.append((device, start, end, row))
+    clusters = []
+    for device, start, end, row in sorted(seeds, key=lambda seed: (seed[0], seed[1], seed[3]['id'])):
+        # Joined as grouping joins speech: a gap strictly below the silence gap.
+        if clusters and clusters[-1][0] == device and start - clusters[-1][2] < silence_gap:
+            clusters[-1] = (device, clusters[-1][1], max(clusters[-1][2], end), [*clusters[-1][3], row])
+        else:
+            clusters.append((device, start, end, [row]))
+    return clusters
+
+
+def _pending_sibling(
+    coll,
+    recordings,
+    unreadable,
+    *,
+    quarantined,
+    budget,
+    device,
+    spans,
+    left,
+    right,
+    silence_gap,
+    lock_delay,
+    skip_terminal,
+):
+    """True when a pending capture of that same known ``device`` is off the page less than the silence gap from
+    ``spans``, as grouping would join it; False when the window holds none; None when the allowance (reads or time)
+    ran out first (unknown: the caller keeps main's plan).
+
+    Each RunQuery's whole limit is taken from the allowance before it is sent, and it is never resumed
+    (``FIRESTORE_NO_RETRY``: the SDK's resume after a mid-stream error would ask for that limit again), so no call can
+    return more than was charged; a finished call gives back what it did not return (an empty one costs one read).
+    """
+    window = (
+        coll.where(filter=FieldFilter('v3_pending', '==', True))
+        .where(filter=FieldFilter('started_at', '>=', left))
+        .where(filter=FieldFilter('started_at', '<=', right))
+        .order_by('started_at')
+    )
+    cursor = None
+    while budget.left > 0:
+        remaining = (budget.deadline or 0) - time.monotonic()
+        if remaining <= 0:
+            return None
+        limit = min(SIBLING_PAGE, budget.left)
+        budget.left -= limit
+        count = 0
+        query = (window if cursor is None else window.start_after(cursor)).limit(limit)
+        stream = query.stream(retry=FIRESTORE_NO_RETRY, timeout=min(SIBLING_QUERY_SECONDS, remaining))
+        for doc in islice(stream, limit):
+            count += 1
+            cursor = doc
+            raw = doc.to_dict() or {}
+            if (
+                doc.id in recordings
+                or doc.id in unreadable
+                or doc.id in quarantined
+                or raw.get('client_device_id') != device
+                or (skip_terminal and terminal_recording(raw))
+                or not policy.builder_eligible({**raw, '_v3_unreadable': False})
+            ):
+                continue
+            start, end = capture_span_without_transcript(raw, lock_delay)
+            if start is not None and any(
+                s_start is not None and max(start - s_end, s_start - end) < silence_gap for s_start, s_end in spans
+            ):
+                return True
+        budget.left += limit - max(1, count)
+        if count < limit:
+            return False
+    return None
+
+
 @transcript_multipart.bounded_read_attempt
 def load(
     uid,
@@ -867,6 +1044,7 @@ def load(
     pending_page: PendingPage | None = None,
     batch_gets=False,
     firestore_client=None,
+    sibling_reads: SiblingReads | None = None,
 ):
     """Load the pass's recording rows, the conversations they feed and the stored outlines.
 
@@ -884,7 +1062,8 @@ def load(
     if allowed != (0, 0) and not _charge_locked_attempt(client, uid, lease_token):
         allowed = (0, 0)
     coll = user_conversations(client, uid)
-    silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
+    silence_seconds, lock_seconds = boundary_seconds(cohesion=stretch_cohesion_enabled())
+    silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
     margin = max(timedelta(minutes=20), silence_gap)
     opened = decode_row(uid, coll.document(conversation_id).get()) if conversation_id else None
     skip_terminal = not conversation_id and bounded_pending_enabled()
@@ -925,6 +1104,26 @@ def load(
             unreadable[doc.id] = row
         elif row:
             recordings[doc.id] = row
+    if (
+        recordings
+        and not conversation_id
+        and pending_limit
+        and len(pending) >= pending_limit
+        # Only for an owner the builder settles older stretches for (service.reconcile's switches).
+        and settle_older_enabled(uid)
+    ):
+        _hold_for_pending_siblings(
+            coll,
+            recordings,
+            unreadable,
+            quarantined=quarantined,
+            budget=sibling_reads or SiblingReads(),
+            now=datetime.now(timezone.utc),
+            silence_gap=silence_gap,
+            lock_delay=lock_delay,
+            margin=margin,
+            skip_terminal=skip_terminal,
+        )
     if recordings and not conversation_id:
         # Pending obligation order is not capture order (late sync can be older).
         latest = max(recordings.values(), key=lambda r: r['started_at'])
@@ -1606,7 +1805,7 @@ def commit_projection(
     if len(open_ids) > 1:
         raise Conflict('multiple_open_conversations')
     planned_unlocked = {r['id'] for r in rows if r.get('v3_unlocked') and not r.get('deleted')}
-    deferred_wakes = preview_wakes(rows, recordings) if key == 'builder' else {}
+    deferred_wakes = preview_wakes(rows, recordings, now=datetime.now(timezone.utc)) if key == 'builder' else {}
     # One merge per pass, with all donor redirects in the survivor's batch.
     all_absorbed = [cid for row in rows for cid in row.get('_v3_absorbed', ())]
     absorption_writes = 2 * len(all_absorbed)  # Redirect and task-link marker per donor.
@@ -1967,6 +2166,13 @@ def commit_projection(
                 continue
             if recording.get('discarded'):
                 continue  # Existing custody is retained even when terminal cleanup is disabled.
+            hold_patch = {}
+            if key == 'builder' and final and clear_pending and settle_older_enabled(uid):
+                # The settlement deadline an older stretch waits for is stored, so the wait survives a pass that
+                # no longer loads the newer speech; a planned or released source clears it.
+                deadline = recording.get(SETTLE_UNTIL)
+                if deadline != observed[rid].get(policy.SETTLE_UNTIL_FIELD):
+                    hold_patch[policy.SETTLE_UNTIL_FIELD] = deadline
             if rid in batch_moved or rid in moved:
                 # Merge onto the re-read document; never write the stale snapshot's view of a live source.
                 claims = [c for c in observed[rid].get('claims') or [] if c['conversation_id'] not in replaced]
@@ -1979,6 +2185,7 @@ def commit_projection(
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
                 update = {
+                    **(hold_patch if hold_patch.get(policy.SETTLE_UNTIL_FIELD) is not None else {}),
                     'claims': unique_claims(claims),
                     'v3_pending': True,
                     'v3_pending_since': observed[rid].get('v3_pending_since')
@@ -2003,6 +2210,7 @@ def commit_projection(
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {
+                **hold_patch,
                 'claims': claims,
                 # A backfill conversion hides its donor as a recording in the first batch; until the
                 # final batch commits, it keeps a durable obligation so an interrupted run is rebuilt

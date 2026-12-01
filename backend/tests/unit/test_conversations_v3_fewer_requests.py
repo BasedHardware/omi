@@ -250,6 +250,7 @@ async def test_the_lean_pass_reuses_its_claim_and_skips_the_renewals(lean_world,
             'pending_page': page,
             'lease_state': lease,
             'lease_token': 'token',
+            'sibling_reads': calls['load'][0]['sibling_reads'],  # the pass's shared allowance, on or off
         }
     ]
     assert calls['adoptable'] == [{'batched': True}]
@@ -264,7 +265,7 @@ async def test_with_the_experiment_off_the_pass_calls_what_it_always_called(lean
     monkeypatch.setattr(store, 'adoptable', lambda *a: calls['adoptable'].append({}) or {})
     assert await service.reconcile('u') == 'committed'
     assert calls['plain_claim'] == 1 and not calls['scan']
-    assert [sorted(kwargs) for kwargs in calls['load']] == [['lease_token', 'unlocked_page']]
+    assert [sorted(kwargs) for kwargs in calls['load']] == [['lease_token', 'sibling_reads', 'unlocked_page']]
     assert calls['adoptable'] == [{}]
     assert calls['renew'] == 2  # before the one stretch and before the commit
 
