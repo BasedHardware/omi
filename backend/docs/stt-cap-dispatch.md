@@ -426,7 +426,10 @@ before the full-capture empty-ASR recovery dispatch. When both
 capped calls can run independent owners together on the shared four-thread
 admission executor. The model waits for fresh decisions on the exact microbatch.
 The exclusive GPU flight, its host memory bound, and per-owner serialization
-are preserved. Single-call rechecks, including recovery, use the existing path.
+are preserved. Each parallel recheck has the same total deadline as initial
+flight admission. On timeout, the worker holds the microbatch, drops late
+decisions and stops submitting new calls until its running wave drains. A
+single-call recheck, including recovery, otherwise uses the existing path.
 Compare the `dispatch_admission` worker stage, completions per pod-minute,
 authorization errors and backend-sync latency against incumbent workers.
 Unset the dispatch switch to restore serial rechecks. With enforcement on,

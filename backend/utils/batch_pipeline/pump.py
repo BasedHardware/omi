@@ -8,6 +8,7 @@ import time
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import replace
 from typing import Any
 from database.batch_privacy_attempt import with_batch_privacy_attempt
@@ -137,6 +138,9 @@ class Pump:
         # and host memory remain those of one flight.
         self.flights = flights
         self._gpu = asyncio.Lock()
+        # Only the serialized model thread reads/writes this. Retain a timed-out
+        # wave until all started policy leaves drain, bounding pending dispatch work.
+        self._draining_dispatch: Future[dict] | None = None
         self._maintenance = asyncio.Lock()
         self.shadow = shadow
         self._normal_flights = 0
@@ -348,7 +352,7 @@ class Pump:
             await self.sample_metrics()
             self._last_metrics = sampled_at
 
-    def _authorize_call(self, leases: list[LeasedWork]) -> dict:
+    def _authorize_call(self, leases: list[LeasedWork], expired: threading.Event | None = None) -> dict:
         """One fail-closed HTTP leaf; serialize shared owners across all flights."""
         owners = sorted({v.item.owner_id for v in leases})
         with self._admission_lock_guard:
@@ -361,6 +365,8 @@ class Pump:
             with contextlib.ExitStack() as stack:
                 for _, entry in entries:
                     stack.enter_context(entry[0])
+                if expired is not None and expired.is_set():
+                    return {}
                 try:
                     authorize = self.authorize_compute
                     part = (authorize(leases) or {}) if authorize else {}
@@ -393,6 +399,10 @@ class Pump:
     def _authorize_dispatch(self, leases: list[LeasedWork], loop: asyncio.AbstractEventLoop) -> dict:
         """Recheck one ASR dispatch, synchronously from the model thread."""
         with self.timings.measure('dispatch_admission'):
+            if self._draining_dispatch is not None:
+                if not self._draining_dispatch.done():
+                    return {}
+                self._draining_dispatch = None
             if (
                 len(leases) > ADMISSION_LEASES_PER_CALL
                 and dispatch_parallel_calls_enabled()
@@ -400,7 +410,18 @@ class Pump:
             ):
                 # The event loop fans out to independent HTTP leaves in the dedicated
                 # admission pool. It never waits for the model thread or takes the GPU slot.
-                return asyncio.run_coroutine_threadsafe(self._authorize_flight(leases), loop).result()
+                expired = threading.Event()
+                pending = asyncio.run_coroutine_threadsafe(self._authorize_flight(leases, expired), loop)
+                calls = -(-len(leases) // ADMISSION_LEASES_PER_CALL)
+                try:
+                    return pending.result(timeout=ADMISSION_CALL_TIMEOUT_SECONDS * calls)
+                except TimeoutError:
+                    # A delayed HTTP leaf still holds its owner lock. Its eventual
+                    # response cannot admit or publish any work in this flight.
+                    expired.set()
+                    self._draining_dispatch = pending
+                    worker_metrics.admission('timeout')
+                    return {}
             return self._merge_admission(
                 [
                     self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL])
@@ -412,7 +433,7 @@ class Pump:
         with self.timings.measure('admission'):
             return await self._authorize_flight(leases)
 
-    async def _authorize_flight(self, leases: list[LeasedWork]) -> dict:
+    async def _authorize_flight(self, leases: list[LeasedWork], expired: threading.Event | None = None) -> dict:
         """Pack first-seen owners; run only owner-disjoint calls together.
 
         Orchestration stays on the event loop, with at most four HTTP leaves
@@ -431,7 +452,7 @@ class Pump:
             for start in range(0, len(ordered), ADMISSION_LEASES_PER_CALL)
         ]
         parts = []
-        while pending:
+        while pending and not (expired is not None and expired.is_set()):
             wave, remaining, owners = [], [], set()
             for call in pending:
                 call_owners = {v.item.owner_id for v in call}
@@ -441,7 +462,9 @@ class Pump:
                 else:
                     remaining.append(call)
             parts.extend(
-                await asyncio.gather(*(run_blocking(admission_executor, self._authorize_call, call) for call in wave))
+                await asyncio.gather(
+                    *(run_blocking(admission_executor, self._authorize_call, call, expired) for call in wave)
+                )
             )
             pending = remaining
         return self._merge_admission(parts)
