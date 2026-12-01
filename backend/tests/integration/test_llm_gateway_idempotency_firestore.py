@@ -1018,3 +1018,49 @@ async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, hea
     assert 'keyed_notes_result' not in attempt.to_dict()
     rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
     assert len(calls) == rollup.get().get('attempts') == 1
+
+
+def test_paid_notes_receipt_replays_once_and_is_erased_with_account(db, headers, monkeypatch):
+    from database import user_data_deletion
+    from database._client import delete_collection_recursive
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
+
+    uid = headers['X-Omi-User-Uid']
+    user = db.collection('users').document(uid)
+    user.set({'data_protection_level': 'standard'})
+    conversation = user.collection('conversations').document('paid-notes')
+    conversation.set({'status': 'completed'})
+    provider = FakeChatCompletionProvider()
+    use_providers(monkeypatch, provider)
+    monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: db)
+    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
+    attempts = db.collection(ATTEMPTS_COLLECTION).where(
+        filter=firestore.FieldFilter('keyed_notes_owner', '==', uid)
+    )
+    receipt_url = f'{NOTES_V2_ROUTE}/{headers["Idempotency-Key"]}'
+
+    with TestClient(app) as gateway:
+        first = gateway.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        replay = gateway.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        receipt = gateway.get(receipt_url, headers=headers)
+        assert first.status_code == replay.status_code == receipt.status_code == 200
+        assert first.json() == replay.json()
+        assert receipt.headers['X-Omi-Idempotency-Key'] == headers['Idempotency-Key']
+        assert len(provider.calls) == 1
+        [attempt] = attempts.stream()
+        assert attempt.get('state') == 'committed'
+
+        marker = account_deletion_marker.account_deletion_document(uid, firestore_client=db)
+        marker.set({'wipe_status': 'running'})
+        assert user_data_deletion.purge_user_subtree(uid, db, delete_collection_recursive)['status'] == 'ok'
+        marker.update({'wipe_status': 'completed'})
+
+        assert gateway.post(NOTES_V2_ROUTE, json=BODY, headers=headers).status_code == 403
+        assert gateway.get(receipt_url, headers=headers).status_code == 403
+
+    assert len(provider.calls) == 1
+    assert not user.get().exists and not conversation.get().exists
+    assert not attempt.reference.get().exists and not list(attempts.stream())
