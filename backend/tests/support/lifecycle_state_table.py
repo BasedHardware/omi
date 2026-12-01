@@ -201,7 +201,7 @@ DEADLINE_ENTRIES = {
         entry(FINALIZATION_MODULE, '_grant_finalization_budget_requeue_txn', 'status', 'queued'),
     ),
     'finalization:leased': (entry(FINALIZATION_MODULE, '_claim_finalization_job_txn', 'status', 'leased'),),
-    'batch:leased': (entry('utils/batch_pipeline/scheduler.py', 'Scheduler._pull_shard.commit', 'state', 'leased'),),
+    'batch:leased': (entry('utils/batch_pipeline/scheduler.py', 'stage_ready_lease', 'state', 'leased'),),
     'summary_debt:pending': (
         entry('utils/conversations/summary_delivery.py', 'prepare', 'summary_first_pending_at', inplace=True),
     ),

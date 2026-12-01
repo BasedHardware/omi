@@ -6205,6 +6205,9 @@ environments:
             BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE:
               value: '64'
               category: reliability
+            BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
+              value: '900'
+              category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
               category: reliability
@@ -6738,6 +6741,9 @@ environments:
               category: reliability
             BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE:
               value: '64'
+              category: reliability
+            BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
+              value: '900'
               category: reliability
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
