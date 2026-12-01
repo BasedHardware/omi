@@ -660,7 +660,7 @@ void main() {
       expect(find.text('needle').hitTestable(), findsOneWidget);
       final highlight =
           tester.widget<Container>(find.ancestor(of: find.text('needle'), matching: find.byType(Container)).first);
-      expect((highlight.decoration! as BoxDecoration).color, OmiColors.warning);
+      expect((highlight.decoration! as BoxDecoration).color, OmiColors.highlight);
     });
 
     testWidgets('a fresh long transcript opens at the latest segment', (tester) async {

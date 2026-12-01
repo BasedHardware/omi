@@ -889,7 +889,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
           child: Container(
             key: matchKey,
             decoration: BoxDecoration(
-              color: isCurrentResult ? OmiColors.warning : OmiColors.textTertiary,
+              color: isCurrentResult ? OmiColors.highlight : OmiColors.surface3,
               borderRadius: const BorderRadius.all(Radius.circular(2)),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 1),

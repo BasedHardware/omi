@@ -45,7 +45,7 @@ class _RecordingListItemState extends State<RecordingListItem> {
         return (null, l.syncStatusBackingUp);
       case LocalRecordingState.processing:
         // Past its deadline the row stops claiming all is well.
-        if (savedProcessingOverdue(recording, clock.now())) return (OmiColors.warning, l.homeTakingLonger);
+        if (savedProcessingOverdue(recording, clock.now())) return (null, l.homeTakingLonger);
         return (null, l.syncStatusUploaded);
       case LocalRecordingState.failed:
         return (OmiColors.danger, l.failedStatus);

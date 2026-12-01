@@ -32,7 +32,8 @@ import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
 
-Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Color(0xFF8E8E93)}) {
+Widget _buildFaIcon(FaIconData icon, {double size = 18, Color? color}) {
+  color ??= OmiColors.textTertiary;
   return Padding(
     padding: const EdgeInsets.only(left: 2, top: 1),
     child: FaIcon(icon, size: size, color: color),
@@ -64,36 +65,36 @@ class WalListItem extends StatelessWidget {
   (Color, String) _rowStatus(BuildContext context, bool hasError) {
     final l = context.l10n;
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
-      return (Colors.grey.shade400, l.syncDetailsTranscribing);
+      return (OmiColors.textSecondary, l.syncDetailsTranscribing);
     }
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
-      return (Colors.grey.shade300, l.syncStatusBackingUp);
+      return (OmiColors.textSecondary, l.syncStatusBackingUp);
     }
     // A stored refusal token outranks the generic failed-sync banner: the row
     // says which refusal it was even when this WAL is the last failed sync.
-    if (hasError && state != WalSyncDisplayState.uploadRejected) return (Colors.redAccent, l.failedStatus);
+    if (hasError && state != WalSyncDisplayState.uploadRejected) return (OmiColors.danger, l.failedStatus);
     switch (state) {
       case WalSyncDisplayState.synced:
-        return (Colors.grey.shade500, l.statusProcessed);
+        return (OmiColors.textTertiary, l.statusProcessed);
       case WalSyncDisplayState.uploaded:
-        return (Colors.grey.shade400, l.syncDetailsTranscribing);
+        return (OmiColors.textSecondary, l.syncDetailsTranscribing);
       case WalSyncDisplayState.retrying:
-        return (Colors.orangeAccent, l.syncStatusRetrying);
+        return (OmiColors.textSecondary, l.syncStatusRetrying);
       case WalSyncDisplayState.failed:
-        return (Colors.redAccent, l.syncStatusFailed);
+        return (OmiColors.danger, l.syncStatusFailed);
       case WalSyncDisplayState.corrupted:
-        return (Colors.redAccent, l.syncStatusFileUnavailable);
+        return (OmiColors.danger, l.syncStatusFileUnavailable);
       case WalSyncDisplayState.outsideRecoveryWindow:
-        return (Colors.redAccent, l.syncStatusTooOld);
+        return (OmiColors.danger, l.syncStatusTooOld);
       case WalSyncDisplayState.unsupportedAudio:
-        return (Colors.redAccent, l.syncStatusUnsupportedAudio);
+        return (OmiColors.danger, l.syncStatusUnsupportedAudio);
       case WalSyncDisplayState.uploadRejected:
         // Which refusal it was, in On the Way's words.
-        return (Colors.grey.shade500, walAttentionLabel(state, l, rejectionReason: wal.uploadRejectionReason));
+        return (OmiColors.textTertiary, walAttentionLabel(state, l, rejectionReason: wal.uploadRejectionReason));
       case WalSyncDisplayState.waiting:
       case WalSyncDisplayState.syncing:
-        return (Colors.grey.shade500, l.syncStatusWaiting);
+        return (OmiColors.textTertiary, l.syncStatusWaiting);
     }
   }
 
@@ -134,7 +135,7 @@ class WalListItem extends StatelessWidget {
         },
       );
     }
-    return FaIcon(FontAwesomeIcons.chevronRight, color: Colors.grey.shade600, size: 12);
+    return FaIcon(FontAwesomeIcons.chevronRight, color: OmiColors.textTertiary, size: 12);
   }
 
   @override
@@ -173,7 +174,7 @@ class WalListItem extends StatelessWidget {
             background: Container(
               alignment: Alignment.centerRight,
               padding: const EdgeInsets.only(right: 20.0),
-              color: Colors.red,
+              color: OmiColors.danger,
               child: const Icon(Icons.delete, color: Colors.white),
             ),
             onDismissed: (direction) {
@@ -256,7 +257,7 @@ class WalListItem extends StatelessWidget {
                             const SizedBox(width: 12),
                             Text(
                               '${wal.syncSpeedKBps!.toStringAsFixed(1)} KB/s',
-                              style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
+                              style: TextStyle(color: OmiColors.textTertiary, fontSize: 11),
                             ),
                           ],
                         ],
@@ -265,7 +266,7 @@ class WalListItem extends StatelessWidget {
                         const SizedBox(height: 4),
                         Text(
                           context.l10n.etaLabel(OmiDuration.compact(wal.syncEtaSeconds!, context.l10n)),
-                          style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                          style: TextStyle(color: OmiColors.textTertiary, fontSize: 11),
                         ),
                       ],
                     ],
@@ -305,7 +306,7 @@ class _SyncPageState extends State<SyncPage> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Row(
           children: [
-            FaIcon(icon, color: const Color(0xFF8E8E93), size: 18),
+            FaIcon(icon, color: OmiColors.textTertiary, size: 18),
             const SizedBox(width: 14),
             Expanded(
               child: Text(
@@ -313,9 +314,9 @@ class _SyncPageState extends State<SyncPage> {
                 style: TextStyle(color: OmiColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w400),
               ),
             ),
-            if (status != null) Text(status, style: TextStyle(color: Colors.grey.shade500, fontSize: 14)),
+            if (status != null) Text(status, style: TextStyle(color: OmiColors.textTertiary, fontSize: 14)),
             const SizedBox(width: 10),
-            FaIcon(FontAwesomeIcons.chevronRight, color: Colors.grey.shade600, size: 12),
+            FaIcon(FontAwesomeIcons.chevronRight, color: OmiColors.textTertiary, size: 12),
           ],
         ),
       ),
@@ -337,7 +338,8 @@ class _SyncPageState extends State<SyncPage> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             child: Row(
               children: [
-                SizedBox(width: 24, height: 24, child: _buildFaIcon(FontAwesomeIcons.circleCheck, color: Colors.green)),
+                SizedBox(
+                    width: 24, height: 24, child: _buildFaIcon(FontAwesomeIcons.circleCheck, color: OmiColors.success)),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Text(
@@ -501,12 +503,12 @@ class _SyncPageState extends State<SyncPage> {
         case SyncPhase.downloadingFromDevice:
           title = l.syncCardDownloadingTitle;
           subtitle = _progressLine(step, speedStr);
-          action = statusActionPill(l.cancel, Colors.redAccent, () => _showCancelSyncDialog(context, syncProvider));
+          action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           break;
         case SyncPhase.uploadingToCloud:
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, null);
-          action = statusActionPill(l.cancel, Colors.redAccent, () => _showCancelSyncDialog(context, syncProvider));
+          action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           break;
         case SyncPhase.processingOnServer:
           title = l.syncCardProcessing;
@@ -514,19 +516,19 @@ class _SyncPageState extends State<SyncPage> {
           break;
         case SyncPhase.waitingForInternet:
           title = l.syncCardWaitingInternet;
-          titleColor = Colors.orangeAccent;
+          titleColor = OmiColors.textPrimary;
           break;
         case SyncPhase.idle:
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, speedStr);
           if (syncProvider.isSdCardSyncing) {
-            action = statusActionPill(l.cancel, Colors.redAccent, () => _showCancelSyncDialog(context, syncProvider));
+            action = statusActionPill(l.cancel, OmiColors.danger, () => _showCancelSyncDialog(context, syncProvider));
           }
           break;
       }
     } else if (paused) {
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
-      titleColor = Colors.orangeAccent;
+      titleColor = OmiColors.textPrimary;
     } else if (uploaded > 0) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       final amounts = SyncPipelineAmounts.fromPending(pending);
@@ -536,18 +538,18 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
-      titleColor = Colors.orangeAccent;
+      titleColor = OmiColors.textPrimary;
     } else if (readyToSync > 0 && pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy)) {
       // Only backup copies of conversations the server already has: nothing is on its way
       // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The
       // sync details sheet still lists them.
       title = l.syncCardNoNewRecordings;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else if (readyToSync > 0 && pipeline.state == AudioPipelineState.notUploading) {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
-      titleColor = Colors.orangeAccent;
+      titleColor = OmiColors.textPrimary;
       action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (readyToSync > 0) {
       final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
@@ -561,10 +563,10 @@ class _SyncPageState extends State<SyncPage> {
       });
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
       title = l.syncCardAllBackedUp;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 
     return Container(
@@ -589,7 +591,7 @@ class _SyncPageState extends State<SyncPage> {
                 ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 3),
-                  Text(subtitle, style: TextStyle(color: Colors.grey.shade500, fontSize: 13)),
+                  Text(subtitle, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13)),
                 ],
               ],
             ),
@@ -639,7 +641,7 @@ class _SyncPageState extends State<SyncPage> {
             child: Text(
               count > 0 ? '$label  $count' : label,
               style: TextStyle(
-                color: selected ? OmiColors.textPrimary : Colors.grey.shade500,
+                color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
                 fontSize: 13,
                 fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
               ),
@@ -715,12 +717,13 @@ class _SyncPageState extends State<SyncPage> {
       }
     }
 
-    if (phoneWals.isNotEmpty) addSection(context.l10n.phone, FontAwesomeIcons.mobileScreen, Colors.grey, phoneWals);
+    if (phoneWals.isNotEmpty)
+      addSection(context.l10n.phone, FontAwesomeIcons.mobileScreen, OmiColors.textSecondary, phoneWals);
     if (sdCardWals.isNotEmpty) {
       addSection(context.l10n.sdCard, FontAwesomeIcons.sdCard, OmiColors.textSecondary, sdCardWals);
     }
     if (limitlessWals.isNotEmpty) {
-      addSection(context.l10n.limitless, FontAwesomeIcons.bolt, Colors.teal, limitlessWals);
+      addSection(context.l10n.limitless, FontAwesomeIcons.bolt, OmiColors.categorical[1], limitlessWals);
     }
 
     return SliverList.builder(
@@ -739,7 +742,7 @@ class _SyncPageState extends State<SyncPage> {
                   style: TextStyle(color: item.color, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(width: 6),
-                Text('${item.count}', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                Text('${item.count}', style: TextStyle(color: OmiColors.textTertiary, fontSize: 13)),
               ],
             ),
           );
@@ -915,7 +918,7 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
             padding: EdgeInsets.fromLTRB(20, index == 0 ? 0 : 24, 20, 8),
             child: Text(
               '${OmiDateFormat.of(context).dayHeader(item.date)} · ${OmiDateFormat.of(context).time(item.date)}',
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w500),
+              style: TextStyle(color: OmiColors.textTertiary, fontSize: 13, fontWeight: FontWeight.w500),
             ),
           );
         } else if (item is WalItem) {

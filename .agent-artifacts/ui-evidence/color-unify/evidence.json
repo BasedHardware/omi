@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-capture-states-light.png",
+      "platform": "mobile-ios",
+      "description": "Light: Home live rows and live page headers. Listening and Not transcribing show the black live dot with neutral text; only No audio from pendant is amber; Paused is grey.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-capture-states-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dark: the same states; the live dot is white, only lost pendant audio is amber.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

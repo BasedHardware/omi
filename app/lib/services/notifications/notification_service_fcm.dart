@@ -21,6 +21,7 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/notifications/notification_interface.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
+import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/utils/logger.dart';
@@ -76,7 +77,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       channelKey: 'channel',
       channelName: NotificationChannelStrings.omiChannelName,
       channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
+      defaultColor: OmiColors.notificationTint,
       ledColor: Colors.white,
     );
     await _initializeAwesomeNotifications();
@@ -109,7 +110,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
           channelKey: channel.channelKey,
           channelName: channel.channelName,
           channelDescription: channel.channelDescription,
-          defaultColor: const Color(0xFF9D50DD),
+          defaultColor: OmiColors.notificationTint,
           ledColor: Colors.white,
         ),
       ],

@@ -189,8 +189,7 @@ class _OmiLiveDotState extends State<OmiLiveDot> with SingleTickerProviderStateM
     final dot = Container(
       width: widget.size,
       height: widget.size,
-      decoration:
-          BoxDecoration(color: widget.live ? OmiColors.success : OmiColors.textTertiary, shape: BoxShape.circle),
+      decoration: BoxDecoration(color: widget.live ? OmiColors.live : OmiColors.textTertiary, shape: BoxShape.circle),
     );
     if (!widget.live || reduceMotion) return dot;
     return FadeTransition(opacity: Tween<double>(begin: 1, end: 0.35).animate(_pulse), child: dot);

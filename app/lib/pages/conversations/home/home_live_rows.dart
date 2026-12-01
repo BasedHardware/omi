@@ -108,7 +108,7 @@ class _CaptureRow extends StatelessWidget {
         return Text(
           copy.detail ?? l10n.live,
           key: const Key('home_live_row_subtitle'),
-          style: HomeRowShell.subtitleStyle.copyWith(color: copy.warning ? OmiColors.warning : null),
+          style: HomeRowShell.subtitleStyle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         );
@@ -145,7 +145,8 @@ class _CaptureRow extends StatelessWidget {
       CaptureDisplayState.reconnecting ||
       CaptureDisplayState.connecting =>
         const OmiSpinner(size: OmiSpinnerSize.small),
-      _ when copy.warning || noAudio => Icon(Icons.circle, size: 10, color: OmiColors.warning),
+      // Only lost audio is a warning. Offline or not transcribing still records: the live dot.
+      _ when noAudio => Icon(Icons.circle, size: 10, color: OmiColors.warning),
       CaptureDisplayState.paused ||
       CaptureDisplayState.muted =>
         Icon(Icons.circle, size: 10, color: OmiColors.textTertiary),
@@ -156,7 +157,7 @@ class _CaptureRow extends StatelessWidget {
       message: captureStateLabel(l10n, state),
       child: HomeRowShell(
         key: const Key('home_live_row'),
-        tile: HomeRowTile(outline: copy.warning || noAudio ? OmiColors.warning : null, child: dot),
+        tile: HomeRowTile(outline: noAudio ? OmiColors.warning : null, child: dot),
         title: title,
         subtitleWidget: subtitle(),
         semanticsLabel: [title, copy.detail ?? l10n.live].join(', '),

@@ -203,7 +203,7 @@ class SpeakerTagOutcomeCard extends StatelessWidget {
                         : Icon(
                             learned ? Icons.check : Icons.schedule,
                             size: 18,
-                            color: learned ? OmiColors.success : OmiColors.warning,
+                            color: learned ? OmiColors.success : OmiColors.textSecondary,
                           ),
                     title: l10n.speakerLabelVoiceStatus(state),
                     detail: l10n.speakerLabelVoiceDetail(state, outcome.personName),

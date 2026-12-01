@@ -204,7 +204,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               key: 'settings_group_integrations',
               icon: FontAwesomeIcons.networkWired,
               title: l10n.integrations,
-              tag: SettingsTag(l10n.beta, OmiColors.warning),
+              tag: SettingsTag(l10n.beta, OmiColors.textSecondary),
             ),
             _row(
               SettingsDestination.connectAgent,

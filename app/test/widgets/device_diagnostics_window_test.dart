@@ -270,9 +270,10 @@ void main() {
         .where((d) => d.shape == BoxShape.circle)
         .map((d) => d.color)
         .toList();
+    // An older failure is grey like any routine event: only the last 24 hours is red.
     expect(dots().where((c) => c == OmiColors.danger), hasLength(1));
-    expect(dots().where((c) => c == OmiColors.warning), hasLength(1));
-    expect(dots().where((c) => c == OmiColors.textTertiary), hasLength(1));
+    expect(dots().where((c) => c == OmiColors.warning), isEmpty);
+    expect(dots().where((c) => c == OmiColors.textTertiary), hasLength(2));
   });
 
   testWidgets("David's week renders healthy: 357 recovered drops, one long gap, no failures", (tester) async {
@@ -317,19 +318,19 @@ void main() {
       expect(diagnosticsSignalFor(-76), DiagnosticsSignal.fair);
       expect(diagnosticsSignalFor(-85), DiagnosticsSignal.fair);
       expect(diagnosticsSignalFor(-86), DiagnosticsSignal.weak);
-      expect(diagnosticsSignalColor(-60), OmiColors.success);
-      expect(diagnosticsSignalColor(-68), OmiColors.success);
-      expect(diagnosticsSignalColor(-75), OmiColors.success);
-      expect(diagnosticsSignalColor(-76), OmiColors.warning);
-      expect(diagnosticsSignalColor(-85), OmiColors.warning);
+      expect(diagnosticsSignalColor(-60), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-68), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-75), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-76), OmiColors.textPrimary);
+      expect(diagnosticsSignalColor(-85), OmiColors.textPrimary);
       expect(diagnosticsSignalColor(-86), OmiColors.danger);
     });
 
-    test('battery is green above 20%, amber to 11%, red at 10% and below', () {
-      expect(diagnosticsBatteryColor(100), OmiColors.success);
-      expect(diagnosticsBatteryColor(21), OmiColors.success);
-      expect(diagnosticsBatteryColor(20), OmiColors.warning);
-      expect(diagnosticsBatteryColor(11), OmiColors.warning);
+    test('battery is neutral above 10%, red at 10% and below', () {
+      expect(diagnosticsBatteryColor(100), OmiColors.textPrimary);
+      expect(diagnosticsBatteryColor(21), OmiColors.textPrimary);
+      expect(diagnosticsBatteryColor(20), OmiColors.textPrimary);
+      expect(diagnosticsBatteryColor(11), OmiColors.textPrimary);
       expect(diagnosticsBatteryColor(10), OmiColors.danger);
       expect(diagnosticsBatteryColor(0), OmiColors.danger);
     });

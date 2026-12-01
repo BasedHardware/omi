@@ -70,7 +70,7 @@ class OfflineSyncStorageSheet extends StatelessWidget {
           const SizedBox(height: OmiSpacing.md),
           OmiSettingsGroup(children: [
             OmiSettingsRow(
-              leading: FaIcon(FontAwesomeIcons.clockRotateLeft, color: OmiColors.warning),
+              leading: FaIcon(FontAwesomeIcons.clockRotateLeft, color: OmiColors.textSecondary),
               title: l.storageNotUploadedTitle,
               subtitle: hasPending ? storageWhereLine(amounts, l) : null,
               trailing: _Hours(OmiDuration.compact(amounts.pendingSeconds, l)),

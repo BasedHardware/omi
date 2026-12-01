@@ -111,8 +111,8 @@ class _PermissionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final (label, color) = switch (permission.kind) {
-      _PermissionKind.access => (l10n.permissionTypeAccess, OmiColors.success),
-      _PermissionKind.create => (l10n.permissionTypeCreate, OmiColors.warning),
+      _PermissionKind.access => (l10n.permissionTypeAccess, OmiColors.categorical[0]),
+      _PermissionKind.create => (l10n.permissionTypeCreate, OmiColors.categorical[2]),
       _PermissionKind.trigger => (l10n.permissionTypeTrigger, OmiColors.textSecondary),
     };
     return Row(

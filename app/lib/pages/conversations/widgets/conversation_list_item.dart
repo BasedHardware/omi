@@ -774,10 +774,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
       // Past its deadline a step stops claiming all is well (HomeDeadlines).
       ConversationTileState.transcribing ||
       ConversationTileState.writing when conversationStepOverdue(widget.conversation, clock.now()) =>
-        Text(l10n.homeTakingLonger,
-            key: const ValueKey('conversation_row_status_overdue'),
-            style: style.copyWith(color: OmiColors.warning),
-            maxLines: 1),
+        Text(l10n.homeTakingLonger, key: const ValueKey('conversation_row_status_overdue'), style: style, maxLines: 1),
       ConversationTileState.transcribing => Text(l10n.homeStepTranscribing,
           key: const ValueKey('conversation_row_status_transcribing'), style: style, maxLines: 1),
       ConversationTileState.writing => Text(l10n.writingSummaryStatus,
