@@ -16811,6 +16811,18 @@
     "@summaryFailedTitle": {
         "description": "Heading when summarizing the conversation failed for an unknown reason."
     },
+    "summaryProviderQuota": "Top up your AI provider account or check its quota.",
+    "@summaryProviderQuota": {
+        "description": "Reprocess summary failure when the configured AI provider account is out of credit or quota."
+    },
+    "summaryProviderRateLimit": "Your AI provider is rate limiting requests. Try again later.",
+    "@summaryProviderRateLimit": {
+        "description": "Reprocess summary failure when the AI provider is rate limiting requests."
+    },
+    "summaryProviderInvalidKey": "Update your AI provider’s API key in Settings.",
+    "@summaryProviderInvalidKey": {
+        "description": "Reprocess summary failure when the AI provider rejected the API key."
+    },
     "summaryFailedBody": "Something went wrong while summarizing this conversation.",
     "@summaryFailedBody": {
         "description": "Body when summarizing the conversation failed for an unknown reason."
@@ -19779,36 +19791,12 @@
             }
         }
     },
-    "paywallTrialBilledYearlyAt": "Billed yearly at {price}",
-    "@paywallTrialBilledYearlyAt": {
-        "description": "Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.",
-        "placeholders": {
-            "price": {
-                "type": "String"
-            }
-        }
-    },
     "paywallTrialSavePercent": "Save {percent}%",
     "@paywallTrialSavePercent": {
         "description": "Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.",
         "placeholders": {
             "percent": {
                 "type": "int"
-            }
-        }
-    },
-    "paywallTrialYearlyTerms": "{days} days free, then {perMonth}/mo, billed yearly at {price}",
-    "@paywallTrialYearlyTerms": {
-        "description": "Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.",
-        "placeholders": {
-            "days": {
-                "type": "int"
-            },
-            "perMonth": {
-                "type": "String"
-            },
-            "price": {
-                "type": "String"
             }
         }
     },
@@ -20013,5 +20001,14 @@
     "livePreviewLiveTextReason": "See your words appear as you talk.",
     "@livePreviewLiveTextReason": {
         "description": "Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi."
+    },
+    "paywallTrialFirstChargeOn": "If you start today, first charge around {date}",
+    "@paywallTrialFirstChargeOn": {
+        "description": "Trial paywall, beside Start Free Trial at the largest text sizes: an estimate of the first charge date if the reader starts the free trial today, in the reader's locale",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }

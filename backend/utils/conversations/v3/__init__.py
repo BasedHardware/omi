@@ -102,5 +102,7 @@ def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, da
         if isinstance(due, datetime) and not recording.get('deleted'):
             if now is not None and due <= now:
                 due = now + SETTLE_RETRY
+                if isinstance(cap := recording.get('_v3_settle_cap'), datetime):
+                    due = min(due, cap)  # never after the stretch's cap
             wakes[rid] = min(due, wakes.get(rid, due))
     return wakes

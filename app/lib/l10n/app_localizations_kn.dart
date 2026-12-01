@@ -13860,6 +13860,16 @@ class AppLocalizationsKn extends AppLocalizations {
   String get summaryFailedTitle => 'ಸಾರಾಂಶ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ';
 
   @override
+  String get summaryProviderQuota => 'ನಿಮ್ಮ AI ಪೂರೈಕೆದಾರರ ಖಾತೆಗೆ ಹಣ ಸೇರಿಸಿ ಅಥವಾ ಬಳಕೆಯ ಮಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'ನಿಮ್ಮ AI ಪೂರೈಕೆದಾರರು ವಿನಂತಿಗಳ ದರವನ್ನು ಮಿತಿಗೊಳಿಸುತ್ತಿದ್ದಾರೆ. ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get summaryProviderInvalidKey => 'ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ನಿಮ್ಮ AI ಪೂರೈಕೆದಾರರ API ಕೀಲಿಯನ್ನು ನವೀಕರಿಸಿ.';
+
+  @override
   String get summaryFailedBody => 'ಈ ಸಂಭಾಷಣೆಯ ಸಾರಾಂಶ ಮಾಡುವಾಗ ಏನೋ ತಪ್ಪಾಗಿದೆ.';
 
   @override
@@ -16111,18 +16121,8 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'ವಾರ್ಷಿಕ ಶುಲ್ಕ: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% ಉಳಿಸಿ';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days ದಿನ ಉಚಿತ, ನಂತರ ತಿಂಗಳಿಗೆ $perMonth, ವರ್ಷಕ್ಕೆ $price ಶುಲ್ಕ';
   }
 
   @override
@@ -16280,4 +16280,9 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'ನೀವು ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಪದಗಳು ಕಾಣಿಸಿಕೊಳ್ಳುವುದನ್ನು ನೋಡಿ.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'ಇಂದು ಪ್ರಾರಂಭಿಸಿದರೆ, ಮೊದಲ ಶುಲ್ಕ ಸುಮಾರು $date';
+  }
 }

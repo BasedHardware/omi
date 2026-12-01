@@ -13721,6 +13721,15 @@ class AppLocalizationsHe extends AppLocalizations {
   String get summaryFailedTitle => 'לא ניתן היה לסכם';
 
   @override
+  String get summaryProviderQuota => 'יש להוסיף יתרה לחשבון אצל ספק ה-AI או לבדוק את המכסה.';
+
+  @override
+  String get summaryProviderRateLimit => 'ספק ה-AI מגביל את קצב הבקשות. כדאי לנסות שוב מאוחר יותר.';
+
+  @override
+  String get summaryProviderInvalidKey => 'יש לעדכן את מפתח ה-API של ספק ה-AI בהגדרות.';
+
+  @override
   String get summaryFailedBody => 'משהו השתבש בעת סיכום השיחה הזו.';
 
   @override
@@ -15940,18 +15949,8 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'חיוב שנתי של $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'חיסכון של $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days ימים בחינם, ואז $perMonth/חודש, בחיוב שנתי של $price';
   }
 
   @override
@@ -16106,4 +16105,9 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'ראה את המילים שלך מופיעות תוך כדי דיבור.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'אם תתחילו היום, החיוב הראשון בסביבות $date';
+  }
 }

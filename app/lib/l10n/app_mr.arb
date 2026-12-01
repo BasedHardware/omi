@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "सारांश मर्यादा गाठली",
     "summaryLimitBody": "तुम्ही गेल्या तासात अनेक सारांश पुन्हा तयार केले आहेत. नंतर पुन्हा प्रयत्न करा.",
     "summaryFailedTitle": "सारांश करता आला नाही",
+    "summaryProviderQuota": "तुमच्या एआय प्रदात्याच्या खात्यात शिल्लक भरा किंवा त्याचा कोटा तपासा.",
+    "summaryProviderRateLimit": "तुमचा एआय प्रदाता विनंत्यांचा दर मर्यादित करत आहे. नंतर पुन्हा प्रयत्न करा.",
+    "summaryProviderInvalidKey": "सेटिंग्जमध्ये तुमच्या एआय प्रदात्याची API की अपडेट करा.",
     "summaryFailedBody": "हे संभाषण सारांशित करताना काहीतरी चूक झाली.",
     "noContentToDisplay": "प्रदर्शन करण्यासाठी कोणतीही सामग्री नाही",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "बोलत राहा…",
     "pairingPickerClosed": "पेअरिंग विंडो बंद झाली.",
     "syncCardNoNewRecordings": "सिंक करण्यासाठी नवीन रेकॉर्डिंग नाहीत",
-    "paywallTrialBilledYearlyAt": "वार्षिक शुल्क {price}",
     "localAudioKeepRecentConfirmTitle": "फक्त मागील 7 दिवस ठेवायचे?",
     "pairingSetupFailed": "सेटअप पूर्ण झाले नाही. डिव्हाइस फोनजवळ ठेवा आणि पुन्हा प्रयत्न करा.",
     "consentPromiseOpenSource": "Omi ओपन सोर्स आहे, त्यामुळे ते काय करते हे कोणीही तपासू शकते.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "अपलोड करता आले नाही",
     "firstMemoryFreeTalkPhone": "फक्त बोला. आत्तासाठी Omi तुमच्या फोनद्वारे ऐकत आहे.",
     "consentPromiseEncrypted": "पाठवताना आणि साठवताना एन्क्रिप्ट केलेले.",
-    "paywallTrialYearlyTerms": "{days} दिवस मोफत, नंतर {perMonth}/महिना, वार्षिक शुल्क {price}",
     "deviceUploadingQueue": "{duration} अपलोड होत आहे",
     "voiceProfileRecordingInProgress": "Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.",
     "speakerClipStop": "क्लिप थांबवा",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "तुमचा रोजचा आढावा तयार आहे",
     "recapNotifyBody": "Omi तुमच्या दिवसाचा आढावा घेते: ठळक गोष्टी, निर्णय आणि कार्ये. प्रत्येक आढावा तयार होताच मिळवण्यासाठी सूचना सुरू करा.",
     "recapNotifyAllow": "सूचना सुरू करा",
-    "livePreviewLiveTextReason": "तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा."
+    "livePreviewLiveTextReason": "तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा.",
+    "paywallTrialFirstChargeOn": "आज सुरू केल्यास, पहिले शुल्क सुमारे {date} रोजी"
 }

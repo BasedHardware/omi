@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Grensen for oppsummeringer er nådd",
     "summaryLimitBody": "Du har generert flere oppsummeringer på nytt den siste timen. Prøv igjen senere.",
     "summaryFailedTitle": "Kunne ikke oppsummere",
+    "summaryProviderQuota": "Fyll på saldoen hos AI-leverandøren din eller sjekk kvoten.",
+    "summaryProviderRateLimit": "AI-leverandøren din begrenser hvor ofte du kan sende forespørsler. Prøv igjen senere.",
+    "summaryProviderInvalidKey": "Oppdater API-nøkkelen til AI-leverandøren din i innstillingene.",
     "summaryFailedBody": "Noe gikk galt under oppsummeringen av denne samtalen.",
     "noContentToDisplay": "Ingen innhold å vise",
     "processingTakingLonger": "Jobber fortsatt — dette tar lengre tid enn vanlig.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Tillat posisjon",
     "pairingConnecting": "Kobler til…",
     "consentPromiseEncrypted": "Kryptert under overføring og lagring.",
-    "paywallTrialYearlyTerms": "{days} dager gratis, deretter {perMonth}/mnd, faktureres årlig med {price}",
     "deviceUploadingQueue": "Laster opp {duration}",
     "voiceProfileRecordingInProgress": "Omi tar opp en samtale akkurat nå. Fullfør den først, og kom deretter tilbake for å lære Omi stemmen din.",
     "speakerClipStop": "Stopp klippet",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Lytter gjennom telefonen",
     "pairingPickerClosed": "Koblingsvinduet ble lukket.",
     "syncCardNoNewRecordings": "Ingen nye opptak å synkronisere",
-    "paywallTrialBilledYearlyAt": "Faktureres årlig med {price}",
     "permissionPrimingLocationTitle": "Husk hvor ting skjedde",
     "firstMemoryFreeTalkTitle": "Fortell Omi om uken din",
     "localAudioKeepRecentConfirmTitle": "Beholde bare de siste 7 dagene?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "Dagens oppsummering er klar",
     "recapNotifyBody": "Omi oppsummerer dagen din: høydepunkter, beslutninger og oppgaver. Slå på varsler for å få hver oppsummering så snart den er klar.",
     "recapNotifyAllow": "Slå på varsler",
-    "livePreviewLiveTextReason": "Se ordene dine dukke opp mens du snakker."
+    "livePreviewLiveTextReason": "Se ordene dine dukke opp mens du snakker.",
+    "paywallTrialFirstChargeOn": "Starter du i dag, første belastning rundt {date}"
 }

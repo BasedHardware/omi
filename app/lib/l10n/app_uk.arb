@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Досягнуто ліміту підсумків",
     "summaryLimitBody": "За останню годину ви кілька разів повторно створили підсумки. Спробуйте пізніше.",
     "summaryFailedTitle": "Не вдалося підсумувати",
+    "summaryProviderQuota": "Поповніть баланс облікового запису в постачальника ШІ або перевірте квоту.",
+    "summaryProviderRateLimit": "Ваш постачальник ШІ обмежує частоту запитів. Спробуйте пізніше.",
+    "summaryProviderInvalidKey": "Оновіть ключ API постачальника ШІ в налаштуваннях.",
     "summaryFailedBody": "Під час підсумовування цієї розмови сталася помилка.",
     "noContentToDisplay": "Немає вмісту для відображення",
     "processingTakingLonger": "Ще обробляється — це триває довше, ніж зазвичай.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Дозволити доступ до місцезнаходження",
     "pairingConnecting": "Підключення…",
     "consentPromiseEncrypted": "Зашифровано під час передавання та зберігання.",
-    "paywallTrialYearlyTerms": "{days} днів безкоштовно, потім {perMonth}/міс., оплата за рік: {price}",
     "deviceUploadingQueue": "Завантажується {duration}",
     "voiceProfileRecordingInProgress": "Omi зараз записує розмову. Спершу завершіть її, а потім поверніться, щоб навчити Omi вашого голосу.",
     "speakerClipStop": "Зупинити фрагмент",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Слухає через ваш телефон",
     "pairingPickerClosed": "Вікно з’єднання закрито.",
     "syncCardNoNewRecordings": "Немає нових записів для синхронізації",
-    "paywallTrialBilledYearlyAt": "Оплата за рік: {price}",
     "permissionPrimingLocationTitle": "Запам’ятовуйте, де все відбувалося",
     "firstMemoryFreeTalkTitle": "Розкажіть Omi про свій тиждень",
     "localAudioKeepRecentConfirmTitle": "Зберігати лише записи за останні 7 днів?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "Ваш щоденний підсумок готовий",
     "recapNotifyBody": "Omi підсумовує ваш день: найважливіші моменти, рішення та завдання. Увімкніть сповіщення, щоб отримувати кожен підсумок одразу, щойно він буде готовий.",
     "recapNotifyAllow": "Увімкнути сповіщення",
-    "livePreviewLiveTextReason": "Дивіться, як ваші слова з'являються під час розмови."
+    "livePreviewLiveTextReason": "Дивіться, як ваші слова з'являються під час розмови.",
+    "paywallTrialFirstChargeOn": "Якщо почати сьогодні, перше списання близько {date}"
 }

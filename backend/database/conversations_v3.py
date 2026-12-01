@@ -91,6 +91,7 @@ from utils.conversations.v3.outline import (
     capture_span_without_transcript,
     device_sync_landing,
     instant,
+    settle_older_deadline,
     shifted,
 )
 from utils.conversations import terminal_settled
@@ -954,8 +955,10 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         start, end = capture_span_without_transcript(row, lock_delay)
         if start is None or end is None:
             continue
+        # Freshly landed old speech is held until the same deadline the plan uses (``settle_older_deadline``).
+        due = settle_older_deadline([row], end) if landed is not None else None
         if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
-            landed is not None and now - landed < lock_delay and landed - end >= lock_delay
+            due is not None and now < due and landed - end >= lock_delay
         ):
             seeds.append((device, start, end, row))
     clusters = []

@@ -4288,6 +4288,9 @@
     "summaryLimitTitle": "Özet sınırına ulaşıldı",
     "summaryLimitBody": "Son bir saat içinde birkaç özeti yeniden oluşturdunuz. Daha sonra tekrar deneyin.",
     "summaryFailedTitle": "Özetlenemedi",
+    "summaryProviderQuota": "Yapay zekâ sağlayıcınızdaki hesabınıza bakiye yükleyin veya kotanızı kontrol edin.",
+    "summaryProviderRateLimit": "Yapay zekâ sağlayıcınız istek sıklığını sınırlıyor. Daha sonra tekrar deneyin.",
+    "summaryProviderInvalidKey": "Yapay zekâ sağlayıcınızın API anahtarını Ayarlar’da güncelleyin.",
     "summaryFailedBody": "Bu konuşma özetlenirken bir sorun oluştu.",
     "noContentToDisplay": "Gösterilecek içerik yok",
     "processingTakingLonger": "Hâlâ devam ediyor — bu her zamankinden daha uzun sürüyor.",
@@ -4831,7 +4834,6 @@
     "permissionPrimingLocationCta": "Konuma izin ver",
     "pairingConnecting": "Bağlanıyor…",
     "consentPromiseEncrypted": "Aktarım sırasında ve depolanırken şifrelenir.",
-    "paywallTrialYearlyTerms": "{days} gün ücretsiz, ardından aylık {perMonth}, yıllık {price} olarak faturalandırılır",
     "deviceUploadingQueue": "{duration} yükleniyor",
     "voiceProfileRecordingInProgress": "Omi şu anda bir konuşma kaydediyor. Önce kaydı bitirin, ardından Omi'ye sesinizi öğretmek için geri dönün.",
     "speakerClipStop": "Klibi durdur",
@@ -4856,7 +4858,6 @@
     "firstMemoryListeningPhone": "Telefonunuz üzerinden dinleniyor",
     "pairingPickerClosed": "Eşleştirme penceresi kapatıldı.",
     "syncCardNoNewRecordings": "Senkronize edilecek yeni kayıt yok",
-    "paywallTrialBilledYearlyAt": "Yıllık {price} olarak faturalandırılır",
     "permissionPrimingLocationTitle": "Olayların nerede gerçekleştiğini hatırla",
     "firstMemoryFreeTalkTitle": "Omi'ye haftanızı anlatın",
     "localAudioKeepRecentConfirmTitle": "Yalnızca son 7 gün saklansın mı?",
@@ -4934,5 +4935,6 @@
     "recapNotifyTitle": "Günlük özetiniz hazır",
     "recapNotifyBody": "Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.",
     "recapNotifyAllow": "Bildirimleri Aç",
-    "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin."
+    "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin.",
+    "paywallTrialFirstChargeOn": "Bugün başlarsan ilk ödeme {date} civarı"
 }

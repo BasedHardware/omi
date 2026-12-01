@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "S'ha arribat al límit de resums",
     "summaryLimitBody": "Has tornat a generar diversos resums durant l'última hora. Torna-ho a provar més tard.",
     "summaryFailedTitle": "No s'ha pogut resumir",
+    "summaryProviderQuota": "Recarrega el compte del teu proveïdor d’IA o comprova’n la quota.",
+    "summaryProviderRateLimit": "El teu proveïdor d’IA limita la freqüència de les sol·licituds. Torna-ho a provar més tard.",
+    "summaryProviderInvalidKey": "Actualitza la clau API del teu proveïdor d’IA a la configuració.",
     "summaryFailedBody": "Alguna cosa ha anat malament en resumir aquesta conversa.",
     "noContentToDisplay": "No hi ha contingut per mostrar",
     "processingTakingLonger": "Encara en curs: això està trigant més del normal.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Permet l'accés a la ubicació",
     "pairingConnecting": "S'està connectant…",
     "consentPromiseEncrypted": "Xifrades durant l'enviament i l'emmagatzematge.",
-    "paywallTrialYearlyTerms": "{days} dies gratis, després {perMonth}/mes, facturació anual de {price}",
     "deviceUploadingQueue": "S'estan pujant {duration}",
     "voiceProfileRecordingInProgress": "Omi està enregistrant una conversa ara mateix. Acaba-la primer i després torna per ensenyar la teva veu a Omi.",
     "speakerClipStop": "Atura el fragment",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Escoltant a través del telèfon",
     "pairingPickerClosed": "S'ha tancat la finestra d'aparellament.",
     "syncCardNoNewRecordings": "No hi ha enregistraments nous per sincronitzar",
-    "paywallTrialBilledYearlyAt": "Facturació anual: {price}",
     "permissionPrimingLocationTitle": "Recorda on han passat les coses",
     "firstMemoryFreeTalkTitle": "Explica la teva setmana a Omi",
     "localAudioKeepRecentConfirmTitle": "Conservar només els últims 7 dies?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "El teu resum diari ja està a punt",
     "recapNotifyBody": "Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre cada resum tan bon punt estigui llest.",
     "recapNotifyAllow": "Activa les notificacions",
-    "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles."
+    "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles.",
+    "paywallTrialFirstChargeOn": "Si comences avui, primer càrrec cap al {date}"
 }

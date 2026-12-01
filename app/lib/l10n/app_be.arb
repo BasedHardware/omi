@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "Дасягнуты ліміт падсумаванняў",
     "summaryLimitBody": "За апошнюю гадзіну вы некалькі разоў перастваралі падсумаванні. Паспрабуйце пазней.",
     "summaryFailedTitle": "Не ўдалося падсумаваць",
+    "summaryProviderQuota": "Папоўніце баланс у свайго пастаўшчыка ШІ або праверце квоту.",
+    "summaryProviderRateLimit": "Ваш пастаўшчык ШІ абмяжоўвае частату запытаў. Паспрабуйце пазней.",
+    "summaryProviderInvalidKey": "Абнавіце API-ключ пастаўшчыка ШІ ў наладах.",
     "summaryFailedBody": "Падчас падсумоўвання гэтай размовы нешта пайшло не так.",
     "noContentToDisplay": "Нема зместу для адлюстравання",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "Працягвайце гаварыць…",
     "pairingPickerClosed": "Акно спалучэння закрыта.",
     "syncCardNoNewRecordings": "Няма новых запісаў для сінхранізацыі",
-    "paywallTrialBilledYearlyAt": "Аплата за год: {price}",
     "localAudioKeepRecentConfirmTitle": "Захоўваць толькі апошнія 7 дзён?",
     "pairingSetupFailed": "Не ўдалося завяршыць наладжванне. Трымайце прыладу побач з тэлефонам і паспрабуйце яшчэ раз.",
     "consentPromiseOpenSource": "Omi мае адкрыты зыходны код, таму кожны можа праверыць, як ён працуе.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Не ўдалося загрузіць",
     "firstMemoryFreeTalkPhone": "Проста гаварыце. Пакуль Omi слухае праз ваш тэлефон.",
     "consentPromiseEncrypted": "Шыфруюцца пры перадачы і захоўванні.",
-    "paywallTrialYearlyTerms": "{days} дзён бясплатна, затым {perMonth}/мес., аплата за год — {price}",
     "deviceUploadingQueue": "Загружаецца {duration}",
     "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Спачатку завяршыце яе, а потым вярніцеся, каб навучыць Omi вашаму голасу.",
     "speakerClipStop": "Спыніць фрагмент",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "Ваш штодзённы агляд гатовы",
     "recapNotifyBody": "Omi падсумоўвае ваш дзень: галоўныя моманты, рашэнні і задачы. Уключыце апавяшчэнні, каб атрымліваць кожную зводку адразу, як толькі яна будзе гатовая.",
     "recapNotifyAllow": "Уключыць апавяшчэнні",
-    "livePreviewLiveTextReason": "Глядзіце, як вашы словы з'яўляюцца падчас размовы."
+    "livePreviewLiveTextReason": "Глядзіце, як вашы словы з'яўляюцца падчас размовы.",
+    "paywallTrialFirstChargeOn": "Калі пачаць сёння, першае спісанне каля {date}"
 }

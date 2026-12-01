@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Dosažen limit shrnutí",
     "summaryLimitBody": "Za poslední hodinu jste několikrát znovu vygenerovali shrnutí. Zkuste to později.",
     "summaryFailedTitle": "Shrnutí se nezdařilo",
+    "summaryProviderQuota": "Dobijte kredit u svého poskytovatele AI nebo zkontrolujte kvótu.",
+    "summaryProviderRateLimit": "Váš poskytovatel AI omezuje počet požadavků za určitou dobu. Zkuste to později.",
+    "summaryProviderInvalidKey": "Aktualizujte klíč API svého poskytovatele AI v nastavení.",
     "summaryFailedBody": "Při shrnování této konverzace se něco pokazilo.",
     "noContentToDisplay": "Žádný obsah k zobrazení",
     "processingTakingLonger": "Stále probíhá — trvá to déle než obvykle.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Povolit přístup k poloze",
     "pairingConnecting": "Připojování…",
     "consentPromiseEncrypted": "Šifrují se při přenosu i při uložení.",
-    "paywallTrialYearlyTerms": "{days} dnů zdarma, potom {perMonth}/měs., roční platba {price}",
     "deviceUploadingQueue": "Nahrává se {duration}",
     "voiceProfileRecordingInProgress": "Omi právě nahrává konverzaci. Nejdřív ji dokončete a pak se vraťte, abyste Omi naučili svůj hlas.",
     "speakerClipStop": "Zastavit ukázku",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Naslouchá přes telefon",
     "pairingPickerClosed": "Okno párování bylo zavřeno.",
     "syncCardNoNewRecordings": "Žádné nové nahrávky k synchronizaci",
-    "paywallTrialBilledYearlyAt": "Roční platba: {price}",
     "permissionPrimingLocationTitle": "Pamatujte si, kde se co stalo",
     "firstMemoryFreeTalkTitle": "Řekněte Omi něco o svém týdnu",
     "localAudioKeepRecentConfirmTitle": "Uchovávat jen posledních 7 dní?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "Váš denní přehled je připraven",
     "recapNotifyBody": "Omi shrnuje váš den: nejdůležitější okamžiky, rozhodnutí a úkoly. Zapněte si oznámení, abyste měli každé shrnutí k dispozici hned, jakmile bude připravené.",
     "recapNotifyAllow": "Zapnout oznámení",
-    "livePreviewLiveTextReason": "Sledujte, jak se vaše slova objevují, když mluvíte."
+    "livePreviewLiveTextReason": "Sledujte, jak se vaše slova objevují, když mluvíte.",
+    "paywallTrialFirstChargeOn": "Pokud začnete dnes, první platba kolem {date}"
 }

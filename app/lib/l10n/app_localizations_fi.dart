@@ -13824,6 +13824,15 @@ class AppLocalizationsFi extends AppLocalizations {
   String get summaryFailedTitle => 'Tiivistäminen epäonnistui';
 
   @override
+  String get summaryProviderQuota => 'Lisää saldoa tekoälypalvelusi tilille tai tarkista käyttökiintiö.';
+
+  @override
+  String get summaryProviderRateLimit => 'Tekoälypalvelusi rajoittaa pyyntöjen tahtia. Yritä myöhemmin uudelleen.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Päivitä tekoälypalvelusi API-avain asetuksissa.';
+
+  @override
   String get summaryFailedBody => 'Jokin meni vikaan tätä keskustelua tiivistettäessä.';
 
   @override
@@ -16067,18 +16076,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Veloitetaan vuosittain: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Säästä $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days päivää maksutta, sitten $perMonth/kk, vuosiveloitus $price';
   }
 
   @override
@@ -16235,4 +16234,9 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Katso sanasi ilmestyvän puhuessasi.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Jos aloitat tänään, ensimmäinen veloitus noin $date';
+  }
 }

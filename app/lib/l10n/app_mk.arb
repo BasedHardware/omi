@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "Достигнато е ограничувањето за резимеа",
     "summaryLimitBody": "Во последниот час повеќе пати повторно генериравте резимеа. Обидете се повторно подоцна.",
     "summaryFailedTitle": "Не може да се сумира",
+    "summaryProviderQuota": "Надополнете ја сметката кај вашиот давател на ВИ или проверете ја квотата.",
+    "summaryProviderRateLimit": "Вашиот давател на ВИ ја ограничува зачестеноста на барањата. Обидете се повторно подоцна.",
+    "summaryProviderInvalidKey": "Ажурирајте го API-клучот на вашиот давател на ВИ во поставките.",
     "summaryFailedBody": "Нешто тргна наопаку при сумирањето на овој разговор.",
     "noContentToDisplay": "Нема содржина за приказ",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "Продолжете да зборувате…",
     "pairingPickerClosed": "Прозорецот за спарување беше затворен.",
     "syncCardNoNewRecordings": "Нема нови снимки за синхронизирање",
-    "paywallTrialBilledYearlyAt": "Годишна наплата од {price}",
     "localAudioKeepRecentConfirmTitle": "Да се зачуваат само последните 7 дена?",
     "pairingSetupFailed": "Поставувањето не заврши. Држете го уредот блиску до телефонот и обидете се повторно.",
     "consentPromiseOpenSource": "Omi е со отворен код, па секој може да провери што прави.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Не може да се прикачи",
     "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
     "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
-    "paywallTrialYearlyTerms": "{days} дена бесплатно, потоа {perMonth}/мес., годишна наплата од {price}",
     "deviceUploadingQueue": "Се прикачува {duration}",
     "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.",
     "speakerClipStop": "Запри го клипот",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "Вашиот дневен преглед е подготвен",
     "recapNotifyBody": "Omi го сумира вашиот ден: главните моменти, одлуки и задачи. Вклучете ги известувањата за да го добиете секое резиме веднаш штом ќе биде подготвено.",
     "recapNotifyAllow": "Вклучи известувања",
-    "livePreviewLiveTextReason": "Видете ги вашите зборови како се појавуваат додека зборувате."
+    "livePreviewLiveTextReason": "Видете ги вашите зборови како се појавуваат додека зборувате.",
+    "paywallTrialFirstChargeOn": "Ако започнете денес, прва наплата околу {date}"
 }

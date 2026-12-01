@@ -13816,6 +13816,16 @@ class AppLocalizationsSk extends AppLocalizations {
   String get summaryFailedTitle => 'Zhrnutie sa nepodarilo';
 
   @override
+  String get summaryProviderQuota => 'Dobite si kredit u svojho poskytovateľa AI alebo skontrolujte kvótu.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Váš poskytovateľ AI obmedzuje frekvenciu požiadaviek. Skúste to znova neskôr.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Aktualizujte kľúč API svojho poskytovateľa AI v nastaveniach.';
+
+  @override
   String get summaryFailedBody => 'Pri zhrnutí tohto rozhovoru sa niečo pokazilo.';
 
   @override
@@ -16056,18 +16066,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Ročná platba: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Ušetríte $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dní zadarmo, potom $perMonth/mes., ročná platba: $price';
   }
 
   @override
@@ -16225,4 +16225,9 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Pozerajte, ako sa vaše slová objavujú počas rozprávania.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ak začnete dnes, prvá platba okolo $date';
+  }
 }

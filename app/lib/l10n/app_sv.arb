@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Gränsen för sammanfattningar har nåtts",
     "summaryLimitBody": "Du har skapat om flera sammanfattningar under den senaste timmen. Försök igen senare.",
     "summaryFailedTitle": "Det gick inte att sammanfatta",
+    "summaryProviderQuota": "Fyll på saldot hos din AI-leverantör eller kontrollera din kvot.",
+    "summaryProviderRateLimit": "Din AI-leverantör begränsar hur ofta du kan skicka förfrågningar. Försök igen senare.",
+    "summaryProviderInvalidKey": "Uppdatera API-nyckeln för din AI-leverantör i inställningarna.",
     "summaryFailedBody": "Något gick fel när det här samtalet skulle sammanfattas.",
     "noContentToDisplay": "Inget innehåll att visa",
     "processingTakingLonger": "Fortfarande igång — det tar längre tid än vanligt.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Tillåt platsåtkomst",
     "pairingConnecting": "Ansluter…",
     "consentPromiseEncrypted": "Krypterat under överföring och lagring.",
-    "paywallTrialYearlyTerms": "{days} dagar gratis, sedan {perMonth}/mån, debiteras årsvis med {price}",
     "deviceUploadingQueue": "{duration} laddas upp",
     "voiceProfileRecordingInProgress": "Omi spelar in en konversation just nu. Avsluta den först och kom sedan tillbaka för att lära Omi din röst.",
     "speakerClipStop": "Stoppa klipp",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Lyssnar via din telefon",
     "pairingPickerClosed": "Parkopplingsfönstret stängdes.",
     "syncCardNoNewRecordings": "Inga nya inspelningar att synka",
-    "paywallTrialBilledYearlyAt": "Debiteras årsvis med {price}",
     "permissionPrimingLocationTitle": "Kom ihåg var saker hände",
     "firstMemoryFreeTalkTitle": "Berätta om din vecka för Omi",
     "localAudioKeepRecentConfirmTitle": "Spara bara de senaste 7 dagarna?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "Din dagliga sammanfattning är klar",
     "recapNotifyBody": "Omi sammanfattar din dag: höjdpunkterna, beslut och uppgifter. Slå på notiser för att få varje sammanfattning så snart den är klar.",
     "recapNotifyAllow": "Aktivera aviseringar",
-    "livePreviewLiveTextReason": "Se dina ord visas medan du pratar."
+    "livePreviewLiveTextReason": "Se dina ord visas medan du pratar.",
+    "paywallTrialFirstChargeOn": "Börjar du i dag, första debitering runt {date}"
 }

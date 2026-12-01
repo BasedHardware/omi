@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "সারসংক্ষেপের সীমা পূর্ণ হয়েছে",
     "summaryLimitBody": "আপনি গত এক ঘণ্টায় একাধিক সারসংক্ষেপ পুনরায় তৈরি করেছেন। পরে আবার চেষ্টা করুন।",
     "summaryFailedTitle": "সারসংক্ষেপ করা যায়নি",
+    "summaryProviderQuota": "আপনার এআই প্রদানকারীর অ্যাকাউন্টে ব্যালান্স যোগ করুন বা কোটা দেখুন।",
+    "summaryProviderRateLimit": "আপনার এআই প্রদানকারী অনুরোধের হার সীমিত করছে। পরে আবার চেষ্টা করুন।",
+    "summaryProviderInvalidKey": "সেটিংসে আপনার এআই প্রদানকারীর API কী আপডেট করুন।",
     "summaryFailedBody": "এই কথোপকথনের সারসংক্ষেপ করার সময় কিছু ভুল হয়েছে।",
     "noContentToDisplay": "প্রদর্শন করার জন্য কোনো বিষয়বস্তু নেই",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "কথা বলতে থাকুন…",
     "pairingPickerClosed": "পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।",
     "syncCardNoNewRecordings": "সিঙ্ক করার মতো নতুন রেকর্ডিং নেই",
-    "paywallTrialBilledYearlyAt": "বার্ষিক বিল: {price}",
     "localAudioKeepRecentConfirmTitle": "শুধু গত ৭ দিন রাখবেন?",
     "pairingSetupFailed": "সেটআপ সম্পূর্ণ হয়নি। ডিভাইসটি ফোনের কাছে রেখে আবার চেষ্টা করুন।",
     "consentPromiseOpenSource": "Omi ওপেন সোর্স, তাই যে কেউ দেখতে পারেন এটি কী করে।",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "আপলোড করা যায়নি",
     "firstMemoryFreeTalkPhone": "শুধু কথা বলুন। আপাতত Omi আপনার ফোন দিয়ে শুনছে।",
     "consentPromiseEncrypted": "পাঠানোর সময় ও সংরক্ষণের সময় এনক্রিপ্ট করা থাকে।",
-    "paywallTrialYearlyTerms": "{days} দিন বিনামূল্যে, এরপর {perMonth}/মাস, বার্ষিক বিল {price}",
     "deviceUploadingQueue": "{duration} আপলোড হচ্ছে",
     "voiceProfileRecordingInProgress": "Omi এখন একটি কথোপকথন রেকর্ড করছে। আগে সেটি শেষ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।",
     "speakerClipStop": "ক্লিপ থামান",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "আপনার দৈনিক সারাংশ তৈরি",
     "recapNotifyBody": "Omi আপনার দিনের সারাংশ দেয়: গুরুত্বপূর্ণ মুহূর্ত, সিদ্ধান্ত ও কাজ। প্রতিটি সারাংশ তৈরি হলেই পেতে বিজ্ঞপ্তি চালু করুন।",
     "recapNotifyAllow": "বিজ্ঞপ্তি চালু করুন",
-    "livePreviewLiveTextReason": "কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।"
+    "livePreviewLiveTextReason": "কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।",
+    "paywallTrialFirstChargeOn": "আজ শুরু করলে, প্রথম চার্জ আনুমানিক {date}"
 }

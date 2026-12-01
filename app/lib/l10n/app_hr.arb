@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "Dosegnuto je ograničenje sažetaka",
     "summaryLimitBody": "U posljednjih sat vremena više ste puta ponovno generirali sažetke. Pokušajte ponovno kasnije.",
     "summaryFailedTitle": "Sažimanje nije uspjelo",
+    "summaryProviderQuota": "Nadoplatite račun kod svojeg pružatelja AI usluge ili provjerite kvotu.",
+    "summaryProviderRateLimit": "Vaš pružatelj AI usluge ograničava učestalost zahtjeva. Pokušajte ponovno kasnije.",
+    "summaryProviderInvalidKey": "Ažurirajte API ključ svojeg pružatelja AI usluge u postavkama.",
     "summaryFailedBody": "Došlo je do pogreške pri sažimanju ovog razgovora.",
     "noContentToDisplay": "Nema sadržaja za prikaz",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "Nastavi govoriti…",
     "pairingPickerClosed": "Prozor za uparivanje zatvoren je.",
     "syncCardNoNewRecordings": "Nema novih snimki za sinkronizaciju",
-    "paywallTrialBilledYearlyAt": "Godišnja naplata: {price}",
     "localAudioKeepRecentConfirmTitle": "Zadržati samo posljednjih 7 dana?",
     "pairingSetupFailed": "Postavljanje nije dovršeno. Držite uređaj blizu telefona i pokušajte ponovno.",
     "consentPromiseOpenSource": "Omi je otvorenog koda, pa svatko može provjeriti što radi.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Prijenos nije uspio",
     "firstMemoryFreeTalkPhone": "Samo govorite. Zasad Omi sluša putem telefona.",
     "consentPromiseEncrypted": "Podaci su šifrirani tijekom prijenosa i pohrane.",
-    "paywallTrialYearlyTerms": "{days} dana besplatno, zatim {perMonth}/mj, godišnja naplata {price}",
     "deviceUploadingQueue": "{duration} prenosi se",
     "voiceProfileRecordingInProgress": "Omi trenutačno snima razgovor. Najprije ga dovršite, a zatim se vratite i naučite Omi svom glasu.",
     "speakerClipStop": "Zaustavi isječak",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "Tvoj dnevni pregled je spreman",
     "recapNotifyBody": "Omi sažima tvoj dan: najvažnije trenutke, odluke i zadatke. Uključi obavijesti kako bi dobio svaki sažetak čim bude spreman.",
     "recapNotifyAllow": "Uključi obavijesti",
-    "livePreviewLiveTextReason": "Gledaj kako se tvoje riječi pojavljuju dok govoriš."
+    "livePreviewLiveTextReason": "Gledaj kako se tvoje riječi pojavljuju dok govoriš.",
+    "paywallTrialFirstChargeOn": "Ako počnete danas, prva naplata oko {date}"
 }

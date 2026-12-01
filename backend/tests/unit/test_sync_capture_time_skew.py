@@ -716,6 +716,47 @@ def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, mo
     assert captured['intake_context']['audio_end_seconds'] is None
 
 
+@pytest.mark.parametrize(
+    'provenance,eligible',
+    [
+        ('device_bound', True),
+        ('unmatched', False),
+        ('legacy', False),
+        ('estimated', False),
+        ('recovered', False),
+        ('historical', False),
+    ],
+)
+def test_batch_tail_clock_requires_device_proof_and_original_fresh_lane(client, monkeypatch, provenance, eligible):
+    name = _filename(-86400 if provenance == 'historical' else -1800)
+    if provenance == 'estimated':
+        stem, stamp = name.rsplit('_', maxsplit=1)
+        name = f'{stem}_clkeabc123_{stamp}'
+    audio = b'\x01\0\0\0\x42'
+    claims = [{'name': name, 'sha256': hashlib.sha256(audio).hexdigest()}]
+    captured = {}
+
+    async def accept(**kwargs):
+        captured.update(kwargs)
+        return JSONResponse(status_code=202, content={'job_id': 'tail', 'status': 'queued'})
+
+    async def record_route(**_kwargs):
+        return router.RecordUploadRoute.BATCH
+
+    monkeypatch.setattr(router, 'verify_capture_manifest', lambda *_: None if provenance == 'legacy' else claims)
+    # The manifest verifies in 'unmatched', but the capture does not match the server conversation.
+    monkeypatch.setattr(router, '_capture_matches_server_conversation', lambda *_a, **_k: provenance != 'unmatched')
+    monkeypatch.setattr(router, 'registered_record_response', record_route)
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    headers = {'X-App-Platform': 'ios', 'X-Device-Id-Hash': '1234abcd'}
+    if provenance == 'recovered':
+        headers['X-Omi-Upload-Recovered'] = '1'
+
+    response = client.post('/v2/sync-local-files', files=[('files', (name, audio))], headers=headers)
+    assert response.status_code == 202, response.text
+    assert (captured['tail_capture_received_at'] is not None) is eligible
+
+
 @pytest.mark.parametrize('delta', [None, -10, 170], ids=['early', 'normal', 'future-skew'])
 def test_only_reset_clock_uploads_add_receipt_metadata_to_batch_context(client, monkeypatch, delta):
     captured = {}

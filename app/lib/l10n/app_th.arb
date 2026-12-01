@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "ถึงขีดจำกัดการสรุปแล้ว",
     "summaryLimitBody": "คุณสร้างสรุปใหม่หลายครั้งในชั่วโมงที่ผ่านมา โปรดลองอีกครั้งในภายหลัง",
     "summaryFailedTitle": "สรุปไม่ได้",
+    "summaryProviderQuota": "เติมเงินในบัญชีผู้ให้บริการ AI ของคุณหรือตรวจสอบโควตา",
+    "summaryProviderRateLimit": "ผู้ให้บริการ AI ของคุณกำลังจำกัดความถี่ของคำขอ โปรดลองอีกครั้งในภายหลัง",
+    "summaryProviderInvalidKey": "อัปเดตคีย์ API ของผู้ให้บริการ AI ในการตั้งค่า",
     "summaryFailedBody": "เกิดข้อผิดพลาดขณะสรุปบทสนทนานี้",
     "noContentToDisplay": "ไม่มีเนื้อหาที่จะแสดง",
     "processingTakingLonger": "ยังทำงานอยู่ — ใช้เวลานานกว่าปกติ",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "อนุญาตตำแหน่ง",
     "pairingConnecting": "กำลังเชื่อมต่อ…",
     "consentPromiseEncrypted": "เข้ารหัสทั้งระหว่างส่งและขณะจัดเก็บ",
-    "paywallTrialYearlyTerms": "ใช้ฟรี {days} วัน จากนั้น {perMonth}/เดือน เรียกเก็บเงินรายปี {price}",
     "deviceUploadingQueue": "กำลังอัปโหลด {duration}",
     "voiceProfileRecordingInProgress": "Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ โปรดบันทึกให้เสร็จก่อน แล้วค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ",
     "speakerClipStop": "หยุดคลิป",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "กำลังฟังผ่านโทรศัพท์ของคุณ",
     "pairingPickerClosed": "ปิดหน้าต่างจับคู่แล้ว",
     "syncCardNoNewRecordings": "ไม่มีการบันทึกใหม่ให้ซิงค์",
-    "paywallTrialBilledYearlyAt": "เรียกเก็บเงินรายปี {price}",
     "permissionPrimingLocationTitle": "จำได้ว่าเรื่องต่าง ๆ เกิดขึ้นที่ไหน",
     "firstMemoryFreeTalkTitle": "เล่าเรื่องสัปดาห์นี้ให้ Omi ฟัง",
     "localAudioKeepRecentConfirmTitle": "เก็บไว้เฉพาะ 7 วันล่าสุดหรือไม่?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "สรุปประจำวันของคุณพร้อมแล้ว",
     "recapNotifyBody": "Omi สรุปเรื่องราวในแต่ละวันของคุณ ทั้งไฮไลต์ การตัดสินใจ และงานต่าง ๆ เปิดการแจ้งเตือนเพื่อรับสรุปแต่ละครั้งทันทีที่พร้อม",
     "recapNotifyAllow": "เปิดการแจ้งเตือน",
-    "livePreviewLiveTextReason": "เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด"
+    "livePreviewLiveTextReason": "เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด",
+    "paywallTrialFirstChargeOn": "หากเริ่มวันนี้ เรียกเก็บเงินครั้งแรกราว {date}"
 }

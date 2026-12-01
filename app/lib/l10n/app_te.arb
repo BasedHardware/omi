@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "సారాంశ పరిమితిని చేరుకున్నారు",
     "summaryLimitBody": "గత గంటలో మీరు అనేక సారాంశాలను మళ్లీ రూపొందించారు. తర్వాత మళ్లీ ప్రయత్నించండి.",
     "summaryFailedTitle": "సారాంశం చేయలేకపోయాము",
+    "summaryProviderQuota": "మీ AI ప్రొవైడర్ ఖాతాలో బ్యాలెన్స్ జోడించండి లేదా కోటాను తనిఖీ చేయండి.",
+    "summaryProviderRateLimit": "మీ AI ప్రొవైడర్ అభ్యర్థనల రేటును పరిమితం చేస్తున్నారు. తర్వాత మళ్లీ ప్రయత్నించండి.",
+    "summaryProviderInvalidKey": "సెట్టింగ్‌లలో మీ AI ప్రొవైడర్ API కీని అప్‌డేట్ చేయండి.",
     "summaryFailedBody": "ఈ సంభాషణను సారాంశం చేస్తున్నప్పుడు ఏదో తప్పు జరిగింది.",
     "noContentToDisplay": "చూపించడానికి సామగ్రి లేదు",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "మాట్లాడటం కొనసాగించండి…",
     "pairingPickerClosed": "పెయిరింగ్ విండో మూసివేయబడింది.",
     "syncCardNoNewRecordings": "సింక్ చేయడానికి కొత్త రికార్డింగ్‌లు లేవు",
-    "paywallTrialBilledYearlyAt": "ఏటా {price} వసూలు చేయబడుతుంది",
     "localAudioKeepRecentConfirmTitle": "గత 7 రోజులు మాత్రమే ఉంచాలా?",
     "pairingSetupFailed": "సెటప్ పూర్తి కాలేదు. మీ పరికరాన్ని ఫోన్‌కు దగ్గరగా ఉంచి మళ్లీ ప్రయత్నించండి.",
     "consentPromiseOpenSource": "Omi ఓపెన్ సోర్స్, కాబట్టి అది ఏమి చేస్తుందో ఎవరైనా చూడవచ్చు.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "అప్‌లోడ్ కాలేదు",
     "firstMemoryFreeTalkPhone": "మాట్లాడండి చాలు. ప్రస్తుతానికి Omi మీ ఫోన్ ద్వారా వింటోంది.",
     "consentPromiseEncrypted": "పంపేటప్పుడు, నిల్వ చేసినప్పుడు గుప్తీకరించబడతాయి.",
-    "paywallTrialYearlyTerms": "{days} రోజులు ఉచితం, ఆ తర్వాత నెలకు {perMonth}, ఏడాదికి {price} వసూలు",
     "deviceUploadingQueue": "{duration} అప్‌లోడ్ అవుతోంది",
     "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
     "speakerClipStop": "క్లిప్‌ను ఆపండి",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "మీ రోజువారీ రీక్యాప్ సిద్ధంగా ఉంది",
     "recapNotifyBody": "Omi మీ రోజును సంగ్రహిస్తుంది: ముఖ్యాంశాలు, నిర్ణయాలు, పనులు. ప్రతి సంగ్రహం సిద్ధమైన వెంటనే పొందడానికి నోటిఫికేషన్‌లను ఆన్ చేయండి.",
     "recapNotifyAllow": "నోటిఫికేషన్‌లను ఆన్ చేయండి",
-    "livePreviewLiveTextReason": "మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి."
+    "livePreviewLiveTextReason": "మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి.",
+    "paywallTrialFirstChargeOn": "ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు {date}"
 }

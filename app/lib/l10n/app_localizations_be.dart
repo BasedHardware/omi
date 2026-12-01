@@ -13854,6 +13854,15 @@ class AppLocalizationsBe extends AppLocalizations {
   String get summaryFailedTitle => 'Не ўдалося падсумаваць';
 
   @override
+  String get summaryProviderQuota => 'Папоўніце баланс у свайго пастаўшчыка ШІ або праверце квоту.';
+
+  @override
+  String get summaryProviderRateLimit => 'Ваш пастаўшчык ШІ абмяжоўвае частату запытаў. Паспрабуйце пазней.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Абнавіце API-ключ пастаўшчыка ШІ ў наладах.';
+
+  @override
   String get summaryFailedBody => 'Падчас падсумоўвання гэтай размовы нешта пайшло не так.';
 
   @override
@@ -16097,18 +16106,8 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Аплата за год: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Зэканомце $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дзён бясплатна, затым $perMonth/мес., аплата за год — $price';
   }
 
   @override
@@ -16267,4 +16266,9 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Глядзіце, як вашы словы з\'яўляюцца падчас размовы.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Калі пачаць сёння, першае спісанне каля $date';
+  }
 }

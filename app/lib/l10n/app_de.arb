@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Limit für Zusammenfassungen erreicht",
     "summaryLimitBody": "Du hast in der letzten Stunde mehrere Zusammenfassungen neu erstellt. Versuche es später erneut.",
     "summaryFailedTitle": "Zusammenfassung fehlgeschlagen",
+    "summaryProviderQuota": "Lade dein Guthaben beim KI-Anbieter auf oder prüfe dein Kontingent.",
+    "summaryProviderRateLimit": "Dein KI-Anbieter begrenzt die Anzahl der Anfragen pro Zeitraum. Versuche es später erneut.",
+    "summaryProviderInvalidKey": "Aktualisiere den API-Schlüssel deines KI-Anbieters in den Einstellungen.",
     "summaryFailedBody": "Beim Zusammenfassen dieses Gesprächs ist ein Fehler aufgetreten.",
     "noContentToDisplay": "Kein Inhalt zum Anzeigen",
     "processingTakingLonger": "Arbeitet noch — das dauert länger als üblich.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Standort erlauben",
     "pairingConnecting": "Verbindung wird hergestellt…",
     "consentPromiseEncrypted": "Bei der Übertragung und Speicherung verschlüsselt.",
-    "paywallTrialYearlyTerms": "{days} Tage kostenlos, danach {perMonth}/Mon., jährliche Abrechnung: {price}",
     "deviceUploadingQueue": "{duration} wird hochgeladen",
     "voiceProfileRecordingInProgress": "Omi nimmt gerade eine Unterhaltung auf. Beende sie zuerst und komm dann zurück, um Omi deine Stimme beizubringen.",
     "speakerClipStop": "Clip stoppen",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Hört über dein Smartphone",
     "pairingPickerClosed": "Das Kopplungsfenster wurde geschlossen.",
     "syncCardNoNewRecordings": "Keine neuen Aufnahmen zum Synchronisieren",
-    "paywallTrialBilledYearlyAt": "Jährliche Abrechnung: {price}",
     "permissionPrimingLocationTitle": "Behalte im Kopf, wo etwas passiert ist",
     "firstMemoryFreeTalkTitle": "Erzähl Omi von deiner Woche",
     "localAudioKeepRecentConfirmTitle": "Nur die letzten 7 Tage behalten?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "Deine Tageszusammenfassung ist fertig",
     "recapNotifyBody": "Omi fasst deinen Tag zusammen: die Highlights, Entscheidungen und Aufgaben. Aktiviere Benachrichtigungen, um jede Zusammenfassung zu erhalten, sobald sie fertig ist.",
     "recapNotifyAllow": "Mitteilungen aktivieren",
-    "livePreviewLiveTextReason": "Sehen Sie, wie Ihre Wörter erscheinen, während Sie sprechen."
+    "livePreviewLiveTextReason": "Sehen Sie, wie Ihre Wörter erscheinen, während Sie sprechen.",
+    "paywallTrialFirstChargeOn": "Wenn du heute startest, erste Abbuchung um den {date}"
 }

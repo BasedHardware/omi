@@ -13605,6 +13605,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get summaryFailedTitle => '无法生成摘要';
 
   @override
+  String get summaryProviderQuota => '请为您的 AI 服务商账户充值，或查看使用配额。';
+
+  @override
+  String get summaryProviderRateLimit => '您的 AI 服务商正在限制请求频率。请稍后重试。';
+
+  @override
+  String get summaryProviderInvalidKey => '请在设置中更新 AI 服务商的 API 密钥。';
+
+  @override
   String get summaryFailedBody => '总结此对话时出了点问题。';
 
   @override
@@ -15796,18 +15805,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return '按年计费，$price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '节省 $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '免费 $days 天，之后 $perMonth/月，按年收取 $price';
   }
 
   @override
@@ -15957,4 +15956,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => '说话时即可看到您的文字实时显示。';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '如果今天开始，首次扣款约在$date';
+  }
 }

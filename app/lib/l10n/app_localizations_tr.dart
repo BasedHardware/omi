@@ -13831,6 +13831,17 @@ class AppLocalizationsTr extends AppLocalizations {
   String get summaryFailedTitle => 'Özetlenemedi';
 
   @override
+  String get summaryProviderQuota =>
+      'Yapay zekâ sağlayıcınızdaki hesabınıza bakiye yükleyin veya kotanızı kontrol edin.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Yapay zekâ sağlayıcınız istek sıklığını sınırlıyor. Daha sonra tekrar deneyin.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Yapay zekâ sağlayıcınızın API anahtarını Ayarlar’da güncelleyin.';
+
+  @override
   String get summaryFailedBody => 'Bu konuşma özetlenirken bir sorun oluştu.';
 
   @override
@@ -16069,18 +16080,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Yıllık $price olarak faturalandırılır';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '%$percent tasarruf edin';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days gün ücretsiz, ardından aylık $perMonth, yıllık $price olarak faturalandırılır';
   }
 
   @override
@@ -16238,4 +16239,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Konuşurken kelimelerinizin görünmesini izleyin.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Bugün başlarsan ilk ödeme $date civarı';
+  }
 }

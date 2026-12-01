@@ -13874,6 +13874,16 @@ class AppLocalizationsTe extends AppLocalizations {
   String get summaryFailedTitle => 'సారాంశం చేయలేకపోయాము';
 
   @override
+  String get summaryProviderQuota => 'మీ AI ప్రొవైడర్ ఖాతాలో బ్యాలెన్స్ జోడించండి లేదా కోటాను తనిఖీ చేయండి.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'మీ AI ప్రొవైడర్ అభ్యర్థనల రేటును పరిమితం చేస్తున్నారు. తర్వాత మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get summaryProviderInvalidKey => 'సెట్టింగ్‌లలో మీ AI ప్రొవైడర్ API కీని అప్‌డేట్ చేయండి.';
+
+  @override
   String get summaryFailedBody => 'ఈ సంభాషణను సారాంశం చేస్తున్నప్పుడు ఏదో తప్పు జరిగింది.';
 
   @override
@@ -16124,18 +16134,8 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'ఏటా $price వసూలు చేయబడుతుంది';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% ఆదా చేయండి';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days రోజులు ఉచితం, ఆ తర్వాత నెలకు $perMonth, ఏడాదికి $price వసూలు';
   }
 
   @override
@@ -16292,4 +16292,9 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు $date';
+  }
 }

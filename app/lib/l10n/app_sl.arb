@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "Dosežena omejitev povzetkov",
     "summaryLimitBody": "V zadnji uri ste večkrat znova ustvarili povzetke. Poskusite znova pozneje.",
     "summaryFailedTitle": "Povzemanje ni uspelo",
+    "summaryProviderQuota": "Dopolnite dobroimetje pri ponudniku UI ali preverite kvoto.",
+    "summaryProviderRateLimit": "Vaš ponudnik UI omejuje pogostost zahtev. Poskusite znova pozneje.",
+    "summaryProviderInvalidKey": "V nastavitvah posodobite ključ API svojega ponudnika UI.",
     "summaryFailedBody": "Pri povzemanju tega pogovora je prišlo do napake.",
     "noContentToDisplay": "Ni vsebine za prikaz",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "Nadaljuj z govorom…",
     "pairingPickerClosed": "Okno za povezovanje je bilo zaprto.",
     "syncCardNoNewRecordings": "Ni novih posnetkov za sinhronizacijo",
-    "paywallTrialBilledYearlyAt": "Letni obračun: {price}",
     "localAudioKeepRecentConfirmTitle": "Želite obdržati samo zadnjih 7 dni?",
     "pairingSetupFailed": "Nastavitev ni bila dokončana. Naprava naj bo blizu telefona, nato poskusite znova.",
     "consentPromiseOpenSource": "Omi je odprtokoden, zato lahko vsak preveri, kaj počne.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Nalaganje ni uspelo",
     "firstMemoryFreeTalkPhone": "Samo govorite. Za zdaj Omi posluša prek telefona.",
     "consentPromiseEncrypted": "Šifrirano med prenosom in shranjevanjem.",
-    "paywallTrialYearlyTerms": "{days} dni brezplačno, nato {perMonth}/mes., letni obračun: {price}",
     "deviceUploadingQueue": "{duration} se nalaga",
     "voiceProfileRecordingInProgress": "Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.",
     "speakerClipStop": "Ustavi izsek",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "Dnevni povzetek je pripravljen",
     "recapNotifyBody": "Omi povzame tvoj dan: najpomembnejše trenutke, odločitve in naloge. Vklopi obvestila, da boš vsak povzetek dobil takoj, ko bo pripravljen.",
     "recapNotifyAllow": "Vklopi obvestila",
-    "livePreviewLiveTextReason": "Poglejte, kako se vaše besede prikazujejo, medtem ko govorite."
+    "livePreviewLiveTextReason": "Poglejte, kako se vaše besede prikazujejo, medtem ko govorite.",
+    "paywallTrialFirstChargeOn": "Če začnete danes, prva bremenitev okoli {date}"
 }

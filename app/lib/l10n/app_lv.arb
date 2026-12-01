@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Sasniegts kopsavilkumu limits",
     "summaryLimitBody": "Pēdējās stundas laikā jūs vairākkārt atkārtoti ģenerējāt kopsavilkumus. Mēģiniet vēlāk vēlreiz.",
     "summaryFailedTitle": "Neizdevās apkopot",
+    "summaryProviderQuota": "Papildiniet sava MI pakalpojumu sniedzēja konta atlikumu vai pārbaudiet kvotu.",
+    "summaryProviderRateLimit": "Jūsu MI pakalpojumu sniedzējs ierobežo pieprasījumu biežumu. Mēģiniet vēlreiz vēlāk.",
+    "summaryProviderInvalidKey": "Iestatījumos atjauniniet sava MI pakalpojumu sniedzēja API atslēgu.",
     "summaryFailedBody": "Apkopojot šo sarunu, radās kļūda.",
     "noContentToDisplay": "Nav satura, ko parādīt",
     "processingTakingLonger": "Joprojām notiek — tas aizņem ilgāk nekā parasti.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Atļaut atrašanās vietu",
     "pairingConnecting": "Savienojas…",
     "consentPromiseEncrypted": "Šifrēti pārsūtīšanas un glabāšanas laikā.",
-    "paywallTrialYearlyTerms": "{days} dienas bez maksas, pēc tam {perMonth}/mēn., gada maksa: {price}",
     "deviceUploadingQueue": "Augšupielādē {duration}",
     "voiceProfileRecordingInProgress": "Omi pašlaik ieraksta sarunu. Vispirms pabeidziet to, pēc tam atgriezieties, lai mācītu Omi savu balsi.",
     "speakerClipStop": "Apturēt fragmentu",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Klausās caur jūsu tālruni",
     "pairingPickerClosed": "Savienošanas logs tika aizvērts.",
     "syncCardNoNewRecordings": "Nav jaunu ierakstu, ko sinhronizēt",
-    "paywallTrialBilledYearlyAt": "Gada maksa: {price}",
     "permissionPrimingLocationTitle": "Atcerieties, kur viss notika",
     "firstMemoryFreeTalkTitle": "Pastāstiet Omi par savu nedēļu",
     "localAudioKeepRecentConfirmTitle": "Saglabāt tikai pēdējās 7 dienas?",
@@ -4899,5 +4900,6 @@
     "recapNotifyTitle": "Jūsu dienas kopsavilkums ir gatavs",
     "recapNotifyBody": "Omi apkopo jūsu dienu: svarīgākos notikumus, lēmumus un uzdevumus. Ieslēdziet paziņojumus, lai saņemtu katru kopsavilkumu, tiklīdz tas ir gatavs.",
     "recapNotifyAllow": "Ieslēgt paziņojumus",
-    "livePreviewLiveTextReason": "Vērojiet, kā jūsu vārdi parādās, kamēr runājat."
+    "livePreviewLiveTextReason": "Vērojiet, kā jūsu vārdi parādās, kamēr runājat.",
+    "paywallTrialFirstChargeOn": "Ja sāksiet šodien, pirmais maksājums ap {date}"
 }

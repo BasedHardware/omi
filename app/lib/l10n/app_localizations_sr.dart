@@ -13827,6 +13827,16 @@ class AppLocalizationsSr extends AppLocalizations {
   String get summaryFailedTitle => 'Сажимање није успело';
 
   @override
+  String get summaryProviderQuota => 'Допуните стање на налогу код свог пружаоца AI услуге или проверите квоту.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Ваш пружалац AI услуге ограничава учесталост захтева. Покушајте поново касније.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Ажурирајте API кључ свог пружаоца AI услуге у подешавањима.';
+
+  @override
   String get summaryFailedBody => 'Дошло је до грешке приликом сажимања овог разговора.';
 
   @override
@@ -16066,18 +16076,8 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Годишња наплата: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Уштедите $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дана бесплатно, затим $perMonth/мес., годишња наплата: $price';
   }
 
   @override
@@ -16236,4 +16236,9 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Гледајте како се ваше речи појављују док говорите.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ако почнете данас, прва наплата око $date';
+  }
 }

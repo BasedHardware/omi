@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "Достигнуто је ограничење сажетака",
     "summaryLimitBody": "У последњих сат времена сте више пута поново генерисали сажетке. Покушајте поново касније.",
     "summaryFailedTitle": "Сажимање није успело",
+    "summaryProviderQuota": "Допуните стање на налогу код свог пружаоца AI услуге или проверите квоту.",
+    "summaryProviderRateLimit": "Ваш пружалац AI услуге ограничава учесталост захтева. Покушајте поново касније.",
+    "summaryProviderInvalidKey": "Ажурирајте API кључ свог пружаоца AI услуге у подешавањима.",
     "summaryFailedBody": "Дошло је до грешке приликом сажимања овог разговора.",
     "noContentToDisplay": "Нема садржаја за приказ",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "Наставите да говорите…",
     "pairingPickerClosed": "Прозор за упаривање је затворен.",
     "syncCardNoNewRecordings": "Нема нових снимака за синхронизацију",
-    "paywallTrialBilledYearlyAt": "Годишња наплата: {price}",
     "localAudioKeepRecentConfirmTitle": "Задржати само последњих 7 дана?",
     "pairingSetupFailed": "Подешавање није завршено. Држите уређај близу телефона и покушајте поново.",
     "consentPromiseOpenSource": "Оми је отвореног кода, па свако може да провери шта ради.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Није отпремљено",
     "firstMemoryFreeTalkPhone": "Само причајте. За сада Оми слуша преко телефона.",
     "consentPromiseEncrypted": "Шифровано током преноса и чувања.",
-    "paywallTrialYearlyTerms": "{days} дана бесплатно, затим {perMonth}/мес., годишња наплата: {price}",
     "deviceUploadingQueue": "отпрема се {duration}",
     "voiceProfileRecordingInProgress": "Оми тренутно снима разговор. Прво га завршите, па се вратите да научите Оми свом гласу.",
     "speakerClipStop": "Заустави исечак",
@@ -12405,5 +12406,6 @@
     "recapNotifyTitle": "Твој дневни преглед је спреман",
     "recapNotifyBody": "Omi даје резиме твог дана: најважнији тренуци, одлуке и задаци. Укључи обавештења да би добио сваки резиме чим буде спреман.",
     "recapNotifyAllow": "Укључи обавештења",
-    "livePreviewLiveTextReason": "Гледајте како се ваше речи појављују док говорите."
+    "livePreviewLiveTextReason": "Гледајте како се ваше речи појављују док говорите.",
+    "paywallTrialFirstChargeOn": "Ако почнете данас, прва наплата око {date}"
 }
