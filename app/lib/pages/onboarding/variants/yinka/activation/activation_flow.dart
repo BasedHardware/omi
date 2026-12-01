@@ -473,7 +473,8 @@ class _WordsCard extends StatelessWidget {
 TextStyle get _wordsStyle => OmiType.body.copyWith(height: 1.45);
 
 /// "Tell Omi about your day": a card that fills with the reader's words, Skip (grey, top right) and
-/// a round ✓ (done, enabled once Omi has heard something).
+/// a round ✓ (done, enabled once the server has heard something: the phone's own words show sooner,
+/// but finishing on them alone would match the conversation and the voice sample on no words).
 class _DictationStep extends StatefulWidget {
   const _DictationStep({
     super.key,
@@ -561,7 +562,8 @@ class _DictationStepState extends State<_DictationStep> {
     if (_leaving) return;
     _leaving = true;
     OmiHaptics.medium();
-    widget.onDone(widget.capture.liveText.value, widget.capture.finish());
+    // The server's words alone are the dictation's transcript; the phone's words were display only.
+    widget.onDone(widget.capture.heardText.value, widget.capture.finish());
   }
 
   Future<void> _skip() async {
@@ -576,10 +578,12 @@ class _DictationStepState extends State<_DictationStep> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final source = widget.capture.usesDevice ? 'Omi' : l10n.onboardingActPhoneMic;
-    return ValueListenableBuilder<String>(
-      valueListenable: widget.capture.liveText,
-      builder: (context, text, _) {
-        final heard = text.trim().isNotEmpty;
+    return AnimatedBuilder(
+      animation: Listenable.merge([widget.capture.liveText, widget.capture.heardText]),
+      builder: (context, _) {
+        // Words on screen (the phone's may lead), and words the server has heard (✓ needs these).
+        final shown = widget.capture.liveText.value.trim().isNotEmpty;
+        final heard = widget.capture.heardText.value.trim().isNotEmpty;
         return _Stage(
           title: l10n.onboardingActDictateTitle,
           subtitle: widget.throughOmi ? l10n.onboardingActDictateBodyOmi : l10n.onboardingActDictateBody,
@@ -594,7 +598,7 @@ class _DictationStepState extends State<_DictationStep> {
             style: _wordsStyle,
           ),
           // Words that arrive late still bring the ✓ back.
-          bottom: !heard && (_failed || _stuck)
+          bottom: !shown && (_failed || _stuck)
               ? _WayOn(
                   status: _failed
                       ? l10n.somethingWentWrong
@@ -612,7 +616,7 @@ class _DictationStepState extends State<_DictationStep> {
                           ? l10n.onboardingActDictateHint
                           : !_started
                               ? l10n.listening
-                              : _quiet
+                              : _quiet && !shown
                                   ? (widget.capture.usesDevice
                                       ? l10n.onboardingActNoAudioOmi
                                       : l10n.onboardingActNoAudioPhone)
