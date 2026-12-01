@@ -448,22 +448,22 @@ ReprocessResult reprocessResultFromResponse(
       // 409 is busy only with the structured `conversation_processing_in_progress` detail. The same
       // route answers 409 with a string detail when the selected app is disabled or not enabled:
       // that is the template failing, not the conversation being busy.
-      return switch (_errorDetail(response.body)?['code']) {
+      return switch (_errorDetail(response.body)?.code) {
         'conversation_processing_in_progress' => const ReprocessBusy(),
         'transcription_pending' => const ReprocessTranscriptionPending(),
         _ => const ReprocessFailed(statusCode: 409),
       };
     case 429:
       final detail = _errorDetail(response.body);
-      final code = switch (detail?['code']) {
+      final code = switch (detail?.code) {
         'byok_quota' => ReprocessProviderAccountCode.quota,
         'byok_rate_limit' => ReprocessProviderAccountCode.rateLimit,
         'byok_invalid_key' => ReprocessProviderAccountCode.invalidKey,
         _ => null,
       };
       if (code != null) return ReprocessProviderAccountFailure(code: code);
-      final message = detail?['message'];
-      if (message is String && message.trim().isNotEmpty) {
+      final message = detail?.message;
+      if (message != null && message.trim().isNotEmpty) {
         return ReprocessProviderAccountFailure(gatewayMessage: message);
       }
       return ReprocessRateLimited(retryAfter: parseApiRetryAfter(response, now));
@@ -473,12 +473,14 @@ ReprocessResult reprocessResultFromResponse(
 }
 
 /// The typed detail object of an error response, if present.
-Map<String, dynamic>? _errorDetail(String body) {
+({String? code, String? message})? _errorDetail(String body) {
   try {
     // omi-perf-allow: history-json-on-ui -- a small error body, never a conversation list
-    final decoded = jsonDecode(body);
-    final detail = decoded is Map ? decoded['detail'] : null;
-    return detail is Map<String, dynamic> ? detail : null;
+    final detail = misc_wire.GeneratedErrorResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).detail;
+    if (detail is! Map<String, dynamic>) return null;
+    final code = detail['code'];
+    final message = detail['message'];
+    return (code: code is String ? code : null, message: message is String ? message : null);
   } catch (_) {
     return null;
   }
