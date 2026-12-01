@@ -70,14 +70,15 @@ Order of a rollout:
 
 Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
 (`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
-(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `redriven`,
-`redrive_fallback`, `redrive_failed`, `fenced`);
+(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
+`redrive_fallback`, `redrive_failed`);
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
 Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
 The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
-regardless of the flag. It retires markers transactionally when deletion still fences the source. Its task
-names are separate from normal hand-offs, so retention of an exhausted task name cannot block recovery.
+regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
+the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
+name cannot block recovery.
 The sweep tries the memory queue first (`redriven`) and uses the builder
 queue when the memory queue returns NotFound (`redrive_fallback`). Any other enqueue failure, including
 failure to create the fallback task, increments `redrive_failed` and leaves the marker for a later sweep.

@@ -80,9 +80,18 @@ async def extract(uid, cid):
         try:
             await run_blocking(postprocess_executor, _extract, uid, cid, row)
         except ConversationEffectFenced:
-            metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('fenced').inc())
-            logger.info('event=v3_memory outcome=fenced')
-            await run_blocking(db_executor, writers.finish_memory, uid, cid, attempt, content_hash, extracted=False)
+            fenced = await run_blocking(
+                db_executor,
+                writers.finish_memory,
+                uid,
+                cid,
+                attempt,
+                content_hash,
+                extracted=False,
+                fenced=True,
+            )
+            if fenced:
+                metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('fenced').inc())
             return 'done'
         except Exception as error:
             # A cancelled task leaves its claim to expire (writers.MEMORY_CLAIM) instead of writing here.
@@ -186,7 +195,9 @@ async def redrive_pending(client, now):
                         db_executor, writers.require_memory_source_active, uid, cid, firestore_client=client
                     )
                 except ConversationEffectFenced:
-                    if await run_blocking(db_executor, writers.clear_fenced_memory, uid, cid, firestore_client=client):
+                    if await run_blocking(
+                        db_executor, writers.clear_memory_if_fenced, uid, cid, firestore_client=client
+                    ):
                         metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('fenced').inc())
                         logger.info('event=v3_memory_redrive outcome=fenced')
                     continue

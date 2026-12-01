@@ -121,9 +121,11 @@ def tasks(monkeypatch):
     missing = set()
     unavailable = set()
     attempted = []
+    attempted_ids = []
 
     def enqueue_named_task(queue, url, task_id, payload, *, schedule_at=None, **_):
         attempted.append((queue, task_id))
+        attempted_ids.append(task_id)
         if queue in unavailable:
             raise ServiceUnavailable('Queue temporarily unavailable')
         if queue in missing:
@@ -135,7 +137,13 @@ def tasks(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://builder.invalid')
     monkeypatch.delenv('CONVERSATIONS_V3_TASKS_QUEUE', raising=False)
     monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue_named_task)
-    return SimpleNamespace(seen=seen, missing=missing, unavailable=unavailable, attempted=attempted)
+    return SimpleNamespace(
+        seen=seen,
+        missing=missing,
+        unavailable=unavailable,
+        attempted=attempted,
+        attempted_ids=attempted_ids,
+    )
 
 
 @pytest.fixture
@@ -694,7 +702,7 @@ async def test_redrive_enqueue_failures(
             None,
         )
         assert '-redrive-' in task_id
-        assert tasks.attempted[0][1] == tasks.attempted[1][1] == task_id
+        assert tasks.attempted_ids == [task_id, task_id]
     else:
         assert tasks.seen == []
 
@@ -1004,7 +1012,7 @@ async def test_memory_route_rechecks_deletion_after_a_claim(monkeypatch, stage, 
 
     assert await route.extract_memory(route.MemoryRequest(uid=UID, cid='c'), request_, _retry=0) == {'outcome': 'done'}
     extract_memories.assert_not_called()
-    assert stage.rows[C]['v3_memory_pending'] is True
+    assert stage.rows[C]['v3_memory_pending'] is False
     assert stage.rows[C]['v3_memory_claim_until'] is None
 
 
@@ -1027,7 +1035,7 @@ async def test_memory_route_rechecks_deletion_at_model_dispatch(monkeypatch, sta
     monkeypatch.setattr(memory, '_extract', stage.real_extract)
     memory_service = MagicMock()
     monkeypatch.setattr(processor, 'MemoryService', lambda **_: memory_service)
-    monkeypatch.setattr(processor, '_memory_extraction_client', lambda _: None)
+    monkeypatch.setattr(processor, '_memory_extraction_client', lambda _: store.get_firestore_client())
     monkeypatch.setattr(processor, 'serving_for', lambda *args: False)
     monkeypatch.setattr(processor.l1_admission, 'skip', lambda *args: False)
     monkeypatch.setattr(processor, '_sweep_owned_writer_mode', lambda uid: None)

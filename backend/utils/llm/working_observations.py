@@ -451,7 +451,7 @@ def extract_l1_memory_archive_items_from_text(
     prompt_prefix: Optional['ConversationPromptPrefix'] = None,
     prompt_cache_enabled: bool = False,
     rejected_memory_examples: Sequence[str] = (),
-    before_model_invoke: Callable[[], None] | None = None,
+    before_model_call: Callable[[], None] | None = None,
 ) -> List[WorkingObservationArchiveItem]:
     stripped_text = text.strip() if text else ""
     normalized_source_type = (source_type or "").casefold()
@@ -534,9 +534,8 @@ def extract_l1_memory_archive_items_from_text(
     else:
         messages = [static_system_message, {'role': 'user', 'content': prompt_messages[1][1]}]
 
-    # Authorization failures propagate to the claimant instead of becoming provider failures.
-    if before_model_invoke is not None:
-        before_model_invoke()
+    if before_model_call is not None:
+        before_model_call()
     try:
         with track_usage(uid, Features.MEMORIES):
             response = model.invoke(messages)
