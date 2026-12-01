@@ -24,8 +24,8 @@ import functools
 import inspect
 import threading
 
-from database.batch_pipeline_allowance_hold import EXHAUSTED, OWNERS, STATE, enabled, park
-from database.batch_pipeline_allowance_migration import RowRateLimiter, _Stopped
+from database.batch_pipeline_allowance_hold import EXHAUSTED, OWNERS, enabled, park
+from database.batch_pipeline_allowance_migration import RateLimitStopped, RowRateLimiter
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.scheduler import unlink_ready_in_transaction
 
@@ -160,7 +160,7 @@ class Reparker:
                     except BatchPrivacyBlocked:
                         report.fenced += 1  # Erasure owns the row; never bypass its authority.
                         continue
-                    except _Stopped:
+                    except RateLimitStopped:
                         return report
                     if moved:
                         report.reparked += 1
@@ -213,7 +213,7 @@ def firestore_rows(store):
     return functools.partial(firestore_rows_page, store)
 
 
-def firestore_owner_page(store, after: str | None, limit: int = OWNER_PAGE) -> list[tuple[str, str]]:
+def firestore_owner_page(store, after: str | None, limit: int = OWNER_PAGE) -> list[tuple[str, str | None]]:
     query = store.client.collection(f'{store.namespace}_{OWNERS}').order_by('__name__')
     if after:
         query = query.start_after({'__name__': store.client.collection(f'{store.namespace}_{OWNERS}').document(after)})
