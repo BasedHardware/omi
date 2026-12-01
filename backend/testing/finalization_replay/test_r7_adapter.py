@@ -1,6 +1,7 @@
 """Regression coverage for R7 fixture transport and report handling."""
 
 import json
+import stat
 from types import SimpleNamespace
 from unittest.mock import Mock
 import zlib
@@ -10,6 +11,7 @@ import pytest
 
 from testing.finalization_replay.gateway_v2 import is_notes_submission, ledger_path
 from testing.finalization_replay.providers import provider_server
+from testing.finalization_replay.r7_adapter import write_stock_observations
 from testing.finalization_replay.r7_assignment import _assignment_row
 from testing.finalization_replay.r7_report import (
     ARCHIVED_TOTALS,
@@ -51,6 +53,40 @@ def test_assignment_requires_per_case_parity_and_archived_totals():
 def test_pairing_refuses_mismatched_case_order():
     with pytest.raises(ValueError, match='different case names'):
         pair_cases({'python': [{'name': 'one'}], 'go': [{'name': 'two'}]}, [{'case': 'one'}])
+
+
+def test_stock_export_keeps_comparator_evidence_and_drops_frozen_diagnostics(tmp_path):
+    frozen_diagnostics = {
+        'episode_attach_memo_expected': True,
+        'episode_attach_memo_failure_reason': '',
+        'episode_attach_memo_valid': True,
+        'batch_privacy_operation_sources': [],
+    }
+    pre_wipe = {'conversation': {'title': 'synthetic'}, 'cost': {'measured': True}}
+    python = {
+        **frozen_diagnostics,
+        'before_erasure': pre_wipe | frozen_diagnostics,
+        'gateway_r7': {'own_key_fixture': False},
+        'status': 'completed',
+    }
+    observations = [{'name': 'synthetic', 'errors': {}, 'python': python, 'go': {'status': 'completed'}}]
+    path = tmp_path / 'stock.json'
+    write_stock_observations(path, observations, 'a' * 40, 'b' * 64)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert json.loads(path.read_text()) == {
+        'commit_sha': 'a' * 40,
+        'corpus_sha256': 'b' * 64,
+        'cases': [
+            {
+                'name': 'synthetic',
+                'errors': {},
+                'python': {'before_erasure': pre_wipe, 'status': 'completed'},
+                'go': {'status': 'completed'},
+            },
+        ],
+    }
+    assert python['before_erasure']['episode_attach_memo_valid'] is True
 
 
 def test_assignment_decodes_the_stored_transcript_before_ingesting():

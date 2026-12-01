@@ -161,9 +161,16 @@ def write_json(path, value):
 
 
 def write_stock_observations(path, observations, commit, corpus_digest):
-    audit_fields = {
-        'gateway_r7', 'replay_entrypoints', 'held_assignment',
-        'firestore_read_sources', 'batch_privacy_operation_sources',
+    diagnostic_fields = {
+        'gateway_r7',
+        'replay_entrypoints',
+        'held_assignment',
+        'firestore_read_sources',
+        'batch_privacy_operation_sources',
+        # The frozen Python runner retains these historical episode-attach diagnostics.
+        'episode_attach_memo_expected',
+        'episode_attach_memo_failure_reason',
+        'episode_attach_memo_valid',
     }
     cases = []
     for case in observations:
@@ -171,17 +178,16 @@ def write_stock_observations(path, observations, commit, corpus_digest):
         for side in ('python', 'go'):
             if side not in case:
                 continue
-            view = {key: value for key, value in case[side].items() if key not in audit_fields}
+            view = {key: value for key, value in case[side].items() if key not in diagnostic_fields}
             if before := view.get('before_erasure'):
-                view['before_erasure'] = {
-                    key: value for key, value in before.items() if key != 'batch_privacy_operation_sources'
-                }
+                view['before_erasure'] = {key: value for key, value in before.items() if key not in diagnostic_fields}
             stock[side] = view
         cases.append(stock)
 
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8') as output:
-        json.dump({'commit_sha': commit, 'corpus_sha256': corpus_digest, 'cases': cases},
-                  output, indent=2, allow_nan=False)
+        json.dump(
+            {'commit_sha': commit, 'corpus_sha256': corpus_digest, 'cases': cases}, output, indent=2, allow_nan=False
+        )
         output.write('\n')
 
 
