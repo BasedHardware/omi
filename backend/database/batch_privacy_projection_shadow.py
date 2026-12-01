@@ -11,10 +11,9 @@ import math
 import os
 import time
 
-from prometheus_client import Counter
-
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_privacy_attempt import token_version
+from database.batch_privacy_projection_metrics import SHADOW
 from database.redis_connection import create_bounded_redis_client
 
 WINDOW = 300
@@ -22,11 +21,6 @@ CLOCK_MARGIN = 5
 MAX_IDS = 256
 MAX_BYTES = 40 * 1024  # Two lists of up to 256 hashed IDs plus the fixed envelope.
 
-SHADOW = Counter(
-    'omi_batch_pipeline_tokenless_shadow_total',
-    'Tokenless versus live authority',
-    ['site', 'outcome'],
-)
 _COUNTERS = {
     (site, outcome): SHADOW.labels(site, outcome)
     for site in ('precheck', 'certified')
