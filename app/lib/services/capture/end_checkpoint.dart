@@ -30,7 +30,10 @@ enum EndLane {
   /// Held in a batch file on the phone; the file is sealed at the barrier and uploaded at once.
   batch('batch'),
 
-  /// No audio was pending (nothing streaming, or the barrier never resolved to a lane).
+  /// Audio may arrive later. Finalize now and retain the End cut for repair.
+  pending('pending'),
+
+  /// No audio was pending.
   none('none');
 
   const EndLane(this.wire);

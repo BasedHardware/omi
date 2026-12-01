@@ -75,12 +75,12 @@ same Redis checkpoint drained when its transcript is committed.
 New headers, sent with every End when the app's `end_checkpoint` experiment is on:
 
 - `X-Omi-End-Id: <uuid>`
-- `X-Omi-End-Lane: live | batch | none`
+- `X-Omi-End-Lane: live | batch | pending | none`
 - `X-Omi-End-Barrier: pendant_marker | estimate | immediate` (diagnostic: how the app chose the closing packet)
 - `X-Omi-Ended-At` (existing) is always sent with them.
 
-Server: `live` waits up to 5 s for the checkpoint, `batch` up to 30 s, then finalizes. `none` (no
-audio pending) or no header: today's behaviour. On timeout it finalizes anyway, logs it and marks
+Server: `live` waits up to 5 s for the checkpoint, `batch` up to 30 s, then finalizes. `pending` finalizes without a receipt wait and retains the cut for late-tail repair.
+`none` (no audio pending) or no header: today's behaviour. On timeout it finalizes anyway, logs it and marks
 the conversation `end_tail_pending: true`. The response shape is unchanged.
 
 `barrier` (socket frame and `X-Omi-End-Barrier`) is diagnostic only: `pendant_marker` (the firmware

@@ -315,6 +315,31 @@ void main() {
     expect(requests.last.headers[endIdHeader], isNot(checkpointed[endIdHeader]));
   });
 
+  test('a different conversation window gets a fresh checkpoint after a lost End', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final requests = <ApiRequest>[];
+    final provider = _provider(
+      actions: _RecordingActions(),
+      finalizeGate: Completer<void>()..complete(),
+      processRequestSender: (request) async {
+        requests.add(request);
+        return null;
+      },
+    );
+    addTearDown(provider.dispose);
+
+    for (final window in ['ending', 'successor']) {
+      await provider.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: window);
+      await _flushEventQueue();
+    }
+    expect(requests, hasLength(2));
+    expect(requests.first.headers[endIdHeader], isNotEmpty);
+    expect(requests.last.headers[endIdHeader], isNot(requests.first.headers[endIdHeader]));
+  });
+
   // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658, pendant, v3, an 84 minute conversation): End spun and
   // nothing else happened. No End request reached the server; the phone's file queue had not finished.
   test('end_open_conversation: an End leaves while the phone file queue is still held; off, it waits', () async {

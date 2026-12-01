@@ -737,11 +737,13 @@ async def end_conversation_with_checkpoint(
     if checkpoint_id:
         logger.info(
             'event=end_checkpoint_request lane=%s barrier=%s',
-            lane if lane in ('live', 'batch', 'none') else 'unknown',
+            lane if lane in ('live', 'batch', 'pending', 'none') else 'unknown',
             barrier if barrier in ('pendant_marker', 'estimate', 'immediate') else 'unknown',
         )
     if checkpoint_id and lane in ('live', 'batch'):
         checkpoint = await end_checkpoint.wait(uid, checkpoint_id, lane)
+    elif checkpoint_id and lane == 'pending':
+        checkpoint = end_checkpoint.receipt('missing', None, None, 0)
     return await run_in_threadpool(process_in_progress_conversation, request, uid, ended_at, response, checkpoint)
 
 

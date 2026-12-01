@@ -219,3 +219,21 @@ def test_checkpoint_finalizes_pinned_owner_after_rollover(route, monkeypatch, st
     assert (uid, cid) == ('u', 'ending')
     assert bool(row.get('end_tail_pending')) == pending
     assert row['end_checkpoint_at'] is not None
+
+
+@pytest.mark.asyncio
+async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    mod = route.conversations
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+    monkeypatch.setattr(mod.end_checkpoint, 'wait', AsyncMock(side_effect=AssertionError('must not wait')))
+    finalize = Mock(return_value='finished')
+    monkeypatch.setattr(mod, 'process_in_progress_conversation', finalize)
+    out = response()
+    assert (
+        await mod.end_conversation_with_checkpoint(None, 'u', '0', str(uuid4()), 'pending', 'estimate', out)
+        == 'finished'
+    )
+    finalize.assert_called_once_with(None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0))

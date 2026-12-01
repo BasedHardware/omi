@@ -254,17 +254,19 @@ const drainRecordingShareWindowSeconds = 24 * 3600;
 void clearEndTagForUncommittedPrefix(Wal closing, Iterable<Wal> indexed) {
   final path = closing.filePath;
   if (path == null || EndCheckpointUploads.endIdFor([path]) == null) return;
+  if (!hasCommittedEndPrefix(closing, indexed)) EndCheckpointUploads.forget(path);
+}
+
+bool hasCommittedEndPrefix(Wal closing, Iterable<Wal> indexed) {
   final session = closing.recordingSessionId;
-  if (session == null ||
-      indexed.any((wal) =>
+  return session != null &&
+      !indexed.any((wal) =>
           !identical(wal, closing) &&
-          wal.filePath != path &&
+          wal.filePath != closing.filePath &&
           wal.recordingSessionId == session &&
           isMobileStandardBatchWal(wal) &&
           wal.timerStart <= closing.timerStart &&
-          wal.status != WalStatus.synced)) {
-    EndCheckpointUploads.forget(path);
-  }
+          wal.status != WalStatus.synced);
 }
 
 /// Upload priority for a pending set: live capture first (newest first), then

@@ -227,6 +227,7 @@ class CaptureController extends ChangeNotifier
   /// End checkpoint (experiment `end_checkpoint`): the last pendant transport index this phone
   /// received and when, and the End still waiting for its closing packet.
   int? _lastPendantPacket;
+  int _endAudioRevision = 0;
   DateTime? _lastPendantPacketAt;
   EndCheckpoint? _pendingEnd;
   int _endCaptureGeneration = 0;
@@ -314,6 +315,8 @@ class CaptureController extends ChangeNotifier
   // conversation must not lose the words spoken while the first request was lost.
   DateTime? _unansweredEndAt;
   EndCheckpoint? _unansweredEndCheckpoint;
+  int? _unansweredEndAudioRevision;
+  String? _unansweredEndWindow;
   static const _endResendWindow = Duration(minutes: 2);
 
   /// Reliability experiment end_open_conversation: the longest an End's request waits for the file queue.
@@ -2240,6 +2243,7 @@ class CaptureController extends ChangeNotifier
         if (snapshot.isEmpty || snapshot.length < 3) return;
         final packetIndex = snapshot[0] | (snapshot[1] << 8);
         _lastPendantPacket = packetIndex;
+        _endAudioRevision++;
         _lastPendantPacketAt = _now();
         _deviceAudioListeners.emit(snapshot, deviceAudioTap);
         CaptureContinuityMonitor.instance.onFrameInCustody();
@@ -2424,22 +2428,34 @@ class CaptureController extends ChangeNotifier
     return _lastPendantPacket;
   }
 
+  void _completeEndBoundary(EndCheckpoint end, EndLane lane) {
+    if (!end.isReached && identical(_unansweredEndCheckpoint, end)) {
+      _unansweredEndAudioRevision = _endAudioRevision;
+    }
+    end.complete(lane);
+  }
+
+  EndLane _unconfirmedEndLane(EndCheckpoint end) =>
+      end.targetPacket != null || _lastPendantPacket != null || recordingState == RecordingState.systemAudioRecord
+          ? EndLane.pending
+          : EndLane.none;
+
   /// Sends the checkpoint frame on the live socket: everything sent before it is the ended
   /// conversation's audio.
   void _sendEndCheckpointFrame(EndCheckpoint end, [WalFrame? positioned]) {
     if (identical(_pendingEnd, end)) _pendingEnd = null;
     final socket = _socket;
     if (socket == null || socket.state != SocketServiceState.connected) {
-      end.complete(EndLane.none);
+      _completeEndBoundary(end, _unconfirmedEndLane(end));
       return;
     }
     try {
       socket.sendText(jsonEncode(
           end.socketFrame(captureRoot: positioned?.captureRoot, sourceFrame: positioned?.sourceFramePosition)));
-      end.complete(EndLane.live);
+      _completeEndBoundary(end, EndLane.live);
     } catch (e) {
       Logger.debug('end_checkpoint send failed: $e');
-      end.complete(EndLane.none);
+      _completeEndBoundary(end, _unconfirmedEndLane(end));
     }
   }
 
@@ -2449,7 +2465,7 @@ class CaptureController extends ChangeNotifier
     final session = activeRecordingId;
     final tagged = _mobileStandardBatch?.sealForEnd(endId: end.endId, recordingId: session) ?? false;
     if (session != null) onMobileBatchCaptureEnded?.call(session);
-    end.complete(tagged ? EndLane.batch : EndLane.none);
+    _completeEndBoundary(end, tagged ? EndLane.batch : EndLane.pending);
   }
 
   /// Waits (bounded) until the End's closing packet has left this phone on the lane carrying
@@ -2475,8 +2491,7 @@ class CaptureController extends ChangeNotifier
       _closeEndInBatch(end);
     } else if (_localPreview.holdsFrames || _withholdsSocketAudio) {
       if (identical(_pendingEnd, end)) _pendingEnd = null;
-      // Held audio has no confirmed live or batch boundary yet.
-      end.complete(EndLane.none);
+      _completeEndBoundary(end, EndLane.pending);
     } else {
       _sendEndCheckpointFrame(end);
     }
@@ -4007,9 +4022,17 @@ class CaptureController extends ChangeNotifier
     // (it waits for the disk below). Seal the speech file still being written so the audio up to this
     // moment is published, and send the moment with the request. Off: neither happens.
     var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? DateTime.now() : null;
+    EndCheckpoint? retry;
     if (endedAt != null && (checkpoint || ExperimentalDesign.enabled)) {
       final unanswered = _unansweredEndAt;
-      if (unanswered != null && endedAt.difference(unanswered) < _endResendWindow) endedAt = unanswered;
+      final sameBoundary = !checkpoint ||
+          (_unansweredEndAudioRevision == _endAudioRevision &&
+              _unansweredEndWindow == liveConversationId &&
+              (pendantEndPacket == null || pendantEndPacket == _unansweredEndCheckpoint?.targetPacket));
+      if (sameBoundary && unanswered != null && endedAt.difference(unanswered) < _endResendWindow) {
+        endedAt = unanswered;
+        if (checkpoint) retry = _unansweredEndCheckpoint;
+      }
       _unansweredEndAt = endedAt;
     }
     EndCheckpoint? end;
@@ -4018,14 +4041,15 @@ class CaptureController extends ChangeNotifier
       final endGeneration = _endCaptureGeneration;
       final endRecordingId = activeRecordingId;
       final endRevision = _systemSurfaceConversationRevision;
-      final retry = _unansweredEndCheckpoint;
       final barrierStarted = _now();
-      if (retry != null && retry.endedAt == endedAt) {
+      if (retry != null) {
         end = retry;
         endLane = await retry.reached;
       } else {
         end = EndCheckpoint.at(endedAt, pendantMarker: pendantEndPacket, lastReceivedPacket: _livePendantPacket);
         _unansweredEndCheckpoint = end;
+        _unansweredEndAudioRevision = _endAudioRevision;
+        _unansweredEndWindow = liveConversationId;
         endLane = await _closeEndBarrier(end);
       }
       if (lifetime.isClosed ||

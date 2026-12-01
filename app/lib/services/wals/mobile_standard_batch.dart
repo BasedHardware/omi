@@ -9,6 +9,8 @@ import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 /// Routing owner for pendant Standard capture. No server capability, model,
@@ -22,12 +24,14 @@ class MobileStandardBatch {
     required this.ownerUid,
     required this.now,
     this.onSpeech,
+    this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
     bool Function()? sealOnOpen,
   })  : custody = custody ?? PendantRingCustody.shared,
         _sealOnOpen = sealOnOpen ?? (() => ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app'));
 
   final MobileBatchBuffer buffer;
+  final bool Function(Wal)? hasCommittedIndexedEndPrefix;
   final PendantRingCustody custody;
   final Future<MobileBatchVad> Function() loadVad;
   final Future<int?> Function() freeDiskBytes;
@@ -103,8 +107,14 @@ class MobileStandardBatch {
   /// it closes and the server can finalize that conversation once the file is transcribed.
   bool sealForEnd({String? endId, String? recordingId}) {
     if (_closed || !_bufferReady || buffer.failed) return false;
-    final file = buffer.closingFilePath(recordingId);
-    final tagged = endId != null && file != null && EndCheckpointUploads.tag(file, endId);
+    final closing = buffer.closingWal(recordingId);
+    final file = closing?.filePath;
+    final tagged = endId != null &&
+        closing != null &&
+        file != null &&
+        hasCommittedEndPrefix(closing, buffer.pendingSeals) &&
+        (hasCommittedIndexedEndPrefix?.call(closing) ?? true) &&
+        EndCheckpointUploads.tag(file, endId);
     buffer.seal();
     return tagged && !buffer.failed;
   }
