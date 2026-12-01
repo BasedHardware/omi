@@ -60,8 +60,13 @@ FORBIDDEN_CONF = {
     "CONFIG_BT_SMP_SC_ONLY": "requires Level 4, which NoInputNoOutput hardware can never reach",
     "CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW": "plain SMP would accept firmware uploads from any central",
     "CONFIG_BT_DEVICE_NAME_GATT_WRITABLE": "any central could rename the pendant through Generic Access",
-    "CONFIG_MCUMGR_GRP_ZBASIC_STORAGE_ERASE": "an update could erase the settings partition: the bond, identity and app settings",
 }
+
+# The MCUmgr storage-erase handler (basic_mgmt.c) is built only inside the ZBASIC group
+# (add_subdirectory_ifdef in zephyr/subsys/mgmt/mcumgr/grp/CMakeLists.txt). The NCS DFU
+# sample also defaults ZBASIC_STORAGE_ERASE to y outside the group's `if`, so that value
+# alone builds nothing; with the group on it builds the handler.
+ERASE_HANDLER = ("CONFIG_MCUMGR_GRP_ZBASIC", "CONFIG_MCUMGR_GRP_ZBASIC_STORAGE_ERASE")
 
 PERM_RE = re.compile(r"\bBT_GATT_PERM_(?:READ|WRITE)\b")
 UUID_RE = re.compile(r"&(\w+)\.uuid")
@@ -110,6 +115,11 @@ def conf_violations(conf: Path, effective: bool = False):
     for key, why in FORBIDDEN_CONF.items():
         if values.get(key) == "y":
             found.append(f"{conf}: {key}=y is forbidden: {why}")
+    if all(values.get(key) == "y" for key in ERASE_HANDLER):
+        found.append(
+            f"{conf}: the MCUmgr storage-erase handler is built ({'=y, '.join(ERASE_HANDLER)}=y): "
+            "an update could erase the settings partition: the bond, identity and app settings"
+        )
     return found
 
 
