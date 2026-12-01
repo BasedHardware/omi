@@ -246,6 +246,12 @@ func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, ro
 	}
 	fields, lifecycleRefused := finalizationFields(row, patch)
 	if patch.SyncFieldMask && !lifecycleRefused {
+		// The ordinary-sync defaults can materialize a recording-policy
+		// denial. Recheck the lane in the write transaction so batch
+		// sources remain with the producer that owns late-sweep intents.
+		if batchOwned(field[string](row, "record_lane_owner")) {
+			return false, ErrChanged
+		}
 		if maskErr := s.stageSyncFields(ref.Owner, fields, row, patch); maskErr != nil {
 			return false, maskErr
 		}

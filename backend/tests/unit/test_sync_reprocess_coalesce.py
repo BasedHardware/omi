@@ -24,7 +24,7 @@ def state(monkeypatch):
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
 
-    def mutate(key, operation):
+    def mutate(key, operation, **_kwargs):
         new, result = operation(deepcopy(rows.get(key)))
         if new is None:
             rows.pop(key, None)
@@ -682,7 +682,7 @@ def test_live_request_heartbeats_same_owner_token_without_a_replacement_wake(sta
     renewed = threading.Event()
     mutate = reprocess._mutate
 
-    def observe(document_id, operation):
+    def observe(document_id, operation, **_kwargs):
         result = mutate(document_id, operation)
         if rows.get(key, {}).get('lease_until', 0) > 300:
             renewed.set()

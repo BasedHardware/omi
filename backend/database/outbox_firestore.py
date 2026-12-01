@@ -179,8 +179,8 @@ class FirestoreEnrichmentOutbox:
     def _client(self) -> Any:
         return self._bound_client or _outbox().get_firestore_client()
 
-    def _mutate(self, row_id: str, operation):
-        return _outbox().mutate_row(row_id, operation, client=self._bound_client)
+    def _mutate(self, row_id: str, operation, *, guard_deletion: bool = False):
+        return _outbox().mutate_row(row_id, operation, client=self._bound_client, guard_deletion=guard_deletion)
 
     def _wake(self, row: Mapping[str, Any]) -> None:
         if self._create_wake is not None:
@@ -309,7 +309,12 @@ class FirestoreEnrichmentOutbox:
             return new, ({**new, '_wake': reported.get('_wake', False)}, coalesced)
 
         if tx is None:
-            row, coalesced = self._mutate(dedupe_key, update)
+            from database.conversation_effect_fence import ConversationEffectFenced
+
+            try:
+                row, coalesced = self._mutate(dedupe_key, update, guard_deletion=True)
+            except ConversationEffectFenced:
+                return EnqueueResult(row_id=dedupe_key, coalesced=False, wake_token=None)
         else:
             row, coalesced = self._mutate_in(tx, dedupe_key, update, pending_writes=pending_writes)
         outbox.record_summary_stamps(stamps)
@@ -587,7 +592,12 @@ class FirestoreEnrichmentOutbox:
             )
             return pending, pending
 
-        pending = self._mutate(claim.row_id, rearm)
+        from database.conversation_effect_fence import ConversationEffectFenced
+
+        try:
+            pending = self._mutate(claim.row_id, rearm, guard_deletion=True)
+        except ConversationEffectFenced:
+            return None
         if pending is None:
             return None
         if reason == outbox.V3_CUSTODY_DEFER_REASON:

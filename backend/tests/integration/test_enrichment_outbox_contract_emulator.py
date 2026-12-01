@@ -402,6 +402,48 @@ def test_invalid_redirect_topology_keeps_the_debt(outbox):
         conversation.delete()
 
 
+def test_delayed_mark_cannot_recreate_a_purged_outbox_binding(outbox, monkeypatch):
+    client, uid, tasks = outbox
+    key = reprocess.key(uid, 'c')
+    write_live_binding = reprocess._write_live_binding
+
+    def wipe_before_commit(*args):
+        client.collection('account_deletions').document(uid).set({'wipe_status': 'completed'})
+        return write_live_binding(*args)
+
+    monkeypatch.setattr(reprocess, '_write_live_binding', wipe_before_commit)
+    reprocess.mark(uid, 'c', 'en', now=600)
+    assert not client.collection(reprocess.COLLECTION).document(key).get().exists
+    assert not owned(tasks, uid, 'c')
+
+
+@pytest.mark.parametrize('legacy', [True, False], ids=['legacy', 'enrichment'])
+def test_defer_cannot_wake_after_account_deletion_starts(outbox, legacy):
+    from database.outbox import Claim
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    client, uid, tasks = outbox
+    client.collection('users').document(uid).collection('conversations').document('c').set({'id': 'c'})
+    reprocess.mark(uid, 'c', 'en', now=0)
+    key, token = reprocess.key(uid, 'c'), row(client, uid, 'c')['task_token']
+    marker = client.collection('account_deletions').document(uid)
+    if legacy:
+
+        def defer_during_deletion(*_args):
+            marker.set({'wipe_status': 'pending'})
+            PROCESS_CONTEXT.get().update(defer_reason='conversation_missing', defer_until=1200)
+
+        assert reprocess.run(key, token, defer_during_deletion, now=600) == 'superseded'
+    else:
+        store = FirestoreEnrichmentOutbox(client, create_wake=Mock(side_effect=AssertionError('stale wake enqueued')))
+        claim = store.claim_key(key, token, 120, now=600)
+        assert isinstance(claim, Claim)
+        marker.set({'wipe_status': 'pending'})
+        assert store.defer(claim, 1200, 'conversation_missing', now=601) is None
+    assert row(client, uid, 'c')['task_token'] == token
+    assert len(owned(tasks, uid, 'c')) == 1
+
+
 def test_stale_wake_cannot_discard_the_current_obligation(outbox, monkeypatch):
     client, uid, _ = outbox
     client.collection('users').document(uid).collection('conversations').document('c').set({'id': 'c'})

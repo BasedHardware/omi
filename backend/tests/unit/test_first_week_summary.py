@@ -789,7 +789,7 @@ def test_outbox_mark_uses_the_stored_stamp_or_original_creation_time(monkeypatch
     monkeypatch.setattr(outbox, '_conversation_scheduling_metadata', lambda _uid, cid: metadata[cid])
     rows = {}
 
-    def mutate(document_id, update):
+    def mutate(document_id, update, **_kwargs):
         _persisted, (result, coalesced) = update(None)
         rows[document_id] = result
         return result, coalesced

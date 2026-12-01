@@ -47,6 +47,7 @@ from utils.sync import processing_hold
 from config.record_latency import record_notes_eager_enabled
 from database import record_notes_hold
 from database._client import get_firestore_client
+from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
 from database import users as users_db
 from database.summary_processing import (
     EmptyFailureOutcome,
@@ -216,13 +217,21 @@ def _ownership_released(row: Row, client: Any) -> bool:
     return True
 
 
-def _mutate(document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]]) -> ResultT:
+def _mutate(
+    document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]], *, guard_deletion: bool = False
+) -> ResultT:
     if not owns_runtime():
         raise RuntimeError('sync reprocess outbox requires production or a Firestore emulator')
-    return _cas(get_firestore_client(), document_id, operation)
+    return _cas(get_firestore_client(), document_id, operation, guard_deletion=guard_deletion)
 
 
-def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]]) -> ResultT:
+def _cas(
+    client: Any,
+    document_id: str,
+    operation: Callable[[Row | None], tuple[Row | None, ResultT]],
+    *,
+    guard_deletion: bool = False,
+) -> ResultT:
     ref = client.collection(COLLECTION).document(document_id)
 
     # All state for one obligation is in one document. Optimistic conditional
@@ -235,7 +244,10 @@ def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[
         if new == old:
             return result
         try:
-            if old is None:
+            uid = new.get('uid') if new is not None else None
+            if uid and (guard_deletion or old is None or old.get('uid') != uid):
+                _write_live_binding(client, ref, uid, new, snapshot.update_time if old is not None else None)
+            elif old is None:
                 ref.create(new)
             else:
                 fence = firestore.LastUpdateOption(snapshot.update_time)
@@ -251,12 +263,34 @@ def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[
     raise AssertionError('outbox CAS loop must return or raise within its retry budget')
 
 
+def _write_live_binding(client, ref, uid: str, row: Row, update_time) -> None:
+    from database._client import run_transactional
+
+    @firestore.transactional
+    def commit(transaction):
+        require_active_account(transaction, client, uid)
+        # Keep the optimistic outbox CAS. The row version and live marker
+        # constrain the same commit without taking a read lock on the row.
+        if update_time is None:
+            transaction.create(ref, row)
+        else:
+            transaction.update(ref, row, option=firestore.LastUpdateOption(update_time))
+
+    run_transactional(client, commit)
+
+
 def mutate_row(
-    document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]], *, client: Any = None
+    document_id: str,
+    operation: Callable[[Row | None], tuple[Row | None, ResultT]],
+    *,
+    client: Any = None,
+    guard_deletion: bool = False,
 ) -> ResultT:
     """Public CAS entry for ``database.outbox_firestore``; resolves ``_mutate`` per call unless bound to a client."""
     if client is not None:
-        return _cas(client, document_id, operation)
+        return _cas(client, document_id, operation, guard_deletion=guard_deletion)
+    if guard_deletion:
+        return _mutate(document_id, operation, guard_deletion=True)
     return _mutate(document_id, operation)
 
 
@@ -522,7 +556,13 @@ def mark(
         merge_hold=merge_hold,
     )
     document_id = key(uid, conversation_id + ('\0effects' if effects_only else ''))
-    row, coalesced = (mutate or _mutate)(document_id, update)
+    try:
+        if mutate is None:
+            row, coalesced = _mutate(document_id, update, guard_deletion=True)
+        else:
+            row, coalesced = mutate(document_id, update)
+    except ConversationEffectFenced:
+        return
     record_summary_stamps(stamps)
     if coalesced:
         COALESCED.inc()
@@ -1088,7 +1128,10 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             # Scheduling is deferred; the original admitted deadline is not.
             return pending, pending
 
-        pending = _mutate(document_id, defer)
+        try:
+            pending = _mutate(document_id, defer, guard_deletion=True)
+        except ConversationEffectFenced:
+            return 'superseded'
         if pending is not None:
             _enqueue(pending)
         return 'deferred'

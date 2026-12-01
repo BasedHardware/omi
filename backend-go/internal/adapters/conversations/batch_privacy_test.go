@@ -3,6 +3,7 @@ package conversations_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -49,4 +50,25 @@ func TestOrdinarySyncRotatesBatchPrivacyToken(t *testing.T) {
 	state["memo_token"] = next["memo_token"]
 	state["memo_schema"] = 1
 	assertJSON(t, next, state)
+}
+
+func TestOrdinarySyncRechecksTheBatchLaneBeforeWritingPrivacyDefaults(t *testing.T) {
+	t.Parallel()
+	b, s, g := open(t)
+	source := readFixture(t).Rows["enhanced_zlib"]
+	source["record_lane_owner"] = "batch_live_v1"
+	delete(source, "private_cloud_sync_enabled")
+	ref := seed(t, b, "privacy-lane", source)
+	before, err := s.Load(t.Context(), g, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := conversations.Finalization{Status: new(conversations.Completed), SyncFieldMask: true}
+	if err := s.ApplyFinalization(t.Context(), g, before.Revision, patch); !errors.Is(err, conversations.ErrChanged) {
+		t.Fatalf("expected batch-owned source to refuse ordinary sync persistence, got %v", err)
+	}
+	row := readPath(t, b, path(ref))
+	if _, present := row["private_cloud_sync_enabled"]; present {
+		t.Fatal("ordinary sync materialized a batch recording denial")
+	}
 }
