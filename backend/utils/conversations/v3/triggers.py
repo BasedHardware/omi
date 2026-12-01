@@ -8,6 +8,8 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from google.api_core.exceptions import NotFound
+
 from config import reliability_experiments
 from config.conversations_v3 import SPEECH_LANDED_FIELD, conversations_v3_enabled, v3_intake_held_out
 from database import conversations_v3 as store
@@ -198,18 +200,37 @@ def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None, redrive=F
     queue retries the task on a revision that can. ``retry_at`` schedules a later try for an extraction
     that could not be started on the memory queue and did not finish in the caller's task; it goes to
     the builder queue, which always exists. The sweep uses a separate name so an exhausted delivery's
-    retained task name cannot suppress redrive.
+    retained task name cannot suppress redrive. If the memory queue is missing, the sweep sends the
+    same named task to the builder queue.
     """
     stamp = f'{str(content_hash or "")[:16] or "none"}-{int(attempts or 0)}'
+    url = task_base() + MEMORY_PATH
+    payload = {'uid': uid, 'cid': cid}
     if redrive:
         task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp + '-redrive', slot_seconds=600)
-    else:
-        task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry')
+        try:
+            created = enqueue_named_task(queue(handoff.MEMORY), url, task_id, payload)
+        except NotFound:
+            created = enqueue_named_task(queue(), url, task_id, payload)
+            if created:
+                record_fallback(
+                    component='conversations_v3',
+                    from_mode='stage_queue',
+                    to_mode='builder_queue',
+                    reason='enqueue_failed',
+                    outcome='recovered',
+                )
+                metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redrive_fallback').inc())
+            return created
+        if created:
+            metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redriven').inc())
+        return created
+    task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry')
     return enqueue_named_task(
         queue(handoff.MEMORY if retry_at is None else None),
-        task_base() + MEMORY_PATH,
+        url,
         task_id,
-        {'uid': uid, 'cid': cid},
+        payload,
         **({} if retry_at is None else {'schedule_at': math.ceil(retry_at.timestamp())}),
     )
 

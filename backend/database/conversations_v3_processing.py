@@ -23,8 +23,13 @@ from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    require_active_account,
+    require_conversation_not_tombstoned,
+)
 from database.conversation_processing_result import cleared_native_visibility
-from models.finalization_owner import python_owns_finalization
+from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
@@ -803,6 +808,41 @@ class _Claimed:
 CLAIMED = _Claimed()
 
 
+def require_memory_source_active(uid, cid, *, firestore_client=None, transaction=None):
+    """Apply the canonical deletion fences before starting work on an owed extraction."""
+    client = firestore_client or store.get_firestore_client()
+    require_active_account(transaction, client, uid)
+    require_conversation_not_tombstoned(transaction, client, uid, cid)
+
+
+def _clear_memory_pending_for_fenced_source(transaction, ref):
+    snapshot = ref.get(
+        transaction=transaction,
+        field_paths=[MEMORY_PENDING_FIELD, ENGINE_FIELD, EPOCH_FIELD],
+    )
+    row = snapshot.to_dict() or {}
+    if not snapshot.exists or not python_owns_finalization(row) or not row.get(MEMORY_PENDING_FIELD):
+        return False
+    transaction.update(ref, _MEMORY_CLEARED)
+    return True
+
+
+def clear_memory_if_fenced(uid, cid, *, firestore_client=None):
+    """Drop an owed marker only if deletion authority still fences its source in this transaction."""
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+
+    @firestore.transactional
+    def clear(tx):
+        try:
+            require_memory_source_active(uid, cid, firestore_client=client, transaction=tx)
+        except ConversationEffectFenced:
+            return _clear_memory_pending_for_fenced_source(tx, ref)
+        return False
+
+    return run_preloaded_transaction_with_contention_retry(client, clear)
+
+
 def claim_memory(uid, cid, *, firestore_client=None):
     """Claim one owed memory extraction; returns ``(attempt, content hash, row)``, ``CLAIMED`` or None.
 
@@ -810,7 +850,8 @@ def claim_memory(uid, cid, *, firestore_client=None):
     conversation never waits for it. ``row`` is the decoded conversation the claim read: what the
     extraction reads. ``CLAIMED``: another worker holds a live claim. None: nothing to do now, because
     nothing is owed, or a summary rewrite is owed (the marker stays for that rewrite's settle), or the
-    row stopped qualifying or ran out of attempts, which drops the obligation.
+    row stopped qualifying or ran out of attempts, which drops the obligation. A deletion fence clears
+    the marker transactionally so the redrive sweep does not scan it forever.
     """
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(cid)
@@ -819,6 +860,23 @@ def claim_memory(uid, cid, *, firestore_client=None):
     @firestore.transactional
     def claim(tx):
         dropped.clear()
+        marker_snapshot = ref.get(
+            transaction=tx,
+            field_paths=[MEMORY_PENDING_FIELD, ENGINE_FIELD, EPOCH_FIELD],
+        )
+        marker_row = marker_snapshot.to_dict() or {}
+        if (
+            not marker_snapshot.exists
+            or not python_owns_finalization(marker_row)
+            or not marker_row.get(MEMORY_PENDING_FIELD)
+        ):
+            return None
+        try:
+            require_memory_source_active(uid, cid, firestore_client=client, transaction=tx)
+        except ConversationEffectFenced:
+            tx.update(ref, _MEMORY_CLEARED)
+            dropped.append('fenced')
+            return None
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
         if not snapshot.exists or not python_owns_finalization(row) or not row.get(MEMORY_PENDING_FIELD):
@@ -850,7 +908,7 @@ def claim_memory(uid, cid, *, firestore_client=None):
     return attempt, content_hash, store.decode_row(uid, snapshot)
 
 
-def finish_memory(uid, cid, attempt, content_hash, *, extracted, firestore_client=None):
+def finish_memory(uid, cid, attempt, content_hash, *, extracted, fenced=False, firestore_client=None):
     """Clear the obligation after an extraction, or release the claim after a failure.
 
     Fenced by the attempt number and the content hash: a summary that settled while the extraction ran
@@ -862,7 +920,32 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, firestore_clien
     ref = store.user_conversations(client, uid).document(cid)
 
     @firestore.transactional
-    def finish(tx):
+    def finish(tx, fenced):
+        if fenced:
+            try:
+                require_memory_source_active(uid, cid, firestore_client=client, transaction=tx)
+            except ConversationEffectFenced:
+                snapshot = ref.get(
+                    transaction=tx,
+                    field_paths=[
+                        MEMORY_PENDING_FIELD,
+                        'v3_memory_attempts',
+                        'v3_memory_hash',
+                        ENGINE_FIELD,
+                        EPOCH_FIELD,
+                    ],
+                )
+                row = snapshot.to_dict() or {}
+                if (
+                    snapshot.exists
+                    and python_owns_finalization(row)
+                    and row.get(MEMORY_PENDING_FIELD)
+                    and int(row.get('v3_memory_attempts') or 0) == attempt
+                    and row.get('v3_memory_hash') == content_hash
+                ):
+                    tx.update(ref, _MEMORY_CLEARED)
+                    return True
+                return False
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
         if (
@@ -879,7 +962,7 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, firestore_clien
         tx.update(ref, {'v3_memory_claim_until': None})
         return False
 
-    return run_preloaded_transaction_with_contention_retry(client, finish)
+    return run_preloaded_transaction_with_contention_retry(client, finish, fenced)
 
 
 def processing_hash(row):

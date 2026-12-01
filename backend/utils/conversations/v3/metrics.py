@@ -54,7 +54,7 @@ CREATED_DELIVERIES = Counter(
 )
 MEMORY_EXTRACTIONS = Counter(
     'omi_conversations_v3_memory_extractions_total',
-    'Memory extractions owed by a summary pass that ran as their own stage, by outcome',
+    'Memory extraction and redrive outcomes for work owed by a summary pass',
     ['outcome'],
 )
 STAGE_HANDOFFS = Counter(

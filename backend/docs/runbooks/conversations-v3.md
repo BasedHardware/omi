@@ -70,18 +70,24 @@ Order of a rollout:
 
 Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
 (`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
-(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`);
+(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
+`redrive_fallback`, `redrive_failed`);
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
 Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
-The five-minute sweep redrives old, unclaimed memory markers even with the rule off. It uses separate task
-names from normal hand-offs, so retention of an exhausted task name cannot block recovery. Keep the
-memory queue and handler available while those obligations drain.
+The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
+regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
+the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
+name cannot block recovery.
+The sweep tries the memory queue first (`redriven`) and uses the builder
+queue when the memory queue returns NotFound (`redrive_fallback`). Any other enqueue failure, including
+failure to create the fallback task, increments `redrive_failed` and leaves the marker for a later sweep.
+Repeated `redrive_failed` across sweep intervals warrants checking queue availability and dispatch errors.
 
-Before rolling back to an image older than the memory route, deactivate the rule and confirm the memory queue
-has no pending or retrying deliveries and the memory sweep is no longer redriving work. A pre-split revision
-answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency rollback,
-return to a memory-capable image to resume recovery of outstanding markers.
+Before rolling back to an image older than the memory route, deactivate the rule, confirm there are no pending
+or retrying memory deliveries on either queue, and confirm the sweep is no longer redriving work. A pre-split
+revision answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency
+rollback, return to a memory-capable image to resume recovery of outstanding markers.
 
 Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
 `backend/deploy/cloud_run_gmp_sync.yaml`).
