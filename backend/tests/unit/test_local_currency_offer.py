@@ -788,3 +788,28 @@ def test_count_non_usd_subscriptions_is_read_only(env, capsys):
     assert script.main(['--count-non-usd-subscriptions'], stripe_module=fake) == 0
     assert json.loads(capsys.readouterr().out) == {PRO_MONTH: {'eur': 1}, PRO_YEAR: {'gbp': 1}}
     assert fake.writes == []
+
+
+# --- deployed prod values ---------------------------------------------------------------------
+
+
+def test_deployed_prod_values_price_android_buyers_locally_by_default(monkeypatch):
+    """On by default (David 2026-12-01): prod serves android mode and a table that loads whole."""
+    import yaml
+
+    rendered = yaml.safe_load((Path(__file__).parents[2] / 'deploy' / 'runtime_env.yaml').read_text())
+    env = rendered['environments']['prod']['cloud_run']['services']['backend']['env']
+    assert env[local_currency.MODE_ENV]['value'] == 'android'
+    raw = env[local_currency.TABLE_ENV]['value']
+    monkeypatch.setenv(local_currency.MODE_ENV, 'android')
+    monkeypatch.setenv(local_currency.TABLE_ENV, raw)
+    table = local_currency.load_table()
+    payload = json.loads(raw)
+    # Nothing in the committed table is dropped as malformed or unrepresentable.
+    assert table.countries == payload['countries']
+    assert table.amounts == payload['currencies']
+    assert len(table.countries) == 63 and len(table.amounts) == 43
+    for country in ('GB', 'DE', 'JP', 'IN', 'BR', 'TR', 'NG'):
+        assert local_currency.offer_for('android', country) == local_currency.Offer('local', table.countries[country])
+    assert local_currency.offer_for('android', 'US') == local_currency.DEFAULT
+    assert local_currency.offer_for('ios', 'GB') == local_currency.DEFAULT
