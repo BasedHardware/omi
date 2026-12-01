@@ -2298,7 +2298,10 @@ def apply_settled_enrichment(
     effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
-    _extract_memories(uid, conversation, effect_source=effect_source)
+    if effect_source is None:
+        extract_memories(uid, conversation)
+    else:
+        extract_memories(uid, conversation, effect_source=effect_source)
     if people is None:
         people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
