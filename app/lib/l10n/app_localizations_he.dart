@@ -15973,11 +15973,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'נשמר. שיחה חדשה התחילה.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · הקרוב ביותר';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'השתקה / ביטול השתקה';
 
   @override

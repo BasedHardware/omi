@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Просто говоріть. Ваш Omi вже слухає, натискати кнопки не потрібно.",
     "deviceOnboardingSkipStep": "Пропустити цей крок",
     "playbackSkipForward": "Вперед на {seconds} секунд",
-    "accessoryPickerNearestName": "{name} · Найближчий",
     "voiceProfileNotesOnTheWay": "Ваші нотатки прямують на головний екран",
     "permissionPrimingNotificationsBody": "Omi надсилає підсумки розмов, нагадування про завдання та відповіді з ваших програм. Це можна будь-коли змінити в налаштуваннях.",
     "consentPromiseNoTraining": "Наші партнери з ШІ не навчають свої моделі на ваших розмовах.",

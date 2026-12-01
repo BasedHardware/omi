@@ -19836,15 +19836,6 @@
     "@deviceOnboardingEndConversationSaved": {
         "description": "Shown for a moment in the device tour after the user double-taps their Omi with 'End conversation' chosen: the current conversation was saved and a new one began. Must fit one line."
     },
-    "accessoryPickerNearestName": "{name} · Nearest",
-    "@accessoryPickerNearestName": {
-        "description": "Name shown in Apple's accessory picker for the closest of several identical devices (for example several pendants all called 'Omi'). {name} is the device name, like 'Omi'.",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
     "deviceOnboardingDoubleTapMute": "Mute / unmute",
     "@deviceOnboardingDoubleTapMute": {
         "description": "Option on the device tour's double-tap screen and its summary: double-tapping the Omi mutes or unmutes the microphone."

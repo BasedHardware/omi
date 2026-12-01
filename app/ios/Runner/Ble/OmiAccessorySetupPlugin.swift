@@ -216,14 +216,10 @@ final class OmiAccessorySession: NSObject {
         return ["supported": false, "active": false, "accessories": [] as [Any]]
     }
 
-    func pick(
-        preferKnownExcluding exclude: [String]?,
-        nearestTemplate: String?,
-        completion: @escaping ([String: Any]) -> Void
-    ) {
+    func pick(preferKnownExcluding exclude: [String]?, completion: @escaping ([String: Any]) -> Void) {
         #if canImport(AccessorySetupKit)
         if #available(iOS 18.0, *), let core = core as? OmiAccessorySessionCore {
-            core.pick(preferKnownExcluding: exclude, nearestTemplate: nearestTemplate, completion: completion)
+            core.pick(preferKnownExcluding: exclude, completion: completion)
             return
         }
         #endif
@@ -260,16 +256,8 @@ private final class OmiAccessorySessionCore {
     private var activationTimeout: DispatchWorkItem?
     private var migrationTimeout: DispatchWorkItem?
     private var foregroundObserver: NSObjectProtocol?
-
-    // Picker naming (iOS 26.1+): several pendants all advertise "Omi", so the closest one of a kind
-    // is labeled from [nearestTemplate] ("{name} · Nearest"). Finds wait [discoveryWindow] after the
-    // first one so duplicates can be compared; later finds go straight in, unlabeled. Each accessory
-    // is sent to the picker once. Typed as ASAccessory: stored properties cannot carry iOS 26.1.
-    private var nearestTemplate: String?
-    private var pendingDiscovered: [ASAccessory] = []
-    private var shownDiscovered: Set<String> = []
-    private var discoveryFlush: DispatchWorkItem?
-    private static let discoveryWindow: TimeInterval = 1.5
+    /// Whether a pick this run already used `.immediate` range (see `pick`).
+    private var immediateRangeTried = false
 
     init(owner: OmiAccessorySession) {
         self.owner = owner
@@ -333,11 +321,8 @@ private final class OmiAccessorySessionCore {
             }
             owner?.emit(["event": "accessoryRemoved", "accessory": event.accessory.map(Self.describe) ?? [:]])
         case .accessoryDiscovered:
-            // Only sent with `filterDiscoveryResults`, which `pick` sets on iOS 26.1+.
-            if #available(iOS 26.1, *), case .picking = operation,
-               let found = event.accessory as? ASDiscoveredAccessory {
-                discovered(found)
-            }
+            // Only sent with `filterDiscoveryResults`, which this app does not set (see `pick`).
+            break
         case .pickerDidPresent:
             NSLog("[OmiAccessorySetup] picker presented")
         case .pickerDidDismiss:
@@ -468,11 +453,7 @@ private final class OmiAccessorySessionCore {
         ]
     }
 
-    func pick(
-        preferKnownExcluding exclude: [String]?,
-        nearestTemplate: String? = nil,
-        completion: @escaping ([String: Any]) -> Void
-    ) {
+    func pick(preferKnownExcluding exclude: [String]?, completion: @escaping ([String: Any]) -> Void) {
         guard active, !invalidated else {
             completion(["outcome": "unavailable", "error": "session_inactive"])
             return
@@ -497,100 +478,30 @@ private final class OmiAccessorySessionCore {
             }
         }
         // A migration item would fail here: the central already exists once Dart can ask.
+        // The first pick of a run only offers accessories right next to the phone, so the one being
+        // held is the one offered, not a nearby one that is not; a retry (it was not close enough)
+        // offers everything in range. Apple's own range filter asks nothing of the person.
+        // `filterDiscoveryResults`, which would let the app rank finds by RSSI, makes iOS first show
+        // a "wants to discover nearby accessories" consent sheet, so it is not used.
+        let range: ASDiscoveryDescriptor.Range = immediateRangeTried ? .default : .immediate
+        immediateRangeTried = true
         let items = OmiAccessoryCatalog.entries.map { entry in
-            ASPickerDisplayItem(
+            let descriptor = Self.descriptor(for: entry)
+            descriptor.bluetoothRange = range
+            return ASPickerDisplayItem(
                 name: entry.name,
                 productImage: OmiAccessoryCatalog.productImage(entry.asset),
-                descriptor: Self.descriptor(for: entry)
+                descriptor: descriptor
             )
         }
+        NSLog("[OmiAccessorySetup] picker range \(range == .immediate ? "immediate" : "default")")
         operation = .picking(completion)
         pickedAccessory = nil
         pickerError = nil
-        resetDiscovery()
-        if #available(iOS 26.1, *), let template = nearestTemplate, template.contains("{name}") {
-            self.nearestTemplate = template
-            let settings = ASPickerDisplaySettings()
-            settings.options = [.filterDiscoveryResults]
-            session.pickerDisplaySettings = settings
-        }
         session.showPicker(for: items) { [weak self] error in
             guard let self, let error else { return }
             NSLog("[OmiAccessorySetup] showPicker failed: \(error.localizedDescription)")
             self.finishOperation(error: error)
-        }
-    }
-
-    // MARK: Picker naming
-
-    private func resetDiscovery() {
-        discoveryFlush?.cancel()
-        discoveryFlush = nil
-        pendingDiscovered = []
-        shownDiscovered = []
-        nearestTemplate = nil
-        if #available(iOS 26.0, *) { session.pickerDisplaySettings = nil }
-    }
-
-    private static func discoveryKey(_ accessory: ASAccessory) -> String {
-        accessory.bluetoothIdentifier?.uuidString.uppercased() ?? String(describing: ObjectIdentifier(accessory))
-    }
-
-    @available(iOS 26.1, *)
-    private func discovered(_ accessory: ASDiscoveredAccessory) {
-        let key = Self.discoveryKey(accessory)
-        guard !shownDiscovered.contains(key), !pendingDiscovered.contains(where: { Self.discoveryKey($0) == key }) else {
-            return
-        }
-        if discoveryFlush != nil {
-            pendingDiscovered.append(accessory)
-        } else if shownDiscovered.isEmpty {
-            pendingDiscovered.append(accessory)
-            let flush = DispatchWorkItem { [weak self] in self?.flushDiscovered() }
-            discoveryFlush = flush
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.discoveryWindow, execute: flush)
-        } else {
-            showDiscovered([accessory], labelNearest: false)
-        }
-    }
-
-    @available(iOS 26.1, *)
-    private func flushDiscovered() {
-        discoveryFlush = nil
-        let batch = pendingDiscovered.compactMap { $0 as? ASDiscoveredAccessory }
-        pendingDiscovered = []
-        showDiscovered(batch, labelNearest: true)
-    }
-
-    @available(iOS 26.1, *)
-    private func showDiscovered(_ accessories: [ASDiscoveredAccessory], labelNearest: Bool) {
-        guard case .picking = operation, !accessories.isEmpty else { return }
-        let named = accessories.map { (accessory: $0, entry: OmiAccessoryCatalog.entry(matching: $0.descriptor)) }
-        func name(_ item: (accessory: ASDiscoveredAccessory, entry: OmiAccessoryCatalog.Entry?)) -> String {
-            item.entry?.name ?? item.accessory.displayName
-        }
-        // Only a kind that appears more than once gets a label, and only with a signal reading.
-        var nearest: Set<String> = []
-        if labelNearest {
-            for (_, group) in Dictionary(grouping: named, by: name) where group.count > 1 {
-                let ranked = group.compactMap { item in item.accessory.bluetoothRSSI.map { (item: item, rssi: $0) } }
-                if let best = ranked.max(by: { $0.rssi < $1.rssi }) {
-                    nearest.insert(Self.discoveryKey(best.item.accessory))
-                }
-            }
-        }
-        let template = nearestTemplate ?? "{name}"
-        let items: [ASDiscoveredDisplayItem] = named.map { item in
-            let key = Self.discoveryKey(item.accessory)
-            shownDiscovered.insert(key)
-            let base = name(item)
-            let label = nearest.contains(key) ? template.replacingOccurrences(of: "{name}", with: base) : base
-            let image = OmiAccessoryCatalog.productImage(item.entry?.asset ?? OmiAccessoryCatalog.entries[0].asset)
-            return ASDiscoveredDisplayItem(name: label, productImage: image, accessory: item.accessory)
-        }
-        NSLog("[OmiAccessorySetup] picker showing \(items.count) discovered accessory(ies), nearest-labeled \(nearest.count)")
-        session.updatePicker(showing: items) { error in
-            if let error { NSLog("[OmiAccessorySetup] updatePicker failed: \(error.localizedDescription)") }
         }
     }
 
@@ -599,7 +510,6 @@ private final class OmiAccessorySessionCore {
         switch operation {
         case .picking(let completion):
             operation = nil
-            resetDiscovery()
             let picked = pickedAccessory
             pickedAccessory = nil
             let setupError = pickerError
@@ -686,7 +596,7 @@ private final class OmiAccessorySessionCore {
 
 /// Channel `com.omi/accessory_setup` (Dart: `lib/services/devices/accessory_setup.dart`):
 /// - `status` → `{supported, active, centralAllowed, accessories: [{bluetoothId, name, state, serviceUuid?, companyId?}]}`
-/// - `pick {preferKnownExcluding?: [id], nearestName?: "{name} · Nearest"}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?}`
+/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
 /// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished, …}`
 final class OmiAccessorySetupPlugin: NSObject {
@@ -714,10 +624,7 @@ final class OmiAccessorySetupPlugin: NSObject {
         case "status":
             result(session.status())
         case "pick":
-            session.pick(
-                preferKnownExcluding: args["preferKnownExcluding"] as? [String],
-                nearestTemplate: args["nearestName"] as? String
-            ) { result($0) }
+            session.pick(preferKnownExcluding: args["preferKnownExcluding"] as? [String]) { result($0) }
         case "remove":
             guard let id = args["bluetoothId"] as? String else {
                 result(["removed": false, "found": false])

@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "พูดได้เลย Omi ของคุณกำลังฟังอยู่แล้ว ไม่ต้องกดปุ่มใด ๆ",
     "deviceOnboardingSkipStep": "ข้ามขั้นตอนนี้",
     "playbackSkipForward": "ไปข้างหน้า {seconds} วินาที",
-    "accessoryPickerNearestName": "{name} · ใกล้ที่สุด",
     "voiceProfileNotesOnTheWay": "โน้ตของคุณกำลังไปที่หน้าหลัก",
     "permissionPrimingNotificationsBody": "Omi ส่งสรุปบทสนทนา การเตือนงาน และคำตอบจากแอปของคุณ คุณเปลี่ยนได้ทุกเมื่อในการตั้งค่า",
     "consentPromiseNoTraining": "พาร์ตเนอร์ AI ของเราไม่นำบทสนทนาของคุณไปฝึกโมเดล",

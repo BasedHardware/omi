@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Μίλησε απλώς. Το Omi σου ακούει ήδη, δεν χρειάζεται να πατήσεις κουμπιά.",
     "deviceOnboardingSkipStep": "Παράλειψη αυτού του βήματος",
     "playbackSkipForward": "Μπροστά {seconds} δευτερόλεπτα",
-    "accessoryPickerNearestName": "{name} · Πιο κοντά",
     "voiceProfileNotesOnTheWay": "Οι σημειώσεις σου κατευθύνονται στην Αρχική",
     "permissionPrimingNotificationsBody": "Το Omi στέλνει περιλήψεις συνομιλιών, υπενθυμίσεις εργασιών και απαντήσεις από τις εφαρμογές σου. Μπορείς να το αλλάξεις ανά πάσα στιγμή στις Ρυθμίσεις.",
     "consentPromiseNoTraining": "Οι συνεργάτες μας στην τεχνητή νοημοσύνη δεν εκπαιδεύουν τα μοντέλα τους με τις συνομιλίες σου.",

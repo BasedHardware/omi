@@ -12369,7 +12369,6 @@
     "pairingConnected": "Povezano",
     "localAudioKeepRecentSubtitle": "Nedavni pogovori se predvajajo takoj. Do 2 GB.",
     "playbackSkipForward": "Naprej za {seconds} sekund",
-    "accessoryPickerNearestName": "{name} · Najbližja",
     "voiceProfileNotesOnTheWay": "Vaši zapiski so na poti na začetni zaslon",
     "permissionPrimingNotificationsBody": "Omi pošilja povzetke pogovorov, opomnike za opravila in odgovore iz vaših aplikacij. To lahko kadar koli spremenite v nastavitvah.",
     "pairingWakeStepPress": "Pritisnite gumb in ga držite, dokler Omi ne zavibrira.",

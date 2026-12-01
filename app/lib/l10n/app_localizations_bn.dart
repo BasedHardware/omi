@@ -16086,11 +16086,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'সংরক্ষিত। নতুন কথোপকথন শুরু।';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · সবচেয়ে কাছে';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'মিউট / আনমিউট';
 
   @override
