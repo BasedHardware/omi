@@ -457,13 +457,13 @@ async def _manual_finish_admitted(
     # One end-to-end budget for the pass, from here: slot wait and every provider request count.
     deadline = time.monotonic() + fast_finish.PASS_DEADLINE_SECONDS
     try:
-        if (
-            not current.get('recording')
-            or not current.get('v3_manual_end_requested')
-            or current.get(NATIVE_MANUAL_STOP)
-        ):
+        if not current.get('recording') or not current.get('v3_manual_end_requested'):
+            return
+        if current.get(NATIVE_MANUAL_STOP):
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels('native_manual_stop').inc())
             return
         if not manual_end_marker_enabled():
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels('manual_end_marker_off').inc())
             return
         single = len(units) == 1
         recording_finish = bool(current.get(FINISH_RECORDING_FIELD))
@@ -483,7 +483,7 @@ async def _manual_finish_admitted(
             if skipped is None and conversation_id in _FAST_FINISH_STARTED:
                 skipped = 'already_started'
         if skipped is not None:
-            fast_finish.SKIPPED.labels(skipped).inc()
+            v3_metrics.safe_metric(lambda: fast_finish.SKIPPED.labels(skipped).inc())
             if not single:
                 v3_metrics.BATCH_MANUAL_END.labels('multi_unit_deferred').inc()
             return
