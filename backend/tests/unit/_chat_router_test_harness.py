@@ -154,6 +154,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     # registration (document.proto), so stub it like utils.feedback above.
     product_metrics = install('utils.product_metrics', ModuleType('utils.product_metrics'))
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
+    product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)

@@ -262,8 +262,16 @@ void main() {
       for (final price in [_offer.monthly!, _offer.yearly!]) {
         final card = find.byKey(Key('trial_paywall_${price.interval == 'year' ? 'yearly' : 'monthly'}'));
         await _tap(tester, card);
-        expect(find.descendant(of: card, matching: find.text(price.formatted)), findsOneWidget);
-        expect(find.text(l10n.billingTrialPrice(7, price.formatted, price.interval)), findsWidgets);
+        // Both cards lead with a per-month amount; the yearly card and its terms keep the yearly charge.
+        expect(find.descendant(of: card, matching: find.text(l10n.paywallTrialPerMonth(price.formattedPerMonth))),
+            findsOneWidget);
+        final terms = price.interval == 'year'
+            ? l10n.paywallTrialYearlyTerms(7, price.formattedPerMonth, price.formatted)
+            : l10n.billingTrialPrice(7, price.formatted, price.interval);
+        expect(find.text(terms), findsWidgets);
+        if (price.interval == 'year') {
+          expect(find.descendant(of: card, matching: find.textContaining(price.formatted)), findsOneWidget);
+        }
         expect(price.formatted, price.interval == 'year' ? r'US$269.91' : r'US$29.99');
         await _capture(tester, '${tag}_trial_${price.interval}_card');
         await _tap(tester, find.byKey(const Key('trial_paywall_cta')));

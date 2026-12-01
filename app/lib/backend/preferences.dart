@@ -630,9 +630,28 @@ class SharedPreferencesUtil {
   Future<void> btDeviceAdd(BtDevice value) async {
     if (value.id.isEmpty) return;
     final devices = _upsertBtDevice(value);
-    await saveStringList('btDevices', devices.map((device) => jsonEncode(device.toJson())).toList());
+    await _saveBtDevices(devices);
     await saveString('btDevice', jsonEncode(value.toJson()));
   }
+
+  /// Forgets a device: drops [id] from the saved list and clears the active device when it is [id].
+  /// The active entry is removed, not overwritten with an empty device, which the getter would
+  /// reject as corrupt and quarantine.
+  Future<void> btDeviceForget(String id) async {
+    if (id.isEmpty) return;
+    bool matches(BtDevice device) => device.id.toUpperCase() == id.toUpperCase();
+    // Read the list first: an install from before the list existed has only the active entry.
+    final remaining = btDevices.where((device) => !matches(device)).toList();
+    if (matches(btDevice)) {
+      final removal = _preferences?.remove('btDevice');
+      _deviceChanges.add(null);
+      await removal;
+    }
+    await _saveBtDevices(remaining);
+  }
+
+  Future<void> _saveBtDevices(List<BtDevice> devices) =>
+      saveStringList('btDevices', devices.map((device) => jsonEncode(device.toJson())).toList());
 
   List<BtDevice> _upsertBtDevice(BtDevice value) {
     final devices = btDevices;
@@ -729,6 +748,11 @@ class SharedPreferencesUtil {
   }
 
   bool get useCustomStt => customSttConfig.isEnabled;
+
+  /// The user chose on-device transcription (not another custom provider). Pendant audio
+  /// stored while offline then drains to the phone as phone-only custody and is transcribed
+  /// there; other custom providers keep today's behaviour (no automatic drain or upload).
+  bool get onDeviceSttSelected => useCustomStt && customSttConfig.provider == SttProvider.onDeviceWhisper;
 
   /// sttConfigId of the on-device config the paywall's "switch to free" saved, or ''.
   /// Lets a later paid plan release exactly that pin and never a user's own Custom STT.
@@ -1020,6 +1044,32 @@ class SharedPreferencesUtil {
     if (pinned) {
       await prefs.setBool(markerKey, true);
     }
+  }
+
+  /// The on-phone audio policy (ruling David 2026-11-29). [localAudioRecent] keeps the last 7 days
+  /// of confirmed audio, up to 2 GB, so recent conversations play from the phone. Empty is the
+  /// legacy behaviour (Auto-Remove Synced Copies) that upgraded installs keep. "Always" is
+  /// [unlimitedLocalStorageEnabled], under either policy.
+  static const localAudioRecent = 'recent';
+  String get localAudioRetention => getString('localAudioRetention');
+  set localAudioRetention(String value) => saveString('localAudioRetention', value);
+
+  /// The 7-day / 2 GB policy governs this install's confirmed audio ("Always" is off).
+  bool get localAudioRecentPolicy => localAudioRetention == localAudioRecent && !unlimitedLocalStorageEnabled;
+
+  /// New installs only: decided on the first launch that runs this build, like
+  /// [migrateAutoRemoveSyncedCopiesDefault]. Not yet onboarded means a new install, which gets the
+  /// 7-day policy; an onboarded install is an upgrade and keeps its current behaviour.
+  Future<void> migrateLocalAudioRetentionDefault() async {
+    const markerKey = 'localAudioRetentionDefaultMigrated';
+    final prefs = _preferences;
+    if (prefs == null) return;
+    if (prefs.getBool(markerKey) ?? false) return;
+    if (!(prefs.getBool('onboardingCompleted') ?? false)) {
+      // Policy first, marker second, so a crash re-runs instead of half-applying.
+      if (!await prefs.setString('localAudioRetention', localAudioRecent)) return;
+    }
+    await prefs.setBool(markerKey, true);
   }
 
   /// Retention window, in days, for synced phone-local copies.
@@ -1489,6 +1539,12 @@ class SharedPreferencesUtil {
   set speakerLabelLastUsedMs(Map<String, int> value) {
     saveString('speaker_label_last_used_ms', jsonEncode(value));
   }
+
+  /// The conversation player's speed (1×, 1.5× or 2×), kept across conversations. Any other stored
+  /// value plays at 1×.
+  double get playbackSpeed => getDouble('playbackSpeed', defaultValue: 1.0);
+
+  set playbackSpeed(double value) => saveDouble('playbackSpeed', value);
 
   /// The one-time "label all speakers, then tap Done" tip has been shown on this install.
   bool get speakerLabelingTipShown => getBool('speakerLabelingTipShown');

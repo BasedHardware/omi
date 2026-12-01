@@ -33,6 +33,7 @@ import sys
 import time
 import traceback
 from typing import Any, Mapping, Optional, Sequence
+from unittest.mock import patch
 
 from testing.pipeline_lab.scenario import budget as budgets
 from testing.pipeline_lab.scenario.checks import OUTCOMES, evaluate, outcome
@@ -78,6 +79,18 @@ def scenario_overlay(
         payload['strict'] = bool(payload.get('strict')) or extra.strict
         payload['name'] = f'scenario:{scenario.name}+{extra.name or "arm"}'
     return lab_overlay(Overlay.from_mapping(payload))
+
+
+def queue_models(scenario: Scenario) -> dict[str, Any]:
+    """``LoopbackTasks`` arguments for the scenario's ``queues`` block; nothing without one (the unmodelled
+    queue: no limit, no retries)."""
+    from testing.pipeline_lab.v3.tasks import QueueModel
+
+    if scenario.queues is None:
+        return {}
+    models = {name: QueueModel(**{k: v for k, v in limits.items()}) for name, limits in scenario.queues.limits.items()}
+    models.update({name: QueueModel(missing=True) for name in scenario.queues.missing})
+    return {'queues': models, 'default': QueueModel()}
 
 
 def seed_account(uid: str, enabled: bool = True) -> str:
@@ -164,6 +177,7 @@ async def run_scenario(
     trace_calls: bool = False,
     llm_requests: Optional[Any] = None,
     arm_overlay: Optional[Mapping[str, Any]] = None,
+    speakers: Optional[Any] = None,
 ) -> dict[str, Any]:
     from testing.pipeline_lab.chain.barrier import ExecutorBarrier
     from testing.pipeline_lab.chain.driver import ProductFinalizer
@@ -183,6 +197,8 @@ async def run_scenario(
     from testing.pipeline_lab.vector.index import NumericVectorIndex
 
     config = replace(LabStackConfig.from_env(), llm_proxy_url=llm_url, lab_root=out_dir / 'lab')
+    if speakers is not None:  # the speaker peer (speakers/scenario.py) is one more loopback peer
+        config = replace(config, extra_loopback_ports=(*config.extra_loopback_ports, *speakers.ports()))
     redis_lease = os.environ.get(REDIS_LEASE_ENV) or None  # read now: the lab environment clears os.environ
     trace_writes = os.environ.get(budgets.WRITE_SITES_ENV) == '1'
     events = plan_events(scenario)
@@ -209,7 +225,9 @@ async def run_scenario(
         barrier = ExecutorBarrier()
         barrier.instrument_product(stack)
         _record_processing_failures(stack, out_dir / 'processing_errors.log')
-        tasks = LoopbackTasks(clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row))
+        tasks = LoopbackTasks(
+            clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row), **queue_models(scenario)
+        )
         tasks.install(stack)
         install_emulator_size_errors(stack)
         counter = budgets.install(stack, env.firestore, budgets.OpCounter(write_sites=trace_writes))
@@ -220,10 +238,16 @@ async def run_scenario(
             from testing.pipeline_lab.scenario.reach import CallTrace
 
             trace = CallTrace().start()
+        if speakers is not None:
+            # The speaker peer's URLs, set after the overlay (its random port would make the overlay digest differ
+            # between repeats), and the staged-unit reads answered from this run's batch lane (speakers/scenario.py).
+            stack.enter_context(patch.dict(os.environ, speakers.env()))
+            env.decisions.record('speaker_peer', speakers.mode, 'lab_peer')
+            speakers.install(stack)
         if audio:  # audio_file recordings: their words through the lab's batch/sync lane code (scenario/audio.py)
             from testing.pipeline_lab.scenario.audio import materialize
 
-            scenario, result['audio'] = materialize(scenario, audio)
+            scenario, result['audio'] = materialize(scenario, audio, speakers=speakers)
         # Home (home.json): the product's own Home routes, called by ops before each checkpoint's snapshot
         # and here before the final one, inside this run's isolated emulator project and Redis database.
         home = HomeRecorder(uid=config.uid, out_dir=out_dir, offset=scenario.offset, now=clock.now)
@@ -235,10 +259,18 @@ async def run_scenario(
             home=home,
         )
         ops.install(stack)
+        ops.tasks = tasks
+        if speakers is not None and scenario.speakers is not None and scenario.speakers.truth is not None:
+            from testing.pipeline_lab.speakers.scenario import SpeakerScoring
+
+            ops.speaker_scoring = SpeakerScoring.for_scenario(scenario, audio or {})
+            ops.speaker_scoring.final_pass = speakers.final_pass
         ops.stt_sources = {row['label']: row['source'] for row in (result.get('audio') or {}).get('recordings', [])}
         clock.set(start)
         reset_lab_state(env.firestore, env.redis, config.uid, redis_lease=redis_lease)
         result['account'] = seed_account(config.uid, scenario.account.private_cloud_sync_enabled)
+        if speakers is not None:  # the enrolled gallery, through product writers (not counted)
+            speakers.seed_gallery(config.uid, clock.now())
         seeded = seed_history(env.firestore, config.uid, scenario) if scenario.seed else None
         if seeded is not None:
             ops.seeded = {handle for handle in seeded['visible'] + seeded['hidden']}
@@ -251,7 +283,26 @@ async def run_scenario(
                 raise RuntimeError('the lab uid is not admitted to conversations v3 under this overlay')
             horizon = max(e.instant for e in events) + (scenario.at(scenario.tail_seconds) - scenario.t0)
             clock.set(start)  # setup took real time on a ticking clock
-            driver = V3Driver(uid=config.uid, ops=ops, tasks=tasks, clock=clock, horizon=horizon, sweeps=True)
+            queues = scenario.queues
+            for filler in queues.filler if queues is not None else ():
+                tasks.fill(filler.queue, scenario.at(filler.at).timestamp(), filler.tasks, filler.seconds)
+            driver = V3Driver(
+                uid=config.uid,
+                ops=ops,
+                tasks=tasks,
+                clock=clock,
+                horizon=horizon,
+                sweeps=True,
+                **(
+                    {
+                        'task_seconds': queues.task_seconds,
+                        'model_call_seconds': queues.llm_call_seconds,
+                        'model_calls': (lambda: len(llm_requests())) if llm_requests is not None else None,
+                    }
+                    if queues is not None
+                    else {}
+                ),
+            )
             llm_before = len(llm_requests()) if llm_requests is not None else 0
             counter.start()
             report = await driver.run(events)  # type: ignore[arg-type] - scenario events quack like arrivals
@@ -274,9 +325,8 @@ async def run_scenario(
                 paging = await asyncio.to_thread(page)
                 timings['paging'] = round(time.perf_counter() - mark, 3)
             counter.stop()
-            llm_paths = [row.get('path', '') for row in (llm_requests() if llm_requests is not None else [])][
-                llm_before:
-            ]
+            llm_rows = (llm_requests() if llm_requests is not None else [])[llm_before:]
+            llm_paths = [row.get('path', '') for row in llm_rows]
         finally:
             clear_admission(config.uid)
             if trace is not None:
@@ -332,6 +382,9 @@ async def run_scenario(
         stand_ins=ops.stand_ins,
         stand_in_sources=ops.stand_in_sources,
         home=home.summary(),
+        queues=tasks.stats(),
+        # Requests to the fake gateway by the model name they carried (a lane name; counts only).
+        llm_models=_count_by(str(row.get('model') or '') for row in llm_rows),
         driver=report.summary(),
         warnings=report.warnings,
         notifications=len(sinks.notifications),
@@ -339,8 +392,17 @@ async def run_scenario(
     )
     from testing.pipeline_lab.scenario.standins import audio_steps, stand_in_notes
 
+    if speakers is not None:
+        result['speakers'] = speakers.summary()
     result.update(stand_in_notes=stand_in_notes(result), audio_steps=audio_steps(result))
     return result
+
+
+def _count_by(names: Any) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def _parse(at: str) -> datetime:
@@ -349,6 +411,9 @@ def _parse(at: str) -> datetime:
 
 def _short_ref(ref: str) -> str:
     # Task names carry a hash of the lab uid and a minute; the minute is enough to read the timeline.
+    for stage in ('summary', 'memory'):  # a split stage's own task (utils/conversations/v3/triggers.py)
+        if ref.startswith(f'conversations-v3-{stage}-'):
+            return stage
     return 'reconcile' if ref.startswith('conversations-v3-') else ref
 
 
@@ -359,6 +424,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument('--clock', choices=('frozen', 'tick'), default='frozen')
     parser.add_argument('--stt', choices=('replay', 'record-vendor', 'record-local'), default='replay')
     parser.add_argument('--stt-budget-usd', type=float, default=None)
+    parser.add_argument('--windows', choices=('vad', 'fixed'), default='vad', help='record-local: how audio is cut')
+    parser.add_argument(
+        '--speakers', choices=('replay', 'record-local'), default='replay', help='speaker peer cassette mode'
+    )
     parser.add_argument('--trace-calls', action='store_true', help='write called_files.json (scenario/reach.py)')
     parser.add_argument(
         '--arm-overlay', help='a `scenario compare` arm: lab overlay JSON applied on top of the scenario env'
@@ -396,10 +465,19 @@ def _run_main(args: argparse.Namespace, out: Path, started: float) -> int:
         scenario = load_scenario(args.file)
         arm_overlay = json.loads(Path(args.arm_overlay).read_text()) if args.arm_overlay else None
         # Before the lab environment: recording on a miss may need the ambient env and network.
-        audio = prepare(scenario, mode=args.stt, budget_usd=args.stt_budget_usd)
+        # The env the product runs under (production profile, scenario env, arm env): stt routing decides with it.
+        env = dict(scenario_overlay(scenario, product_runtime_env(), arm_overlay).env)
+        audio = prepare(scenario, mode=args.stt, budget_usd=args.stt_budget_usd, windows=args.windows, env=env)
         from testing.pipeline_lab.llm_proxy.fake_upstream import FakeUpstream
 
-        upstream = FakeUpstream().start()
+        speakers = None
+        if scenario.speakers is not None:  # before the lab env: the peer's cassette root needs the ambient env
+            from testing.pipeline_lab.speakers.scenario import ScenarioSpeakers
+
+            files = tuple(rec.audio_file for rec in scenario.audio_recordings)
+            speakers = ScenarioSpeakers.start(scenario.speakers, args.speakers, audio_files=files)
+        failures = [{'model': rule.model, 'times': rule.times, 'status': rule.status} for rule in scenario.llm_failures]
+        upstream = FakeUpstream(**({'failures': failures} if failures else {})).start()
         try:
             result = asyncio.run(
                 run_scenario(
@@ -411,10 +489,15 @@ def _run_main(args: argparse.Namespace, out: Path, started: float) -> int:
                     trace_calls=args.trace_calls,
                     llm_requests=lambda: list(upstream.requests),
                     arm_overlay=arm_overlay,
+                    speakers=speakers,
                 )
             )
+            if failures:
+                result['llm_failures'] = upstream.failures_served()
         finally:
             upstream.stop()
+            if speakers is not None:
+                speakers.stop()
     except AudioError as error:
         result = {'scenario': Path(args.file).stem, 'outcome': 'error', 'error': str(error)}
     except Exception as error:  # noqa: BLE001 - reported as the scenario's error outcome

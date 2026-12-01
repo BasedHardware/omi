@@ -31,6 +31,7 @@ JOB_PREFIX = 'bp_wh_'
 BUNDLE_KIND = 'record_wal_bundle'
 FILE_KIND = 'record_wal_file'
 PENDING_REASON = 'source_alignment_pending'
+SETTLED_REASON = 'source_alignment_settled'
 FENCE_SECONDS = 600
 
 
@@ -315,9 +316,89 @@ def check_fence(client, namespace, fence):
     return run_transactional(client, check)
 
 
+def settle(client, namespace, uid, job_id, method):
+    """Phase 2: settle every still-pending file of one accepted bundle.
+
+    Runs only after phase 1 committed every exact original. Re-checks owner,
+    privacy generation and upload context; a changed context keeps the files
+    held. Releases each file's pending-capacity reservation and removes it from
+    pending discovery (``wal_pending_since``). The originals stay retained.
+    Idempotent: a settled bundle is returned unchanged.
+    """
+    ref = _ref(client, namespace, job_id)
+
+    @firestore.transactional
+    def run(tx):
+        bundle = ref.get(transaction=tx).to_dict() or {}
+        if bundle.get('owner_id') != uid or bundle.get('state') != 'accepted':
+            raise HandoffConflict('settlement needs an accepted bundle')
+        if bundle.get('schema') != SCHEMA or bundle.get('version') != VERSION:
+            raise HandoffConflict('unsupported custody receipt schema')
+        if bundle.get('settled_at'):
+            return bundle
+        _, protection, row = check_owner_authority(
+            client,
+            tx,
+            uid,
+            bundle['conversation_id'],
+            bundle['source'],
+            bundle['client_device_id'],
+            bundle['privacy_generation'],
+        )
+        if protection != bundle['data_protection_level']:
+            raise BatchPrivacyBlocked('data_protection_changed')
+        if row.get(SETTLED_FIELD) is True:
+            raise HandoffConflict('duplicate settlement owns the record')
+        rows = []
+        for entry in bundle['files']:
+            file_ref = _file_ref(client, namespace, entry['file_id'])
+            data = file_ref.get(transaction=tx).to_dict() or {}
+            if data.get('kind') != FILE_KIND or data.get('owner_id') != uid or not data.get('receipt'):
+                raise HandoffConflict('settlement needs every committed original')
+            rows.append((file_ref, data))
+        pending = [
+            (file_ref, data) for file_ref, data in rows if (data.get('obligation') or {}).get('state') == 'pending'
+        ]
+        charges = [data['quota_bytes'] for _, data in pending if 'quota_bytes' in data]
+        ledgers = capacity.read_ledgers(client, tx, uid) if charges else None
+        # All reads above, all writes below (including on retries).
+        now = time.time()
+        for file_ref, data in pending:
+            kept = {k: v for k, v in data.items() if k not in {'outbox', 'wal_pending_since', 'quota_bytes'}}
+            obligation = {**data['obligation'], 'state': 'settled', 'settled_at': now, 'settlement': method}
+            tx.set(file_ref, {**kept, 'obligation': obligation})
+        if ledgers is not None:
+            capacity.write_release(tx, *ledgers, charges)
+        settled = {**bundle, 'settled_at': now, 'settlement': method}
+        tx.set(ref, settled)
+        return settled
+
+    return run_transactional(client, run, transient=True)
+
+
+def settled_result():
+    # Same body as the covered 200 (``batch_coverage.covered_response``): no new
+    # transcript, because the record already holds this audio's transcript.
+    return {'new_memories': [], 'updated_memories': [], 'failed_segments': 0, 'total_segments': 0, 'errors': []}
+
+
 def status(receipt):
-    # Phase 1 deliberately has no completion path. An old native job's result
-    # cannot discharge these original files; phase 2 must settle every file.
+    if receipt.get('settled_at'):
+        return {
+            'job_id': receipt['job_id'],
+            'status': 'completed',
+            'total_files': len(receipt['files']),
+            'total_segments': 0,
+            'processed_segments': 0,
+            'successful_segments': 0,
+            'failed_segments': 0,
+            'result': settled_result(),
+            'poll_after_ms': 0,
+            'lane': 'backfill',
+            'reason_code': SETTLED_REASON,
+        }
+    # Not yet settled: phase 2 settles at upload time when the record covers
+    # every file; otherwise the originals stay held with a pending obligation.
     return {
         'job_id': receipt['job_id'],
         'status': 'processing',

@@ -159,6 +159,9 @@ class PgSimStore(SimStore):
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return self.pg.oldest_admissible_ready(priority, now)
 
+    def aged_ready(self, now: float, limit: int) -> list[dict]:
+        return self.pg.aged_ready(now, limit)
+
     def oldest_retry(self, priority: int) -> float | None:
         return self.pg.oldest_retry(priority)
 
@@ -211,6 +214,7 @@ class PgSimStore(SimStore):
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         return self.pg.projection_page(
             limit,

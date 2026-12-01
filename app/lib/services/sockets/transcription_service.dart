@@ -16,6 +16,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/on_device_apple_provider.dart';
@@ -338,6 +339,11 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       'capture_root': root,
       'clock_epoch': epoch,
       'source_frame': ordinal,
+      if (frame.ringMark != null && WalSourcePositions.enabled) 'ring_mark': frame.ringMark,
+      if (frame.micSampleStart != null && WalSourcePositions.enabled) ...{
+        'mic_sample': frame.micSampleStart,
+        'mic_epoch': frame.micEpoch
+      },
       'byte_length': frame.payload.length,
     });
     final socket = _socket;

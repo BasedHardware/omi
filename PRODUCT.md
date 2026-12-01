@@ -56,16 +56,14 @@ ledger lives in
 
 ## Mobile own-voice enrollment direction
 
-Keep speech-profile enrollment in first-run onboarding. Offer four optional
-sentence starters to reduce the effort of speaking, plus alternatives and Skip.
-Personal-life answers are never enrollment requirements. Prompt completion,
-audio activity, voice enrollment, and confirmed answer saving have separate
-visible states. Users review and choose which transcribed statements to keep.
-Next starts the following prompt automatically. The fourth answer is a qualitative
-goal and is saved through the goal system, separately from personal memories.
-Review uses one Save and finish action with automatic completion. Goal wording
-is conservatively cleaned before review and can be edited or restored.
-A successful upload, not navigation through All Done, is the enrollment outcome.
+There is one voice-teaching experience (David, 2026-11-28): free talk. First
+run's "Tell Omi about your week" step, Home's "Teach Omi your voice" card and
+Settings > Voice Profile all show the same screen. The reader talks about
+anything while the live transcript comes in, through their Omi when one is
+connected, else the phone microphone. Continue turns the talk into a real
+conversation on Home and uploads it as the voice sample; Skip is always there.
+Personal-life content is never an enrollment requirement. A successful upload,
+not Continue, is the enrollment outcome.
 The [approach and verification plan](.github/agent-docs/mobile-voice-enrollment.md)
 describes the capture, memory consent, and quality boundaries.
 
@@ -140,13 +138,11 @@ continuations are reaped through content/lock/revision fences on reconnect. Hist
 distinct targets and anonymous cross-device discovery remain separate follow-ups.
 
 
-## Proposed recorded-time episode policy
+## Recorded time
 
 Every capture belongs on the user's timeline at its recorded time, regardless
-of device or upload delay (David, 2026-10-29). A late capture joins an episode
-covering that recorded interval, including a closed episode. If none covers it,
-it forms a closed historical episode. Episodes use a four-hour recorded span
-cap and a thirty-minute recorded quiet close. Processing timestamps never own
-episode boundaries, activity or live elapsed time. Ownership is exposed by
-`backend/utils/episodes/timeline.py`; behavior and rollback are documented in
-`backend/utils/episodes/ARCHITECTURE.md`.
+of device or upload delay (David, 2026-10-29). Processing timestamps never own
+a conversation's recorded span. Episodes, which grouped conversations into
+recorded-time occasions, were retired and their engine deleted (SCA-5535,
+2026-11-29); `/v1/episodes*` keep their paths for released clients and answer
+as disabled.

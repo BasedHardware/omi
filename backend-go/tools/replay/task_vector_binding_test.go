@@ -133,7 +133,7 @@ func TestCopiedNotesReceiptFailsWithValidTaskBinding(t *testing.T) {
 	stamp := mustMap(singleObject(objectField(documentField(g, "structured"), "action_items"))["created_at"])
 	stamp["$timestamp"] = g.Started.Add(time.Second + time.Nanosecond).Format(time.RFC3339Nano)
 
-	diffs, _ := compareObservationsForRun(py, g, nil, nil)
+	diffs := compareObservationsForRun(py, g, nil, nil)
 	var clockAllowed, hashReported bool
 	for _, d := range diffs {
 		switch d.Path {

@@ -243,6 +243,8 @@ void main() {
       final stored = (await world.wal.syncs.phone.getAllWals()).single;
       expect(stored.captureRoot, rootBefore);
       final storedClaim = '${stored.captureRoot}/${stored.sourceClockEpoch}/${stored.sourceFrameStart}';
+      expect(stored.micSampleStart, 0);
+      expect(stored.micEpoch, isNotNull);
 
       world.killProcess();
       world.connected = true;
@@ -250,8 +252,11 @@ void main() {
 
       final reloaded = (await world.wal.syncs.phone.getAllWals()).single;
       expect(reloaded.captureRoot, rootBefore);
+      expect(reloaded.micEpoch, stored.micEpoch);
       final walPath = await Wal.getFilePath(reloaded.filePath);
       final header = jsonDecode(captureEvidenceUploadHeader([reloaded], [File(walPath!)])!);
+      expect(header['files'].single['position']['epoch'], stored.micEpoch);
+      expect(header['files'].single['position']['sample'], 0);
       expect(
         '${header['files'].single['capture_root']}/${header['files'].single['clock_epoch']}/${header['files'].single['source_frame_start']}',
         storedClaim,
@@ -382,6 +387,9 @@ void main() {
       final records = evidenceRecords();
       expect(records, hasLength(200));
       expect(singleRoot(records), root);
+      expect(records.first['mic_epoch'], isNotNull);
+      expect(records.last['mic_epoch'], isNot(records.first['mic_epoch']));
+      expect(records[100]['mic_sample'], 0);
       expect([for (final r in records) r['source_frame']], List.generate(200, (i) => i));
 
       world.setConnected(false);
@@ -414,6 +422,7 @@ void main() {
       final root = wal.captureRoot;
       expect(wal.sourceFrameStart, 0);
       expect(wal.totalFrames, 3, reason: 'two full frames plus one zero-padded tail');
+      expect(wal.micSampleStart, isNull, reason: 'the padded tail cannot negotiate a whole-file sample receipt');
       final walPath = await Wal.getFilePath(wal.filePath);
       final bytes = await File(walPath!).readAsBytes();
       var offset = 0;

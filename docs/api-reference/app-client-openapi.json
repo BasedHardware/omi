@@ -55702,7 +55702,7 @@
                 }
               }
             },
-            "description": "Transient provider failure; the in-progress conversation is recoverable and may be retried"
+            "description": "Transient provider failure or a refused processing write (stale source, lost lease, or another writer); the conversation is recoverable and may be retried"
           }
         },
         "security": [
@@ -68195,6 +68195,16 @@
                 }
               ],
               "title": "Timezone"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_transcript",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Transcript",
+              "type": "boolean"
             }
           }
         ],
@@ -92862,6 +92872,16 @@
           "404": {
             "$ref": "#/components/responses/Error404"
           },
+          "409": {
+            "description": "Visibility write contention exhausted its retry budget",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -92871,6 +92891,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Visibility write temporarily unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

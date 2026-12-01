@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -17,6 +19,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import '../support/faulting_wal_writer.dart';
 
@@ -1013,8 +1016,9 @@ void main() {
     });
   });
 
-  test('after restart a shared conversation uploads one session while the other waits for custody', () async {
-    var now = DateTime.utc(2026, 11, 20);
+  test('after restart one session honors a 30-minute custody wait while the other uploads', () async {
+    final waitStartedAt = DateTime.utc(2026, 11, 20);
+    var now = waitStartedAt;
     const owner = 'record-wait-owner';
     await SharedPreferencesUtil().saveString('uid', owner);
     var canAccept = false;
@@ -1038,7 +1042,7 @@ void main() {
               uploadAttempts.add(files.map((file) => file.uri.pathSegments.last).toList());
               if (recordingSessionId == 'waiting-session' && !canAccept) {
                 throw const SyncUploadHttpException(503, 'Custody pending',
-                    reasonCode: 'record_capture_pending', recordingWaitSeconds: 30);
+                    reasonCode: 'record_capture_pending', recordingWaitSeconds: 1800);
               }
               return UploadFilesResult.queued('accepted-$recordingSessionId');
             },
@@ -1059,6 +1063,7 @@ void main() {
     await expectLater(first.syncWal(wal: waiting), throwsA(isA<SyncUploadHttpException>()));
     expect(waiting.status, WalStatus.miss);
 
+    now = waitStartedAt.add(const Duration(minutes: 6));
     final restarted = createLedger()..testWals = await WalFileManager.loadWals();
     final restored = restarted.testWals.singleWhere((wal) => wal.recordingSessionId == 'waiting-session');
     final retainedFile = File('${tempDir.path}/${restored.filePath}');
@@ -1078,7 +1083,11 @@ void main() {
     expect(await retainedFile.readAsBytes(), [1, 0, 0, 0, 42]);
 
     canAccept = true;
-    now = now.add(const Duration(seconds: 37));
+    now = waitStartedAt.add(const Duration(minutes: 29, seconds: 59));
+    await expectLater(restarted.syncWal(wal: restored), throwsA(isA<SyncRecordingWaitException>()));
+    expect(uploadAttempts, hasLength(2));
+
+    now = waitStartedAt.add(const Duration(minutes: 30));
     await restarted.syncAll();
 
     expect(uploadAttempts.last, ['waiting.bin']);
@@ -1146,6 +1155,48 @@ void main() {
       expect(pauses, isEmpty, reason: 'the server already scoped the pause; no local backoff on top');
       expect(sync.testWals.every((wal) => wal.status == WalStatus.miss), isTrue,
           reason: 'a 503 consumes no retry budget');
+    });
+
+    test('a 503 failure line in the shared debug log carries the server reason and pacing', () async {
+      // Customer logs showed only "Server is temporarily unavailable": the reason the app
+      // already parsed from the response was never written, so support could not tell an
+      // Omi refusal from platform shedding without server-side logs.
+      await DebugLogManager.setEnabled(true);
+      addTearDown(() => DebugLogManager.setEnabled(false));
+
+      Future<Map<String, dynamic>> failureLine(SyncUploadHttpException failure) async {
+        await DebugLogManager.clear();
+        final sync = await buildDrain(failure: () => failure, pauses: <Duration>[], attempts: <List<String>>[]);
+        await sync.syncAll();
+        Map<String, dynamic>? extra;
+        for (var attempt = 0; attempt < 100 && extra == null; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final lines = await (await DebugLogManager.getLogFile())!.readAsLines();
+          for (final line in lines) {
+            final entry = jsonDecode(line) as Map<String, dynamic>;
+            if (entry['message'] case final String message when message.startsWith('Local upload HTTP failure')) {
+              extra = entry['extra'] as Map<String, dynamic>;
+            }
+          }
+        }
+        expect(extra, isNotNull, reason: 'the refused batch must reach the shared debug log');
+        return extra!;
+      }
+
+      // The recording-scoped wait the server answers while live-record coverage is unproven.
+      final scoped = await failureLine(const SyncUploadHttpException(503, 'Server is temporarily unavailable',
+          reasonCode: recordCapturePending, retryAfterSeconds: 30, recordingWaitSeconds: 1800));
+      expect(scoped['statusCode'], 503);
+      expect(scoped['reasonCode'], recordCapturePending);
+      expect(scoped['retryAfterSeconds'], 30);
+      expect(scoped['recordingWaitSeconds'], 1800);
+
+      // A platform 5xx carries no Omi reason; its line must say so by omission.
+      final platform = await failureLine(const SyncUploadHttpException(503, 'Server is temporarily unavailable'));
+      expect(platform['statusCode'], 503);
+      expect(platform.keys, isNot(contains('reasonCode')));
+      expect(platform.keys, isNot(contains('retryAfterSeconds')));
+      expect(platform.keys, isNot(contains('recordingWaitSeconds')));
     });
 
     test('a 503 without Retry-After pauses between batches with a growing backoff', () async {
