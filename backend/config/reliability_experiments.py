@@ -44,6 +44,7 @@ ONE_CAPTURE_TRANSPORT_FLAG_KEY = 'one_capture_transport'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
+OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -204,6 +205,16 @@ EXPERIMENTS = {
         'intake decide through one helper (unsupported_declaration_kept). Off, every declaration of such a user '
         'is dropped: the upload is admitted as multi on the GPU route, each unit is probed, and a unit the probe '
         'names unsupported is refused by the worker and waits for the recovery sweep.'
+    ),
+    OUTLINE_KEEP_STORED_FLAG_KEY: (
+        'A live builder or on-open pass keeps the stored outlines of stretches it did not visit, instead of '
+        'replacing the stored list with only the stretches it loaded. A later pass that loads such a stretch '
+        'again with the same lines and the same prompt reuses the stored outline instead of paying for the same '
+        'model call (and, on a third visit, instead of taking the fallback outline, since a cache key gets two '
+        'model attempts). Kept: successful model outlines only (no failed outline, no '
+        'timing preview), newest first, within 128 rows and 256 KiB. The cache key is unchanged, so a stretch '
+        'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
+        'writes only the outlines of the stretches it visited, as on main.'
     ),
 }
 
