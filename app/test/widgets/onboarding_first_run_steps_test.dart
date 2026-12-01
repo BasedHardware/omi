@@ -45,6 +45,8 @@ class _Capture implements ActivationCapture, VoiceSampleProgress {
   @override
   ValueListenable<String> get liveText => live;
   @override
+  ValueListenable<String> get heardText => live;
+  @override
   ValueListenable<double> get level => ValueNotifier(0);
   @override
   ValueListenable<double> get voiceProgress => voice;
