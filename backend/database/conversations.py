@@ -5556,7 +5556,7 @@ def assign_sync_conversation(
     timing: bool = False,
     defer_index: Callable[[str, str, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
-    allow_go_finalization: bool = False,
+    can_pin_go_source: Callable[[], bool] | None = None,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
@@ -5648,7 +5648,7 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
-                allow_go_finalization=allow_go_finalization,
+                can_pin_go_source=can_pin_go_source,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
             )

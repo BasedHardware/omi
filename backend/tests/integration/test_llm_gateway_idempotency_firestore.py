@@ -108,12 +108,19 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
     monkeypatch.setattr(conversations_db, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
     monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true' if hold_on else 'false')
     monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.example.invalid', 'fixture'))
-    monkeypatch.setattr(go_finalization.users_db, 'is_byok_active', lambda _: False)
+    byok_lookups = []
+
+    def is_byok_active(owner):
+        byok_lookups.append(owner)
+        return False
+
+    monkeypatch.setattr(go_finalization.users_db, 'is_byok_active', is_byok_active)
     monkeypatch.setattr(rollout, '_switch', rollout._Switch(lambda: {'percents': {rollout.RAMP_NAME: 100}}))
     monkeypatch.setattr(
         rollout.policy, 'in_rollout_cohort', lambda owner, cohort, **_: owner == uid and cohort == rollout.COHORT
     )
-    assert not go_finalization.allow_new_source('outside-fixture-allowlist')
+    assert not go_finalization.select_new_source('outside-fixture-allowlist')
+    assert go_finalization.select_new_source(uid)
     now = datetime.now(timezone.utc)
     start = now - timedelta(minutes=1)
     incoming = {
@@ -139,12 +146,13 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
         uid,
         incoming,
         firestore_client=source,
-        allow_go_finalization=go_finalization.allow_new_source(uid),
+        can_pin_go_source=go_finalization.new_source_byok_check(uid),
         defer_index=lambda *args: None,
     )
     assert created
     row = source.collection('users').document(uid).collection('conversations').document(assigned['id'])
     if hold_on:
+        assert not byok_lookups
         original = row.get().to_dict()
         hold = original[processing_hold.FIELD]
         assert hold[processing_hold.GO_CANDIDATE] and 'finalization_engine' not in original
@@ -173,6 +181,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
             try:
                 assert callback.enrich_conversation(uid, row.id, 'en') is None
                 assert context['defer_reason'] == 'quiet_wait' and not requests and not admissions
+                assert not byok_lookups
                 assert row.get().to_dict() == original
                 clock[0] = quiet_at
                 with pytest.raises(FirstSummaryCallbackPending):
@@ -183,6 +192,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
         assert admissions == [('go', 'admitted')]
     else:
         assert assigned['finalization_engine'] == 'pending'
+    assert byok_lookups == [uid]
 
     provider_ref = ProviderRef(provider='openai', model='fixture-notes')
     provider = FakeChatCompletionProvider(
