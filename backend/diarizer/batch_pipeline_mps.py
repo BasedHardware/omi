@@ -20,6 +20,7 @@ so the failure unit stays the pod, as it is today.
 from contextlib import contextmanager
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,6 +29,11 @@ from typing import Callable, Iterator
 logger = logging.getLogger(__name__)
 
 MPS_ENABLED_ENV = 'BATCH_PIPELINE_MPS_ENABLED'
+# Optional per-client device memory cap, e.g. '7G' (MPS set_default_device_pinned_mem_limit).
+# Unset means no cap. Three processes need one so allocator caches cannot outgrow the device;
+# a long-unit dev bench measured 4.73 GiB allocated per process with a 7G cap never reached.
+MPS_CLIENT_MEMORY_ENV = 'BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT'
+_MEMORY_LIMIT = re.compile(r'^[1-9][0-9]{0,4}[MG]$')
 CONTROL = 'nvidia-cuda-mps-control'
 # GKE mounts the node driver's userspace tools here in GPU containers.
 DRIVER_BIN = '/usr/local/nvidia/bin'
@@ -72,6 +78,22 @@ def mps_daemon(
         shutil.rmtree(root, ignore_errors=True)
         yield {}
         return
+    limit = os.getenv(MPS_CLIENT_MEMORY_ENV, '').strip().upper()
+    if limit and _MEMORY_LIMIT.match(limit):
+        try:
+            capped = run(
+                [binary],
+                input=f'set_default_device_pinned_mem_limit 0 {limit}\n'.encode(),
+                env=daemon_env,
+                capture_output=True,
+                timeout=CONTROL_TIMEOUT_SECONDS,
+            )
+            ok = capped.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        logger.info('event=batch_worker_mps_memory_limit limit=%s outcome=%s', limit, 'set' if ok else 'failed')
+    elif limit:
+        logger.warning('event=batch_worker_mps_memory_limit outcome=invalid')
     logger.info('event=batch_worker_mps outcome=started processes=%d', processes)
     try:
         yield env

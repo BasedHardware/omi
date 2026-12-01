@@ -121,3 +121,26 @@ def test_supervisor_children_inherit_the_mps_env(monkeypatch):
         runtime.main()
     assert exit_info.value.code == 0
     assert seen == {'processes': 3, 'CUDA_MPS_PIPE_DIRECTORY': '/tmp/p', 'CUDA_MPS_LOG_DIRECTORY': '/tmp/l'}
+
+
+def test_memory_limit_is_set_before_clients_start(monkeypatch):
+    monkeypatch.setenv(mps.MPS_CLIENT_MEMORY_ENV, '7g')
+    run = Runner()
+    with mps.mps_daemon(3, run=run, which=which) as env:
+        assert env
+        assert [call[1].get('input') for call in run.calls] == [None, b'set_default_device_pinned_mem_limit 0 7G\n']
+
+
+@pytest.mark.parametrize('value', ['7', '7T', '0G', 'lots', '1 G'])
+def test_invalid_memory_limit_is_ignored(monkeypatch, value):
+    monkeypatch.setenv(mps.MPS_CLIENT_MEMORY_ENV, value)
+    run = Runner()
+    with mps.mps_daemon(2, run=run, which=which) as env:
+        assert env
+        assert len(run.calls) == 1
+
+
+def test_unset_memory_limit_sends_no_cap():
+    run = Runner()
+    with mps.mps_daemon(2, run=run, which=which):
+        assert len(run.calls) == 1

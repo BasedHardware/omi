@@ -118,7 +118,11 @@ missing binary or a failed start logs `event=batch_worker_mps outcome=unavailabl
 and leaves time-slicing; `BATCH_PIPELINE_MPS_ENABLED=false` is the kill switch.
 A fatal GPU fault in one MPS client can end its siblings' contexts, which the
 supervisor already answers by replacing the pod. After the children drain, the
-supervisor sends the daemon `quit`.
+supervisor sends the daemon `quit`. `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`
+(for example `7G`, unset by default) caps each client's device memory through
+MPS `set_default_device_pinned_mem_limit`; three processes need it so allocator
+caches cannot outgrow the L4 (long-unit dev bench: 4.73 GiB allocated per
+process, 16.5 GB device peak with three capped clients).
 
 Host memory scales with the count: the chart takes pod resources from
 `processResources.<count>` and refuses a count without an entry. Two processes
