@@ -36,7 +36,7 @@ def compare_and_swap(
             return result
         try:
             uid = new.get('uid') if new is not None else None
-            if uid and (guard_deletion or old is None or old.get('uid') != uid):
+            if new is not None and uid and (guard_deletion or old is None or old.get('uid') != uid):
                 _write_live_binding(client, ref, uid, new, snapshot.update_time if old is not None else None)
             elif old is None:
                 ref.create(new)
