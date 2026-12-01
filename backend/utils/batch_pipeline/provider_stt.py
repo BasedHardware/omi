@@ -920,7 +920,11 @@ class ProviderSttStage:
             # The executor can still return a plan after the waiter is cancelled. It never reaches the vendor.
             plan = await _drain_slot_task(preparation)
             if isinstance(plan, _Call) and plan.slot_lease is not None:
-                await _drain_slot_task(asyncio.ensure_future(run_sync(self._release_call_slot, plan)))
+                release = asyncio.ensure_future(run_sync(self._release_call_slot, plan))
+                try:
+                    await asyncio.shield(release)
+                except asyncio.CancelledError:
+                    await _drain_slot_task(release)
             raise
         if isinstance(plan, UnitOutcome):
             return plan

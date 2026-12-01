@@ -589,10 +589,15 @@ def test_same_clock_adoption_and_renewal_fence_the_previous_owner(make):
 async def test_cancelled_waiter_releases_plan_returned_by_executor(store):
     prepared = asyncio.Event()
     return_prepared = asyncio.Event()
+    releasing = asyncio.Event()
+    allow_release = asyncio.Event()
     calls = []
     h, stage = overflow_stage(store, Clock(), vh.MemoryStore(), Audio(), stt=lambda *a, **k: calls.append(a))
 
     async def run_sync(fn, *args):
+        if fn == stage._release_call_slot:
+            releasing.set()
+            await allow_release.wait()
         result = fn(*args)
         if stage._prepare in args:
             prepared.set()
@@ -603,9 +608,15 @@ async def test_cancelled_waiter_releases_plan_returned_by_executor(store):
     try:
         await asyncio.wait_for(prepared.wait(), timeout=5)
         delivery.cancel()
+        return_prepared.set()
+        await asyncio.wait_for(releasing.wait(), timeout=5)
+        delivery.cancel()
+        await asyncio.sleep(0)
+        assert not delivery.done()
         assert h.reserve_slot('modulate', 'next') is None
     finally:
         return_prepared.set()
+        allow_release.set()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(delivery, timeout=5)
     assert calls == [] and h.reserve_slot('modulate', 'next') is not None
