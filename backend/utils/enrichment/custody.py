@@ -26,7 +26,7 @@ def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool 
     """Retire privacy-fenced work. Return None for a superseded push."""
     return mutate_with_privacy_fence(
         document_id,
-        lambda row, _load_created_at: (row, False),
+        lambda row, _load_created_at, _source: (row, False),
         wake_token=wake_token,
         stale=None if wake_token is not None else False,
         blocked=True,
@@ -35,7 +35,7 @@ def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool 
 
 def mutate_with_privacy_fence(
     document_id: str,
-    operation: Callable[[Row, Callable[[], object]], tuple[Row | None, ResultT]],
+    operation: Callable[[Row, Callable[[], object], Row | None], tuple[Row | None, ResultT]],
     *,
     wake_token: str | None,
     stale: GateResultT,
@@ -56,7 +56,8 @@ def mutate_with_privacy_fence(
         # The active wake and sweeper still check privacy before acting.
         if not row or (wake_token is not None and row.get('task_token') != wake_token):
             return stale
-        created_at_by_id: dict[str, Any] = {}
+        live_sources: dict[str, Row] = {}
+        source = None
         if not row.get('dormant') or outbox.ownership_parked(row):
             try:
                 assert_batch_write_allowed(
@@ -64,8 +65,9 @@ def mutate_with_privacy_fence(
                     transaction,
                     row['uid'],
                     conversation_ids=[row['conversation_id']],
-                    conversation_created_at_out=created_at_by_id,
+                    live_conversations_out=live_sources,
                 )
+                source = live_sources.get(row['conversation_id'])
             except BatchPrivacyBlocked as error:
                 # Invalid topology is not evidence of user deletion. The real
                 # callback defers unresolved redirects without forgetting debt.
@@ -76,11 +78,11 @@ def mutate_with_privacy_fence(
         def load_created_at():
             conversation_id = row['conversation_id']
             # A memo hit can authorize the claim without reading the source.
-            if conversation_id in created_at_by_id:
-                return created_at_by_id[conversation_id]
+            if conversation_id in live_sources:
+                return live_sources[conversation_id].get('created_at')
             return age_gate.conversation_created_at(row, client, transaction=transaction)
 
-        updated, result = operation(row, load_created_at)
+        updated, result = operation(row, load_created_at, source)
         if updated is None:
             transaction.delete(ref)
         elif updated != row:

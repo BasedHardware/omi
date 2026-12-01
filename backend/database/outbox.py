@@ -93,8 +93,8 @@ class Outbox(Protocol):
 
     def claim_key(self, row_id: str, wake_token: str, lease_seconds: float, *, now: float) -> Claim | Outcome:
         """A wrong wake token returns ``Outcome.STALE``; a live foreign lease returns ``Outcome.BUSY``; a row that is
-        not yet due is re-armed (new wake created by the outbox) and returns ``Outcome.DEFERRED``; a privacy-fenced
-        or deleted row is closed and returns ``Outcome.DISCARDED``."""
+        rescheduled or parked returns ``Outcome.DEFERRED``; a privacy-fenced or deleted row returns
+        ``Outcome.DISCARDED``. The outbox can settle an existing terminal receipt and return ``Outcome.DONE``."""
         ...
 
     def heartbeat(self, claim: Claim, lease_seconds: float, *, now: float) -> bool: ...

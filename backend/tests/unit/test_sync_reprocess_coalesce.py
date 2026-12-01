@@ -38,7 +38,7 @@ def state(monkeypatch):
                 return old, stale
             if custody.discard_blocked(key, wake_token=wake_token):
                 return None, blocked
-            return operation(old, None)
+            return operation(old, None, None)
 
         return mutate(key, apply)
 

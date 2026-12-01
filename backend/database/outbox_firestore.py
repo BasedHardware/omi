@@ -28,9 +28,10 @@ import logging
 
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
 from config.record_latency import record_notes_eager_enabled
-from config.summary_guarantee import first_week_enabled
+from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_enabled
 from database import record_notes_hold
 from database import users as users_db
+from models.finalization_owner import ENGINE_FIELD
 from utils.observability.fallback import record_fallback
 
 if TYPE_CHECKING:
@@ -402,7 +403,7 @@ class FirestoreEnrichmentOutbox:
         expired_sources = []
         claim_owner = []
 
-        def claim(old, load_created_at=None):
+        def claim(old, load_created_at=None, source=None):
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -430,9 +431,35 @@ class FirestoreEnrichmentOutbox:
                     return row, (Outcome.STALE, None)
                 if status == 'deferred':
                     return row, (Outcome.DEFERRED, row)
-            row.update(
-                lease_until=now + lease_seconds, owner=owner, claim_attempts=int(row.get('claim_attempts') or 0) + 1
-            )
+            row['claim_attempts'] = int(row.get('claim_attempts') or 0) + 1
+            if (
+                source
+                and source.get(ENGINE_FIELD) == 'go'
+                and not source.get('deleted')
+                and not source.get('is_deleted')
+                and not source.get('sync_merged_into')
+                and row.get('sync_hold')
+                and not row.get('effects_only')
+                and not row.get('summary_repair')
+                and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
+                and not row.get('record_notes_producers')
+            ):
+                from utils.conversations.summary_delivery import present
+                from utils.sync.go_finalization import completed_revision
+
+                # Resolve ordinary held debt while the verified source and wake
+                # are still enrolled in the same transaction.
+                if not completed_revision(source):
+                    return outbox.park_for_ownership(row, now), (Outcome.DEFERRED, None)
+                if (
+                    source.get('discarded') is True
+                    and source.get('go_sync_minimum_discarded') is True
+                    and source.get('summary_discard_receipted') is True
+                    and source.get('summary_output_present') is False
+                    and not present(source.get('structured'))
+                ):
+                    return None, (Outcome.DONE, None)
+            row.update(lease_until=now + lease_seconds, owner=owner)
             return row, (None, row)
 
         if direct_claim:

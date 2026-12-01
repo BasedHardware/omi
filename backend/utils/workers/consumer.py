@@ -138,8 +138,10 @@ def _unclaimed(consumer: QueueConsumer, claimed: object) -> Result:
         return _count(consumer, Result(Outcome.BUSY, ConsumerReason.LEASE_HELD))
     if outcome is Outcome.STALE:
         return _count(consumer, Result(Outcome.STALE, ConsumerReason.STALE_TOKEN))
-    if outcome is Outcome.DEFERRED:  # not due: the outbox re-armed the row and created its wake
+    if outcome is Outcome.DEFERRED:  # The outbox scheduled the next attempt or parked the debt.
         return _count(consumer, Result(Outcome.DEFERRED, ConsumerReason.NOT_DUE))
+    if outcome is Outcome.DONE:  # The outbox settled an existing terminal receipt.
+        return _count(consumer, Result(Outcome.DONE, ConsumerReason.PROCESSED))
     if outcome is Outcome.DISCARDED:
         return _count(consumer, Result(Outcome.DISCARDED, ConsumerReason.SUPERSEDED))
     raise ValueError(f'claim_key returned unsupported outcome {outcome.value!r}')

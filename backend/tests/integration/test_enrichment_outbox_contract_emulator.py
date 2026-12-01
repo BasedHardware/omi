@@ -496,7 +496,7 @@ def test_claim_reuses_its_privacy_transaction_reads(outbox, monkeypatch, created
         result = batch_pipeline_privacy.assert_batch_write_allowed(*args, **kwargs)
         if not exports_source:
             # A certified memo can allow without exporting a source row.
-            kwargs['conversation_created_at_out'].clear()
+            kwargs['live_conversations_out'].clear()
         return result
 
     privacy_check = Mock(wraps=check_privacy)
@@ -519,6 +519,66 @@ def test_claim_reuses_its_privacy_transaction_reads(outbox, monkeypatch, created
     else:
         assert isinstance(claim, Claim)
         assert saved['owner'] == claim.lease_token
+
+
+@pytest.mark.parametrize('source_state', ['in_flight', 'discarded', 'summarized', 'deletion_started', 'purging', 'leased'])
+def test_verified_go_hold_settles_or_parks_without_callback(outbox, monkeypatch, source_state):
+    from database.outbox import Claim
+    from utils.enrichment.consumer import EnrichmentConsumer
+    from utils.workers.consumer import run_push
+
+    client, uid, _ = outbox
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    source = client.collection('users').document(uid).collection('conversations').document('c')
+    metadata = {'finalization_engine': 'go', 'sync_content_revision': 1, 'id': 'c', 'owner_uid': uid}
+    if source_state not in ('in_flight', 'leased'):
+        metadata['go_finalization_custody'] = {
+            'status': 'completed',
+            'fanout_status': 'completed',
+            'go_fanout_sync_revision': 1,
+        }
+    if source_state in ('discarded', 'deletion_started', 'purging'):
+        metadata.update(
+            discarded=True, go_sync_minimum_discarded=True, summary_discard_receipted=True, summary_output_present=False
+        )
+    if source_state == 'summarized':
+        metadata.update(SUMMARY)
+    source.set(metadata)
+    reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
+    key = reprocess.key(uid, 'c')
+    original = row(client, uid, 'c')
+    due = original['due_at']
+    token = original['task_token']
+    store = FirestoreEnrichmentOutbox(client)
+    assert store.claim_key(key, 'a' * 32, 120, now=due) is Outcome.STALE
+    if source_state == 'summarized':
+        assert isinstance(store.claim_key(key, token, 120, now=due), Claim)
+        return
+    marker = client.collection('account_deletions').document(uid)
+    if source_state == 'deletion_started':
+        marker.set({'wipe_status': 'deletion_started'})
+    if source_state == 'purging':
+        batch_pipeline_privacy.advance_privacy_generation(client, uid, blocked=False)
+    if source_state == 'leased':
+        client.collection(reprocess.COLLECTION).document(key).update({'owner': 'worker', 'lease_until': due + 60})
+    callback = Mock(side_effect=AssertionError('verified Go ownership must avoid the Python callback'))
+    try:
+        result = run_push(EnrichmentConsumer(store, process=callback), store, key, token, now=due)
+    finally:
+        if source_state == 'deletion_started':
+            marker.delete()
+    callback.assert_not_called()
+    latest = row(client, uid, 'c')
+    if source_state == 'in_flight':
+        assert result.outcome is Outcome.DEFERRED
+        assert reprocess.ownership_parked(latest)
+        assert latest['task_token'] == token and latest['owner'] is None
+    elif source_state == 'leased':
+        assert result.outcome is Outcome.BUSY
+        assert latest['owner'] == 'worker' and latest['lease_until'] == due + 60
+    else:
+        assert result.outcome is (Outcome.DONE if source_state == 'discarded' else Outcome.DISCARDED)
+        assert latest is None
 
 
 @pytest.mark.parametrize('delete_after_scan', [False, True])
