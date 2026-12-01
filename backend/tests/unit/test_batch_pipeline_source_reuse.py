@@ -881,12 +881,13 @@ def test_off_stops_new_projection_aliases_but_retains_already_computed_work(monk
     assert 'projection' not in store.ref('results', COPY).get().to_dict()
 
 
-def test_racer_aliases_while_canonical_upload_still_processes_other_units():
+@pytest.mark.parametrize('status', ['processing', 'partial'])
+def test_racer_aliases_while_canonical_upload_still_processes_other_units(status):
     # SCA-6158: a racer paid for its own result. Waiting for every unit of the
     # canonical upload to settle held the owner's whole projection chain.
     store, original = setup_store()
     copy, binding = prepare_copy(store, original, accepted=False)
-    patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), {'status': 'processing'})
+    patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), {'status': status})
     assert project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
     receipt = store.ref('results', COPY).get().to_dict()['projection']
     assert receipt['disposition'] == 'source_alias' and receipt['speech_seconds'] == 0
@@ -911,13 +912,16 @@ def test_racer_still_waits_without_matching_live_canonical_ledger(defect, monkey
     assert 'projection' not in store.ref('results', COPY).get().to_dict()
 
 
-def test_accepted_alias_keeps_settled_ledger_proof_with_racer_switch_on():
+def test_accepted_alias_keeps_settled_ledger_proof_with_racer_switch_on(monkeypatch):
     store, original = setup_store()
-    copy = replace(original, segment_id=COPY)
+    item, binding = prepare_copy(store, original)  # accepted zero-charge alias
+    monkeypatch.setenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', 'true')
     patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), {'status': 'processing'})
-    tx = FirestoreTransaction(store.client, NS, store.client.transaction())
-    assert reuse.current(tx, copy, NOW) is None
-    assert reuse.current(tx, copy, NOW, settled_ledger=False) is not None
+    # Unsettled canonical accounting never licenses a zero-charge alias: it falls back to paid work.
+    with pytest.raises(reuse.SourceReuseUnavailable, match='fallback enqueued'):
+        project_alias(store, item, binding, NOW, policy=ProjectionPolicy())
+    assert store.ref('jobs', COPY).get().to_dict()['state'] == 'provider_pending'
+    assert not store.ref('results', COPY).get().exists
 
 
 @pytest.mark.parametrize('defect', ['erased', 'quarantined', 'dead', 'ledger', 'expired', 'missing', 'disposition'])

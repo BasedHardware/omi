@@ -47,7 +47,7 @@ source receipt cannot leave an accepted alias permanently non-runnable.
 A racer (no accepted `source_alias`) already computed and paid for its own
 result, so it waits only for the canonical's projected output, not the
 canonical upload's settled accounting. It accepts a canonical content ledger in
-`processing` or `completed` under the same job id; every other canonical fence
+`processing`, `partial` or `completed` under the same job id; every other canonical fence
 is unchanged. Before this, a racer at an owner's projection head held that
 owner's whole chain until every unit of the canonical upload finished, which
 during a replay backlog meant hours to days (SCA-6158; 646k `alias_wait`

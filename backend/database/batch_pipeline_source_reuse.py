@@ -11,6 +11,7 @@ from typing import Any
 
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS
 from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
+from database.sync_ledger import BATCH_PARTIAL_STATUS
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.result_protocol import stamp
@@ -21,7 +22,7 @@ from utils.batch_pipeline import source_reuse
 # Reuse the existing projection-receipt collection's TTL and erasure owner.
 TABLE = 'projections'
 # Canonical upload ledger states a racer may point at (same job id still required).
-RACER_LEDGER_STATUSES = frozenset({'processing', 'completed'})
+RACER_LEDGER_STATUSES = frozenset({'processing', BATCH_PARTIAL_STATUS, 'completed'})
 
 
 def receipt_id(key):
