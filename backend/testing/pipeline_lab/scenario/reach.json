@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "measured_at": "2026-12-01",
- "ref": "ba502efad6b7affa643e0911ae57a7afe97e87b1",
- "dirty": true,
+ "ref": "d57ab4114674f1a62453a3c1040aa008d976df9d",
+ "dirty": false,
  "how": "scenario run --trace-calls, then scenario reach (scenario/reach.py)",
  "common": [
   "backend/config/app_channel.py",
@@ -131,6 +131,7 @@
   "backend/utils/conversations/v3/manual_cuts.py",
   "backend/utils/conversations/v3/metrics.py",
   "backend/utils/conversations/v3/outline.py",
+  "backend/utils/conversations/v3/pass_budget.py",
   "backend/utils/conversations/v3/planner.py",
   "backend/utils/conversations/v3/policy.py",
   "backend/utils/conversations/v3/service.py",
@@ -836,6 +837,7 @@
    "backend/utils/conversations/v3/fast_finish_soniox.py",
    "backend/utils/conversations/v3/live_tail.py",
    "backend/utils/conversations/v3/locked_append.py",
+   "backend/utils/conversations/v3/memory.py",
    "backend/utils/conversations/v3/models.py",
    "backend/utils/conversations/v3/recap_telemetry.py",
    "backend/utils/conversations/v3/renewal.py",
@@ -1089,6 +1091,7 @@
    "backend/utils/conversations/v3/fast_finish_soniox.py",
    "backend/utils/conversations/v3/live_tail.py",
    "backend/utils/conversations/v3/locked_append.py",
+   "backend/utils/conversations/v3/memory.py",
    "backend/utils/conversations/v3/models.py",
    "backend/utils/conversations/v3/recap_telemetry.py",
    "backend/utils/conversations/v3/renewal.py",
@@ -2698,7 +2701,8 @@
    "backend/config/server_batch.py",
    "backend/database/recurring_voices.py",
    "backend/utils/batch_pipeline/live.py",
-   "backend/utils/conversations/v3/fast_finish.py"
+   "backend/utils/conversations/v3/fast_finish.py",
+   "backend/utils/conversations/v3/memory.py"
   ],
   "finish_single_recording_fast": [
    "backend/config/audio_archive.py",
@@ -3107,6 +3111,7 @@
    "backend/utils/conversations/v3/fast_finish.py",
    "backend/utils/conversations/v3/live_tail.py",
    "backend/utils/conversations/v3/locked_append.py",
+   "backend/utils/conversations/v3/memory.py",
    "backend/utils/conversations/v3/models.py",
    "backend/utils/conversations/v3/recap_telemetry.py",
    "backend/utils/conversations/v3/renewal.py",
@@ -3605,6 +3610,7 @@
    "backend/utils/conversations/transcript_repeats.py",
    "backend/utils/conversations/v3/live_tail.py",
    "backend/utils/conversations/v3/locked_append.py",
+   "backend/utils/conversations/v3/memory.py",
    "backend/utils/conversations/v3/models.py",
    "backend/utils/conversations/v3/recap_telemetry.py",
    "backend/utils/conversations/v3/renewal.py",
@@ -3856,6 +3862,7 @@
    "backend/utils/conversations/transcript_repeats.py",
    "backend/utils/conversations/v3/live_tail.py",
    "backend/utils/conversations/v3/locked_append.py",
+   "backend/utils/conversations/v3/memory.py",
    "backend/utils/conversations/v3/models.py",
    "backend/utils/conversations/v3/recap_telemetry.py",
    "backend/utils/conversations/v3/renewal.py",
