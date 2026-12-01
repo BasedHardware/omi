@@ -14,6 +14,11 @@ New multipart bodies, including standard-mode bodies, use authenticated encrypti
 envelope binds its format, owner and conversation. The binary body adds 28 bytes of nonce and tag per part and
 tail. Existing readers in this release also recognize the prior plaintext-byte and encrypted-string encodings.
 
+The lifecycle processor plans Notes identity and applies privacy rules before deciding whether the transcript
+changed. A summary-only write preserves the exact current manifest. If speech or speaker annotations change,
+the worker plans the account and retirement checks before staging People, part, or conversation writes. Disabled,
+locked, stale, or over-budget transcript mutations leave the existing manifest and processing obligation intact.
+
 The writer and reclamation both default off. Writes also require an explicit eligible owner cohort.
 Release must verify an exact rollback image set that reads all three encodings for serving, background workers,
 and operator paths. Confirm those images or compatible successors serve every relevant role and all older work
@@ -24,8 +29,11 @@ both new seals and reclaiming. Compact parts remain readable at the verified rol
 
 One successful supersession adds one marker read and write. The sweep scans one page of at most eight due markers
 in timestamp and document order, then attempts at most three transactional reads and 32 deletes per marker. It
-advances over a full page even if none can be deleted and wraps after a short page. The in-process cursor only
-controls discovery. The transaction continues to check the account, live references, and age. The sweep adds one
+advances over a full page even if none can be deleted and wraps after a short page. A shared Firestore checkpoint
+keeps the position across scheduler instances and restarts. One transaction reads the checkpoint and scans the
+page with at most one cursor write. It stores the timestamp and an encrypted document key. A rejected or
+unconfirmed discovery commit skips deletions for that run. The cursor only controls discovery and reclamation
+still checks the account, live references, and age in each marker transaction. The sweep adds one
 bounded discovery query per enabled run. Confirm the document minimum and index-entry charges for the exact query,
 including an empty next page, using [Firestore Query Explain](https://firebase.google.com/docs/firestore/query-explain).
 

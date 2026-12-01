@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
-from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
+from google.api_core.exceptions import Aborted, InvalidArgument, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
@@ -814,6 +814,121 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
         transcript_pointer.clear_memo()
 
 
+@pytest.mark.parametrize('legacy', [False, True])
+def test_lifecycle_writers_preserve_or_commit_multipart_processing(store, monkeypatch, legacy):
+    from inspect import unwrap
+
+    from database import conversations, conversations_v3, conversations_v3_fence, conversations_v3_leases
+    from database import transcript_multipart, transcript_part_retirement, transcript_pointer
+    from database.account_deletion_marker import account_deletion_document
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    user = client.collection('users').document(uid)
+    card = user.collection('conversations').document('multipart-processing')
+    summary = user.collection('conversation_v3_leases').document('summary-' + card.id)
+    deletion = account_deletion_document(uid, firestore_client=client)
+    turns = [turn(start, noise_bytes=220_000) for start in range(0, 100, 10)]
+    now = datetime.now(timezone.utc)
+    row = {
+        'id': card.id,
+        'status': 'completed',
+        'v3_derived': True,
+        'created_at': now,
+        'started_at': now,
+        'finished_at': now + timedelta(seconds=91),
+        'data_protection_level': 'enhanced',
+        'transcript_segments': turns,
+        'v3_recording_ids': [],
+        '_v3_claims': {},
+    }
+    token = conversations_v3_leases.acquire(uid, 'builder', firestore_client=client)
+    assert token
+    summary.set({'token': 'summary-proof', 'until': now + timedelta(minutes=3)})
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'db', client)
+    monkeypatch.setattr(conversations, '_sync_conversation_search_index', lambda *_a: None)
+    monkeypatch.setattr(conversations, 'invalidate_people_stats_cache', lambda _uid: None)
+    monkeypatch.setattr(conversations, 'stop_quiet_check_for_conversation', lambda *_a, **_kw: None)
+    assert conversations_v3.commit_projection(uid, token, {}, {}, [row], [], firestore_client=client) == set()
+    manifest = card.get().get('transcript_segments')
+    parts = card.collection(transcript_multipart.COLLECTION)
+    marker = parts.document(transcript_part_retirement.MARKER_ID)
+    fresh = conversations.decode_transcript_segments_verified(uid, manifest, True)
+
+    def persist(title, segments=None):
+        payload = {'id': card.id, 'structured': {'title': title, 'overview': 'Synthetic summary'}}
+        if segments is not None:
+            payload['transcript_segments'] = segments
+        encoded = conversations.encode_conversation_for_write(uid, payload, 'enhanced', allow_offload=False)
+        if legacy:
+            unwrap(conversations.upsert_conversation_with_lifecycle)(uid, encoded)
+            return True
+        with conversations_v3_fence.writer(uid, card.id, 'summary-proof'):
+            result = unwrap(conversations.persist_processing_result_with_lifecycle)(uid, encoded)
+            if not result:
+                assert conversations_v3_fence.persistence_declined().transient
+            return result
+
+    def refuse(title, segments):
+        if legacy:
+            with pytest.raises(transcript_multipart.InvalidMultipartTranscript):
+                persist(title, segments)
+        else:
+            assert not persist(title, segments)
+
+    try:
+        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
+        assert persist('Metadata while writer is off')
+        assert persist('Unchanged speech while writer is off', fresh)
+        stable = card.get()
+        assert stable.get('transcript_segments') == manifest
+        assert not marker.get().exists
+        changed_speaker = [{**fresh[0], 'speaker_id': 8}, *fresh[1:]]
+        refuse('Changed speech while writer is off', changed_speaker)
+        assert card.get().update_time == stable.update_time
+        assert not marker.get().exists
+
+        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+        deletion.set({'wipe_status': 'pending_deletion'})
+        refuse('Cannot publish while account is deleting', changed_speaker)
+        assert card.get().update_time == stable.update_time
+        assert not marker.get().exists
+        deletion.delete()
+
+        card.update({'is_locked': True})
+        locked = card.get()
+        refuse('Cannot publish on a locked card', changed_speaker)
+        assert card.get().update_time == locked.update_time
+        assert not marker.get().exists
+        card.update({'is_locked': False})
+
+        baseline = card.get()
+        refuse('Over budget', [{**segment, 'speaker_id': 9} for segment in fresh])
+        assert card.get().update_time == baseline.update_time
+        assert not marker.get().exists
+
+        assert persist('One speaker changed', changed_speaker)
+        committed = card.get()
+        after = committed.get('transcript_segments')
+        row = conversations.prepare_conversation_for_read(committed.to_dict(), uid)
+        assert row['structured']['title'] == 'One speaker changed'
+        assert after['parts'][1:] == manifest['parts'][1:]
+        assert after['tail'] == manifest['tail']
+        assert after['parts'][0] != manifest['parts'][0]
+        assert marker.get().update_time == committed.update_time
+        assert set(marker.get().get('parts')) == {manifest['parts'][0]}
+        assert conversations.decode_transcript_segments_verified(uid, after, True)[0]['speaker_id'] == 8
+
+        card.update({'has_transcript_corrections': True})
+        assert persist('Notes after a correction', fresh)
+        assert card.get().get('transcript_segments') == after
+        assert marker.get().update_time == committed.update_time
+    finally:
+        transcript_pointer.clear_memo()
+
+
 def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store, measure_operations):
     from database import transcript_multipart, transcript_part_retirement as retirement
     from database.account_deletion_marker import account_deletion_document
@@ -853,7 +968,7 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
     def sweep(expected_deleted, expected_writes):
         assert retirement.sweep_due_parts(now, firestore_client=client) == expected_deleted
         # The counter hooks BatchGet and Commit. Discovery is a separately bounded query.
-        return Operations(3, expected_writes)
+        return Operations(4, expected_writes)
 
     try:
         measure_operations(retire_again, client.transaction())
@@ -892,23 +1007,26 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
         client.recursive_delete(card)
 
 
-def test_retirement_sweep_moves_past_parked_markers_with_tied_due_times(store, measure_operations):
+@pytest.mark.parametrize('commit_receipt', ['no_commit', 'unknown_commit', 'success'])
+def test_retirement_sweep_resumes_across_clients_when_markers_share_a_due_time(
+    store, measure_operations, monkeypatch, commit_receipt
+):
     from database import transcript_multipart, transcript_part_retirement as retirement
     from database.account_deletion_marker import account_deletion_document
 
     client, synthetic, _ = store
     uid = synthetic.id
     conversations = client.collection('users').document(uid).collection('conversations')
+    checkpoint = client.collection(retirement.CHECKPOINT_COLLECTION).document(retirement.CHECKPOINT_ID)
     stamp = datetime(2000, 1, 1, tzinfo=timezone.utc)
     now = stamp + retirement.GRACE
     key = '1' * 64
     cards = [conversations.document(f'page-{i:02}') for i in range(retirement.MAX_MARKERS_PER_SWEEP + 1)]
-    progress = retirement.SweepProgress()
     for ref in cards:
         collection = ref.collection(transcript_multipart.COLLECTION)
         collection.document(retirement.MARKER_ID).set({'parts': {key: stamp}, retirement.DUE_FIELD: stamp})
         collection.document(key).set({'blob': b'synthetic'})
-    # The first page has no parents. It cannot delete anything or block a later owner.
+    # The first page has no parents. It must advance without deleting anything.
     healthy = cards[-1]
     healthy.set({retirement.TRACKED_FIELD: retirement.live_fingerprint(frozenset())})
     marker = healthy.collection(transcript_multipart.COLLECTION).document(retirement.MARKER_ID)
@@ -916,34 +1034,76 @@ def test_retirement_sweep_moves_past_parked_markers_with_tied_due_times(store, m
     deletion = account_deletion_document(uid, firestore_client=client)
 
     def sweep(expected):
-        assert retirement.sweep_due_parts(now, firestore_client=client, progress=progress) == 0
+        assert retirement.sweep_due_parts(now, firestore_client=client) == 0
         return expected
 
     try:
-        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
-        assert progress.after.reference.parent.parent == cards[-2]
-        assert child.get().exists
-        # The account fence is re-evaluated at commit even though the query has advanced.
-        deletion.set({'wipe_status': 'pending_deletion'})
-        measure_operations(sweep, Operations(3, 0))
-        assert progress.after is None
-        assert child.get().exists
-        deletion.delete()
-        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
-        assert retirement.sweep_due_parts(now, firestore_client=client, progress=progress) == 1
-        assert progress.after is None
-        assert not marker.get().exists and not child.get().exists
+        checkpoint.set({'due_at': stamp, 'sealed_ref': 'invalid'})
+        measure_operations(sweep, Operations(1, 1))
+        assert checkpoint.get().to_dict() == {}
+        # A transaction with a rejected or unacknowledged checkpoint commit
+        # never starts marker transactions, even when the commit did land.
+        if commit_receipt != 'success':
+            api = client._firestore_api  # pyright: ignore[reportPrivateUsage]
+            commit = api.commit
 
-        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
-        measure_operations(sweep, Operations(0, 0))  # A next page with no documents wraps.
-        assert progress.after is None
-        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
-        progress.clear()
-        assert progress.after is None
+            def lose_checkpoint_receipt(*, request, **kwargs):
+                if any(write.update.name.endswith(checkpoint.path) for write in request['writes']):
+                    if commit_receipt == 'no_commit':
+                        raise Aborted('synthetic discovery contention')
+                    commit(request=request, **kwargs)
+                    raise ServiceUnavailable('synthetic discovery commit loss')
+                return commit(request=request, **kwargs)
+
+            with monkeypatch.context() as isolated:
+                isolated.setattr(api, 'commit', lose_checkpoint_receipt)
+                original_marker = retirement._sweep_marker  # pyright: ignore[reportPrivateUsage]
+                attempted = []
+                isolated.setattr(
+                    retirement, '_sweep_marker', lambda *args: attempted.append(args) or original_marker(*args)
+                )
+                assert retirement.sweep_due_parts(now, firestore_client=client) == 0
+                assert attempted == []
+            assert bool(checkpoint.get().to_dict()) == (commit_receipt == 'unknown_commit')
+
+        if not checkpoint.get().to_dict():
+            measure_operations(sweep, Operations(1 + 3 * retirement.MAX_MARKERS_PER_SWEEP, 1))
+        saved = checkpoint.get().to_dict()
+        assert set(saved) == {'due_at', 'sealed_ref'}
+        assert saved['due_at'] == stamp
+        assert uid not in saved['sealed_ref'] and 'page-' not in saved['sealed_ref']
+        assert child.get().exists
+
+        # A different client takes the page after the durable checkpoint.
+        other = firestore.Client(project=client.project, credentials=AnonymousCredentials())
+        try:
+            deletion.set({'wipe_status': 'pending_deletion'})
+            assert retirement.sweep_due_parts(now, firestore_client=other) == 0
+            assert checkpoint.get().to_dict() == {}
+            assert child.get().exists
+            deletion.delete()
+            measure_operations(sweep, Operations(1 + 3 * retirement.MAX_MARKERS_PER_SWEEP, 1))
+            assert retirement.sweep_due_parts(now, firestore_client=other) == 1
+        finally:
+            other.close()
+
+        assert checkpoint.get().to_dict() == {}
+        assert not marker.get().exists and not child.get().exists
+        measure_operations(sweep, Operations(1 + 3 * retirement.MAX_MARKERS_PER_SWEEP, 1))
+        measure_operations(sweep, Operations(1, 1))  # Empty next page clears a nonempty checkpoint.
+        assert checkpoint.get().to_dict() == {}
+        # A page with no due documents also causes no empty checkpoint write.
+        assert measure_operations(
+            lambda: Operations(1, retirement.sweep_due_parts(stamp, firestore_client=client))
+        ) == Operations(1, 0)
     finally:
+        checkpoint.delete()
         deletion.delete()
         for ref in cards:
-            client.recursive_delete(ref)
+            collection = ref.collection(transcript_multipart.COLLECTION)
+            collection.document(key).delete()
+            collection.document(retirement.MARKER_ID).delete()
+            ref.delete()
 
 
 def test_inline_evidence_overflow_selects_parts(store):

@@ -108,7 +108,7 @@ from database.sync_conversation_snapshot import read_redirected, resolve_snapsho
 from database.sync_live_overlap import find_sync_live_overlap_candidates
 from utils.sync.live_overlap import live_overlap_enabled
 from .conversation_status_transitions import recovery_discard_payload
-from .notes_identity import stage_notes_identity
+from .notes_identity import plan_notes_identity, stage_notes_identity, stage_notes_people
 from .audio_timeline import group_chunks_by_coverage
 from .capture_groups import CAPTURE_GROUP_FIELD, leave_capture_group, preserve_duplicate_hint, transcript_fingerprint
 from .firestore_index_registry import (
@@ -1027,8 +1027,9 @@ def _batch_identity_membership_current(uid, incoming, existing):
     return expected == transcript_membership(current)
 
 
-def _stage_notes_identity(transaction, user_ref, write_data, existing):
-    return stage_notes_identity(
+def _stage_notes_identity(transaction, user_ref, write_data, existing, *, defer=False):
+    identity = plan_notes_identity if defer else stage_notes_identity
+    return identity(
         transaction,
         user_ref,
         write_data,
@@ -1039,6 +1040,40 @@ def _stage_notes_identity(transaction, user_ref, write_data, existing):
             data, owner, level, conversation_id=write_data.get('id'), allow_offload=False
         ),
     )
+
+
+def _plan_multipart_processing(tx, user, ref, payload, existing):
+    from database.recurring_voice_privacy import filter_processing_write
+
+    _, people = _stage_notes_identity(tx, user, payload, existing, defer=True)
+    if 'transcript_segments' not in payload:
+        return people, None
+    raw = payload['transcript_segments']
+    if raw == existing.get('transcript_segments'):
+        payload.pop('transcript_segments')
+        payload.pop('transcript_segments_compressed', None)
+        return people, None
+    filter_processing_write(tx, user, payload)
+    segments = _decode_transcript_segments_strict(
+        user.id,
+        payload['transcript_segments'],
+        bool(payload.get('transcript_segments_compressed')),
+        require_decryption=True,
+    )
+    if not segments:
+        raise transcript_multipart.InvalidMultipartTranscript('processing cannot empty a multipart transcript')
+    return people, transcript_part_retirement.plan_replacement(
+        tx, ref, user.id, existing, segments, payload, firestore_client=db, preserve_unchanged=True
+    )
+
+
+def _stage_multipart_processing(tx, user, ref, plan):
+    if plan is None:
+        return
+    people, replacement = plan
+    stage_notes_people(tx, user, people)
+    if replacement is not None:
+        replacement.stage(tx, ref)
 
 
 def is_soft_deleted(conversation: Optional[Mapping[str, Any]]) -> bool:
@@ -1653,6 +1688,9 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             existing = existing_snapshot.to_dict() or {}
             if existing.get('deleted'):
                 return
+            multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
+            if multipart and existing.get('is_locked'):
+                raise transcript_multipart.InvalidMultipartTranscript('multipart processing target is locked')
             preserve_duplicate_hint(write_data, existing)
             if existing.get('arrival_at'):
                 write_data['arrival_at'] = existing['arrival_at']
@@ -1705,11 +1743,15 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
             _quality_processing_notes(uid, write_data, existing)
             _reapply_current_manual_assignments(uid, write_data, existing)
-            _stage_notes_identity(transaction, user_ref, write_data, existing)
-            filter_processing_write(transaction, user_ref, write_data)
+            plan = None
+            if multipart:
+                plan = _plan_multipart_processing(transaction, user_ref, conversation_ref, write_data, existing)
+            else:
+                _stage_notes_identity(transaction, user_ref, write_data, existing)
+                filter_processing_write(transaction, user_ref, write_data)
             guard_match_score_size(write_data, existing, getattr(conversation_ref, 'path', None))
-
-            _offload_processing_transcript(uid, write_data, existing)
+            if not multipart:
+                _offload_processing_transcript(uid, write_data, existing)
 
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
             ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
@@ -1718,6 +1760,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
             )
             terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
+            _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
             transaction.set(conversation_ref, home_visibility_index.stamp(write_data, existing), merge=True)
             return
 
@@ -1887,6 +1930,9 @@ def persist_processing_result_with_lifecycle(
         existing = existing_snapshot.to_dict() or {}
         if not python_owns_finalization(existing):
             return declined('foreign_owner')
+        multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
+        if multipart and existing.get('is_locked'):
+            return declined('locked', transient=True)
         if existing.get('arrival_at'):
             write_data['arrival_at'] = existing['arrival_at']
         if expected_capture_group is not None:
@@ -2048,8 +2094,15 @@ def persist_processing_result_with_lifecycle(
                 structured['events'] = stored.get('events', [])
 
         _reapply_current_manual_assignments(uid, write_data, existing)
-        _stage_notes_identity(transaction, user_ref, write_data, existing)
-        filter_processing_write(transaction, user_ref, write_data)
+        plan = None
+        if multipart:
+            try:
+                plan = _plan_multipart_processing(transaction, user_ref, conversation_ref, write_data, existing)
+            except transcript_multipart.InvalidMultipartTranscript:
+                return declined('multipart_transcript_unavailable', transient=True)
+        else:
+            _stage_notes_identity(transaction, user_ref, write_data, existing)
+            filter_processing_write(transaction, user_ref, write_data)
         guard_match_score_size(write_data, existing, getattr(conversation_ref, 'path', None))
 
         if family_enabled:
@@ -2106,7 +2159,8 @@ def persist_processing_result_with_lifecycle(
         else:
             _settle_discarded_finalization_projection(existing, write_data)
 
-        _offload_processing_transcript(uid, write_data, existing)
+        if not multipart:
+            _offload_processing_transcript(uid, write_data, existing)
         stamp_native_visibility(existing, write_data)
         summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
@@ -2120,6 +2174,7 @@ def persist_processing_result_with_lifecycle(
             'created_at' in write_data and write_data['created_at'] != existing.get('created_at')
         ):
             home_visibility_index.stamp(write_data, existing)
+        _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
         if family_enabled:
             transaction.update(conversation_ref, update_fields(write_data))
         else:

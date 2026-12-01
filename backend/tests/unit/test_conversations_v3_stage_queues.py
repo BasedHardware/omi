@@ -540,7 +540,8 @@ class SweepQuery:
 
 
 @pytest.mark.asyncio
-async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch, inline, tasks):
+@pytest.mark.parametrize('reclaim', ['off', 'on'])
+async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch, inline, tasks, reclaim):
     def doc(uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
         return SimpleNamespace(
@@ -551,13 +552,19 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch,
     monkeypatch.setattr(store, 'get_firestore_client', lambda: SweepQuery(owed))
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
     off(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_RECLAIM', reclaim)
     reliability_experiments.configure_resolver(lambda key, uid: (key, uid) == (handoff.FLAG, 'staged'))
     woken = []
+    retirement_calls = []
     monkeypatch.setattr(service, 'enqueue', woken.append)
+    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retirement_calls.append)
     try:
         assert await service.sweep() == 2  # both owners had work started for them
     finally:
         reliability_experiments.configure_resolver(None)
+    assert len(retirement_calls) == (1 if reclaim == 'on' else 0)
     assert woken == ['plain']  # the builder is woken only for the owner outside the rollout
     assert [(queue, payload['cid']) for queue, _, _, payload, _ in tasks.seen] == [
         ('conversations-v3-summary', 'a'),

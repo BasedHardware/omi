@@ -5,7 +5,6 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 import logging
 import re
-from threading import Lock
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPICallError
@@ -17,6 +16,7 @@ from database import transcript_multipart
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database._client import get_data_plane_firestore_client
+from utils.encryption import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,9 @@ TRACKED_FIELD = 'transcript_part_retirement_tracked'
 PLANNED_FIELD = '_v3_retire_transcript_parts'
 MARKER_ID = '_retirement'
 DUE_FIELD = 'transcript_retirement_oldest_at'
+CHECKPOINT_COLLECTION = 'v3_transcript_retirement_checkpoints'
+CHECKPOINT_ID = 'discovery'
+_CURSOR_ENCRYPTION_SCOPE = 'v3-transcript-retirement-discovery'
 MAX_QUEUED_PARTS = 128
 MARKER_WRITE_BYTES = 32 * 1024
 MAX_MARKERS_PER_SWEEP = 8
@@ -105,26 +108,29 @@ class Replacement:
             tx.set(*self.marker_update)
 
 
-def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_client, deletion=None) -> Replacement | None:
+def plan_replacement(
+    tx,
+    card,
+    uid,
+    prior,
+    segments,
+    payload,
+    *,
+    firestore_client,
+    deletion=None,
+    preserve_unchanged=False,
+) -> Replacement | None:
     """Plan a direct edit with the same manifest and retirement fence as v3 publication."""
     old = prior.get('transcript_segments')
     if not transcript_multipart.is_multipart(old) or 'transcript_segments' not in payload:
         return None
-    if not multipart_transcript_write_enabled(uid) or multipart_backfill_bound(prior):
+    enabled = multipart_transcript_write_enabled(uid)
+    if multipart_backfill_bound(prior) or not (enabled or preserve_unchanged):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     previous = live_ids(old, cid=card.id)
     if prior.get(TRACKED_FIELD) != live_fingerprint(previous):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript lineage unavailable')
 
-    marker = account_deletion_document(uid, firestore_client=firestore_client)
-    if deletion is None:
-        deletion = marker.get(transaction=tx)
-    elif deletion.reference.path != marker.path:
-        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript account fence does not match owner')
-    if account_deletion_marker_blocks_access(
-        marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
-    ):
-        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript owner unavailable')
     candidate = transcript_multipart.prepare_write(
         uid,
         {
@@ -135,6 +141,21 @@ def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_clien
         {transcript_multipart.PRIOR_FIELD: old},
         payload,
     )
+    if preserve_unchanged and candidate is not None and not candidate['writes'] and candidate['manifest'] == old:
+        payload.pop('transcript_segments')
+        payload.pop('transcript_segments_compressed', None)
+        return None
+    if not enabled:
+        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
+    marker = account_deletion_document(uid, firestore_client=firestore_client)
+    if deletion is None:
+        deletion = marker.get(transaction=tx)
+    elif deletion.reference.path != marker.path:
+        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript account fence does not match owner')
+    if account_deletion_marker_blocks_access(
+        marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
+    ):
+        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript owner unavailable')
     writes = candidate['writes'] if candidate is not None else {}
     if sum(len(blob) for blob in writes.values()) > 2 * 1024 * 1024:
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit exceeds its write budget')
@@ -148,13 +169,21 @@ def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_clien
     return Replacement(writes, marker)
 
 
-def _sweep_marker(client, ref) -> int:
-    path = ref.path.split('/')
+def _marker_scope(path: str) -> list[str] | None:
+    fields = path.split('/')
     if (
-        len(path) != 6
-        or path[::2] != ['users', 'conversations', transcript_multipart.COLLECTION]
-        or path[5] != MARKER_ID
+        len(fields) != 6
+        or fields[::2] != ['users', 'conversations', transcript_multipart.COLLECTION]
+        or fields[5] != MARKER_ID
+        or not all(fields)
     ):
+        return None
+    return fields
+
+
+def _sweep_marker(client, ref) -> int:
+    path = _marker_scope(ref.path)
+    if path is None:
         return 0
     parent = client.collection('users').document(path[1]).collection('conversations').document(path[3])
     deletion_ref = account_deletion_document(path[1], firestore_client=client)
@@ -205,23 +234,14 @@ def _sweep_marker(client, ref) -> int:
     return sweep(client.transaction(max_attempts=1))
 
 
-class SweepProgress:
-    """An in-process discovery hint. Transactions revalidate every deletion."""
-
-    def __init__(self) -> None:
-        self.after: firestore.DocumentSnapshot | None = None
-        self.lock = Lock()
-
-    def clear(self) -> None:
-        with self.lock:
-            self.after = None
-
-
-def sweep_due_parts(now: datetime, *, firestore_client=None, progress: SweepProgress | None = None) -> int:
-    """Run one bounded discovery page followed by at most one attempt per marker."""
+def sweep_due_parts(now: datetime, *, firestore_client=None) -> int:
+    """Discover one page through the shared cursor, then independently fence each deletion."""
     client = firestore_client or get_data_plane_firestore_client()
-    progress = progress if progress is not None else SweepProgress()
-    with progress.lock:
+    checkpoint = client.collection(CHECKPOINT_COLLECTION).document(CHECKPOINT_ID)
+
+    @firestore.transactional
+    def discover(tx):
+        saved = checkpoint.get(transaction=tx, timeout=10, retry=None).to_dict() or {}
         query = (
             client.collection_group(transcript_multipart.COLLECTION)
             .where(filter=FieldFilter(DUE_FIELD, '<=', now - GRACE))
@@ -230,10 +250,46 @@ def sweep_due_parts(now: datetime, *, firestore_client=None, progress: SweepProg
             .limit(MAX_MARKERS_PER_SWEEP)
             .select([DUE_FIELD])
         )
-        if progress.after is not None:
-            query = query.start_after(progress.after)
-        found = list(query.stream(timeout=10, retry=None))
-        progress.after = found[-1] if len(found) == MAX_MARKERS_PER_SWEEP else None
+        if saved:
+            stamp, token = saved.get('due_at'), saved.get('sealed_ref')
+            path = decrypt(token, _CURSOR_ENCRYPTION_SCOPE) if isinstance(token, str) and len(token) <= 9000 else ''
+            fields = path.split('/')
+            if (
+                not isinstance(stamp, datetime)
+                or stamp.utcoffset() is None
+                or path == token
+                or len(fields) < 2
+                or len(fields) % 2
+                or fields[-2] != transcript_multipart.COLLECTION
+                or any(not item or item in ('.', '..') for item in fields)
+            ):
+                tx.set(checkpoint, {})
+                return []
+            query = query.start_after([stamp, client.document(path)])
+        found = list(query.stream(transaction=tx, timeout=10, retry=None))
+        if len(found) == MAX_MARKERS_PER_SWEEP:
+            last = found[-1]
+            tx.set(
+                checkpoint,
+                {
+                    'due_at': last.get(DUE_FIELD),
+                    'sealed_ref': encrypt(last.reference.path, _CURSOR_ENCRYPTION_SCOPE),
+                },
+            )
+        elif saved:
+            tx.set(checkpoint, {})
+        return found
+
+    try:
+        found = discover(client.transaction(max_attempts=1))
+    except GoogleAPICallError:
+        logger.warning('event=v3_transcript_retirement phase=discovery outcome=unconfirmed')
+        return 0
+    except ValueError as error:
+        if not isinstance(error.__cause__, GoogleAPICallError):
+            raise
+        logger.warning('event=v3_transcript_retirement phase=discovery outcome=unconfirmed')
+        return 0
     removed = 0
     failures = 0
     for marker in found:

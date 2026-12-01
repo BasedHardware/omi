@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "v3_transcript_retirement_checkpoints",
+      "owner": "Goal: Pipeline / SCA-5779",
+      "unit": "one enabled v3 transcript retirement sweep invocation",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 288,
+      "basis": "planning-bound",
+      "source": "backend/database/transcript_part_retirement.py and backend/deploy/scheduler/jobs.yaml: one checkpoint document read in a single transaction attempt, at most one committed checkpoint write, and 288 scheduled invocations per 24 hours before dispatch retries. Disabled runs incur zero checkpoint operations. Discovery and marker transaction reads use transcript_parts and accounting there is separate.",
+      "reviewed": "2026-12-01"
+    },
+    {
       "collection": "maintenance",
       "owner": "SCA-4790 first-week closeout + SCA-4806 forced close",
       "unit": "one scheduled two-minute closeout tick",

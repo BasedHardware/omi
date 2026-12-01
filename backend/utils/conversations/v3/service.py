@@ -2063,9 +2063,6 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-_multipart_sweep_progress = transcript_part_retirement.SweepProgress()
-
-
 async def sweep():
     client = await run_blocking(db_executor, store.get_firestore_client)
     now = datetime.now(timezone.utc)
@@ -2192,11 +2189,7 @@ async def sweep():
             break
         cursor = purges[-1]
     if multipart_transcript_reclamation_enabled():
-        await run_blocking(
-            db_executor, transcript_part_retirement.sweep_due_parts, now, progress=_multipart_sweep_progress
-        )
-    elif _multipart_sweep_progress.after is not None:
-        await run_blocking(db_executor, _multipart_sweep_progress.clear)
+        await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
     return len(users)
 
 
