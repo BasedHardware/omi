@@ -1,0 +1,127 @@
+"""One scrape endpoint for backend-sync's two supervised processes."""
+
+import os
+import socket
+import socketserver
+from collections.abc import Iterator
+from contextlib import ExitStack
+from pathlib import Path
+from threading import Thread
+
+from prometheus_client import CollectorRegistry, REGISTRY, generate_latest, start_http_server
+from prometheus_client.metrics_core import Metric
+from prometheus_client.multiprocess import MultiProcessCollector
+from prometheus_client.parser import text_string_to_metric_families
+from prometheus_client.registry import Collector
+
+# In-flight work and configured capacity are disjoint across workers. Stock,
+# store snapshots, one-hot config, and custom collectors have one local owner.
+_SUM_GAUGES = frozenset(
+    {
+        'omi_executor_task_active',
+        'omi_executor_task_queued',
+        'omi_executor_max_workers',
+        'omi_pinecone_mutations_inflight',
+        'backend_listen_active_ws_connections',
+        'omi_live_stt_open_streams',
+        'omi_listen_live_no_audio_sessions',
+        'omi_held_content_pcm_custody_seconds',
+        'omi_stt_shape_posts_inflight',
+        'omi_stt_window_sessions_active',
+        'omi_stt_window_sessions_capacity',
+        'process_resident_memory_bytes',
+        'process_virtual_memory_bytes',
+        'process_open_fds',
+    }
+)
+
+
+class WorkerMetricsHandler(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        self.request.settimeout(1)
+        try:
+            self.request.sendall(generate_latest(REGISTRY))
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+
+
+def start_worker_metrics(directory: str) -> socketserver.UnixStreamServer:
+    address = str(Path(directory) / f'{os.getpid()}.sock')
+    server = socketserver.UnixStreamServer(address, WorkerMetricsHandler)
+    Thread(target=server.serve_forever, name='worker-metrics', daemon=True).start()
+    return server
+
+
+def remove_worker_socket(directory: str, pid: int) -> None:
+    root = Path(directory)
+    (root / f'{pid}.sock').unlink(missing_ok=True)
+    # Gauge values come from live registries. Only the event files survive exit.
+    for path in root.glob(f'gauge_*_{pid}.db'):
+        path.unlink(missing_ok=True)
+
+
+def _scrape(address: Path) -> list[Metric]:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(1)
+            connection.connect(str(address))
+            with connection.makefile('r', encoding='utf-8') as stream:
+                return list(text_string_to_metric_families(stream.read()))
+    except (OSError, ValueError):
+        # A scrape can race worker exit. Persistent event metrics still include it.
+        return []
+
+
+class WorkerGroupCollector(Collector):
+    def __init__(self, directory: str):
+        self.directory = Path(directory)
+
+    def collect(self) -> Iterator[Metric]:
+        # Unlike gauges, event metrics must never regress when a worker exits.
+        files = [
+            str(path)
+            for pattern in ('counter_*.db', 'histogram_*.db', 'summary_*.db')
+            for path in sorted(self.directory.glob(pattern))
+        ]
+        persisted = {family.name: family for family in MultiProcessCollector.merge(files)}
+        yield from persisted.values()
+
+        addresses = sorted(self.directory.glob('*.sock'))
+        try:
+            leader = self.directory.joinpath('maintenance.owner').read_text().strip()
+        except FileNotFoundError:
+            leader = ''
+        addresses.sort(key=lambda path: path.stem != leader)
+
+        owned: dict[str, Metric] = {}
+        summed: dict[str, Metric] = {}
+        values: dict[tuple[str, str, tuple[tuple[str, str], ...]], float] = {}
+        for address in addresses:
+            for family in _scrape(address):
+                if family.name in persisted:
+                    continue
+                if family.type != 'gauge' or family.name not in _SUM_GAUGES:
+                    owned.setdefault(family.name, family)
+                    continue
+                summed.setdefault(family.name, Metric(family.name, family.documentation, 'gauge'))
+                for sample in family.samples:
+                    key = family.name, sample.name, tuple(sorted(sample.labels.items()))
+                    values[key] = values.get(key, 0) + sample.value
+        for (family_name, sample_name, labels), value in values.items():
+            summed[family_name].add_sample(sample_name, dict(labels), value)
+
+        yield from owned.values()
+        yield from summed.values()
+
+
+def worker_group_registry(directory: str) -> CollectorRegistry:
+    registry = CollectorRegistry()
+    registry.register(WorkerGroupCollector(directory))
+    return registry
+
+
+def start_scrape_server(directory: str, port: int, cleanup: ExitStack) -> None:
+    server, thread = start_http_server(port, addr='127.0.0.1', registry=worker_group_registry(directory))
+    cleanup.callback(thread.join, 1)
+    cleanup.callback(server.server_close)
+    cleanup.callback(server.shutdown)
