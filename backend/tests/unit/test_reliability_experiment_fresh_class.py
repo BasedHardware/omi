@@ -463,26 +463,59 @@ def test_spending_metering_and_enrichment_do_not_follow_the_served_class():
     )
 
 
-def test_the_upload_route_asks_once_after_the_route_is_known_and_never_for_reworked_audio():
-    source = inspect.getsource(intake.accept_upload)
+def test_the_upload_route_hands_the_decision_to_the_admission_thread():
+    source = ' '.join(inspect.getsource(intake.accept_upload).split())
+    # One place, on the thread that runs the admission transaction: the route itself gains no branch or hop.
+    assert source.count('fresh_class.') == 1 and 'fresh_class.admit_served, admit, store, items, binding,' in source
     # Vendor route, automatic release, repair re-drive, and an upload held to be combined (its age is stale).
-    assert 'rework = bool(provider or release or repair_job_id or _coalescing_group)' in source
-    call = 'fresh_class.for_upload(store, uid, lane, recording_age_seconds, seed.priority, skip=rework)'
-    assert source.count('fresh_class.for_upload(') == 1 and call in source
-    assert source.index('fresh_class.for_upload(') > source.index("phase = 'admit'")
-    assert 'service_priority=served,' in source
+    rework = 'provider, release, repair_job_id, _coalescing_group'
+    assert f'served=(lane, recording_age_seconds, seed.priority, {rework}),' in source
 
 
-async def test_for_upload_reads_nothing_for_skipped_or_unqualified_uploads(experiment, monkeypatch):
+def admitted_as(store, served, uid='owner', **kwargs):
+    seen = {}
+
+    def admit_stub(store_, *args, **kw):
+        seen.update(kw, store=store_, args=args)
+        return 'outcome'
+
+    binding = SimpleNamespace(owner_id=uid)
+    assert fresh_class.admit_served(admit_stub, store, 'items', binding, 1.0, served=served, **kwargs) == 'outcome'
+    seen['binding'] = binding
+    return seen
+
+
+def test_admit_served_reads_nothing_for_reworked_or_unqualified_uploads(experiment, monkeypatch):
     experiment(True)
     monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate())
     store = Counting()
-    assert await fresh_class.for_upload(store, 'owner', 'backfill', 60, RECENT, skip=True) is None
-    assert await fresh_class.for_upload(store, 'owner', 'backfill', 601, RECENT) is None
-    assert await fresh_class.for_upload(store, 'owner', 'fresh', 60, FRESH) is None
+    new = ('backfill', 60, RECENT)
+    for rework in [(True,), (None, 'trial'), (False, None, 'repair'), (False, None, None, {'id': 'group'})]:
+        assert admitted_as(store, (*new, *rework))['service_priority'] is None
+    assert admitted_as(store, ('backfill', 601, RECENT, False, None, None, None))['service_priority'] is None
+    assert admitted_as(store, ('fresh', 60, FRESH, False, None, None, None))['service_priority'] is None
     assert store.calls == []
-    assert await fresh_class.for_upload(store, 'owner', 'backfill', 60, RECENT) is Priority.FRESH
-    assert len(store.calls) == 1
+    seen = admitted_as(store, (*new, False, None, None, None), policy='policy')
+    assert seen['service_priority'] is Priority.FRESH and len(store.calls) == 1
+    # Everything else reaches admit as it was given.
+    assert seen['store'] is store and seen['args'] == ('items', seen['binding'], 1.0) and seen['policy'] == 'policy'
+    assert 'served' not in seen
+
+
+def test_admit_served_asks_the_rule_for_the_owner_of_the_upload(experiment, monkeypatch):
+    monkeypatch.setattr(
+        reliability_experiments, '_resolver', lambda name, uid: name == EXPERIMENT and uid == 'admitted'
+    )
+    monkeypatch.setattr(fresh_class, '_gate', fresh_class.Gate())
+    new = ('backfill', 60, RECENT, False, None, None, None)
+    assert admitted_as(Counting(), new, uid='admitted')['service_priority'] is Priority.FRESH
+    assert admitted_as(Counting(), new, uid='other')['service_priority'] is None
+
+
+def test_admit_served_off_changes_nothing_but_the_explicit_none(experiment):
+    store = Counting()
+    seen = admitted_as(store, ('backfill', 60, RECENT, False, None, None, None))
+    assert seen['service_priority'] is None and store.calls == []
 
 
 @pytest.mark.parametrize(

@@ -25,7 +25,9 @@ In quiet hours both classes wait 3-4 s. Units under 10 minutes old are 65-80% of
   class. Rows that were lowered by age (`admitted_priority` ahead of `priority`) are untouched.
 - `database.batch_pipeline_intake.admit(..., service_priority=)`: passed to the GPU ring only, never to a
   provider-stage enqueue.
-- `utils/batch_pipeline/intake.py`: one call after the route is known. Vendor-route uploads, automatic
+- `utils/batch_pipeline/intake.py`: the admission call goes through `fresh_class.admit_served`, which decides on
+  the worker thread that already runs the admission transaction (the upload function is at the type checker's
+  complexity limit and gains no branch). Vendor-route uploads, automatic
   releases, repair re-drives and uploads that were held to be combined (their recorded age is from before the
   hold) are left out.
 - `omi_batch_pipeline_admitted_to_text_seconds` gains the label `served` (`fresh`, `recent`, `deep`, `promoted`)
@@ -36,7 +38,7 @@ In quiet hours both classes wait 3-4 s. Units under 10 minutes old are 65-80% of
   workload with the rule off and on, on the real admission, scheduler and pump.
 
 No row changes and no count is read for an account outside the rule; a qualifying upload of such an account
-costs one flag evaluation off the event loop. Workers never read the rule.
+costs one flag evaluation from the in-process snapshot, on the admission thread. Workers never read the rule.
 
 ## Before the first rule
 

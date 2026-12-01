@@ -23,15 +23,15 @@ import logging
 import math
 import time
 from threading import Lock
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from prometheus_client import Counter
 
 from config import reliability_experiments
 from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority
-from utils.executors import db_executor, run_blocking
 
 logger = logging.getLogger(__name__)
+T = TypeVar('T')
 
 EXPERIMENT = reliability_experiments.FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY
 
@@ -139,23 +139,22 @@ def service_priority(
         return None
 
 
-async def for_upload(
-    store: Any, uid: str, lane: str, recording_age_seconds: float | None, admitted: int, *, skip: bool = False
-) -> Priority | None:
-    """``service_priority`` for one upload request, off the event loop; nothing is read unless it qualifies.
+def admit_served(
+    admit: Callable[..., T], store: Any, items: Any, binding: Any, *args: Any, served: tuple[Any, ...], **kwargs: Any
+) -> T:
+    """Run ``admit`` for one upload request with the class its new GPU units are served in.
 
-    ``skip`` leaves out work that is not a phone's own upload of new audio: a vendor-route upload (no GPU
-    queue to be served in), an automatic release, a repair re-drive and an upload that was held to be
-    combined (its recorded age is from before the hold).
+    Batch intake calls this on the worker thread that already runs the admission transaction, so the
+    decision adds no hop to the request and nothing to the upload route's own code path. ``served`` is
+    ``(lane, recording_age_seconds, admitted, *rework)``: any truthy ``rework`` value leaves out work
+    that is not a phone's own upload of new audio (a vendor-route upload, which has no GPU queue to be
+    served in, an automatic release, a repair re-drive, and an upload that was held to be combined, whose
+    recorded age is from before the hold).
     """
-    if skip or not qualifies(lane, recording_age_seconds, admitted):
-        return None
-    return await run_blocking(
-        db_executor,
-        service_priority,
-        store,
-        uid,
-        lane=lane,
-        recording_age_seconds=recording_age_seconds,
-        admitted=admitted,
+    lane, age, admitted, *rework = served
+    service = (
+        None
+        if any(rework)
+        else service_priority(store, binding.owner_id, lane=lane, recording_age_seconds=age, admitted=admitted)
     )
+    return admit(store, items, binding, *args, service_priority=service, **kwargs)

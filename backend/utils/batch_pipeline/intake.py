@@ -1202,8 +1202,6 @@ async def accept_upload(
         phase = 'admit'
         outbox = await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider else None
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
-        rework = bool(provider or release or repair_job_id or _coalescing_group)
-        served = await fresh_class.for_upload(store, uid, lane, recording_age_seconds, seed.priority, skip=rework)
         accepted_at = time.time()
         packing_observations = packing.observations(
             subscription=user.get('subscription'),
@@ -1218,6 +1216,7 @@ async def accept_upload(
         )
         outcome = await run_blocking(
             db_executor,
+            fresh_class.admit_served,
             admit,
             store,
             items,
@@ -1250,7 +1249,7 @@ async def accept_upload(
             },
             enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
             overflow_language=overflow_language,
-            service_priority=served,
+            served=(lane, recording_age_seconds, seed.priority, provider, release, repair_job_id, _coalescing_group),
             adopt=adopt,
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,

@@ -470,9 +470,9 @@ class Scheduler:
             and allowance_hold.park(tx, job, now, at_intake=True)
         )
         if not parked:
-            if service_priority is not None and int(service_priority) < job['priority']:
+            if service_priority is not None and int(service_priority) < int(item.priority):
                 # Served ahead of its class; identity, spending and enrichment keep the admitted one.
-                job.update(admitted_priority=job['priority'], priority=int(service_priority))
+                job.update(admitted_priority=int(item.priority), priority=int(service_priority))
             control = read_control(tx, scheduler_control_key(key))
             _append(tx, control, job, admitting=True)
             tx.put('jobs', item.segment_id, job)
