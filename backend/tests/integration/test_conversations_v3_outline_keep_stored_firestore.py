@@ -144,8 +144,12 @@ class World:
         self.model = model
         # Story instants are whole seconds before the story starts; anything stamped later is a write time.
         self.run = datetime.now(timezone.utc).replace(microsecond=0)
-        # Recording A starts eight hours back, recording B six.
+        # Recording A starts eight hours back, recording B six. A lasts 26 minutes; when that span would cross
+        # midnight UTC it starts half an hour earlier, because a run in those 26 minutes of the day outlines
+        # one more stretch in the baseline and the counts below no longer hold (seen 2026-12-01 07:53 UTC).
         self.A, self.B = self.ago(hours=8), self.ago(hours=6)
+        if self.A.date() != (self.A + timedelta(seconds=1560)).date():
+            self.A -= timedelta(minutes=30)
         self.off, self.on = Account(client, 'off', self.run), Account(client, 'on', self.run)
         self.accounts = {account.uid: account for account in (self.off, self.on)}
         self.steps = 0
