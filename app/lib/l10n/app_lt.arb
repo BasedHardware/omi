@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Tiesiog kalbėkite. Jūsų Omi jau klausosi, mygtukų spausti nereikia.",
     "deviceOnboardingSkipStep": "Praleisti šį žingsnį",
     "playbackSkipForward": "Persukti į priekį {seconds} sek.",
-    "accessoryPickerNearestName": "{name} · Artimiausias",
     "voiceProfileNotesOnTheWay": "Jūsų užrašai jau keliauja į pagrindinį ekraną",
     "permissionPrimingNotificationsBody": "Omi siunčia pokalbių santraukas, užduočių priminimus ir atsakymus iš jūsų programų. Tai bet kada galite pakeisti nustatymuose.",
     "consentPromiseNoTraining": "Mūsų DI partneriai nenaudoja jūsų pokalbių savo modeliams mokyti.",

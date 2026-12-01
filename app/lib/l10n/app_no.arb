@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Bare snakk. Omi lytter allerede, du trenger ikke trykke på noen knapper.",
     "deviceOnboardingSkipStep": "Hopp over dette trinnet",
     "playbackSkipForward": "Hopp {seconds} sekunder fram",
-    "accessoryPickerNearestName": "{name} · Nærmest",
     "voiceProfileNotesOnTheWay": "Notatene dine er på vei til Hjem",
     "permissionPrimingNotificationsBody": "Omi sender samtaleoppsummeringer, oppgavepåminnelser og svar fra appene dine. Du kan endre dette når som helst i Innstillinger.",
     "consentPromiseNoTraining": "AI-partnerne våre trener ikke modellene sine på samtalene dine.",
