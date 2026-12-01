@@ -20013,5 +20013,21 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor, and more",
     "@connectAgentOtherAgentDetail": {
         "description": "Subtitle under the 'Other Agent' row in the list of AI agents: examples of agents it covers (product names, keep as is)."
+    },
+    "connectAiPromptGearHint": "Connect ChatGPT, Claude, or your agents anytime in Settings.",
+    "@connectAiPromptGearHint": {
+        "description": "Callout pointing at the Settings gear on Home, shown after the user closes the 'connect your AI' page. Product names, keep as is."
+    },
+    "recapNotifyTitle": "Your daily recap is ready",
+    "@recapNotifyTitle": {
+        "description": "Title of a sheet on Home that shows the user's latest daily recap (an evening summary of their day) and asks to turn on notifications."
+    },
+    "recapNotifyBody": "Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it's ready.",
+    "@recapNotifyBody": {
+        "description": "Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications."
+    },
+    "recapNotifyAllow": "Turn On Notifications",
+    "@recapNotifyAllow": {
+        "description": "Primary button on the daily recap sheet; shows the system notification permission prompt."
     }
 }

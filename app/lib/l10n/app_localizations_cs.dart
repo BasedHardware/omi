@@ -16223,4 +16223,17 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, and more';
+
+  @override
+  String get connectAiPromptGearHint => 'Connect ChatGPT, Claude, or your agents anytime in Settings.';
+
+  @override
+  String get recapNotifyTitle => 'Your daily recap is ready';
+
+  @override
+  String get recapNotifyBody =>
+      'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.';
+
+  @override
+  String get recapNotifyAllow => 'Turn On Notifications';
 }

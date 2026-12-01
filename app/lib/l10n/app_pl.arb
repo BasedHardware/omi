@@ -4934,5 +4934,9 @@
     "connectAiPromptNoAiTools": "I Don't Use AI Tools",
     "connectClaudeClientIdHint": "If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.",
     "connectAiPromptSettingsHint": "You can connect anytime in Settings › {destination}.",
-    "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor, and more"
+    "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor, and more",
+    "connectAiPromptGearHint": "Connect ChatGPT, Claude, or your agents anytime in Settings.",
+    "recapNotifyTitle": "Your daily recap is ready",
+    "recapNotifyBody": "Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it's ready.",
+    "recapNotifyAllow": "Turn On Notifications"
 }

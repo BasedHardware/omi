@@ -12,10 +12,13 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/widgets/ask_agent_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
+import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
+import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../../../helpers/sfpro_font_fixtures.dart';
+import '../../../unit/notifications/recap_notification_ask_test.dart' show recap;
 import 'connect_agent_fixture.dart';
 
 /// Renders every Connect an Agent state on an iPhone-sized screen with the app's real fonts and
@@ -158,6 +161,84 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('connect_agent_claude')));
     await settle(tester);
     await shoot(tester, 'p3l-claude-connect-sheet-light');
+  });
+
+  testWidgets('P4 gear callout after the X, light', (tester) async {
+    final gear = GlobalKey();
+    final backend = FakeAgentBackend();
+    await pump(
+      tester,
+      backend,
+      brightness: Brightness.light,
+      home: Builder(
+        builder: (context) => Scaffold(
+          appBar: AppBar(
+            title: const Text('Home'),
+            actions: [
+              IconButton(key: gear, icon: Icon(Icons.settings, color: OmiColors.textSecondary), onPressed: () {}),
+            ],
+          ),
+          body: Center(
+            child: TextButton(
+              onPressed: () => ConnectAiPromptPage.present(
+                context,
+                service: backend.service(),
+                track: (_, __) {},
+                settingsAnchor: gear,
+              ),
+              child: const Text('present'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('present'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_close')));
+    await settle(tester);
+    await shoot(tester, 'p4-gear-callout-light');
+    await tester.tap(find.byKey(const ValueKey('settings_gear_hint_got_it')));
+    await settle(tester);
+  });
+
+  testWidgets('P5 Connect AI prompt scrolled, light', (tester) async {
+    final backend = FakeAgentBackend();
+    await pump(
+      tester,
+      backend,
+      home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}),
+      brightness: Brightness.light,
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await settle(tester);
+    await shoot(tester, 'p5-connect-ai-prompt-scrolled-light');
+  });
+
+  testWidgets('R1 recap notification ask, light', (tester) async {
+    await pump(
+      tester,
+      FakeAgentBackend(),
+      brightness: Brightness.light,
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => showRecapNotificationSheet(
+                context,
+                check: RecapNotificationCheck(recap: recap(), status: OmiPermissionStatus.askable),
+                track: (_, __) {},
+                request: () async => true,
+                openSettings: () async => true,
+              ),
+              child: const Text('ask'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ask'));
+    await settle(tester);
+    await shoot(tester, 'r1-recap-notification-ask-light');
   });
 
   testWidgets('P2 Connect AI prompt with ChatGPT connected and Muse waiting', (tester) async {

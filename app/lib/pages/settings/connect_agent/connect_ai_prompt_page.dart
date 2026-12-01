@@ -8,6 +8,7 @@ import 'package:omi/pages/settings/connect_agent/agent_key_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/chatgpt_connect_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/claude_connect_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
+import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -45,12 +46,14 @@ class ConnectAiPromptPage extends StatefulWidget {
   final AgentConnectService? service;
   final ConnectAiPromptTrack track;
 
-  /// Shows the page full screen over [context] and, when it was closed with nothing connected and
-  /// without "I Don't Use AI Tools", points to Settings.
+  /// Shows the page full screen over [context]. When it was closed with the X (nothing connected,
+  /// and not "I Don't Use AI Tools"), points at the Settings gear behind [settingsAnchor], where the
+  /// same connections live; without a gear on screen it says so in a notice instead.
   static Future<ConnectAiPromptOutcome> present(
     BuildContext context, {
     AgentConnectService? service,
     ConnectAiPromptTrack track = _platformTrack,
+    GlobalKey? settingsAnchor,
   }) async {
     track('Connect AI Prompt Shown', const {});
     final outcome = await Navigator.of(context).push<ConnectAiPromptOutcome>(
@@ -62,7 +65,11 @@ class ConnectAiPromptPage extends StatefulWidget {
         ConnectAiPromptOutcome.dismissed;
     if (outcome == ConnectAiPromptOutcome.dismissed && context.mounted) {
       final l10n = context.l10n;
-      OmiFeedback.info(context, l10n.connectAiPromptSettingsHint(l10n.connectAnAgent));
+      final pointed = settingsAnchor != null &&
+          await showSettingsGearHint(context, anchorKey: settingsAnchor, message: l10n.connectAiPromptGearHint);
+      if (!pointed && context.mounted) {
+        OmiFeedback.info(context, l10n.connectAiPromptSettingsHint(l10n.connectAnAgent));
+      }
     }
     return outcome;
   }
@@ -77,18 +84,29 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
   /// Home only offers this page when nothing is connected, so it starts empty and catches up.
   AgentConnections _connections = const AgentConnections(chatGptGrantIds: [], agentKeys: {});
   int _loadGeneration = 0;
+
+  /// The headline scrolls away; past it, the bar shows the page's name, as Settings does.
+  final ScrollController _scroll = ScrollController();
+  bool _headlineScrolledAway = false;
   bool _closed = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _scroll.addListener(_onScroll);
     _load();
+  }
+
+  void _onScroll() {
+    final away = _scroll.hasClients && _scroll.offset > 56;
+    if (away != _headlineScrolledAway) setState(() => _headlineScrolledAway = away);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -180,6 +198,11 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
       child: Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: false,
+          title: AnimatedOpacity(
+            opacity: _headlineScrolledAway ? 1 : 0,
+            duration: OmiMotion.of(context).quick,
+            child: Text(l10n.connectAnAgent),
+          ),
           actions: [
             OmiCloseButton(
               key: const ValueKey('connect_ai_prompt_close'),
@@ -194,6 +217,7 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
             children: [
               Expanded(
                 child: ListView(
+                  controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, OmiSpacing.sm, OmiSpacing.lg, OmiSpacing.xl),
                   children: [
                     Semantics(

@@ -28586,6 +28586,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Claude Code, Codex, Cursor, and more'**
   String get connectAgentOtherAgentDetail;
+
+  /// Callout pointing at the Settings gear on Home, shown after the user closes the 'connect your AI' page. Product names, keep as is.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect ChatGPT, Claude, or your agents anytime in Settings.'**
+  String get connectAiPromptGearHint;
+
+  /// Title of a sheet on Home that shows the user's latest daily recap (an evening summary of their day) and asks to turn on notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Your daily recap is ready'**
+  String get recapNotifyTitle;
+
+  /// Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.'**
+  String get recapNotifyBody;
+
+  /// Primary button on the daily recap sheet; shows the system notification permission prompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn On Notifications'**
+  String get recapNotifyAllow;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

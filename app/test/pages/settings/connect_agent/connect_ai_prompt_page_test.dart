@@ -18,10 +18,13 @@ void main() {
   });
 
   /// Home with a button that presents the page, as Home's prompt queue does.
-  Future<FakeAgentBackend> pumpHome(WidgetTester tester, FakeAgentBackend backend) async {
+  Future<FakeAgentBackend> pumpHome(WidgetTester tester, FakeAgentBackend backend, {GlobalKey? gear}) async {
     usePhoneViewport(tester);
     await tester.pumpWidget(connectAgentHost(Builder(
       builder: (context) => Scaffold(
+        appBar: gear == null
+            ? null
+            : AppBar(actions: [IconButton(key: gear, icon: const Icon(Icons.settings), onPressed: () {})]),
         body: Center(
           child: TextButton(
             onPressed: () async {
@@ -29,6 +32,7 @@ void main() {
                 context,
                 service: backend.service(),
                 track: (event, properties) => events.add((event, properties)),
+                settingsAnchor: gear,
               );
             },
             child: const Text('present'),
@@ -71,6 +75,36 @@ void main() {
     expect(outcome, ConnectAiPromptOutcome.dismissed);
     expect(find.text('You can connect anytime in Settings › Connect an Agent.'), findsOneWidget);
     expect(events.last.$2['outcome'], 'dismissed');
+  });
+
+  testWidgets('with the Settings gear on screen, the X points at it instead of a notice', (tester) async {
+    final gear = GlobalKey();
+    await pumpHome(tester, FakeAgentBackend(), gear: gear);
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_close')));
+    await settle(tester);
+    // Presenting lasts until the callout is gone, so nothing else in the prompt queue covers it.
+    expect(outcome, isNull);
+    expect(find.text('Connect ChatGPT, Claude, or your agents anytime in Settings.'), findsOneWidget);
+    expect(find.text('You can connect anytime in Settings › Connect an Agent.'), findsNothing);
+    // The bubble sits under the gear.
+    final bubble = tester.getTopLeft(find.text('Connect ChatGPT, Claude, or your agents anytime in Settings.'));
+    expect(bubble.dy, greaterThan(tester.getBottomLeft(find.byKey(gear)).dy));
+    await tester.tap(find.byKey(const ValueKey('settings_gear_hint_got_it')));
+    await settle(tester);
+    expect(find.text('Connect ChatGPT, Claude, or your agents anytime in Settings.'), findsNothing);
+    expect(outcome, ConnectAiPromptOutcome.dismissed);
+  });
+
+  testWidgets('the bar shows the page name once the headline scrolls away', (tester) async {
+    await pumpHome(tester, FakeAgentBackend());
+    double titleOpacity() => tester
+        .widget<AnimatedOpacity>(
+            find.ancestor(of: find.text('Connect an Agent'), matching: find.byType(AnimatedOpacity)))
+        .opacity;
+    expect(titleOpacity(), 0);
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await settle(tester);
+    expect(titleOpacity(), 1);
   });
 
   testWidgets('once something is connected the footer is Done', (tester) async {

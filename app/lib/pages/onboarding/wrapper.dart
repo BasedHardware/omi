@@ -22,7 +22,6 @@ import 'package:omi/pages/onboarding/auth.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/knowledge_graph_step.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_checker.dart';
 import 'package:omi/pages/onboarding/permissions/permissions_widget.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
@@ -210,7 +209,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
           if (!SharedPreferencesUtil().aiConsentGiven) {
             _controller!.animateTo(kAiConsentPage);
           } else if (SharedPreferencesUtil().onboardingCompleted && !_rerunForTesting) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
             _enterSteps();
           }
@@ -233,18 +232,11 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
     _onboardingAttempt = null;
   }
 
-  Future<void> _routeWithPermissionsCheck(BuildContext context) async {
+  /// A returning account (onboarding already done on the server) goes straight Home. Home asks for
+  /// notifications next to the first daily recap and for location at the first recording, instead
+  /// of a permissions screen before Omi has shown anything.
+  Future<void> _routeHome(BuildContext context) async {
     _stepTelemetry.exit();
-    if (!SharedPreferencesUtil().permissionsCompleted) {
-      final granted = await arePermissionsGranted();
-      if (!granted) {
-        if (context.mounted) {
-          routeToPage(context, const PermissionsInterstitialPage(), replace: true);
-        }
-        return;
-      }
-      SharedPreferencesUtil().permissionsCompleted = true;
-    }
     if (context.mounted) {
       routeToPage(context, const HomePageWrapper(), replace: true);
     }
@@ -612,7 +604,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
           if (!SharedPreferencesUtil().aiConsentGiven) {
             _controller!.animateTo(kAiConsentPage);
           } else if (SharedPreferencesUtil().onboardingCompleted) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
             _enterSteps();
           }
@@ -627,7 +619,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
           // straight to home — their first-time onboarding ran in a previous
           // session and we don't want to re-run it.
           if (SharedPreferencesUtil().onboardingCompleted) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
             _enterSteps();
           }
