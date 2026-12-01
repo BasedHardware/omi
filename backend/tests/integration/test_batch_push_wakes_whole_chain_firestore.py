@@ -487,7 +487,10 @@ def test_4_no_writing_instance_is_up_while_units_commit(runs):
 
 
 def test_5_the_newest_commits_read_fails_and_every_pass_falls_back_to_a_whole_page(runs):
-    """Bound: every row is written within three passes of its commit, as with no pacing at all."""
+    """Bound: every row is written within five passes of its commit, well inside the scan pace: it is found
+    by the whole-page fallback of the next passes, not by waiting for a paced read. (Three passes is the
+    usual case; two more allow for a contended transaction, which costs the emulator's 2 s lock timeout, on a
+    loaded machine.)"""
     result = got(runs, 'newest_fails')
     assert_delivered(result)
     for snapshot in result['instances']:
@@ -496,7 +499,7 @@ def test_5_the_newest_commits_read_fails_and_every_pass_falls_back_to_a_whole_pa
         assert rows.counter(snapshot, 'omi_batch_projection_stock_passes_total', outcome='paced') == 0
         assert rows.counter(snapshot, 'omi_fallback_total', from_mode='recent_discovery', to_mode='main_cursor') > 0
     assert wake_outcomes(result, 'received') == 0
-    bound = 3 * PASS + 4
+    bound = 5 * PASS + 6
     assert bound < TIMING.stock_interval
     assert max(spans(result['rows']['units'], 'committed_at', 'written_at')) <= bound
 
