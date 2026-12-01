@@ -687,8 +687,7 @@ def _get_structured_steps(
 
         yield
         require_request_budget()
-        decision = call_from_segments_enrichment(
-            decide_relevance,
+        decision = decide_relevance(
             trigger=trigger,
             texts=[segment.text for segment in segments],
             speech_seconds=sum(max(0.0, segment.end - segment.start) for segment in segments) if segments else None,
@@ -735,16 +734,13 @@ def _get_structured_steps(
             require_request_budget()
             before_notes(uid, main_conv, trigger, finalization_fence=finalization_fence)
             require_request_budget()
-            roster, meeting_context_block, desktop_capture, screen_frames, screen_frame_count = (
-                call_from_segments_enrichment(
-                    rich_notes_inputs,
-                    uid,
-                    main_conv,
-                    calendar_context,
-                    tz_str,
-                    include_background=not v3_policy.flag(conversation, 'v3_derived'),
-                    include_screen_text=True,
-                )
+            roster, meeting_context_block, desktop_capture, screen_frames, screen_frame_count = rich_notes_inputs(
+                uid,
+                main_conv,
+                calendar_context,
+                tz_str,
+                include_background=not v3_policy.flag(conversation, 'v3_derived'),
+                include_screen_text=True,
             )
         if not live_recap and v3_policy.flag(conversation, 'v3_derived'):
             from utils.conversations.v3 import context as v3_context
@@ -753,7 +749,7 @@ def _get_structured_steps(
             meeting_context_block = (
                 meeting_context_override
                 if isinstance(meeting_context_override, str)
-                else call_from_segments_enrichment(v3_context.summary, uid, conversation, user_language, tz_str)
+                else v3_context.summary(uid, conversation, user_language, tz_str)
             ) + corrections_block
         yield
         require_request_budget()

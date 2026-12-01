@@ -319,6 +319,9 @@ def _reachable_503_sites() -> dict[str, HTTPException]:
         'request_budget_exhausted': gateway_error_contract.conversation_processing_http_exception(
             RequestDeadlineExceeded('spent')
         ),
+        'from_segments_enrichment_saturated': gateway_error_contract.retryable_processing_response(
+            'from_segments_enrichment_saturated'
+        ),
         'from_segments_processing_in_flight': gateway_error_contract.retryable_processing_response(
             'from_segments_processing_in_flight'
         ),

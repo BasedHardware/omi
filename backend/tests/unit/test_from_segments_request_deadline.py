@@ -17,11 +17,13 @@ from fastapi import HTTPException
 
 from database import redis_db
 from utils.llm import conversation_processing, notes_agent_policy
+from utils import executors
 from utils.other import endpoints, request_deadline
 from routers import developer
 from utils.other.raise_site import raise_site_of
 from utils.other.request_deadline import (
     FROM_SEGMENTS_REQUEST_BUDGET_SECONDS,
+    FromSegmentsEnrichmentSaturated,
     MINIMUM_DEADLINE_SECONDS,
     RequestDeadlineExceeded,
     call_from_segments_enrichment,
@@ -72,6 +74,24 @@ async def test_stalled_enrichment_cannot_use_the_longer_worker_budget(monkeypatc
         release.set()
         reset_request_deadline(worker)
         await route_budget.aclose()
+
+
+def test_enrichment_pool_saturation_is_not_reported_as_a_budget_cut(monkeypatch):
+    def saturated(*_args, **_kwargs):
+        raise executors.ExecutorSaturatedError('full')
+
+    monkeypatch.setattr(executors.from_segments_enrichment_executor, 'submit', saturated)
+
+    async def run():
+        route_budget = from_segments_request_deadline()
+        await anext(route_budget)
+        try:
+            with pytest.raises(FromSegmentsEnrichmentSaturated):
+                call_from_segments_enrichment(lambda: None)
+        finally:
+            await route_budget.aclose()
+
+    asyncio.run(run())
 
 
 def test_enrichment_leaves_other_callers_on_their_own_thread(budget):

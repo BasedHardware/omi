@@ -28,7 +28,7 @@ from utils.llm.gateway_error_contract import conversation_processing_http_except
 from utils.other.raise_site import raise_site_of
 from utils.other import request_deadline
 from utils.other.from_segments_timing import FromSegmentsTiming
-from utils.other.request_deadline import RequestDeadlineExceeded
+from utils.other.request_deadline import FromSegmentsEnrichmentSaturated, RequestDeadlineExceeded
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from utils.conversations.processing_steps import AsyncStep
 from utils.conversations import process_conversation as conversation_pipeline
@@ -726,7 +726,16 @@ def test_client_session_id_stale_claim_is_deleted_and_reprocessed(monkeypatch):
         pytest.param({'legacy': 'unparseable'}, id='incompatible-display-projection'),
     ],
 )
-def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, stored_projection):
+@pytest.mark.parametrize(
+    ('first_failure', 'expected_raise_site'),
+    [
+        ('budget', 'request_budget_exhausted'),
+        ('enrichment_saturation', 'from_segments_enrichment_saturated'),
+    ],
+)
+def test_retryable_cut_keeps_claim_and_next_upload_resumes_same_row(
+    monkeypatch, stored_projection, first_failure, expected_raise_site
+):
     row = {}
     process_kwargs = []
     persisted_payloads = []
@@ -760,7 +769,9 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
     def process(_uid, _language, conversation, **kwargs):
         process_kwargs.append(kwargs)
         if processor.call_count == 1:
-            raise conversation_processing_http_exception(RequestDeadlineExceeded('budget spent'))
+            if first_failure == 'budget':
+                raise conversation_processing_http_exception(RequestDeadlineExceeded('budget spent'))
+            raise FromSegmentsEnrichmentSaturated('pool full')
         assert conversation.id == row['id']
         assert conversation.transcript_segments[0].text == 'hello world'
         assert conversation.client_processing is None
@@ -793,7 +804,7 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
         developer._create_conversation_from_segments('uid1', initial_request)
     assert cut.value.status_code == 503
     assert cut.value.headers == {'Retry-After': '2'}
-    assert raise_site_of(cut.value) == 'request_budget_exhausted'
+    assert raise_site_of(cut.value) == expected_raise_site
     assert row['status'] == ConversationStatus.in_progress
     event.assert_not_called()
     if stored_projection.get('schema_version') == 1:

@@ -96,6 +96,7 @@ from utils.other.from_segments_503 import FromSegments503Route
 from utils.other.from_segments_timing import FromSegmentsTiming, mark_from_segments_persisted
 from utils.other.raise_site import raise_site_of
 from utils.other.request_deadline import (
+    FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
     await_within_request_deadline,
     from_segments_request_deadline,
@@ -2418,12 +2419,18 @@ def _process_validated_from_segments(
             conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
     except Exception as error:
         budget_cut = isinstance(error, RequestDeadlineExceeded) or raise_site_of(error) == 'request_budget_exhausted'
+        enrichment_saturated = isinstance(error, FromSegmentsEnrichmentSaturated)
         provider_error = None
         if resumable_processing and not isinstance(error, (HTTPException, RequestDeadlineExceeded)):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            retain_claim = budget_cut or (
-                resumable_processing and (provider_error is not None or is_retryable_processing_http_exception(error))
+            retain_claim = (
+                budget_cut
+                or enrichment_saturated
+                or (
+                    resumable_processing
+                    and (provider_error is not None or is_retryable_processing_http_exception(error))
+                )
             )
             if retain_claim:
                 try:
@@ -2434,6 +2441,8 @@ def _process_validated_from_segments(
                 conversations_db.delete_conversation(uid, conversation_id)
         if isinstance(error, RequestDeadlineExceeded):
             raise retryable_processing_response('request_budget_exhausted') from error
+        if enrichment_saturated:
+            raise retryable_processing_response('from_segments_enrichment_saturated') from error
         if provider_error is not None:
             raise provider_error from error
         raise

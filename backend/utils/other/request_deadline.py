@@ -48,6 +48,10 @@ class RequestDeadlineExceeded(TimeoutError):
     """
 
 
+class FromSegmentsEnrichmentSaturated(RuntimeError):
+    """The bounded read-only enrichment pool had no admission capacity."""
+
+
 def set_request_deadline(seconds: float) -> contextvars.Token:
     return _deadline.set(time.monotonic() + max(0.0, seconds))
 
@@ -197,7 +201,7 @@ def call_from_segments_enrichment(fn: Callable[P, T], *args: P.args, **kwargs: P
         try:
             future = from_segments_enrichment_executor.submit(run_in_context)
         except ExecutorSaturatedError as error:
-            raise RequestDeadlineExceeded('from-segments enrichment pool saturated') from error
+            raise FromSegmentsEnrichmentSaturated('from-segments enrichment pool saturated') from error
         try:
             result = future_result_within_request_deadline(future)
             require_request_budget()
