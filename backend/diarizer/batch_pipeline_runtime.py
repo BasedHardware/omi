@@ -115,6 +115,18 @@ class SynchronizedWorker:
         prepare = getattr(self.worker, 'prepare_first', None)
         return prepare(items) if prepare is not None else None
 
+    def offer_vad(self, prepared, valid):
+        offer = getattr(self.worker, 'offer_vad', None)
+        if offer:
+            offer(prepared, valid)
+
+    def dispatch_vad_candidate(self):
+        candidate = getattr(self.worker, 'dispatch_vad_candidate', None)
+        return candidate() if candidate else None
+
+    def run_prepared_vad(self, candidate, pending):
+        return self.worker.run_prepared_vad(candidate, pending, self.synchronize)
+
     def process_batch_deferred(self, items, **kwargs):
         process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
         return self._process(items, process, **kwargs)

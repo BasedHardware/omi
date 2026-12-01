@@ -72,6 +72,8 @@ import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/backend/http/api/conversations.dart'
+    show syncWalCoverageIsPaced, syncWalCoverageRecoveryDue, syncWalHasUnresolvedCoverage;
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/wals/wal_evidence_runs.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -458,10 +460,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final Future<DeviceConnection?> Function(String deviceId)? _connectionResolver;
 
   DateTime _now() => _nowOverride?.call() ?? DateTime.now();
-  bool _isRecordingWaiting(Wal wal) => _uploadGate.isRecordingWaiting(
-        recordingGroup: recordingWaitGroupKey(wal),
-        filePath: wal.filePath,
-      );
+  bool _isRecordingWaiting(Wal wal) =>
+      syncWalCoverageIsPaced(wal.filePath) ||
+      (!syncWalCoverageRecoveryDue(wal.filePath) &&
+          _uploadGate.isRecordingWaiting(recordingGroup: recordingWaitGroupKey(wal), filePath: wal.filePath));
 
   Future<void> _sleep(Duration duration) => (_sleepOverride ?? Future<void>.delayed)(duration);
 
@@ -833,6 +835,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       'pending_audio_seconds': stale.fold<double>(0.0, (total, w) => total + walAudioSeconds(w)),
       'oldest_pending_age_seconds': now.millisecondsSinceEpoch ~/ 1000 - oldestEnd,
       'exhausted_retry_count': stale.where((w) => w.retryCount >= walMaxAutoRetries).length,
+      'coverage_wait_count': stale.where((w) => syncWalHasUnresolvedCoverage(w.filePath)).length,
     };
     try {
       if (_staleWalTelemetry != null) {
@@ -3105,7 +3108,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       final candidates = waiting.isNotEmpty ? waiting : turnPending;
       var batch = nextSyncUploadBatch(candidates, batchNowSeconds, holdLabel: holdLabel);
       if (batch.isEmpty) break;
-      if (batch
+      final dueRecovery = batch.indexWhere((wal) => syncWalCoverageRecoveryDue(wal.filePath));
+      if (dueRecovery >= 0) {
+        batch = [batch[dueRecovery]];
+      } else if (batch
           .any((wal) => wal.status == WalStatus.uploadRejected || isolateAfterRefusal.contains(walAttemptKey(wal)))) {
         batch = [batch.first];
       }
@@ -3708,7 +3714,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       walToSync.isSyncing = false;
       walToSync.syncStartedAt = null;
       walToSync.syncEtaSeconds = null;
-      walToSync.markOutsideRecoveryWindow();
+      if (!syncWalHasUnresolvedCoverage(walToSync.filePath)) walToSync.markOutsideRecoveryWindow();
       final retired = _retireOutsideRecoveryWindow([walToSync]);
       DebugLogManager.logEvent('single_wal_outside_recovery_window', {
         'walId': wal.id,
@@ -3780,7 +3786,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             !w.holdForUser &&
             w.status == WalStatus.miss &&
             w.storage == WalStorage.disk &&
-            w.timerStart <= provenTooOld)
+            w.timerStart <= provenTooOld &&
+            !syncWalHasUnresolvedCoverage(w.filePath))
         .toList();
     for (final wal in retired) {
       wal.markOutsideRecoveryWindow();

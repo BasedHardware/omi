@@ -37,6 +37,7 @@ FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
 END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
+RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
@@ -119,6 +120,15 @@ EXPERIMENTS = {
         'serving maintenance pass, for which no worker sends a wake, asks the in-process owner drain for that '
         'owner. Off, the worker sends nothing, the endpoint accepts nothing and maintenance commits wait for '
         'the sweep.'
+    ),
+    RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
+        'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
+        'paid recovery recognizer within seconds: with BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS set, a pass '
+        'of its own on the serving backend (every 5 s, beside the recovery sweep) reads the units admitted inside '
+        'that window that still wait for a recovery intent, oldest first, and dispatches those of admitted '
+        'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
+        'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
+        'the window unset, a refused unit waits until the document-order sweep reaches its id.'
     ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '

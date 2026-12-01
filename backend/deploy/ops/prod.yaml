@@ -143,7 +143,10 @@ cloud_run:
 cloud_tasks:
   batch-quarantine-recovery:
     # 10-19 01:27Z: 4/4 left recovery p95 just over five minutes at the 5% ramp.
-    max_concurrent_dispatches: 16
+    # 2026-11-30: 16 slots (task mean 10-15 s, request logs 09:00 and 17:00Z) carried about 60-70%
+    # of the worker refusal rate of 00-13Z. 64 covers that with room to drain the held stock; the
+    # rate cap below already allows 480 a minute. Rollback 16.
+    max_concurrent_dispatches: 64
     max_dispatches_per_second: 8
     max_attempts: 5
     min_backoff: 5s
