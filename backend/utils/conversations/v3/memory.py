@@ -27,11 +27,14 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from uuid import uuid4
 
+from google.cloud.firestore_v1 import FieldFilter
+
 from database import conversations_v3_processing as writers
 from models.conversation import Conversation
+from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
-from utils.conversations.v3 import handoff, metrics, triggers
+from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
 
 logger = logging.getLogger(__name__)
@@ -52,6 +55,7 @@ async def extract(uid, cid):
     claimed (nothing was done; the caller retries), else ``done``. A failed extraction releases its
     claim and raises.
     """
+    pass_budget.admit_expensive_work(30)
     lock = uuid4().hex
     if not await run_blocking(db_executor, writers.acquire_memory_lock, uid, lock):
         return 'busy'
@@ -88,9 +92,11 @@ async def deliver(uid, lane=handoff.BACKGROUND):
     its task nor finished here is tried again later by a task of its own on the builder queue, so it does
     not depend on the owner's next wake or on the rollout switch.
     """
+    pass_budget.checkpoint()
     owed = await run_blocking(db_executor, writers.pending_memory, uid)
     started = 0
     for cid, content_hash, attempts in owed:
+        pass_budget.checkpoint()
         try:
             outcome = await handoff.hand_off(
                 uid,
@@ -99,6 +105,8 @@ async def deliver(uid, lane=handoff.BACKGROUND):
                 enqueue=partial(triggers.enqueue_memory, uid, cid, content_hash, attempts),
                 run=partial(extract, uid, cid),
             )
+        except pass_budget.PassBudgetSpent:
+            raise
         except Exception:
             # extract() logged it and released the claim; the marker stays owed.
             outcome = 'failed'
@@ -111,12 +119,69 @@ async def deliver(uid, lane=handoff.BACKGROUND):
             )
             continue
         started += 1
-    if len(owed) >= writers.MEMORY_PAGE:
-        # A full page may hide more owed rows; continue them on a later owner wake.
-        await run_blocking(db_executor, triggers.enqueue, uid, at=datetime.now(timezone.utc) + RETRY)
     return started
 
 
 async def run_task(uid, cid):
     """A task on the memory queue: ``extract`` for one conversation."""
     return await extract(uid, cid)
+
+
+async def redrive_pending(client, now):
+    """Re-enqueue old, unclaimed markers even after the stage flag is deactivated."""
+    stale_before = now - 2 * RETRY
+    page_size = 1000
+    query = (
+        client.collection_group('conversations')
+        .where(filter=FieldFilter(writers.MEMORY_PENDING_FIELD, '==', True))
+        .select(
+            (
+                'v3_process_pending',
+                'v3_memory_claim_until',
+                'v3_memory_hash',
+                'v3_memory_attempts',
+                ENGINE_FIELD,
+                EPOCH_FIELD,
+            )
+        )
+        .order_by('__name__')
+        .limit(page_size)
+    )
+    page = query
+    scanned = 0
+    while True:
+        rows = await run_blocking(db_executor, lambda: list(page.stream()))
+        scanned += len(rows)
+        for snapshot in rows:
+            # A fresh marker or recent attempt belongs to the normal task and its retries.
+            if snapshot.update_time > stale_before:
+                continue
+            row = snapshot.to_dict() or {}
+            claim_until = row.get('v3_memory_claim_until')
+            if (
+                row.get('v3_process_pending')
+                or not python_owns_finalization(row)
+                or (isinstance(claim_until, datetime) and claim_until > now)
+            ):
+                continue
+            parts = snapshot.reference.path.split('/')
+            if len(parts) != 4 or parts[0] != 'users':
+                continue
+            try:
+                created = await run_blocking(
+                    db_executor,
+                    triggers.enqueue_memory,
+                    parts[1],
+                    parts[3],
+                    row.get('v3_memory_hash'),
+                    row.get('v3_memory_attempts', 0),
+                    redrive=True,
+                )
+                if created:
+                    metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redriven').inc())
+            except Exception as error:
+                logger.warning('event=v3_memory_redrive outcome=retry exception_type=%s', type(error).__name__)
+        if len(rows) < page_size:
+            logger.info('event=v3_memory_redrive rows_scanned=%d', scanned)
+            return
+        page = query.start_after(rows[-1])

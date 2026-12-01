@@ -2063,11 +2063,11 @@ def production_loader(strict, monkeypatch):
     client = MemoryQuery(backing)
     real_load, real_decode = store.load, store.decode_row
 
-    def decode(uid, snapshot):
+    def decode(uid, snapshot, **kwargs):
         row = snapshot.to_dict() if snapshot.exists else None
         if row is not None and isinstance(row.get('transcript_segments'), list):
             return {**deepcopy(row), '_v3_revision': 1}  # a test-authored source, plain as the fixture writes it
-        return real_decode(uid, snapshot)
+        return real_decode(uid, snapshot, **kwargs)
 
     monkeypatch.setattr(store, 'decode_row', decode)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
