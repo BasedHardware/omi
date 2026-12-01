@@ -705,6 +705,14 @@ def _get_structured_steps(
                 main_conv.finished_at,
             )
         if decision.discard:
+            if (
+                trigger == ProcessingTrigger.SYNC_UPDATE
+                and decision.reason == 'empty_transcript'
+                and isinstance(conversation, Conversation)
+            ):
+                # Ordinary sync finalization preserves the capture's icon and
+                # uses the Structured default for older rows without one.
+                return Structured(emoji=conversation.structured.emoji), True
             return Structured(emoji=random.choice(['🧠', '🎉'])), True
 
         yield
