@@ -506,6 +506,20 @@ def test_past_age_gate_projection_stamp_stays_on_home_through_the_feed_mask(prep
     assert home_step.classify(read) == home_step.classify(projected) == 'ready'
 
 
+def test_open_first_week_window_survives_the_feed_mask(monkeypatch, prepared_conversation_fields):
+    """Masked Home reads must load the first-week exemption the repair window relies on."""
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'true')
+    old = NOW - timedelta(days=5)
+    data = minimum(
+        created_at=old,
+        summary_first_pending_at=old.timestamp(),
+        first_week_summary={'window_end_at': (NOW + timedelta(days=2)).timestamp()},
+    )
+    read = {key: value for key, value in data.items() if key in prepared_conversation_fields}
+    assert home_step.classify(read) == home_step.classify(data) == 'writing_notes'
+
+
 @pytest.mark.parametrize(
     'blocked, empty_noise',
     [('local_only', 'true'), ('blocked_byok', 'true'), ('empty_output_exhausted', 'false')],
