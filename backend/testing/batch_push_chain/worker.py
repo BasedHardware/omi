@@ -56,12 +56,15 @@ class ScriptedGpu:
         self.fail = {sid: int(unit.get('fail', 0)) for sid, unit in units.items() if unit.get('fail')}
         self.hold = {sid: int(unit['hold']) for sid, unit in units.items() if unit.get('hold')}
         self.attempts: dict[str, int] = {}
+        # Read by the reporting task while the pump's thread adds to ``attempts``: a plain counter.
+        self.total = 0
 
     def process_batch(self, items, **kwargs):
         results = []
         for item in items:
             sid = item.segment_id
             self.attempts[sid] = self.attempts.get(sid, 0) + 1
+            self.total += 1
             if sid in self.hold:
                 results.append(HeldWork(sid, retry_after=self.hold.pop(sid), reason='fair_use'))
             elif self.fail.get(sid, 0) > 0:
@@ -252,7 +255,7 @@ async def main(config: dict) -> None:
             'wakes_waiting_to_send': len(sender._pending),
             'wake_sender': dict(wake_counts),
             'sent': dict(sent),
-            'gpu_attempts': sum(gpu.attempts.values()),
+            'gpu_attempts': gpu.total,
             'rules': sorted(env.rules),
             'pace': env.pace,
         }

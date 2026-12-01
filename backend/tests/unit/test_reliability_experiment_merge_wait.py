@@ -656,6 +656,27 @@ def test_timers_retry_a_failed_drain_then_give_up():
     asyncio.run(scenario())
 
 
+def test_timers_a_retry_takes_over_its_own_slot_when_the_table_is_full():
+    async def scenario():
+        sleeper = Sleeper()
+        sleeper.release.set()
+        calls = []
+
+        async def drain(owner):
+            calls.append(owner)
+            if len(calls) == 1:
+                raise RuntimeError('contention exhausted')
+
+        dropped = merge_wait.TIMERS.labels('dropped_full')._value.get()
+        timers = WaitTimers(drain, max_owners=1, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0)
+        assert timers.arm('owner', NOW) is True
+        await asyncio.sleep(0.02)
+        assert calls == ['owner', 'owner'] and len(timers) == 0  # The retry ran although the table holds one.
+        assert merge_wait.TIMERS.labels('dropped_full')._value.get() == dropped
+
+    asyncio.run(scenario())
+
+
 def test_timers_do_not_retry_a_privacy_fence():
     async def scenario():
         sleeper = Sleeper()

@@ -148,7 +148,8 @@ class ProjectionDiscovery:
         here or has just failed, and the caller must read a whole page instead: a paced pass
         never reads nothing because of it."""
         if (
-            not self.recent
+            limit < 2  # too small for a newest-commits half page: ``recent_page`` would read nothing
+            or not self.recent
             or self.clock_mode is not None
             or not projection_pagination_enabled()
             or projection_recent_discovery_seconds() <= 0

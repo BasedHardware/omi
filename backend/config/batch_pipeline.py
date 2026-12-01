@@ -976,6 +976,14 @@ def projection_followup_slots(default: int = PROJECTION_FOLLOWUP_SLOTS_DEFAULT) 
 PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX = 900.0
 
 
+def projection_followup_discovery_interval_is_set() -> bool:
+    """Whether ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` carries a value.
+
+    A set value, ``0`` included, is an operator's decision for this process and wins over rule
+    batch_scan_pace (``utils.batch_pipeline.push_pace``); an unset one leaves the pace to the rule."""
+    return bool(os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip())
+
+
 def projection_followup_discovery_interval_seconds() -> float:
     """Minimum seconds between one serving process's periodic follow-up discovery reads.
 

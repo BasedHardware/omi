@@ -10335,10 +10335,16 @@ timer leaves the owner to ready discovery.
 Gone-head skip: a ready row commits without the head wait when every
 pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`
 with `available_at` later than now plus the head wait; or admitted at least
-86,400 s ago (`MERGE_GONE_HEAD_SECONDS`) and still without a result. A row
-`leased` with a live lease, `provider_running` or `privacy_blocked` is never
-gone, and neither is a `vendor_held` row due again within the wait or a
-`provider_pending` row made eligible within the last day. The rows ahead are
+86,400 s ago (`MERGE_GONE_HEAD_SECONDS`), still without a result, and also that
+long on its own clock: a `ready` or `retry` row due that long ago
+(`available_at`), a `leased` row whose lease expired that long ago. Old
+admission alone never makes such a row gone. A row `leased` with a live lease,
+`provider_running` or `privacy_blocked` is never gone, and neither is a
+`vendor_held` row whose `vendor_hold.redrive_at` falls within the wait or is
+missing, or a `provider_pending` row made eligible within the last day. The
+stale-head canary (`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) takes
+precedence for its listed owners, who commit through it and carry no
+`gone_head_skip`. The rows ahead are
 read once outside the commit transaction (the owner's
 33 earliest pending rows on the strict path, the 32-row fresh probe page on the
 fresh-first path; a longer backlog keeps the wait) and each passed row is read

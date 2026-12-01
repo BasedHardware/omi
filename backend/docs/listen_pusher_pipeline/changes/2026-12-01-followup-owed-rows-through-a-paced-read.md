@@ -60,5 +60,5 @@ pacing note would have tripped. With this change the interval only spaces the sa
 
 ## Rollback
 
-Deactivate rule `batch_scan_pace`; where the setting is used, set the interval to `'0'` explicitly (see the
-pacing note: deleting the key leaves the old value serving).
+Deactivate rule `batch_scan_pace`, or set the interval to `'0'` explicitly on a process: a set value, `0`
+included, wins over the rule there (see the pacing note: deleting the key leaves the old value serving).

@@ -178,10 +178,18 @@ def delivery_problems(result: dict) -> list[str]:
         if text['segments'] != sum(text['by_unit'].values()):
             problems.append(f"{label}: {text['segments']} lines stored, {sum(text['by_unit'].values())} accounted for")
     stored = result['rows']
-    if stored['old_units_still_holding_place'] != stored['old_units'] or stored['old_units_with_a_result']:
+    # One old unit per ``old`` of every account whose class has old stock (the plan the worker seeded from).
+    with_old_stock = ('dead', 'aged', 'vendor', 'stuck')
+    seeded = sum(int(owner.get('old', 1)) for owner in result['plan']['owners'] if owner['kind'] in with_old_stock)
+    if (
+        stored['old_units'] != seeded
+        or stored['old_units_still_holding_place'] != seeded
+        or stored['old_units_with_a_result']
+    ):
         problems.append(
-            f"old units changed: {stored['old_units']} seeded, {stored['old_units_still_holding_place']} still hold "
-            f"their place, {stored['old_units_with_a_result']} got a result"
+            f"old units changed: {seeded} seeded, {stored['old_units']} found, "
+            f"{stored['old_units_still_holding_place']} still hold their place, "
+            f"{stored['old_units_with_a_result']} got a result"
         )
     for worker in result['workers']:
         state = (worker or {}).get('state') or {}
@@ -264,6 +272,16 @@ def test_every_arm_stores_the_same_text_per_account(runs):
         for name, arm in arms.items()
     }
     assert counts['baseline'] == counts['accounts'] == counts['new']
+    # Not only as many lines: the same planned units, each once. (Every unit carries the same scripted
+    # words, so which units are in a conversation is the whole of its text.)
+    units = {
+        name: {
+            owner.split('-', 2)[2]: {sid: count for sid, count in text['by_unit'].items() if sid.startswith('u-')}
+            for owner, text in arm['rows']['text'].items()
+        }
+        for name, arm in arms.items()
+    }
+    assert units['baseline'] == units['accounts'] == units['new']
     per_account = TIMING.units_per_owner
     assert all(
         count == (TIMING.stuck_uploads if account.startswith('stuck') else per_account)

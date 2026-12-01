@@ -18,10 +18,11 @@ An allow list alone does not switch it. On, in every serving process:
    are read at most once per 300 s (`push_pace.SCAN_PACE_SECONDS`). The newest-commits read still runs on
    every pass with the same half-page size, so a freshly committed row is offered exactly as before,
    whether or not its owner has a commit wake.
-2. **Follow-up scan.** Its periodic discovery read runs at most once per 300 s, as if
-   `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS` were set
-   ([pacing note](2026-11-26-followup-discovery-pacing.md)). That setting keeps its meaning where it is set;
-   unset (every environment today), the read follows the rule.
+2. **Follow-up scan.** Where `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`
+   ([pacing note](2026-11-26-followup-discovery-pacing.md)) is unset (every environment today), its
+   periodic discovery read runs at most once per 300 s. Where the setting is set, the set value decides for
+   that process and the rule does not: a positive value is the interval, and an explicit `0` reads every
+   pass, which keeps that setting's own documented rollback working.
 3. **Owed rows.** While that read is paced, rows a walk just wrote start their follow-ups without waiting
    for it ([owed rows note](2026-12-01-followup-owed-rows-through-a-paced-read.md)).
 
@@ -32,9 +33,11 @@ Details of the sweep's pace:
 - A new process reads the stock on its first pass. The pace is process memory only.
 - A paced pass repeats what the last stock read said about async receipts (`has_async_followups`), so the
   follow-up drain is scheduled no less often than before.
-- The pace is ignored where the newest-commits read is off (window `0`, pagination off) or the mixed page
-  is in use, and a paced pass whose newest-commits query fails reads whole pages instead. A paced pass
-  never reads nothing because of the pace.
+- The pace is ignored where the newest-commits read is off (window `0`, pagination off, a page too small
+  for it) or the mixed page is in use, and a paced pass whose newest-commits query fails reads whole pages
+  instead. A paced pass never reads nothing because of the pace.
+- The pace is kept per process without a lock. One process runs its sweeps one after another; if two ever
+  overlapped, both could read the stock once, which costs the reads the pace saves and nothing else.
 - The main cursor keeps its place across paced passes. Its 30-minute restart rule is unchanged, so a
   paced process reads about six stock pages between restarts where it read about ninety: where the stock
   is larger than that (as today), old stock is sampled from random points, not walked end to end, and the

@@ -168,7 +168,10 @@ class WaitTimers:
             raise
         except Exception as error:
             # The rows stay result_ready. Try again a little later; after the last try, ready
-            # discovery or the owner's next unit commits them, as before this rule.
+            # discovery or the owner's next unit commits them, as before this rule. The retry takes
+            # over this drain's own slot, so a full table cannot refuse it.
+            if current is not None:
+                self._draining.discard(current)
             retried = (
                 retryable(error)
                 and attempt < len(self._retry_delays)

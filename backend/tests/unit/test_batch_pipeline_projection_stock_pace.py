@@ -252,6 +252,13 @@ def test_newest_is_none_where_the_newest_read_is_off(monkeypatch, window, recent
     assert scan.store.projection_page.call_count == 0
 
 
+def test_newest_is_none_for_a_page_too_small_to_hold_a_newest_read(monkeypatch):
+    # A paced pass must fall back to a whole page then, never read nothing.
+    scan = scanner(monkeypatch)
+    assert scan.newest(1) is None and scan.store.projection_page.call_count == 0
+    assert scan.newest(2) is not None
+
+
 def test_newest_is_none_when_its_query_fails_and_recovers_on_the_next_pass(monkeypatch):
     scan = scanner(monkeypatch)
     real = scan.store.projection_page.side_effect
@@ -281,6 +288,18 @@ def test_the_follow_up_setting_keeps_its_meaning_where_it_is_set(monkeypatch):
     assert push_pace.followup_interval_seconds() == 60 and push_pace.stock_interval_seconds() == 0
     pace_on(monkeypatch)
     assert push_pace.followup_interval_seconds() == 60 and push_pace.stock_interval_seconds() == 300
+
+
+@pytest.mark.parametrize('explicit', ['0', '0.0', 'not-a-number', '901'])
+def test_an_explicit_zero_for_the_follow_up_setting_wins_over_the_rule(monkeypatch, explicit):
+    """The setting's own rollback ("set it to 0") must still read every pass with the rule on; a set value
+    that does not parse reads as 0, as it always has."""
+    pace_on(monkeypatch)
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', explicit)
+    assert push_pace.followup_interval_seconds() == 0
+    assert push_pace.stock_interval_seconds() == 300  # the sweep has no setting: the rule alone
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', ' ')
+    assert push_pace.followup_interval_seconds() == 300  # blank is unset
 
 
 def test_the_local_override_switches_the_pace_too(monkeypatch):

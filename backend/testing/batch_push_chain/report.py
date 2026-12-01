@@ -107,10 +107,9 @@ def scenario_lines(name: str, result: dict) -> list[str]:
         if label in result:
             written = [unit['written_at'] - result[label] for unit in units if unit.get('written_at')]
             closed = [unit['closed_at'] - result[label] for unit in units if unit.get('closed_at')]
-            lines.append(
-                f'  after "{label}": last unit written {max(written):.1f} s later, '
-                f'last upload closed {max(closed):.1f} s later'
-            )
+            # A run that timed out may have written or closed nothing: say so, do not fail the report.
+            last = lambda spans: f'{max(spans):.1f} s later' if spans else 'never'
+            lines.append(f'  after "{label}": last unit written {last(written)}, last upload closed {last(closed)}')
     if origin is None:
         lines.append('  (no origin)')
     return lines

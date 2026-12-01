@@ -67,8 +67,6 @@ class Timing:
             'BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS': str(self.head_wait),
             'BATCH_PIPELINE_SERVING_TICK_SECONDS': str(self.serving_tick),
             'BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS': str(self.recent_window),
-            # The follow-up setting stays unset, as in production: the rule alone paces both scans.
-            'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS': '0',
             'BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS': str(self.idle_poll),
             'BATCH_PIPELINE_WORKER_PIPELINE_DEPTH': str(self.flights),
             'BATCH_PIPELINE_PUBLISH_CONCURRENCY': str(self.publish),

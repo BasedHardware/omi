@@ -314,42 +314,47 @@ class Stack:
         binary = shutil.which('redis-server')
         if binary is None:
             raise RuntimeError('redis-server is required (the owner claim and usage counters run Lua)')
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.redis_port, self.dead_port = free_port(), free_port()
-        self._redis = subprocess.Popen(
-            [
-                binary,
-                '--port',
-                str(self.redis_port),
-                '--bind',
-                '127.0.0.1',
-                '--save',
-                '',
-                '--appendonly',
-                'no',
-                '--databases',
-                '64',
-            ],
-            cwd=self.root,
-            stdout=open(self.root / 'redis.log', 'ab'),
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        if self.fork:
-            self._zygote = subprocess.Popen(
-                [sys.executable, '-m', 'testing.batch_push_chain.zygote'],
-                cwd=BACKEND,
-                env=self.environment(INSTANCE_SERVICE),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=open(self.root / 'zygote.log', 'ab'),
-                text=True,
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            self.redis_port, self.dead_port = free_port(), free_port()
+            self._redis = subprocess.Popen(
+                [
+                    binary,
+                    '--port',
+                    str(self.redis_port),
+                    '--bind',
+                    '127.0.0.1',
+                    '--save',
+                    '',
+                    '--appendonly',
+                    'no',
+                    '--databases',
+                    '64',
+                ],
+                cwd=self.root,
+                stdout=open(self.root / 'redis.log', 'ab'),
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
-            hello = self._zygote.stdout.readline()
-            if not hello:
-                raise RuntimeError(f'zygote did not start; log: {self.root / "zygote.log"}')
-            self.zygote_hello = json.loads(hello)
-        wait_for(lambda: listening(self.redis_port), 30, 'redis-server')
+            if self.fork:
+                self._zygote = subprocess.Popen(
+                    [sys.executable, '-m', 'testing.batch_push_chain.zygote'],
+                    cwd=BACKEND,
+                    env=self.environment(INSTANCE_SERVICE),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=open(self.root / 'zygote.log', 'ab'),
+                    text=True,
+                )
+                hello = self._zygote.stdout.readline()
+                if not hello:
+                    raise RuntimeError(f'zygote did not start; log: {self.root / "zygote.log"}')
+                self.zygote_hello = json.loads(hello)
+            wait_for(lambda: listening(self.redis_port), 30, 'redis-server')
+        except BaseException:
+            # A failed start leaves no redis-server or zygote behind.
+            self.stop()
+            raise
         return self
 
     def fork_instance(self, config: dict, log: Path) -> int:
@@ -388,6 +393,10 @@ class Stack:
         made.project = f'demo-push-{name}-{self.run}'
         made.dir = self.root / name
         made.dir.mkdir(parents=True, exist_ok=True)
+        for left in made.dir.iterdir():
+            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run.
+            if left.is_file():
+                left.unlink()
         with self._lock:
             made.redis_db = len(self.worlds) + 1
             self.worlds.append(made)

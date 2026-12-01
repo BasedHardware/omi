@@ -11,7 +11,10 @@ durable. Intended order: ``commit_wake`` for every account first, then this rule
 """
 
 from config import reliability_experiments
-from config.batch_pipeline import projection_followup_discovery_interval_seconds
+from config.batch_pipeline import (
+    projection_followup_discovery_interval_is_set,
+    projection_followup_discovery_interval_seconds,
+)
 
 # Seconds between one process's reads of old stock (the sweep's main cursor and finish page) and
 # between its follow-up discovery reads, while the rule is on.
@@ -33,7 +36,9 @@ def stock_interval_seconds() -> float:
 def followup_interval_seconds() -> float:
     """Seconds between this process's follow-up discovery reads; 0 reads every pass.
 
-    ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` keeps its meaning where it is
-    set; unset, the read follows the rule."""
-    explicit = projection_followup_discovery_interval_seconds()
-    return explicit if explicit > 0 else scan_pace_seconds()
+    ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` keeps its meaning wherever it
+    is set: a set value decides, and an explicit ``0`` reads every pass whatever the rule says (the
+    setting's own documented rollback). Unset, the read follows the rule."""
+    if projection_followup_discovery_interval_is_set():
+        return projection_followup_discovery_interval_seconds()
+    return scan_pace_seconds()
