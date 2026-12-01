@@ -790,6 +790,7 @@ JOB_STATE_MODULES = (
     'utils/batch_pipeline/retry_policy.py',
     'utils/batch_pipeline/provider_stt.py',
     'utils/batch_pipeline/provider_stt_admission.py',
+    'utils/batch_pipeline/overflow_pump.py',
     'utils/batch_pipeline/record_seal_nojob.py',
     'utils/batch_pipeline/record_lease_append.py',
     'utils/batch_pipeline/merge.py',

@@ -1491,198 +1491,6 @@ class AnalyticsManager {
 
   void speechProfileContinued() => const TypedEvents().emit(const SpeechProfileContinued());
 
-  void guidedIntroStarted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptCount,
-  }) =>
-      track(
-        'Guided Intro Started',
-        properties: {'session_id': sessionId, 'source': source, 'variant': variant, 'prompt_count': promptCount},
-      );
-
-  void guidedIntroPromptViewed({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-  }) =>
-      track(
-        'Guided Intro Prompt Viewed',
-        properties: {'session_id': sessionId, 'source': source, 'variant': variant, 'prompt_index': promptIndex},
-      );
-
-  void guidedIntroRecordingStarted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Recording Started',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'prompt_index': promptIndex,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroRecordingFailed({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-    required String failureClass,
-  }) =>
-      track(
-        'Guided Intro Recording Failed',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'prompt_index': promptIndex,
-          'failure_class': failureClass,
-        },
-      );
-
-  void guidedIntroPromptCompleted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int promptIndex,
-    required String result,
-    required int durationMs,
-    required bool transcriptPresent,
-  }) =>
-      track(
-        'Guided Intro Prompt Completed',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'prompt_index': promptIndex,
-          'result': result,
-          'duration_ms': durationMs,
-          'transcript_present': transcriptPresent,
-        },
-      );
-
-  void guidedIntroReviewShown({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int answerCount,
-    required bool goalPresent,
-    required int reviewAttempt,
-  }) =>
-      track(
-        'Guided Intro Review Shown',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'answer_count': answerCount,
-          'goal_present': goalPresent,
-          'review_attempt': reviewAttempt,
-        },
-      );
-
-  void guidedIntroSaveSubmitted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int selectedAnswerCount,
-    required int selectedMemoryCount,
-    required bool goalSelected,
-    required bool voiceAttempted,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Save Submitted',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'selected_answer_count': selectedAnswerCount,
-          'selected_memory_count': selectedMemoryCount,
-          'goal_selected': goalSelected,
-          'voice_attempted': voiceAttempted,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroVoiceEnrollment({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required String result,
-    required int durationMs,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Voice Enrollment',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'result': result,
-          'duration_ms': durationMs,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroContentSave({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required int memoryAttempted,
-    required int memorySaved,
-    required int memoryFailed,
-    required String goalResult,
-    required int attempt,
-  }) =>
-      track(
-        'Guided Intro Content Save',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'memory_attempted': memoryAttempted,
-          'memory_saved': memorySaved,
-          'memory_failed': memoryFailed,
-          'goal_result': goalResult,
-          'attempt': attempt,
-        },
-      );
-
-  void guidedIntroCompleted({
-    required String sessionId,
-    required String source,
-    required String variant,
-    required String completionMode,
-    required String voiceResult,
-    required int memorySaved,
-    required String goalResult,
-    required int elapsedMs,
-  }) =>
-      track(
-        'Guided Intro Completed',
-        properties: {
-          'session_id': sessionId,
-          'source': source,
-          'variant': variant,
-          'completion_mode': completionMode,
-          'voice_result': voiceResult,
-          'memory_saved': memorySaved,
-          'goal_result': goalResult,
-          'elapsed_ms': elapsedMs,
-        },
-      );
-
   void showDiscardedMemoriesToggled(bool showDiscarded) =>
       const TypedEvents().emit(ShowDiscardedMemoriesToggled(showDiscarded: showDiscarded));
 
@@ -2379,15 +2187,54 @@ class AnalyticsManager {
 
   // ---- AUDIO PLAYBACK TRACKING ----
 
+  /// Closed vocabulary of [audioPlaybackFailed] reasons: the bar's failure kinds plus the
+  /// `http_<status>` family. Anything else (free text, exception strings) reports `unknown`.
+  static const audioPlaybackFailureReasons = {
+    'pending_timeout',
+    'no_matching_sources',
+    'no_audio_files',
+    'transport',
+    'load_failed',
+    'stream_error',
+    'unmappable',
+    'unavailable',
+    'seek_failed',
+    'local_audio_missing',
+  };
+
+  static String audioPlaybackFailureReason(String reason) {
+    if (audioPlaybackFailureReasons.contains(reason)) return reason;
+    if (RegExp(r'^http_\d{3}$').hasMatch(reason)) return reason;
+    if (reason.startsWith('http_') && ApiProblemKind.values.any((kind) => reason == 'http_${kind.name}')) return reason;
+    return 'unknown';
+  }
+
   void audioPlaybackFailed({required String conversationId, required String reason}) {
     track(
       'Audio Playback Failed',
-      properties: {
-        'conversation_id': conversationId,
-        'reason': const {'pending_timeout', 'no_matching_sources'}.contains(reason) ? reason : 'unknown',
-      },
+      properties: {'conversation_id': conversationId, 'reason': audioPlaybackFailureReason(reason)},
     );
   }
+
+  /// A conversation's audio became playable. [loadMs] runs from the first play/seek intent to a
+  /// loaded player; [pollCount] is how many `/urls` answers were still pending; registry ints cannot
+  /// be omitted, so an unknown conversation age reports -1.
+  void conversationAudioReady({
+    required ConversationAudioReadySource source,
+    required ConversationAudioReadyLocalCoverage localCoverage,
+    required int loadMs,
+    required int pollCount,
+    required int conversationAgeHours,
+  }) =>
+      const TypedEvents().emit(
+        ConversationAudioReady(
+          source: source,
+          localCoverage: localCoverage,
+          loadMs: loadMs,
+          pollCount: pollCount,
+          conversationAgeHours: conversationAgeHours,
+        ),
+      );
 
   void audioPlaybackStarted({required String conversationId, int? durationSeconds}) {
     track(
