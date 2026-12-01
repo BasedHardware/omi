@@ -8408,19 +8408,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get ifYouCancel => 'Ha lemondod:';
 
   @override
-  String get cancelConsequenceNoAccess => 'A számlázási időszak végén már nem lesz korlátlan hozzáférésed.';
+  String get cancelConsequenceNoAccess => 'A felhőalapú átírás az ingyenes csomag havi óráira korlátozódik.';
 
   @override
-  String get cancelConsequenceBattery => '7x több akkuhasználat (eszközön történő feldolgozás)';
+  String get cancelConsequenceBattery => 'Az ingyenes felhőórák után támogatott telefonon írhatsz át.';
 
   @override
-  String get cancelConsequenceQuality => '30%-kal alacsonyabb átírási minőség (eszközön lévő modellek)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 másodperces feldolgozási késleltetés (eszközön lévő modellek)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nem tudja azonosítani a beszélőket.';
+  String get cancelConsequenceSpeakers => 'Nem ismeri fel a többi embert a hangjuk alapján.';
 
   @override
   String get confirmAndCancel => 'Megerősítés és lemondás';
@@ -14443,12 +14437,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return '$days nap ingyen a tiéd';
+    return 'Próbáld ki az Omi Prót $days napig ingyen';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days nap Omi Pro, a mi vendégünk vagy. Terhelés előtt emlékeztetünk. Bármikor lemondható.';
+  String get trialUpsellCardNote => 'Az indításhoz adj meg egy kártyát. Ma nem fizetsz semmit.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days nap után a fizetős előfizetés az alábbi áron indul, hacsak nem mondod le előtte. Lemondás: Beállítások > Előfizetés és használat.';
   }
 
   @override

@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Больш няма неабмежаванага доступу ў канцы вашага расчётнага перыяду.",
+    "cancelConsequenceNoAccess": "Воблачная транскрыпцыя абмежаваная штомесячнымі гадзінамі бясплатнага плана.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x больш ўжывання батарэі (апрацоўка на прыстасаванні)",
+    "cancelConsequenceBattery": "Пасля бясплатных воблачных гадзін вы можаце рабіць транскрыпцыю на падтрымліваемым тэлефоне.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "На 30% ніжэйшая якасць трансляцыі (мадэлі на прыстасаванні)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "Затрымка на 5-7 секунд (мадэлі на прыстасаванні)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Не можа ідэнтыфіцыраць спікерыў.",
+    "cancelConsequenceSpeakers": "Немагчыма пазнаваць іншых людзей па голасе.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -11783,8 +11775,9 @@
     "deviceOnboardingAskNowTitle": "Задайце пытанне",
     "deviceOnboardingAskNowSubtitle": "Скажыце ўслых. Omi слухае.",
     "deviceOnboardingPressAgainHint": "Гатова? Націсніце кнопку яшчэ раз, каб адправіць.",
-    "trialUpsellTitle": "Вам падоўжылі бясплатны перыяд да {days} дзён",
-    "trialUpsellBody": "{days} дзён Omi Pro за наш кошт. Нагадаем перад спісаннем. Адмяніць можна ў любы момант.",
+    "trialUpsellTitle": "Паспрабуйце Omi Pro бясплатна {days} дзён",
+    "trialUpsellCardNote": "Каб пачаць, дадайце картку. Сёння вы нічога не плаціце.",
+    "trialUpsellRenewalTerms": "Праз {days} дзён пачнецца платны план па цане ніжэй, калі вы не адменіце раней. Адмяніць можна ў «Параметры > План і выкарыстанне».",
     "trialUpsellClaim": "Атрымаць {days} дзён пробна",
     "settingsUpgradeTrialSubtitle": "Пачніце бясплатны перыяд на {days} дзён",
     "pairingPowerOnTitle": "Уключыце Omi",

@@ -8401,19 +8401,14 @@ class AppLocalizationsBg extends AppLocalizations {
   String get ifYouCancel => 'Ако отмените:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Няма да имате неограничен достъп след края на периода на фактуриране.';
+  String get cancelConsequenceNoAccess => 'Облачната транскрипция е ограничена до месечните часове на безплатния план.';
 
   @override
-  String get cancelConsequenceBattery => '7 пъти повече разход на батерия (обработка на устройството)';
+  String get cancelConsequenceBattery =>
+      'След безплатните облачни часове можете да транскрибирате на поддържан телефон.';
 
   @override
-  String get cancelConsequenceQuality => '30% по-ниско качество на транскрипция (модели на устройството)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 секунди забавяне при обработка (модели на устройството)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Не може да идентифицира говорители.';
+  String get cancelConsequenceSpeakers => 'Не може да разпознава други хора по гласа.';
 
   @override
   String get confirmAndCancel => 'Потвърди и отмени';
@@ -14435,12 +14430,15 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Получавате $days дни безплатно';
+    return 'Изпробвайте Omi Pro безплатно за $days дни';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days дни Omi Pro за наша сметка. Ще ви напомним преди таксуване. Отказ по всяко време.';
+  String get trialUpsellCardNote => 'Добавете карта, за да започнете. Днес не плащате нищо.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'След $days дни започва платеният план на цената по-долу, освен ако не се откажете преди това. Отказ от „Настройки > План и използване“.';
   }
 
   @override

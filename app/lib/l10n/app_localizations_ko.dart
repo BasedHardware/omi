@@ -8249,19 +8249,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get ifYouCancel => '취소하면:';
 
   @override
-  String get cancelConsequenceNoAccess => '청구 기간 종료 시 무제한 액세스가 없어집니다.';
+  String get cancelConsequenceNoAccess => '클라우드 전사는 무료 플랜의 월간 시간으로 제한됩니다.';
 
   @override
-  String get cancelConsequenceBattery => '7배 더 많은 배터리 사용량 (기기 내 처리)';
+  String get cancelConsequenceBattery => '무료 클라우드 시간을 다 쓰면 지원되는 휴대폰에서 전사할 수 있습니다.';
 
   @override
-  String get cancelConsequenceQuality => '30% 낮은 전사 품질 (기기 내 모델)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7초 처리 지연 (기기 내 모델)';
-
-  @override
-  String get cancelConsequenceSpeakers => '화자를 식별할 수 없습니다.';
+  String get cancelConsequenceSpeakers => '다른 사람을 목소리로 알아볼 수 없습니다.';
 
   @override
   String get confirmAndCancel => '확인 및 취소';
@@ -14187,12 +14181,15 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return '$days일 무료로 업그레이드되었어요';
+    return 'Omi Pro를 $days일 무료로 체험해 보세요';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Omi Pro $days일 무료. 결제 전에 알려드려요. 언제든 취소할 수 있어요.';
+  String get trialUpsellCardNote => '시작하려면 카드를 등록해 주세요. 오늘은 결제되지 않아요.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days일 후에는 미리 취소하지 않으면 아래 가격으로 유료 플랜이 시작돼요. 설정 > 플랜 및 사용량에서 취소할 수 있어요.';
   }
 
   @override
