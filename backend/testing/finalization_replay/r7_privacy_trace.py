@@ -53,6 +53,7 @@ def privacy_call_site(*, write=False):
                     )
                 )
                 or (module == 'database._client' and name == 'run_transactional')
+                or (write and module == 'database.transcript_pointer' and name.startswith('run_preloaded_'))
             ):
                 return site
         frame = frame.f_back
