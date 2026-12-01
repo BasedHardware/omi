@@ -220,6 +220,7 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         )
     settle_enabled = terminal_settled.serving(uid)
     first_notes = {}
+    telemetry = {}
 
     repairs = []
 
@@ -227,6 +228,7 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
     def persist(tx):
         repairs.clear()
         first_notes.clear()
+        telemetry.clear()
         snapshot = ref.get(transaction=tx)
         deletion = account_deletion_document(uid, firestore_client=client).get(transaction=tx)
         if account_deletion_marker_blocks_access(
@@ -282,6 +284,11 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         clearing = cleared_native_visibility(current, has_notes=has_notes)
         if settled and not current.get('v3_notes_written'):
             first_notes.update(current)
+        if settled and has_notes:
+            if metrics.first_summary_store(current):
+                telemetry['stored'] = current
+            if metrics.first_summary_display(current):
+                telemetry['shown'] = current
         # On-open notes are a notes write too: a row whose background notes failed and the user then
         # opened owes the same single created delivery once it is visible and completed.
         armed = bool(
@@ -315,6 +322,10 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
     wake_repairs(uid, repairs)
     if armed is _STALE_NATIVE_SOURCE:
         raise Conflict('summary_source_changed')
+    if 'stored' in telemetry:
+        metrics.safe_metric(lambda: metrics.observe_server_to_summary(telemetry['stored'], datetime.now(timezone.utc)))
+    if 'shown' in telemetry:
+        metrics.safe_metric(lambda: metrics.observe_end_to_done(telemetry['shown'], 'on_open'))
     if first_notes:
         _observe_first_notes(first_notes)
     return armed
@@ -365,12 +376,14 @@ def settle_processing(
     held = leases.lease_ref(client, uid, 'summary-' + cid)
     # The committed attempt's Finish-to-visible sample; each attempt of the transaction body resets it.
     finish_latency: list = []
+    done_rows: list = []
 
     repairs = []
 
     @firestore.transactional
     def settle(tx):
         finish_latency.clear()
+        done_rows.clear()
         repairs.clear()
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
@@ -410,6 +423,8 @@ def settle_processing(
             and row.get('status') == 'completed'
             and row.get('v3_process_pending') is True
         )
+        if settled and written and metrics.has_committed_summary(row) and metrics.first_summary_display(row):
+            done_rows.append(row)
         manual_visibility = None
         if (
             settled
@@ -493,8 +508,13 @@ def settle_processing(
         metrics.safe_metric(lambda: metrics.MANUAL_END_HOME.labels(*manual_visibility).inc())
     if finish_settled:
         metrics.safe_metric(lambda: metrics.FINISH_NO_POINTER.labels('settled').inc())
+    for row in done_rows:
+        metrics.safe_metric(lambda: metrics.observe_end_to_done(row, 'settle'))
     for path, seconds in finish_latency:
         metrics.safe_metric(lambda: metrics.FINISH_TO_VISIBLE.labels(path).observe(seconds))
+        metrics.safe_metric(
+            lambda: metrics.FINISH_TO_VISIBLE_BY_ARM.labels(path, metrics.fast_end_feedback_arm(uid)).observe(seconds)
+        )
     if settled and word_floor_outcomes is not None:
         metrics.safe_metric(lambda: metrics.observe_word_floor(*word_floor_outcomes))
     return armed
@@ -579,7 +599,7 @@ def show_summary_stored(uid, cid, token, *, firestore_client=None):
         row = ref.get(transaction=tx).to_dict() or {}
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
-            return False
+            return False, None
         if (
             not row
             or not python_owns_finalization(row)
@@ -589,11 +609,15 @@ def show_summary_stored(uid, cid, token, *, firestore_client=None):
             or row.get('v3_process_pending') is not True
             or not row.get('summary_output_present')
         ):
-            return False
-        tx.update(ref, {'tile_state': 'done'})
-        return True
+            return False, None
+        first_show = metrics.has_committed_summary(row) and metrics.first_summary_display(row)
+        tx.update(ref, {'tile_state': 'done', **({metrics.EARLY_DONE_FIELD: True} if first_show else {})})
+        return True, row if first_show else None
 
-    return show(client.transaction())
+    shown, first_row = show(client.transaction())
+    if first_row is not None:
+        metrics.safe_metric(lambda: metrics.observe_end_to_done(first_row, 'early'))
+    return shown
 
 
 CREATED_CLAIM = timedelta(minutes=5)

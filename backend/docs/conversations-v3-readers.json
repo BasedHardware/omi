@@ -343,6 +343,10 @@
     "policy": "storage",
     "reason": "Hydrates only verified transcript children under the owner and conversation of a committed manifest."
   },
+  "backend/database/transcript_part_retirement.py:collection": {
+    "policy": "storage",
+    "reason": "Retirement validates the marker path and rereads the owner-scoped parent and account erasure fence in its bounded deletion transaction."
+  },
   "backend/database/user_data_deletion.py:collection": {
     "policy": "storage",
     "reason": "Account erasure enumerates owner-scoped conversation references to purge speaker evidence children, including orphaned parents."
