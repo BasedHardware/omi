@@ -158,8 +158,9 @@ class ConversationLanguageMemo:
             return
         if live is None:
             return
-        if written:
-            _count('recorded')
+        # Every write transaction counts once: recorded, or adopted when a concurrent upload's live
+        # decision was kept (never overwritten); fenced and write_error are counted above.
+        _count('recorded' if written else 'adopted')
         # Later units of this upload reuse the live decision: this one, or one a concurrent upload
         # recorded first (kept, never overwritten).
         self._live = self._decision(live)

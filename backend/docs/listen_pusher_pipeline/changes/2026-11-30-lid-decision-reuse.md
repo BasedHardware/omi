@@ -58,12 +58,14 @@ probes exactly as before.
 After a read error the upload writes nothing. A write error never fails the upload.
 
 **Metrics.** `omi_batch_pipeline_language_decision_reuse_total{outcome}`: `reused` per unit that skipped its
-probe, `miss` and `read_error` per upload read, `recorded`, `fenced` and `write_error` per write attempt. A reused
+probe, `miss` and `read_error` per upload read, `recorded`, `adopted` (a concurrent upload's live decision was kept), `fenced` and `write_error` per write attempt. A reused
 decision also increments `omi_batch_pipeline_language_detection_total` (and the `stt_selection` fallback
 event) with the labels a fresh multilingual decision gets, so decision counts do not drop.
 
-**Rollout.** Ship on behind `BATCH_LANGUAGE_DECISION_REUSE_ENABLED=false`, which restores per-unit probing
-with no reads or writes. Readback after backend-sync serves it: probe audio-hours/day
+**Rollout.** Default on. The kill switch is `BATCH_LANGUAGE_DECISION_REUSE_ENABLED`; setting it `false` restores per-unit
+probing with no reads or writes. **Before the first deploy that carries this change, the release lane applies the TTL
+policy** (`scripts/batch_pipeline_ttl.py --policy deploy/batch-pipeline/language-decision-retention.json --apply`) and
+confirms it reports ACTIVE, so no row outlives its seven days. Readback after backend-sync serves it: probe audio-hours/day
 (`omi_batch_pipeline_language_probe_audio_seconds_total`) against the 1,167 h/day baseline, and the
 `reused`/`miss` ratio. The TTL policy needs the operator `scripts/batch_pipeline_ttl.py --policy deploy/batch-pipeline/language-decision-retention.json --apply` step; until
 then expired rows stay but are never reused.

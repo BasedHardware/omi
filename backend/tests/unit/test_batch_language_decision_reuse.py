@@ -468,10 +468,11 @@ async def test_a_concurrent_refresh_of_an_expired_row_is_adopted_not_overwritten
     db.docs[COLLECTION, DOC_ID] = stored(expires_in=-timedelta(seconds=1))
     # Another upload read the same expired row and committed its fresh decision first.
     db.before_fence = lambda: db.docs.__setitem__((COLLECTION, DOC_ID), stored('zh'))
-    recorded = reuse_count('recorded')
+    recorded, adopted = reuse_count('recorded'), reuse_count('adopted')
     _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA], unit_count=2)
     assert db.writes == [] and db.docs[COLLECTION, DOC_ID]['language'] == 'zh'
-    assert reuse_count('recorded') == recorded
+    # Every write transaction is counted once: this one kept the concurrent decision.
+    assert reuse_count('recorded') == recorded and reuse_count('adopted') == adopted + 1
     # This unit keeps its own answer; the next unit reuses the live decision without a probe.
     assert probe.call_count == 1 and [proof['stt_language'] for proof in proofs(contexts)] == ['ja', 'zh']
 
