@@ -13,13 +13,11 @@ import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
 import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_widget.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
-import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
-import 'package:omi/pages/onboarding/wrapper.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -66,26 +64,6 @@ final onboardingScenarios = <AuditScenario>[
     run: (a) async {
       await a.pump(PrimaryLanguageWidget(goNext: () {}));
       await a.shot('Onboarding primary-language step');
-    },
-  ),
-  AuditScenario(
-    id: 'onboarding-permissions',
-    title: 'Permissions step, one row per permission',
-    page: 'lib/pages/onboarding/permissions/permissions_widget.dart (PermissionsWidget)',
-    state: 'A permissions source reporting location askable and notifications blocked',
-    run: (a) async {
-      await a.pump(PermissionsWidget(goNext: () {}, source: _FixedPermissionsSource()));
-      await a.shot('Onboarding permissions step');
-    },
-  ),
-  AuditScenario(
-    id: 'onboarding-progress-dots',
-    title: 'Onboarding progress dots',
-    page: 'lib/pages/onboarding/wrapper.dart (OnboardingProgressDots)',
-    state: 'Step 2 of 6',
-    run: (a) async {
-      await a.pump(const Center(child: OnboardingProgressDots(current: 1, total: 6)));
-      await a.shot('Progress dots on step 2 of 6');
     },
   ),
   AuditScenario(

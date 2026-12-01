@@ -9305,19 +9305,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deviceTutorial => 'Как пользоваться Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Говорите в Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Скажите несколько слов и смотрите, как они появляются в реальном времени';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Отлично!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Начните говорить…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Задайте Omi вопрос';
 
   @override
@@ -13878,6 +13865,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get summaryFailedTitle => 'Не удалось обобщить';
 
   @override
+  String get summaryProviderQuota => 'Пополните баланс у поставщика ИИ или проверьте квоту.';
+
+  @override
+  String get summaryProviderRateLimit => 'Ваш поставщик ИИ ограничивает частоту запросов. Повторите попытку позже.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Обновите API-ключ поставщика ИИ в настройках.';
+
+  @override
   String get summaryFailedBody => 'При обобщении этого разговора что-то пошло не так.';
 
   @override
@@ -16126,18 +16122,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Списывается раз в год: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Экономия $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дней бесплатно, затем $perMonth/мес., списание раз в год: $price';
   }
 
   @override
@@ -16209,4 +16195,12 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Используете другое устройство? Посмотреть все поддерживаемые устройства';
+
+  @override
+  String get livePreviewLiveTextReason => 'Смотрите, как ваши слова появляются во время разговора.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Если начать сегодня, первое списание около $date';
+  }
 }

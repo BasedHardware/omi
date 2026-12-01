@@ -9273,19 +9273,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceTutorial => 'Cara Menggunakan Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Bicara ke Omi Anda';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Ucapkan beberapa kata dan lihat kata-katanya muncul secara langsung';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Bagus sekali!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Mulai bicara…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Ajukan Pertanyaan ke Omi';
 
   @override
@@ -13846,6 +13833,15 @@ class AppLocalizationsId extends AppLocalizations {
   String get summaryFailedTitle => 'Tidak dapat meringkas';
 
   @override
+  String get summaryProviderQuota => 'Isi saldo akun penyedia AI Anda atau periksa kuotanya.';
+
+  @override
+  String get summaryProviderRateLimit => 'Penyedia AI Anda membatasi frekuensi permintaan. Coba lagi nanti.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Perbarui kunci API penyedia AI Anda di Pengaturan.';
+
+  @override
   String get summaryFailedBody => 'Terjadi kesalahan saat meringkas percakapan ini.';
 
   @override
@@ -16091,18 +16087,8 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Ditagih tahunan sebesar $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Hemat $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days hari gratis, lalu $perMonth/bln, ditagih tahunan sebesar $price';
   }
 
   @override
@@ -16173,4 +16159,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Menggunakan perangkat lain? Lihat semua perangkat yang didukung';
+
+  @override
+  String get livePreviewLiveTextReason => 'Lihat kata-kata Anda muncul saat Anda berbicara.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Jika mulai hari ini, tagihan pertama sekitar $date';
+  }
 }

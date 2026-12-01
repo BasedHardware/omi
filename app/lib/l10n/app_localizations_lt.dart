@@ -9283,19 +9283,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceTutorial => 'Kaip naudoti Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Kalbėkite į Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Pasakykite kelis žodžius ir stebėkite, kaip jie atsiranda realiuoju laiku';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Šaunu!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Pradėkite kalbėti…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Užduokite Omi klausimą';
 
   @override
@@ -13857,6 +13844,15 @@ class AppLocalizationsLt extends AppLocalizations {
   String get summaryFailedTitle => 'Nepavyko apibendrinti';
 
   @override
+  String get summaryProviderQuota => 'Papildykite paskyros balansą pas DI paslaugų teikėją arba patikrinkite kvotą.';
+
+  @override
+  String get summaryProviderRateLimit => 'Jūsų DI paslaugų teikėjas riboja užklausų dažnį. Bandykite dar kartą vėliau.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Nustatymuose atnaujinkite DI paslaugų teikėjo API raktą.';
+
+  @override
   String get summaryFailedBody => 'Apibendrinant šį pokalbį kažkas nutiko.';
 
   @override
@@ -16099,18 +16095,8 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Metinė kaina – $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Sutaupykite $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days d. nemokamai, tada $perMonth/mėn., metinė kaina – $price';
   }
 
   @override
@@ -16181,4 +16167,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius';
+
+  @override
+  String get livePreviewLiveTextReason => 'Stebėkite, kaip jūsų žodžiai pasirodo kalbant.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Jei pradėsite šiandien, pirmas mokėjimas apie $date';
+  }
 }

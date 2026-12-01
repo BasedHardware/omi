@@ -9291,19 +9291,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get deviceTutorial => 'Kako koristiti Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Govori u svoj Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Izgovori nekoliko riječi i gledaj kako se pojavljuju u stvarnom vremenu';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Odlično!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Počni govoriti…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Postavi Omiju pitanje';
 
   @override
@@ -13859,6 +13846,16 @@ class AppLocalizationsBs extends AppLocalizations {
   String get summaryFailedTitle => 'Sažimanje nije uspjelo';
 
   @override
+  String get summaryProviderQuota => 'Dopunite stanje na računu kod AI pružaoca usluge ili provjerite kvotu.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Vaš AI pružalac usluge ograničava učestalost zahtjeva. Pokušajte ponovo kasnije.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Ažurirajte API ključ svog AI pružaoca usluge u postavkama.';
+
+  @override
   String get summaryFailedBody => 'Nešto je pošlo po zlu prilikom sažimanja ovog razgovora.';
 
   @override
@@ -16096,18 +16093,8 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Godišnja naplata: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Uštedite $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dana besplatno, zatim $perMonth/mj., godišnja naplata $price';
   }
 
   @override
@@ -16178,4 +16165,12 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Koristite drugi uređaj? Pogledajte sve podržane uređaje';
+
+  @override
+  String get livePreviewLiveTextReason => 'Gledajte kako se vaše riječi pojavljuju dok govorite.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ako počnete danas, prva naplata oko $date';
+  }
 }

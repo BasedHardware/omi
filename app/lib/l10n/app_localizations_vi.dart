@@ -9272,18 +9272,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceTutorial => 'Cách sử dụng Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Nói vào Omi của bạn';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Nói vài câu và xem chúng hiện ra theo thời gian thực';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Tuyệt vời!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Bắt đầu nói…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Hỏi Omi một câu';
 
   @override
@@ -13832,6 +13820,15 @@ class AppLocalizationsVi extends AppLocalizations {
   String get summaryFailedTitle => 'Không thể tóm tắt';
 
   @override
+  String get summaryProviderQuota => 'Nạp thêm tiền vào tài khoản của nhà cung cấp AI hoặc kiểm tra hạn mức.';
+
+  @override
+  String get summaryProviderRateLimit => 'Nhà cung cấp AI của bạn đang giới hạn tần suất yêu cầu. Hãy thử lại sau.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Cập nhật khóa API của nhà cung cấp AI trong phần Cài đặt.';
+
+  @override
   String get summaryFailedBody => 'Đã xảy ra lỗi khi tóm tắt cuộc trò chuyện này.';
 
   @override
@@ -16076,18 +16073,8 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Được tính phí hằng năm là $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Tiết kiệm $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return 'Dùng miễn phí $days ngày, sau đó $perMonth/tháng, tính phí hằng năm là $price';
   }
 
   @override
@@ -16157,4 +16144,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Bạn đang dùng thiết bị khác? Xem tất cả thiết bị được hỗ trợ';
+
+  @override
+  String get livePreviewLiveTextReason => 'Xem các từ của bạn xuất hiện khi bạn nói.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Nếu bắt đầu hôm nay, thu phí lần đầu khoảng $date';
+  }
 }

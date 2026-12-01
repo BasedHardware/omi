@@ -9293,18 +9293,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceTutorial => 'Hoe je Omi gebruikt';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Spreek in je Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Zeg een paar woorden en zie ze in realtime verschijnen';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Goed gedaan!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Begin met praten…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Stel Omi een vraag';
 
   @override
@@ -13867,6 +13855,16 @@ class AppLocalizationsNl extends AppLocalizations {
   String get summaryFailedTitle => 'Samenvatten mislukt';
 
   @override
+  String get summaryProviderQuota => 'Waardeer je tegoed bij je AI-aanbieder op of controleer je quotum.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Je AI-aanbieder beperkt hoe vaak je verzoeken kunt versturen. Probeer het later opnieuw.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Werk de API-sleutel van je AI-aanbieder bij in Instellingen.';
+
+  @override
   String get summaryFailedBody => 'Er ging iets mis bij het samenvatten van dit gesprek.';
 
   @override
@@ -16114,18 +16112,8 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Jaarlijks gefactureerd voor $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Bespaar $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dagen gratis, daarna $perMonth/mnd, jaarlijks gefactureerd voor $price';
   }
 
   @override
@@ -16196,4 +16184,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten';
+
+  @override
+  String get livePreviewLiveTextReason => 'Zie je woorden verschijnen terwijl je praat.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Als je vandaag begint, eerste afschrijving rond $date';
+  }
 }

@@ -17217,30 +17217,6 @@ abstract class AppLocalizations {
   /// **'How to Use Your Omi'**
   String get deviceTutorial;
 
-  /// Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo
-  ///
-  /// In en, this message translates to:
-  /// **'Speak into your Omi'**
-  String get deviceOnboardingTranscriptionTitle;
-
-  /// Tutorial step 1 subtitle — explains that spoken words appear in real time
-  ///
-  /// In en, this message translates to:
-  /// **'Say a few words and watch them appear in real-time'**
-  String get deviceOnboardingTranscriptionSubtitle;
-
-  /// Tutorial step 1 success message after the user speaks enough words
-  ///
-  /// In en, this message translates to:
-  /// **'Good job!'**
-  String get deviceOnboardingGoodJob;
-
-  /// Tutorial step 1 placeholder in the live transcript area before any speech is detected
-  ///
-  /// In en, this message translates to:
-  /// **'Start speaking…'**
-  String get deviceOnboardingStartSpeaking;
-
   /// Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press
   ///
   /// In en, this message translates to:
@@ -24729,6 +24705,24 @@ abstract class AppLocalizations {
   /// **'Couldn\'t summarize'**
   String get summaryFailedTitle;
 
+  /// Reprocess summary failure when the configured AI provider account is out of credit or quota.
+  ///
+  /// In en, this message translates to:
+  /// **'Top up your AI provider account or check its quota.'**
+  String get summaryProviderQuota;
+
+  /// Reprocess summary failure when the AI provider is rate limiting requests.
+  ///
+  /// In en, this message translates to:
+  /// **'Your AI provider is rate limiting requests. Try again later.'**
+  String get summaryProviderRateLimit;
+
+  /// Reprocess summary failure when the AI provider rejected the API key.
+  ///
+  /// In en, this message translates to:
+  /// **'Update your AI provider’s API key in Settings.'**
+  String get summaryProviderInvalidKey;
+
   /// Body when summarizing the conversation failed for an unknown reason.
   ///
   /// In en, this message translates to:
@@ -28305,23 +28299,11 @@ abstract class AppLocalizations {
   /// **'{price}/mo'**
   String paywallTrialPerMonth(String price);
 
-  /// Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.
-  ///
-  /// In en, this message translates to:
-  /// **'Billed yearly at {price}'**
-  String paywallTrialBilledYearlyAt(String price);
-
   /// Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.
   ///
   /// In en, this message translates to:
   /// **'Save {percent}%'**
   String paywallTrialSavePercent(int percent);
-
-  /// Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.
-  ///
-  /// In en, this message translates to:
-  /// **'{days} days free, then {perMonth}/mo, billed yearly at {price}'**
-  String paywallTrialYearlyTerms(int days, String perMonth, String price);
 
   /// Shown for a moment in the device tour after the user double-taps their Omi with 'End conversation' chosen: the current conversation was saved and a new one began. Must fit one line.
   ///
@@ -28454,6 +28436,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
+
+  /// Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi.
+  ///
+  /// In en, this message translates to:
+  /// **'See your words appear as you talk.'**
+  String get livePreviewLiveTextReason;
+
+  /// Trial paywall, beside Start Free Trial at the largest text sizes: an estimate of the first charge date if the reader starts the free trial today, in the reader's locale
+  ///
+  /// In en, this message translates to:
+  /// **'If you start today, first charge around {date}'**
+  String paywallTrialFirstChargeOn(String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

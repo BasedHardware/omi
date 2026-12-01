@@ -9272,18 +9272,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deviceTutorial => 'Jak používat Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Mluvte do svého Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Řekněte pár slov a sledujte, jak se zobrazují v reálném čase';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Skvělá práce!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Začněte mluvit…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Zeptejte se Omi';
 
   @override
@@ -13833,6 +13821,16 @@ class AppLocalizationsCs extends AppLocalizations {
   String get summaryFailedTitle => 'Shrnutí se nezdařilo';
 
   @override
+  String get summaryProviderQuota => 'Dobijte kredit u svého poskytovatele AI nebo zkontrolujte kvótu.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Váš poskytovatel AI omezuje počet požadavků za určitou dobu. Zkuste to později.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Aktualizujte klíč API svého poskytovatele AI v nastavení.';
+
+  @override
   String get summaryFailedBody => 'Při shrnování této konverzace se něco pokazilo.';
 
   @override
@@ -16070,18 +16068,8 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Roční platba: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Ušetřete $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dnů zdarma, potom $perMonth/měs., roční platba $price';
   }
 
   @override
@@ -16151,4 +16139,12 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Používáte jiné zařízení? Zobrazit všechna podporovaná zařízení';
+
+  @override
+  String get livePreviewLiveTextReason => 'Sledujte, jak se vaše slova objevují, když mluvíte.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Pokud začnete dnes, první platba kolem $date';
+  }
 }

@@ -9279,18 +9279,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deviceTutorial => 'Omi कसे वापरावे';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'तुमच्या Omi शी बोला';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'काही शब्द बोला आणि ते रिअल-टाइममध्ये दिसताना पाहा';
-
-  @override
-  String get deviceOnboardingGoodJob => 'छान!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'बोलायला सुरुवात करा…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Omi ला प्रश्न विचारा';
 
   @override
@@ -13838,6 +13826,15 @@ class AppLocalizationsMr extends AppLocalizations {
   String get summaryFailedTitle => 'सारांश करता आला नाही';
 
   @override
+  String get summaryProviderQuota => 'तुमच्या एआय प्रदात्याच्या खात्यात शिल्लक भरा किंवा त्याचा कोटा तपासा.';
+
+  @override
+  String get summaryProviderRateLimit => 'तुमचा एआय प्रदाता विनंत्यांचा दर मर्यादित करत आहे. नंतर पुन्हा प्रयत्न करा.';
+
+  @override
+  String get summaryProviderInvalidKey => 'सेटिंग्जमध्ये तुमच्या एआय प्रदात्याची API की अपडेट करा.';
+
+  @override
   String get summaryFailedBody => 'हे संभाषण सारांशित करताना काहीतरी चूक झाली.';
 
   @override
@@ -16079,18 +16076,8 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'वार्षिक शुल्क $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% बचत करा';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days दिवस मोफत, नंतर $perMonth/महिना, वार्षिक शुल्क $price';
   }
 
   @override
@@ -16160,4 +16147,12 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा';
+
+  @override
+  String get livePreviewLiveTextReason => 'तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'आज सुरू केल्यास, पहिले शुल्क सुमारे $date रोजी';
+  }
 }

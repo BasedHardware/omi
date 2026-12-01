@@ -52,6 +52,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Coroutine, Dict, List, ParamSpec, TypeVar, cast
 
 from prometheus_client import REGISTRY, Gauge
+from config.backend_sync_workers import worker_budget, worker_directory
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
 from config.refactor_modes import serving_for
 
@@ -116,6 +117,10 @@ class MonitoredThreadPoolExecutor(ThreadPoolExecutor):
     def __init__(
         self, name: str, *, max_queue_size: int | None = None, wait_on_saturation: bool = False, **kwargs: Any
     ):
+        if kwargs.get('max_workers') is not None:
+            kwargs['max_workers'] = worker_budget(kwargs['max_workers'])
+        if max_queue_size is not None and worker_directory():
+            max_queue_size //= 2
         super().__init__(**kwargs)
         self.name = name
         EXECUTOR_MAX_WORKERS.labels(executor=name).set(self._max_workers)
@@ -498,6 +503,7 @@ def get_context_executor() -> MonitoredThreadPoolExecutor:
         return _context_executor
 
 
+FAST_FINISH_CHUNK_WORKERS = 16
 _fast_finish_chunk_executor: MonitoredThreadPoolExecutor | None = None
 _fast_finish_chunk_executor_lock = threading.Lock()
 
@@ -514,7 +520,7 @@ def get_fast_finish_chunk_executor() -> MonitoredThreadPoolExecutor:
     with _fast_finish_chunk_executor_lock:
         if _fast_finish_chunk_executor is None:
             _fast_finish_chunk_executor = MonitoredThreadPoolExecutor(
-                name='fast_finish_chunk', max_workers=16, thread_name_prefix='ff-chunk'
+                name='fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS, thread_name_prefix='ff-chunk'
             )
             _ALL_EXECUTORS.append(_fast_finish_chunk_executor)
         return _fast_finish_chunk_executor

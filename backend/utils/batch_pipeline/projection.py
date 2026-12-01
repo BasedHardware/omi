@@ -42,7 +42,7 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim
-from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes
+from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
 from database.batch_pipeline_projection_protocol import normalized_binding
@@ -660,7 +660,7 @@ class Projector:
         if prechecked:
             try:
                 with projection_phase('predecessor', policy, unit_key=segment_id):
-                    self.store.check(session)
+                    self.store.check(session, precheck=True)
             except ProjectionReplay:
                 return
             except BatchPrivacyBlocked as error:
@@ -1271,6 +1271,7 @@ class Projector:
                         record_labels(assigned[2])
                         capture_latency.observe(item, binding.owner_id, self.clock(), job)
                         commit_to_text.observe(entry, job, binding.owner_id, self.clock())
+                        tail_priority_metrics.observe_text(item, self.clock, job, session)
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the

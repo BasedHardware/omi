@@ -9311,18 +9311,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceTutorial => 'Az Omi használata';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Beszélj az Omihoz';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Mondj néhány szót, és nézd, ahogy valós időben megjelennek';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Szép munka!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Kezdj el beszélni…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Tegyél fel kérdést az Ominak';
 
   @override
@@ -13886,6 +13874,15 @@ class AppLocalizationsHu extends AppLocalizations {
   String get summaryFailedTitle => 'Nem sikerült összefoglalni';
 
   @override
+  String get summaryProviderQuota => 'Töltsd fel az egyenlegedet az AI-szolgáltatódnál, vagy ellenőrizd a kvótádat.';
+
+  @override
+  String get summaryProviderRateLimit => 'Az AI-szolgáltatód korlátozza a kérések gyakoriságát. Próbáld meg később.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Frissítsd az AI-szolgáltatód API-kulcsát a beállításokban.';
+
+  @override
   String get summaryFailedBody => 'Hiba történt a beszélgetés összefoglalása közben.';
 
   @override
@@ -16131,18 +16128,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Éves díj: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Takaríts meg $percent%-ot';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days nap ingyen, utána $perMonth/hó, éves díj: $price';
   }
 
   @override
@@ -16213,4 +16200,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Másik eszközt használsz? Nézd meg az összes támogatott eszközt';
+
+  @override
+  String get livePreviewLiveTextReason => 'Nézd, ahogy a szavaid megjelennek beszéd közben.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ha ma kezded, az első terhelés kb. $date';
+  }
 }

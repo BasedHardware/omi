@@ -9294,18 +9294,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceTutorial => 'Kako uporabljati Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Govorite v Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Izgovorite nekaj besed in opazujte, kako se sproti izpisujejo';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Odlično!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Začnite govoriti …';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Vprašajte Omi';
 
   @override
@@ -13858,6 +13846,15 @@ class AppLocalizationsSl extends AppLocalizations {
   String get summaryFailedTitle => 'Povzemanje ni uspelo';
 
   @override
+  String get summaryProviderQuota => 'Dopolnite dobroimetje pri ponudniku UI ali preverite kvoto.';
+
+  @override
+  String get summaryProviderRateLimit => 'Vaš ponudnik UI omejuje pogostost zahtev. Poskusite znova pozneje.';
+
+  @override
+  String get summaryProviderInvalidKey => 'V nastavitvah posodobite ključ API svojega ponudnika UI.';
+
+  @override
   String get summaryFailedBody => 'Pri povzemanju tega pogovora je prišlo do napake.';
 
   @override
@@ -16100,18 +16097,8 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Letni obračun: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Prihraniš $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dni brezplačno, nato $perMonth/mes., letni obračun: $price';
   }
 
   @override
@@ -16182,4 +16169,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Uporabljate drugo napravo? Oglejte si vse podprte naprave';
+
+  @override
+  String get livePreviewLiveTextReason => 'Poglejte, kako se vaše besede prikazujejo, medtem ko govorite.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Če začnete danes, prva bremenitev okoli $date';
+  }
 }

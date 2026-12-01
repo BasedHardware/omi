@@ -143,6 +143,14 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_conversations_v3_summary_wait_total',
             'omi_conversations_v3_fast_finish_skipped_total',
             'omi_batch_pipeline_admitted_to_text_by_priority_seconds_count',
+            'omi_batch_pipeline_sync_priority_assigned_total',
+            'omi_batch_pipeline_sync_tail_priority_candidates_total',
+            'omi_batch_pipeline_sync_tail_sibling_order_total',
+            *(
+                f'omi_batch_pipeline_sync_tail_{family}_to_text_seconds_{suffix}'
+                for family in ('admitted', 'pcm_end')
+                for suffix in ('bucket', 'sum', 'count')
+            ),
         ):
             # These diagnostic families get the lower-cost 120s production scrape.
             assert not re.fullmatch(bulk_endpoint['metricRelabeling'][0]['regex'], name), name

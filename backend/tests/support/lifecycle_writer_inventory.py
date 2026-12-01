@@ -273,6 +273,38 @@ FIELD_SITES = {
             ('status', 'v3_open_locked', 'v3_process_pending', 'v3_unlocked'),
         ),
     ],
+    # A validated empty manual Finish settles its own Home row without derived effects.
+    'utils/conversations/v3/silent_finish.py': [
+        (
+            'rows_for_sources',
+            'status',
+            "'completed'",
+            (
+                '_v3_claims',
+                'created_at',
+                'data_protection_level',
+                'discarded',
+                'finished_at',
+                'home_hidden',
+                'home_hidden_reason',
+                'id',
+                'kind',
+                'manual_end',
+                'private_cloud_sync_enabled',
+                'recording_pieces',
+                'source',
+                'started_at',
+                'status',
+                'structured',
+                'sync_content_revision',
+                'terminal_no_derived_effects',
+                'tile_state',
+                'transcript_segments',
+                'v3_derived',
+                'v3_recording_ids',
+            ),
+        ),
+    ],
     'utils/conversations/v3/planner.py': [
         (
             'build',
@@ -3327,12 +3359,6 @@ FIELD_SITES = {
         )
     ],
     'utils/batch_pipeline/scheduler.py': [
-        (
-            'Scheduler._pull_shard.commit',
-            'state',
-            "'leased'",
-            ('attempt', 'lease_until', 'state', 'token'),
-        ),
         ('Scheduler.complete.commit', 'state', "'result_ready'", ('ready_at', 'result', 'state')),
         ('Scheduler.defer.commit', 'state', "'retry'", ('attempt', 'available_at', 'lease_until', 'state', 'token')),
         (
@@ -3383,6 +3409,12 @@ FIELD_SITES = {
         ),
         # Shared by Scheduler.recover and the merge's stale-head promotion.
         ('requeue_due_retry', 'state', "'ready'", ('state',)),
+        (
+            'stage_ready_lease',
+            'state',
+            "'leased'",
+            ('attempt', 'lease_until', 'state', 'token'),
+        ),
     ],
     'utils/batch_pipeline/shadow_projection.py': [
         ('plan', 'status', "'empty'", ('parts', 'planned_writes', 'reads', 'status')),

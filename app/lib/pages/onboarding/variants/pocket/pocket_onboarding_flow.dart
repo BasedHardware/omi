@@ -22,7 +22,7 @@ import 'package:omi/utils/device.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-/// The `pocket` arm of `onboarding-variant`: the native steps in Pocket's order. After the sign-up
+/// The native first-run onboarding flow. After the sign-up
 /// paywall (and its 30-day upsell, both owned by the wrapper): one screen per permission, language
 /// (before pairing, so the first conversation is transcribed in it), pairing, "Omi is already
 /// listening" (the reader's first real conversation and their voice profile), the device walkthrough
@@ -109,13 +109,12 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     _show(kFirstMemoryPage);
   }
 
-  /// After the first conversation: the button walkthrough (CV1 only), which no longer repeats the
-  /// live-transcription demo the reader just did.
+  /// After the first conversation, show the button walkthrough for CV1.
   Future<void> _leaveFirstMemory({required bool made}) async {
     PlatformManager.instance.analytics.onboardingStepCompleted(made ? 'First Memory' : 'First Memory Skipped');
     if (made) SharedPreferencesUtil().saveBool(firstMemoryKey(SharedPreferencesUtil().uid), true);
     if (_deviceConnected && _needsDeviceTutorial()) {
-      await routeToPage(context, const InteractiveDeviceOnboardingWrapper(skipTranscriptionDemo: true));
+      await routeToPage(context, const InteractiveDeviceOnboardingWrapper());
       if (!mounted) return;
     }
     _show(kFoundOmiPage);

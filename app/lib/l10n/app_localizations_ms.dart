@@ -9290,19 +9290,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get deviceTutorial => 'Cara Menggunakan Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Bercakap dengan Omi Anda';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Sebut beberapa patah perkataan dan lihat ia muncul secara langsung';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Syabas!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Mula bercakap…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Tanya Omi Satu Soalan';
 
   @override
@@ -13865,6 +13852,15 @@ class AppLocalizationsMs extends AppLocalizations {
   String get summaryFailedTitle => 'Tidak dapat meringkaskan';
 
   @override
+  String get summaryProviderQuota => 'Tambah nilai akaun penyedia AI anda atau semak kuotanya.';
+
+  @override
+  String get summaryProviderRateLimit => 'Penyedia AI anda mengehadkan kekerapan permintaan. Cuba lagi kemudian.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Kemas kini kunci API penyedia AI anda dalam Tetapan.';
+
+  @override
   String get summaryFailedBody => 'Sesuatu tidak kena semasa meringkaskan perbualan ini.';
 
   @override
@@ -16114,18 +16110,8 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Caj tahunan: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Jimat $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days hari percuma, kemudian $perMonth/bln., caj tahunan $price';
   }
 
   @override
@@ -16196,4 +16182,12 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Menggunakan peranti lain? Lihat semua peranti yang disokong';
+
+  @override
+  String get livePreviewLiveTextReason => 'Lihat perkataan anda muncul semasa anda bercakap.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Jika mula hari ini, caj pertama sekitar $date';
+  }
 }

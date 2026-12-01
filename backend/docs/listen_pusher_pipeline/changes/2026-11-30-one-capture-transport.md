@@ -62,7 +62,8 @@ with no connection still arrives later as files and is transcribed in batch.
 - The rule covers the grant that comes with the on-phone preview. An account that holds the Standard grant
   through the `mobile-standard-batch` cohort or percent keeps it for a session the server recognises live
   too, at start and on every renewal, so that session's audio can still arrive both ways. Whether the
-  Standard grant should follow the same rule is left for a later decision.
+  Standard grant should follow the same rule was decided in the
+  [December 1 follow-up](2026-12-01-standard-grant-session-mode.md), which supersedes this limitation.
 - Stored text then depends on the phone's upload queue alone. Uploads are serial, so new files wait behind
   older ones, including safety copies stamped with a recording row that the server keeps refusing. With the
   experiment off the socket carries the same audio at once and hides that wait.
