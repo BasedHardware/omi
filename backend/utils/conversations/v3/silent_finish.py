@@ -53,7 +53,7 @@ def rows_for_sources(uid, recordings, existing, planned):
                 'home_hidden': False,
                 'home_hidden_reason': 'manual_end',
                 'kind': 'conversation',
-                'structured': {},
+                'structured': {'title': 'No speech detected'},
                 'transcript_segments': [],
                 'recording_pieces': [],
                 'v3_recording_ids': [rid],

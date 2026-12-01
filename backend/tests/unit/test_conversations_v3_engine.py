@@ -629,7 +629,10 @@ def test_only_final_fragment_of_manual_end_bypasses_classification():
 
 
 @pytest.mark.parametrize('native', [False, True])
-def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native):
+def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native, monkeypatch):
+    from utils.conversations import home_step
+
+    monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     end = NOW + timedelta(seconds=10)
     fields = native_ready_fields(end) if native else dict(status='completed', finished_at=end, v3_manual_end=True)
     source = recording(**fields)
@@ -638,6 +641,8 @@ def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native
     (row,) = silent_finish.rows_for_sources('u', inputs, {}, [])
     assert row['manual_end'] and not row['home_hidden'] and row['terminal_no_derived_effects']
     assert row['transcript_segments'] == []
+    assert home_step.classify(row) == home_step.READY
+    assert home_step.classify({**row, 'finished_at': end - timedelta(days=2)}) == home_step.READY
     assert not silent_finish.rows_for_sources('u', inputs, {row['id']: row}, [])
     for flags in (
         {'deleted': True},
