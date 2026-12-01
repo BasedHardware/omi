@@ -1040,7 +1040,7 @@ class ListenSessionRuntime:
         standard_enabled = mobile_standard_batch_enabled(self.request.uid)
         if standard_enabled:
             # A Standard-only client need not have requested preview or warmed its flag.
-            await reliability_experiments.warm(self.request.uid)
+            await reliability_experiments.warm(self.request.uid, reliability_experiments.ONE_CAPTURE_TRANSPORT_FLAG_KEY)
             if renewal_session_mode(self) is False:
                 self.mobile_standard_batch = False
                 # The mode may change before the next inventory refresh is due.

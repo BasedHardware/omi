@@ -151,6 +151,26 @@ async def test_warm_learns_the_account_before_the_first_check(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_warming_a_single_rule_reuses_only_its_fresh_answer(monkeypatch):
+    key = experiments.ONE_CAPTURE_TRANSPORT_FLAG_KEY
+    admitted = {key: {'in'}}
+    reads = rules(monkeypatch, admitted)
+    clock = [1000.0]
+    monkeypatch.setattr(reliability_flags, '_now', lambda: clock[0])
+    reliability_flags.configure()
+    await experiments.warm('in', key)
+    assert experiments.enabled(key, 'in')
+    await experiments.warm('in', key)
+    assert [name for name, _, _ in reads] == [key]
+    admitted[key].clear()
+    clock[0] += reliability_flags.REFRESH_SECONDS
+    await experiments.warm('in', key)
+    assert not experiments.enabled(key, 'in')
+    assert [name for name, _, _ in reads] == [key, key]
+    assert all(thread != threading.current_thread().name for _, _, thread in reads)
+
+
+@pytest.mark.asyncio
 async def test_a_stale_answer_is_served_while_it_is_learned_again(monkeypatch):
     admitted = {'commit_wake': {'in'}}
     rules(monkeypatch, admitted)
@@ -174,7 +194,8 @@ async def test_the_switch_warm_is_a_no_op_without_a_warmer_or_an_account():
     await experiments.warm(None)
     seen = []
 
-    async def warmer(uid):
+    async def warmer(uid, key):
+        assert key is None
         seen.append(uid)
         raise RuntimeError('pool closed')
 

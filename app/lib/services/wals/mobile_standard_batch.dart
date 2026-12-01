@@ -158,6 +158,8 @@ class MobileStandardBatch {
 
   /// Called at the actual packet routing boundary, before ordinary safety WAL
   /// and WS delivery. A true return suppresses BOTH for exactly this packet.
+  /// A true [sessionBatchOnly] allows journaling across screen changes. False bypasses the
+  /// journal for live or unconfirmed sessions. Null uses the legacy preview and visibility rule.
   bool route(
     List<int> payload, {
     required BleAudioCodec codec,

@@ -252,7 +252,8 @@ async def test_standard_grant_follows_mode_before_reusing_cached_inventory(monke
     # Start cold: the per-account answer is unavailable until warm finishes.
     warmed = set()
 
-    async def warm(uid):
+    async def warm(uid, key):
+        assert key == EXPERIMENT
         warmed.add(uid)
 
     monkeypatch.setattr(reliability_experiments, 'warm', warm)

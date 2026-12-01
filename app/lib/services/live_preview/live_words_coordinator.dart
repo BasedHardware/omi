@@ -16,6 +16,8 @@ import 'package:omi/utils/reliability_experiments.dart';
 abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
+
+  /// Whether capture permits the foreground phone recogniser, vendor stream and their display.
   bool get allowsLiveWordsOverlay;
 
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
@@ -45,7 +47,7 @@ extension LiveWordsCapturing on LiveWordsCapture {
 
 /// Reliability experiment `vendor_recognizer_on_opened_app`: decides when the live-words layer runs.
 ///
-/// While capture is active (not paused, not stopped) and the app is exactly in front
+/// While capture permits the overlay and is active (not paused, not stopped), and the app is in front
 /// (`AppLifecycleState.resumed`), the phone's own recogniser runs whether or not the server granted
 /// the on-phone preview, and the vendor stream is open. When the app leaves the front, or capture is
 /// paused or stopped, the vendor stream closes; the phone's recogniser keeps running only where the
@@ -162,7 +164,8 @@ class LiveWordsCoordinator {
   /// as that request sends them (`live_tail`), then cuts the live words there, so every screen of the
   /// next conversation shows only words spoken after it, and tells the display connection, so the
   /// vendor's line in progress breaks at the same place. Off (or without the base experiment): null,
-  /// and nothing is cut or sent.
+  /// and nothing is cut or sent. When capture disallows the overlay, End still marks the boundary
+  /// and omits the live tail.
   Map<String, Object?>? onEnd(DateTime endedAt) {
     if (!_started || !_enabled() || !_cascade()) return null;
     try {

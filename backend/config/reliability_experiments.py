@@ -258,11 +258,11 @@ EXPERIMENTS = {
 
 
 _resolver: Callable[[str, str], bool] | None = None
-_warmer: Callable[[str], Awaitable[Any]] | None = None
+_warmer: Callable[[str, str | None], Awaitable[Any]] | None = None
 
 
 def configure_resolver(
-    resolver: Callable[[str, str], bool] | None, warmer: Callable[[str], Awaitable[Any]] | None = None
+    resolver: Callable[[str, str], bool] | None, warmer: Callable[[str, str | None], Awaitable[Any]] | None = None
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account."""
     global _resolver, _warmer
@@ -297,11 +297,12 @@ def any_enabled(uid: str | None, *names: str) -> bool:
     return any([enabled(name, uid) for name in names])
 
 
-async def warm(uid: str | None) -> None:
+async def warm(uid: str | None, key: str | None = None) -> None:
     """Learn the account's rules off the event loop, so the checks that follow do not miss a first read."""
-    if uid and _warmer is not None and 'all' not in selected():
+    overrides = selected()
+    if uid and _warmer is not None and 'all' not in overrides and key not in overrides:
         try:
-            await _warmer(uid)
+            await _warmer(uid, key)
         except Exception:
             pass
 

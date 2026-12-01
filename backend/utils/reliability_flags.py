@@ -94,16 +94,20 @@ def admits(key: str, uid: str) -> bool:
     return known is not None and known[0]
 
 
-async def warm(uid: str) -> None:
-    """Learn every rule for the account on a worker thread, unless all of them were learned recently."""
+async def warm(uid: str, key: str | None = None) -> None:
+    """Learn the requested rule (or all rules) on a worker thread when the cached answer is stale."""
     now = _now()
     with _lock:
         fresh = all(
-            (known := _answers.get((key, uid))) is not None and now - known[1] < REFRESH_SECONDS
-            for key in reliability_experiments.EXPERIMENTS
+            (known := _answers.get((name, uid))) is not None and now - known[1] < REFRESH_SECONDS
+            for name in ((key,) if key is not None else reliability_experiments.EXPERIMENTS)
         )
-    if not fresh:
+    if fresh:
+        return
+    if key is None:
         await executors.run_blocking(executors.get_rollout_executor(), _learn_all, uid)
+    else:
+        await executors.run_blocking(executors.get_rollout_executor(), _learn, key, uid)
 
 
 def reset() -> None:

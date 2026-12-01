@@ -11,7 +11,8 @@ for the connected socket's mode before starting that overlay. Offline capture ke
 
 The app still requires `end_open_conversation` on the same account. Existing custody exceptions,
 upload retries, grant expiry and the file-length setting apply. No rollout settings change.
-For an internal trial, check recorded words across screen changes, reconnect and End, and compare
+Physical-device trials on this revision are pending. Before widening, use a real pendant with both
+Android and iPhone. Check recorded words across screen open and close, reconnect and End. Compare
 fresh `audio_bytes_differ` waits, duplicate audio and latency to stored text against control.
 
 [Admission contract](../../listen_pusher_pipeline.mdx#mobile-standard-batch-admission-default-off).
