@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-plan-usage-held-audio.png",
+      "platform": "mobile-ios",
+      "description": "Plan & Usage: on your phone, waiting in the cloud, auto-process toggle",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-phone-kept-transcribing.png",
+      "platform": "mobile-ios",
+      "description": "On your phone: transcribing now",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-phone-kept-no-minutes.png",
+      "platform": "mobile-ios",
+      "description": "On your phone: no minutes left this month",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-phone-kept-setting-up.png",
+      "platform": "mobile-ios",
+      "description": "On your phone: speech model setting up",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-phone-kept-waiting-for-wifi.png",
+      "platform": "mobile-ios",
+      "description": "On your phone: waiting for Wi-Fi",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-phone-kept-unsupported.png",
+      "platform": "mobile-ios",
+      "description": "On your phone: this phone cannot transcribe",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-cloud-held-no-minutes.png",
+      "platform": "mobile-ios",
+      "description": "Waiting in the cloud: no minutes left",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-cloud-held-processing.png",
+      "platform": "mobile-ios",
+      "description": "Waiting in the cloud: processing",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-cloud-held-deletion-warning.png",
+      "platform": "mobile-ios",
+      "description": "Waiting in the cloud: 30-day deletion warning",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-cloud-held-deletion-warning-no-minutes.png",
+      "platform": "mobile-ios",
+      "description": "Waiting in the cloud: deletion warning, past date, no minutes",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-on-the-way-held-and-kept.png",
+      "platform": "mobile-ios",
+      "description": "On the Way: kept and held audio, days waiting for minutes",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-on-the-way-legacy-server.png",
+      "platform": "mobile-ios",
+      "description": "On the Way: server without cloud_held_audio",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
