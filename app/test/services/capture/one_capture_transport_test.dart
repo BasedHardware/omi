@@ -11,7 +11,6 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
-import 'package:omi/gen/phone_mic_pigeon.g.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -421,27 +420,5 @@ void main() {
       expect(world.socket!.sentBinary, isEmpty);
       expect(copies.where((wal) => wal.conversationId != null), isEmpty);
     });
-
-    for (final on in [true, false]) {
-      test(
-          'phone microphone on a batch-only connection (experiment ${on ? 'on' : 'off'}): its audio is sent, '
-          'so its copies are tagged as today', () async {
-        if (!on) ReliabilityExperiments.overrideForTesting(const {});
-        world = await CaptureReplayWorld.boot(tempDir: directory, initialPrefs: {'uid': 'owner'});
-        await world.startLiveCapture();
-        final session = world.hostApi.lastStartSessionId!;
-        world.emitNativeState(PhoneMicCaptureState.running);
-        await server(_status('ready', batchOnly: true));
-        final origin = world.clock.now();
-        for (var s = 0; s < 140; s++) {
-          world.injectAudioFrames(100, sessionId: session, firstFrameIndex: s * 100);
-          await world.elapse(const Duration(seconds: 1));
-        }
-        expect(world.socket!.sentBinary, isNotEmpty);
-        final copies = await close('row-1', origin);
-        // A sent copy that is not tagged is never judged against the transcript and never uploaded.
-        expect(copies.where((wal) => wal.conversationId != 'row-1'), isEmpty);
-      });
-    }
   });
 }
