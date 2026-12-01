@@ -304,16 +304,23 @@ void main() {
     });
 
     test('a capture end does not start the recogniser again; a new capture does', () async {
-      // #26833 review F2: the capture end's own notification used to put the screen reason back.
+      // #26833 review F2 / #26852 review F2: a capture end's notifications used to put the screen
+      // reason back, also when they arrive before capture's state leaves "recording".
       final page = _page(capture, expectDevice: true);
       expect(await page.start(), ActivationStart.listening);
       await pumpEventQueue();
       expect(engine.startedLanguages, hasLength(1));
-      capture.recordingState = RecordingState.stop;
+
+      // A session roll ends the preview first; capture's state still reads deviceRecord.
       capture.preview!.endCapture();
       capture.notifyListeners();
       await pumpEventQueue();
       expect(capture.preview!.phase, LivePreviewPhase.inactive);
+      expect(engine.startedLanguages, hasLength(1), reason: 'a stale "recording" state does not restart it');
+
+      capture.recordingState = RecordingState.stop;
+      capture.notifyListeners();
+      await pumpEventQueue();
       expect(engine.startedLanguages, hasLength(1), reason: 'no capture, no recogniser');
 
       capture.recordingState = RecordingState.deviceRecord;
@@ -322,12 +329,13 @@ void main() {
       expect(capture.preview!.phase, LivePreviewPhase.streaming, reason: 'the next capture brings it back');
       expect(engine.startedLanguages, hasLength(2));
 
-      // The preview may hear of the end before capture's state changes: it still ends up off.
-      capture.preview!.endCapture();
+      // The state moving first ends it too, and the preview end after it starts nothing.
       capture.recordingState = RecordingState.stop;
       capture.notifyListeners();
+      capture.preview!.endCapture();
       await pumpEventQueue();
       expect(capture.preview!.phase, LivePreviewPhase.inactive);
+      expect(engine.startedLanguages, hasLength(2));
       await page.cancel();
     });
 

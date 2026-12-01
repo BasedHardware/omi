@@ -240,6 +240,24 @@ void main() {
       expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('auto', true));
     });
 
+    testWidgets("a full voice bar waits for the server's words before Continue or moving on", (tester) async {
+      // #26852 review F1: the bar alone finished with no server words, so the sample was dropped.
+      final capture = _Capture()..server = ValueNotifier('');
+      await _open(tester, capture);
+      capture.live.value = _fifteenWords; // The phone's own words: display only.
+      capture.voice.value = 1;
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump(TeachVoiceView.autoAdvanceDelay * 2);
+      expect(capture.finished, 0, reason: 'no server words: neither Continue nor the auto-advance');
+
+      capture.server!.value = _fifteenWords;
+      await tester.pump();
+      await tester.pump(TeachVoiceView.autoAdvanceDelay);
+      await tester.pumpAndSettle();
+      expect(capture.finished, 1, reason: "the server's words arm the auto-advance");
+    });
+
     testWidgets('a quiet speaker whose bar lags can still continue after plenty of words', (tester) async {
       final capture = _Capture();
       await _open(tester, capture);
