@@ -1467,6 +1467,11 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        if not derive and not on_open:
+            # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
+            # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
+            # on-open passes measure different work, so they stay out of the matched-builder series.
+            metrics.safe_metric(lambda: metrics.observe_live_pending_age(eligible, now))
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []

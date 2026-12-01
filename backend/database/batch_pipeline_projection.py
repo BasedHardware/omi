@@ -381,16 +381,20 @@ class ProjectionStore:
 
         return self.run(commit)
 
-    def acknowledge(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None):
+    def acknowledge(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None) -> bool:
+        """Mark one part's terminal projection state; True only on the applied transition."""
 
         policy = policy or self.policy(segment_id)
+        first_applied = False
 
         @firestore.transactional
         def commit(transaction):
+            nonlocal first_applied
             session = self.session(segment_id, binding, now, policy=policy)
             session.prepare(transaction, replay=False)
             if session.ledger.get('status') != 'completed':
                 raise ProjectionBlocked('client publication preceded durable completion')
+            first_applied = session.entry.get('projection_state') != 'completed'
             delivered_at, delivered_in_target = delivery_stamp(session.job, now)
             transaction.update(
                 session.result_ref,
@@ -408,6 +412,7 @@ class ProjectionStore:
 
         self.run(commit, policy=policy)
         self._mirror(binding)
+        return first_applied
 
     def status(self, uid: str, content_id: str) -> dict | None:
         @firestore.transactional

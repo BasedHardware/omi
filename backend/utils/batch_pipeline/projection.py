@@ -48,6 +48,7 @@ from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_
 from database.batch_pipeline_projection_protocol import normalized_binding
 from database.batch_pipeline_quarantine_recovery import held_candidates
 from database.batch_pipeline_store import PROJECTION_ASSIGNMENT_STATES, PROJECTION_FINISH_STATES, FirestoreStore
+from database.batch_pipeline_upload_metrics import observe_full_completion
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment
@@ -836,6 +837,7 @@ class Projector:
                     self.publish(binding, result)
             from utils.batch_pipeline.retention import expire_completed_segment
 
+            terminal_recorded = False
             for sibling in binding.segment_ids:
                 retained = self.store.ref('results', sibling).get().to_dict() or {}
                 if retained.get('projection_state') == 'erased':
@@ -843,7 +845,13 @@ class Projector:
                 with projection_phase('retention', policy, unit_key=sibling):
                     if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
                         raise ProjectionBlocked('completion retention receipt unavailable')
-                    self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                    acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                if acknowledged and not terminal_recorded:
+                    # Trial telemetry (SCA-6161): the first applied terminal projection acknowledgment
+                    # after a durable completion is the observable full-unit completion. Siblings of the
+                    # same unit and every replay return False, so one unit counts exactly once.
+                    observe_full_completion(binding, result)
+                    terminal_recorded = True
         return result
 
     def complete_held(self, binding):

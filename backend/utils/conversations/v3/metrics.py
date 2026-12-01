@@ -69,6 +69,35 @@ ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows a
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )
+# The sweep above only sees records at least ten minutes old, in whatever revision runs the
+# scheduler request. The trial guard needs the age of the pending rows a builder pass actually
+# loads, so it can compare matched builder work between the one-worker and two-worker arms.
+# Buckets sit around the 10-30 minute region the pending wait is expected in, with one open end;
+# one observation per eligible pending row per live pass, so a row retried across passes is
+# counted again by design (pass-weighted, not distinct-recording age).
+LIVE_PENDING_AGE_BUCKETS = (30, 60, 120, 300, 600, 900, 1800, 3600)
+LIVE_PENDING_AGE = Histogram(
+    'omi_conversations_v3_live_pending_age_seconds',
+    'Age of already-loaded v3 pending recordings at a live builder pass',
+    buckets=LIVE_PENDING_AGE_BUCKETS,
+)
+
+
+def observe_live_pending_age(rows, now):
+    """One sample per loaded, builder-eligible pending row. No read, no identity, no path."""
+    for row in rows:
+        try:
+            if not row.get('v3_pending'):
+                continue
+            since = row.get('v3_pending_since')
+            if not isinstance(since, datetime):
+                continue
+            LIVE_PENDING_AGE.observe(max(0.0, (now - since).total_seconds()))
+        except Exception:
+            # Best effort like the other meters: a malformed row must not cost the pass.
+            continue
+
+
 VISIBLE_LATENCY = Histogram(
     'omi_conversations_v3_first_speech_to_visible_seconds', 'First speech to visible projection'
 )
