@@ -9263,18 +9263,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceTutorial => 'Ako používať Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Hovorte do svojho Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Povedzte pár slov a sledujte, ako sa zobrazia v reálnom čase';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Výborne!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Začnite hovoriť…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Spýtajte sa Omi';
 
   @override
@@ -16142,7 +16130,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Používate iné zariadenie? Pozrite si všetky podporované zariadenia';
 
   @override
+  String get livePreviewLiveTextReason => 'Pozerajte, ako sa vaše slová objavujú počas rozprávania.';
+
+  @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Prvá platba $date';
+    return 'Začnite dnes, prvá platba $date';
   }
 }

@@ -3016,10 +3016,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi Nasıl Kullanılır",
-    "deviceOnboardingTranscriptionTitle": "Omi'nize Konuşun",
-    "deviceOnboardingTranscriptionSubtitle": "Birkaç kelime söyleyin ve gerçek zamanlı olarak göründüklerini izleyin",
-    "deviceOnboardingGoodJob": "Aferin!",
-    "deviceOnboardingStartSpeaking": "Konuşmaya başlayın…",
     "deviceOnboardingAskQuestionTitle": "Omi'ye Bir Soru Sorun",
     "deviceOnboardingAskQuestionSubtitle": "Düğmeye bir kez basın, sorunuzu söyleyin, bitince tekrar basın",
     "deviceOnboardingProcessingQuestion": "Sorunuz işleniyor…",
@@ -4911,5 +4907,6 @@
     "pairingHelpKeepClose": "Omi'yi Bluetooth açıkken telefonunuzun hemen yanında tutun.",
     "pairingHelpRestart": "Omi'yi kapatıp yeniden açın, sonra tekrar deneyin.",
     "pairingHelpOtherDevices": "Başka bir cihaz mı kullanıyorsunuz? Desteklenen tüm cihazları görün",
-    "paywallTrialFirstChargeOn": "İlk ödeme {date}"
+    "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin.",
+    "paywallTrialFirstChargeOn": "Bugün başla, ilk ödeme {date}"
 }

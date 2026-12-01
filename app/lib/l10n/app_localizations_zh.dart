@@ -9121,18 +9121,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceTutorial => '如何使用 Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => '对着 Omi 说话';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => '说几句话，看它们实时显示出来';
-
-  @override
-  String get deviceOnboardingGoodJob => '做得好！';
-
-  @override
-  String get deviceOnboardingStartSpeaking => '开始说话…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => '向 Omi 提问';
 
   @override
@@ -15879,7 +15867,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
 
   @override
+  String get livePreviewLiveTextReason => '说话时即可看到您的文字实时显示。';
+
+  @override
   String paywallTrialFirstChargeOn(String date) {
-    return '首次扣款日期：$date';
+    return '今天开始，首次扣款：$date';
   }
 }

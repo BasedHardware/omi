@@ -17217,30 +17217,6 @@ abstract class AppLocalizations {
   /// **'How to Use Your Omi'**
   String get deviceTutorial;
 
-  /// Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo
-  ///
-  /// In en, this message translates to:
-  /// **'Speak into your Omi'**
-  String get deviceOnboardingTranscriptionTitle;
-
-  /// Tutorial step 1 subtitle — explains that spoken words appear in real time
-  ///
-  /// In en, this message translates to:
-  /// **'Say a few words and watch them appear in real-time'**
-  String get deviceOnboardingTranscriptionSubtitle;
-
-  /// Tutorial step 1 success message after the user speaks enough words
-  ///
-  /// In en, this message translates to:
-  /// **'Good job!'**
-  String get deviceOnboardingGoodJob;
-
-  /// Tutorial step 1 placeholder in the live transcript area before any speech is detected
-  ///
-  /// In en, this message translates to:
-  /// **'Start speaking…'**
-  String get deviceOnboardingStartSpeaking;
-
   /// Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press
   ///
   /// In en, this message translates to:
@@ -28443,10 +28419,16 @@ abstract class AppLocalizations {
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
 
-  /// Trial paywall, under the price line at the largest text sizes: the localized date the first charge happens after the free trial
+  /// Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi.
   ///
   /// In en, this message translates to:
-  /// **'First charge on {date}'**
+  /// **'See your words appear as you talk.'**
+  String get livePreviewLiveTextReason;
+
+  /// Trial paywall, under the price line at the largest text sizes: the estimated first charge date if the reader starts the free trial today, in the reader's locale
+  ///
+  /// In en, this message translates to:
+  /// **'Start today, first charge {date}'**
   String paywallTrialFirstChargeOn(String date);
 }
 

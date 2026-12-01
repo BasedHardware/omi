@@ -3016,10 +3016,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Cara Menggunakan Omi",
-    "deviceOnboardingTranscriptionTitle": "Bicara ke Omi Anda",
-    "deviceOnboardingTranscriptionSubtitle": "Ucapkan beberapa kata dan lihat kata-katanya muncul secara langsung",
-    "deviceOnboardingGoodJob": "Bagus sekali!",
-    "deviceOnboardingStartSpeaking": "Mulai bicara…",
     "deviceOnboardingAskQuestionTitle": "Ajukan Pertanyaan ke Omi",
     "deviceOnboardingAskQuestionSubtitle": "Tekan tombol sekali, ucapkan pertanyaan Anda, lalu tekan lagi setelah selesai",
     "deviceOnboardingProcessingQuestion": "Memproses pertanyaan Anda…",
@@ -4911,5 +4907,6 @@
     "pairingHelpKeepClose": "Letakkan Omi tepat di samping ponsel Anda dan nyalakan Bluetooth.",
     "pairingHelpRestart": "Matikan Omi, lalu nyalakan lagi dan coba kembali.",
     "pairingHelpOtherDevices": "Menggunakan perangkat lain? Lihat semua perangkat yang didukung",
-    "paywallTrialFirstChargeOn": "Tagihan pertama pada {date}"
+    "livePreviewLiveTextReason": "Lihat kata-kata Anda muncul saat Anda berbicara.",
+    "paywallTrialFirstChargeOn": "Mulai hari ini, tagihan pertama {date}"
 }

@@ -11020,22 +11020,6 @@
     "@deviceTutorial": {
         "description": "Row label that opens the interactive Omi device tutorial (Settings and the connected-device page)"
     },
-    "deviceOnboardingTranscriptionTitle": "Speak into your Omi",
-    "@deviceOnboardingTranscriptionTitle": {
-        "description": "Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo"
-    },
-    "deviceOnboardingTranscriptionSubtitle": "Say a few words and watch them appear in real-time",
-    "@deviceOnboardingTranscriptionSubtitle": {
-        "description": "Tutorial step 1 subtitle — explains that spoken words appear in real time"
-    },
-    "deviceOnboardingGoodJob": "Good job!",
-    "@deviceOnboardingGoodJob": {
-        "description": "Tutorial step 1 success message after the user speaks enough words"
-    },
-    "deviceOnboardingStartSpeaking": "Start speaking…",
-    "@deviceOnboardingStartSpeaking": {
-        "description": "Tutorial step 1 placeholder in the live transcript area before any speech is detected"
-    },
     "deviceOnboardingAskQuestionTitle": "Ask Omi a question",
     "@deviceOnboardingAskQuestionTitle": {
         "description": "Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press"
@@ -19892,9 +19876,13 @@
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
     },
-    "paywallTrialFirstChargeOn": "First charge on {date}",
+    "livePreviewLiveTextReason": "See your words appear as you talk.",
+    "@livePreviewLiveTextReason": {
+        "description": "Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi."
+    },
+    "paywallTrialFirstChargeOn": "Start today, first charge {date}",
     "@paywallTrialFirstChargeOn": {
-        "description": "Trial paywall, under the price line at the largest text sizes: the localized date the first charge happens after the free trial",
+        "description": "Trial paywall, under the price line at the largest text sizes: the estimated first charge date if the reader starts the free trial today, in the reader's locale",
         "placeholders": {
             "date": {
                 "type": "String"

@@ -9283,19 +9283,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceTutorial => 'Kaip naudoti Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Kalbėkite į Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Pasakykite kelis žodžius ir stebėkite, kaip jie atsiranda realiuoju laiku';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Šaunu!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Pradėkite kalbėti…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Užduokite Omi klausimą';
 
   @override
@@ -16173,7 +16160,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius';
 
   @override
+  String get livePreviewLiveTextReason => 'Stebėkite, kaip jūsų žodžiai pasirodo kalbant.';
+
+  @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Pirmas mokėjimas $date';
+    return 'Pradėkite šiandien, pirmas mokėjimas $date';
   }
 }

@@ -15,6 +15,7 @@ import pytest
 from config import reliability_experiments
 from routers.listen import local_preview as local_preview_module
 from routers.listen import receiver as receiver_module
+from routers.listen import runtime as runtime_module
 from routers.listen.contracts import ListenRequest
 from routers.listen.local_preview import REASONS, admit_local_preview, local_preview_reason
 from routers.listen.receiver import ListenReceiver
@@ -237,3 +238,38 @@ async def test_the_rule_is_learned_before_admission_for_a_session_that_asks(monk
     assert await ListenReceiver._initialize_stt(silent)
     # A session that does not ask is neither learned for nor read for.
     assert events == [('admit', 'owner')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('on', [False, True])
+async def test_standard_grant_follows_mode_before_reusing_cached_inventory(monkeypatch, on):
+    host = make_host(server_batch_only=True)
+    host.request = replace(host.request, local_preview=False)
+    fake = make_receiver(host)
+    monkeypatch.setattr(receiver_module, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=False))
+    monkeypatch.setattr(runtime_module, 'mobile_standard_batch_enabled', lambda uid: True)
+    host.persistence.call = AsyncMock(side_effect=[True, [], 0, False] * 2)
+    # Start cold: the per-account answer is unavailable until warm finishes.
+    warmed = set()
+
+    async def warm(uid, key):
+        assert key == EXPERIMENT
+        warmed.add(uid)
+
+    monkeypatch.setattr(reliability_experiments, 'warm', warm)
+    monkeypatch.setattr(reliability_experiments, 'enabled', lambda key, uid: on and uid in warmed)
+
+    async def renew(batch_only, expected):
+        host.server_batch_only = batch_only
+        await ListenReceiver._handle_text(fake, RENEWAL)
+        payload = host.asend_event.call_args.args[0].to_json()
+        assert payload['mobile_standard_batch'] is expected
+        assert payload.get('server_batch_only') is (batch_only if on else None)
+
+    await renew(False, not on)
+    if on:
+        host.persistence.call.assert_not_awaited()
+    await renew(True, True)
+    await renew(False, not on)
+    await renew(True, True)
+    assert warmed == {'owner'}

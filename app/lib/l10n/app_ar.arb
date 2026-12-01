@@ -2972,10 +2972,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "كيفية استخدام Omi",
-    "deviceOnboardingTranscriptionTitle": "تحدّث إلى Omi",
-    "deviceOnboardingTranscriptionSubtitle": "قل بضع كلمات وشاهدها تظهر في الوقت الفعلي",
-    "deviceOnboardingGoodJob": "أحسنت!",
-    "deviceOnboardingStartSpeaking": "ابدأ بالتحدّث…",
     "deviceOnboardingAskQuestionTitle": "اسأل Omi سؤالاً",
     "deviceOnboardingAskQuestionSubtitle": "اضغط الزر مرة واحدة، اطرح سؤالك، ثم اضغط مجدداً عند الانتهاء",
     "deviceOnboardingProcessingQuestion": "جارٍ معالجة سؤالك…",
@@ -4876,5 +4872,6 @@
     "pairingHelpKeepClose": "أبقِ Omi بجوار هاتفك تمامًا، مع تشغيل البلوتوث.",
     "pairingHelpRestart": "أوقف تشغيل Omi ثم شغّله مرة أخرى، ثم حاول مجددًا.",
     "pairingHelpOtherDevices": "تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة",
-    "paywallTrialFirstChargeOn": "أول دفعة في {date}"
+    "livePreviewLiveTextReason": "شاهد كلماتك تظهر أثناء حديثك.",
+    "paywallTrialFirstChargeOn": "ابدأ اليوم، وأول دفعة في {date}"
 }

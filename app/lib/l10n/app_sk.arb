@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Ako používať Omi",
-    "deviceOnboardingTranscriptionTitle": "Hovorte do svojho Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Povedzte pár slov a sledujte, ako sa zobrazia v reálnom čase",
-    "deviceOnboardingGoodJob": "Výborne!",
-    "deviceOnboardingStartSpeaking": "Začnite hovoriť…",
     "deviceOnboardingAskQuestionTitle": "Spýtajte sa Omi",
     "deviceOnboardingAskQuestionSubtitle": "Stlačte tlačidlo raz, položte otázku a po dokončení stlačte znova",
     "deviceOnboardingProcessingQuestion": "Spracúva sa vaša otázka…",
@@ -4876,5 +4872,6 @@
     "pairingHelpKeepClose": "Držte Omi hneď vedľa telefónu a zapnite Bluetooth.",
     "pairingHelpRestart": "Vypnite a znova zapnite Omi a potom to skúste znova.",
     "pairingHelpOtherDevices": "Používate iné zariadenie? Pozrite si všetky podporované zariadenia",
-    "paywallTrialFirstChargeOn": "Prvá platba {date}"
+    "livePreviewLiveTextReason": "Pozerajte, ako sa vaše slová objavujú počas rozprávania.",
+    "paywallTrialFirstChargeOn": "Začnite dnes, prvá platba {date}"
 }

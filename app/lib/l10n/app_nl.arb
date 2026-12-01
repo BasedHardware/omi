@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Hoe je Omi gebruikt",
-    "deviceOnboardingTranscriptionTitle": "Spreek in je Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Zeg een paar woorden en zie ze in realtime verschijnen",
-    "deviceOnboardingGoodJob": "Goed gedaan!",
-    "deviceOnboardingStartSpeaking": "Begin met praten…",
     "deviceOnboardingAskQuestionTitle": "Stel Omi een vraag",
     "deviceOnboardingAskQuestionSubtitle": "Druk eenmaal op de knop, stel je vraag en druk nogmaals als je klaar bent",
     "deviceOnboardingProcessingQuestion": "Je vraag wordt verwerkt…",
@@ -4876,5 +4872,6 @@
     "pairingHelpKeepClose": "Houd Omi direct naast je telefoon en zet Bluetooth aan.",
     "pairingHelpRestart": "Schakel Omi uit en weer in en probeer het opnieuw.",
     "pairingHelpOtherDevices": "Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten",
-    "paywallTrialFirstChargeOn": "Eerste afschrijving op {date}"
+    "livePreviewLiveTextReason": "Zie je woorden verschijnen terwijl je praat.",
+    "paywallTrialFirstChargeOn": "Start vandaag, eerste afschrijving {date}"
 }

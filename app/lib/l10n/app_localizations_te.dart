@@ -9320,18 +9320,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceTutorial => 'Omi ని ఎలా ఉపయోగించాలి';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'మీ Omiతో మాట్లాడండి';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'కొన్ని మాటలు చెప్పి, అవి తక్షణమే కనిపించడం చూడండి';
-
-  @override
-  String get deviceOnboardingGoodJob => 'శభాష్!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'మాట్లాడటం ప్రారంభించండి…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Omiని ఒక ప్రశ్న అడగండి';
 
   @override
@@ -16210,7 +16198,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingHelpOtherDevices => 'మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి';
 
   @override
+  String get livePreviewLiveTextReason => 'మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి.';
+
+  @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'మొదటి ఛార్జ్ $date';
+    return 'ఈరోజు ప్రారంభించండి, మొదటి ఛార్జ్ $date';
   }
 }

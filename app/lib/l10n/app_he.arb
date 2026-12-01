@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "איך להשתמש ב-Omi",
-    "deviceOnboardingTranscriptionTitle": "דברו אל ה-Omi שלכם",
-    "deviceOnboardingTranscriptionSubtitle": "אמרו כמה מילים וצפו בהן מופיעות בזמן אמת",
-    "deviceOnboardingGoodJob": "כל הכבוד!",
-    "deviceOnboardingStartSpeaking": "התחילו לדבר…",
     "deviceOnboardingAskQuestionTitle": "שאלו את Omi שאלה",
     "deviceOnboardingAskQuestionSubtitle": "לחצו על הכפתור פעם אחת, אמרו את השאלה, ואז לחצו שוב כשתסיימו",
     "deviceOnboardingProcessingQuestion": "מעבד את השאלה שלכם…",
@@ -12382,5 +12378,6 @@
     "pairingHelpKeepClose": "החזק את Omi ממש ליד הטלפון שלך, כשה-Bluetooth מופעל.",
     "pairingHelpRestart": "כבה את Omi והפעל אותו שוב, ואז נסה שוב.",
     "pairingHelpOtherDevices": "משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים",
-    "paywallTrialFirstChargeOn": "חיוב ראשון ב-{date}"
+    "livePreviewLiveTextReason": "ראה את המילים שלך מופיעות תוך כדי דיבור.",
+    "paywallTrialFirstChargeOn": "התחילו היום, חיוב ראשון ב-{date}"
 }

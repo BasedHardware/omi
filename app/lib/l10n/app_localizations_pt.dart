@@ -9281,18 +9281,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get deviceTutorial => 'Como usar o Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Fale com o seu Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Diga algumas palavras e veja-as aparecer em tempo real';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Muito bem!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Comece a falar…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Faça uma pergunta ao Omi';
 
   @override
@@ -16178,7 +16166,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Está a usar outro dispositivo? Veja todos os dispositivos compatíveis';
 
   @override
+  String get livePreviewLiveTextReason => 'Veja suas palavras aparecerem enquanto você fala.';
+
+  @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Primeira cobrança em $date';
+    return 'Comece hoje, primeira cobrança em $date';
   }
 }

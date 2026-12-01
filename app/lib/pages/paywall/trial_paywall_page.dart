@@ -517,8 +517,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                           ),
                         ],
                         // At accessibility sizes the dated timeline scrolls away: the first charge's date stays
-                        // beside the button instead.
-                        if (notesScroll && !playTrialUnknown) ...[
+                        // beside the button instead. It is an estimate for a trial started today (same trial
+                        // length as the line above), shown only while the reader can still start the trial.
+                        if (notesScroll && !playTrialUnknown && usage.subscription?.trialEligible == true) ...[
                           const SizedBox(height: 2),
                           Text(
                             l10n.paywallTrialFirstChargeOn(onDay(trialDays)),

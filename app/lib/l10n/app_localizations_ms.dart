@@ -9290,19 +9290,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get deviceTutorial => 'Cara Menggunakan Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Bercakap dengan Omi Anda';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Sebut beberapa patah perkataan dan lihat ia muncul secara langsung';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Syabas!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Mula bercakap…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Tanya Omi Satu Soalan';
 
   @override
@@ -16188,7 +16175,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Menggunakan peranti lain? Lihat semua peranti yang disokong';
 
   @override
+  String get livePreviewLiveTextReason => 'Lihat perkataan anda muncul semasa anda bercakap.';
+
+  @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Caj pertama pada $date';
+    return 'Mula hari ini, caj pertama $date';
   }
 }

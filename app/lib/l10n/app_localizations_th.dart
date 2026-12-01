@@ -9220,18 +9220,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceTutorial => 'วิธีใช้ Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'พูดใส่ Omi ของคุณ';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'พูดสักสองสามคำแล้วดูข้อความปรากฏแบบเรียลไทม์';
-
-  @override
-  String get deviceOnboardingGoodJob => 'เยี่ยมมาก!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'เริ่มพูดได้เลย…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'ถามคำถามกับ Omi';
 
   @override
@@ -16069,7 +16057,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingHelpOtherDevices => 'ใช้อุปกรณ์อื่นอยู่ใช่ไหม? ดูอุปกรณ์ที่รองรับทั้งหมด';
 
   @override
+  String get livePreviewLiveTextReason => 'เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด';
+
+  @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'เรียกเก็บเงินครั้งแรก $date';
+    return 'เริ่มวันนี้ เรียกเก็บครั้งแรก $date';
   }
 }

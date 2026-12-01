@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi কীভাবে ব্যবহার করবেন",
-    "deviceOnboardingTranscriptionTitle": "আপনার Omi-তে কথা বলুন",
-    "deviceOnboardingTranscriptionSubtitle": "কয়েকটি শব্দ বলুন এবং রিয়েল-টাইমে সেগুলো ভেসে উঠতে দেখুন",
-    "deviceOnboardingGoodJob": "দারুণ!",
-    "deviceOnboardingStartSpeaking": "কথা বলা শুরু করুন…",
     "deviceOnboardingAskQuestionTitle": "Omi-কে একটি প্রশ্ন করুন",
     "deviceOnboardingAskQuestionSubtitle": "একবার বোতাম চাপুন, আপনার প্রশ্ন বলুন, তারপর শেষ হলে আবার চাপুন",
     "deviceOnboardingProcessingQuestion": "আপনার প্রশ্ন প্রসেস করা হচ্ছে…",
@@ -12382,5 +12378,6 @@
     "pairingHelpKeepClose": "Omi-কে আপনার ফোনের একেবারে পাশে রাখুন এবং Bluetooth চালু রাখুন।",
     "pairingHelpRestart": "Omi বন্ধ করে আবার চালু করুন, তারপর আবার চেষ্টা করুন।",
     "pairingHelpOtherDevices": "অন্য ডিভাইস ব্যবহার করছেন? সমর্থিত সব ডিভাইস দেখুন",
-    "paywallTrialFirstChargeOn": "প্রথম চার্জ {date}"
+    "livePreviewLiveTextReason": "কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।",
+    "paywallTrialFirstChargeOn": "আজ শুরু করুন, প্রথম চার্জ {date}"
 }

@@ -2972,10 +2972,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Com utilitzar l'Omi",
-    "deviceOnboardingTranscriptionTitle": "Parla a l'Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Digues unes paraules i mira com apareixen en temps real",
-    "deviceOnboardingGoodJob": "Ben fet!",
-    "deviceOnboardingStartSpeaking": "Comença a parlar…",
     "deviceOnboardingAskQuestionTitle": "Fes una pregunta a l'Omi",
     "deviceOnboardingAskQuestionSubtitle": "Prem el botó una vegada, fes la pregunta i torna a prémer quan acabis",
     "deviceOnboardingProcessingQuestion": "S'està processant la pregunta…",
@@ -4876,5 +4872,6 @@
     "pairingHelpKeepClose": "Mantén Omi just al costat del telèfon i deixa el Bluetooth activat.",
     "pairingHelpRestart": "Apaga i torna a encendre Omi, i després torna-ho a provar.",
     "pairingHelpOtherDevices": "Fas servir un altre dispositiu? Consulta tots els dispositius compatibles",
-    "paywallTrialFirstChargeOn": "Primer càrrec el {date}"
+    "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles.",
+    "paywallTrialFirstChargeOn": "Comença avui, primer càrrec el {date}"
 }

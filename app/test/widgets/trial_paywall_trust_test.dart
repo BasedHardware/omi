@@ -28,9 +28,19 @@ const _phone = Size(402, 874);
 const _largeText = 2.0;
 
 class _Usage extends UsageProvider {
+  _Usage({this.eligible = true});
+
+  bool eligible;
+
+  /// The server's answer changes while the page is open (e.g. after the yearly-cancel refresh).
+  void loseTrial() {
+    eligible = false;
+    notifyListeners();
+  }
+
   @override
   UserSubscriptionResponse get subscription => UserSubscriptionResponse(
-        trialEligible: true,
+        trialEligible: eligible,
         subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 18000,
@@ -57,7 +67,7 @@ class _Auth extends AuthenticationProvider {
 typedef _Call = ({String priceId, String interval, int amountMinor, String tierId});
 
 Future<(_Auth, List<_Call>)> _pump(WidgetTester tester,
-    {double textScale = 1, Future<PaywallCheckoutOutcome> Function()? checkout}) async {
+    {double textScale = 1, Future<PaywallCheckoutOutcome> Function()? checkout, _Usage? usage}) async {
   tester.view.physicalSize = _phone * 3;
   tester.view.devicePixelRatio = 3;
   tester.view.padding = const FakeViewPadding(top: 62 * 3, bottom: 34 * 3);
@@ -67,7 +77,7 @@ Future<(_Auth, List<_Call>)> _pump(WidgetTester tester,
   await tester.pumpWidget(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
+        ChangeNotifierProvider<UsageProvider>(create: (_) => usage ?? _Usage()),
         ChangeNotifierProvider<AuthenticationProvider>.value(value: auth),
       ],
       child: MaterialApp(
@@ -289,10 +299,29 @@ void main() {
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_price_terms')), 'price line');
     // The dated timeline scrolls away at this size: the first charge's date stays beside the button.
     final date = find.byKey(const Key('trial_paywall_first_charge_date'));
-    expect(tester.widget<Text>(date).data, 'First charge on Nov 29, 2026');
+    expect(tester.widget<Text>(date).data, 'Start today, first charge Nov 29, 2026');
     _expectOnScreen(tester, date, 'first charge date');
     expect(
         tester.getRect(date).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_cta')), 'button');
+  });
+
+  testWidgets('the first charge date leaves the button when the reader can no longer start the trial', (tester) async {
+    final usage = _Usage();
+    await _pump(tester, textScale: _largeText, usage: usage);
+    tester.takeException();
+    final date = find.byKey(const Key('trial_paywall_first_charge_date'));
+    expect(date, findsOneWidget);
+    usage.loseTrial();
+    await tester.pumpAndSettle();
+    tester.takeException();
+    expect(date, findsNothing, reason: 'no trial to date once eligibility is gone');
+    expect(find.byKey(const Key('trial_paywall_price_terms')), findsOneWidget);
+  });
+
+  testWidgets('a reader without a trial never sees the first charge date', (tester) async {
+    await _pump(tester, textScale: _largeText, usage: _Usage(eligible: false));
+    tester.takeException();
+    expect(find.byKey(const Key('trial_paywall_first_charge_date')), findsNothing);
   });
 }

@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Kuidas Omi't kasutada",
-    "deviceOnboardingTranscriptionTitle": "Räägi oma Omisse",
-    "deviceOnboardingTranscriptionSubtitle": "Ütle paar sõna ja vaata, kuidas need reaalajas ilmuvad",
-    "deviceOnboardingGoodJob": "Tubli!",
-    "deviceOnboardingStartSpeaking": "Hakka rääkima…",
     "deviceOnboardingAskQuestionTitle": "Esita Omile küsimus",
     "deviceOnboardingAskQuestionSubtitle": "Vajuta nuppu üks kord, esita küsimus ja vajuta lõpetamiseks uuesti",
     "deviceOnboardingProcessingQuestion": "Töötlen sinu küsimust…",
@@ -4876,5 +4872,6 @@
     "pairingHelpKeepClose": "Hoidke Omi otse telefoni kõrval ja Bluetooth sisse lülitatuna.",
     "pairingHelpRestart": "Lülitage Omi välja ja uuesti sisse ning proovige siis veel kord.",
     "pairingHelpOtherDevices": "Kasutate muud seadet? Vaadake kõiki toetatud seadmeid",
-    "paywallTrialFirstChargeOn": "Esimene makse {date}"
+    "livePreviewLiveTextReason": "Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.",
+    "paywallTrialFirstChargeOn": "Alusta täna, esimene makse {date}"
 }
