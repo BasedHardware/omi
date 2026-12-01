@@ -1,0 +1,112 @@
+package finalizationdocs
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+)
+
+func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *testing.T) {
+	store, bench, req := setup(t)
+	store.SyncOnly = true
+	store.NoiseLedgerTTL = 26 * time.Hour
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
+		return tx.Update(ref, fields)
+	}
+	put(t, bench, conversationPath, document{
+		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
+		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+	})
+	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	intent, _, planErr := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	if planErr != nil {
+		t.Fatal(planErr)
+	}
+	if err := store.BindFoldedSync(t.Context(), scope, intent); err != nil {
+		t.Fatal(err)
+	}
+	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
+	claim := finalization.Claim{Intent: intent, Epoch: 1}
+	if _, _, err := store.BeginSync(t.Context(), guard, claim); err != nil {
+		t.Fatal(err)
+	}
+	row := read(t, bench, conversationPath)
+	row["status"] = completed
+	row["discarded"] = true
+	row["summary_discard_receipted"] = true
+	row["relevance_decision"] = document{"reason": "empty_transcript"}
+	row[finalization.SyncMinimumDiscardedField] = true
+	row[finalization.SyncMinimumRevisionField] = int64(1)
+	row[finalization.EmptyDiscardFanoutEpochField] = claim.Epoch
+	put(t, bench, conversationPath, row)
+
+	ledgerPath := "users/" + req.Ref.Owner + "/pipeline_ledger/" + req.Ref.ID
+	put(t, bench, ledgerPath, document{
+		"stage": "sealed", "revision": int64(1), "attempt": int64(1), "admitted_at": float64(1),
+		"transitions": []document{{"stage": "sealed", "at": float64(1), "revision": int64(1)}},
+	})
+	// Simulate a worker exiting after the real commit and before accounting.
+	withoutObserver := store
+	withoutObserver.NoiseLedgerTTL = 0
+	if state, err := withoutObserver.CompleteFanout(t.Context(), guard, claim, false); err != nil || state != finalization.TerminalComplete {
+		t.Fatalf("fanout: %v %v", state, err)
+	}
+	claim.Epoch++
+	if state, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil || state != finalization.TerminalComplete {
+		t.Fatalf("reconcile: %v %v", state, err)
+	}
+	ledger := bench.Raw.Doc(ledgerPath)
+	snapshot, readErr := ledger.Get(t.Context())
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	written := snapshot.Data()
+	history := field[[]any](written, "transitions")
+	if written["stage"] != noiseStage || written["terminal"] != true || written["admitted_at"] != float64(1) ||
+		written["attempt"] != int64(2) || len(history) != 2 || written["deadline_at"] != nil {
+		t.Fatalf("noise ledger transition: %+v", written)
+	}
+	if _, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := ledger.Get(t.Context()); err != nil || !again.UpdateTime.Equal(snapshot.UpdateTime) {
+		t.Fatalf("retry changed the ledger: %v", err)
+	}
+
+	if _, err := ledger.Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tombstonePath := "users/" + req.Ref.Owner + "/deleted_conversations/" + req.Ref.ID
+	put(t, bench, tombstonePath, document{"deleted": true})
+	if state, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil || state != finalization.TerminalStale {
+		t.Fatalf("tombstoned reconciliation: %v %v", state, err)
+	}
+	if _, err := bench.Raw.Doc(tombstonePath).Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	bench.Mark(t, req.Ref.Owner, document{"wipe_status": "running"})
+	if _, err := store.ReconcileCompletion(t.Context(), guard, claim); !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("account erasure fence: %v", err)
+	}
+	if bench.Exists(t, ledgerPath) {
+		t.Fatal("reconciliation recreated an erased ledger row")
+	}
+}
+
+func TestNoiseLedgerPreservesExistingTerminalOrNewerStage(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	for _, current := range []document{
+		{"stage": "sealed", "revision": int64(101)},
+		{"stage": "noise", "revision": int64(99), "terminal": true},
+		{"stage": "done", "revision": int64(99)},
+		{"stage": "failed:provider", "revision": int64(99)},
+	} {
+		if next := planNoiseLedger(current, "fixture-owner", 100, now, 26*time.Hour); next != nil {
+			t.Fatalf("unexpected transition from %+v: %+v", current, next)
+		}
+	}
+}
