@@ -3404,6 +3404,7 @@ FIELD_SITES = {
         ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',))
     ],
     'utils/conversations/finalization_status.py': [
+        ('project', 'status', "projection['status']", ('attempt_count', 'status', 'terminal_outcome')),
         (
             'project',
             'status',
