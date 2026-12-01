@@ -538,6 +538,9 @@ def test_silent_manual_finish_row_is_never_summarized():
     }
     assert not summary.summary_eligible(row)
     assert summary.summary_eligible({**row, 'terminal_no_derived_effects': False})
+    # Other terminal rows (budget-waiting, recovery minimum) keep their speech and their eligibility.
+    speech = [{'text': 'speech ' * 5, 'start': 0, 'end': 10, 'is_user': False}]
+    assert summary.summary_eligible({**row, 'transcript_segments': speech})
 
 
 @pytest.mark.parametrize('words', [5, 40])
