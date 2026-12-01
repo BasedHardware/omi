@@ -112,6 +112,11 @@ SCENARIO_ARTIFACTS: tuple[Artifact, ...] = (
 )
 
 _UUID4 = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b')
+# The name of a split builder stage's task (utils/conversations/v3/triggers.py ``_stage_task_id``): after the
+# owner's hash it carries a 16-hex hash of the conversation id and, for a memory task, of the content. A
+# conversation a user ended has a random id, so those hashes are as random as a UUID and are renamed the same way.
+_STAGE_TASK = re.compile(r'\bconversations-v3-(?:summary|memory)-[0-9a-f]{32}(?:-[0-9a-z]+)+')
+_HASH16 = re.compile(r'(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])')
 
 
 @dataclass
@@ -146,10 +151,12 @@ class Comparison:
 
 
 class _Renamer:
-    """Rename random UUIDs to ordinals in first-seen order, across all artifacts of one run."""
+    """Rename random UUIDs, and the id hashes inside split-stage task names, to ordinals in first-seen order,
+    across all artifacts of one run."""
 
     def __init__(self) -> None:
         self.names: dict[str, str] = {}
+        self.hashes: dict[str, str] = {}
 
     def __call__(self, text: str) -> str:
         def one(match: re.Match[str]) -> str:
@@ -158,6 +165,13 @@ class _Renamer:
                 self.names[value] = f'uuid4#{len(self.names) + 1}'
             return self.names[value]
 
+        def one_hash(match: re.Match[str]) -> str:
+            value = match.group(0)
+            if value not in self.hashes:
+                self.hashes[value] = f'hash#{len(self.hashes) + 1}'
+            return self.hashes[value]
+
+        text = _STAGE_TASK.sub(lambda task: _HASH16.sub(one_hash, task.group(0)), text)
         return _UUID4.sub(one, text)
 
 
@@ -225,7 +239,10 @@ def _read(path: Path) -> Any:
 
 
 def _id_blind_key(row: Any) -> str:
-    return _UUID4.sub('<uuid4>', json.dumps(row, sort_keys=True, default=str))
+    text = _STAGE_TASK.sub(
+        lambda task: _HASH16.sub('<hash>', task.group(0)), json.dumps(row, sort_keys=True, default=str)
+    )
+    return _UUID4.sub('<uuid4>', text)
 
 
 def load_semantic(run_dir: Path, artifacts: Sequence[Artifact] = ARTIFACTS) -> dict[str, Any]:

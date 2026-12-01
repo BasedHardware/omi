@@ -1046,6 +1046,32 @@ class SharedPreferencesUtil {
     }
   }
 
+  /// The on-phone audio policy (ruling David 2026-11-29). [localAudioRecent] keeps the last 7 days
+  /// of confirmed audio, up to 2 GB, so recent conversations play from the phone. Empty is the
+  /// legacy behaviour (Auto-Remove Synced Copies) that upgraded installs keep. "Always" is
+  /// [unlimitedLocalStorageEnabled], under either policy.
+  static const localAudioRecent = 'recent';
+  String get localAudioRetention => getString('localAudioRetention');
+  set localAudioRetention(String value) => saveString('localAudioRetention', value);
+
+  /// The 7-day / 2 GB policy governs this install's confirmed audio ("Always" is off).
+  bool get localAudioRecentPolicy => localAudioRetention == localAudioRecent && !unlimitedLocalStorageEnabled;
+
+  /// New installs only: decided on the first launch that runs this build, like
+  /// [migrateAutoRemoveSyncedCopiesDefault]. Not yet onboarded means a new install, which gets the
+  /// 7-day policy; an onboarded install is an upgrade and keeps its current behaviour.
+  Future<void> migrateLocalAudioRetentionDefault() async {
+    const markerKey = 'localAudioRetentionDefaultMigrated';
+    final prefs = _preferences;
+    if (prefs == null) return;
+    if (prefs.getBool(markerKey) ?? false) return;
+    if (!(prefs.getBool('onboardingCompleted') ?? false)) {
+      // Policy first, marker second, so a crash re-runs instead of half-applying.
+      if (!await prefs.setString('localAudioRetention', localAudioRecent)) return;
+    }
+    await prefs.setBool(markerKey, true);
+  }
+
   /// Retention window, in days, for synced phone-local copies.
   int get autoRemoveSyncedCopiesDays => getInt('autoRemoveSyncedCopiesDays', defaultValue: 30);
 
@@ -1513,6 +1539,12 @@ class SharedPreferencesUtil {
   set speakerLabelLastUsedMs(Map<String, int> value) {
     saveString('speaker_label_last_used_ms', jsonEncode(value));
   }
+
+  /// The conversation player's speed (1×, 1.5× or 2×), kept across conversations. Any other stored
+  /// value plays at 1×.
+  double get playbackSpeed => getDouble('playbackSpeed', defaultValue: 1.0);
+
+  set playbackSpeed(double value) => saveDouble('playbackSpeed', value);
 
   /// The one-time "label all speakers, then tap Done" tip has been shown on this install.
   bool get speakerLabelingTipShown => getBool('speakerLabelingTipShown');

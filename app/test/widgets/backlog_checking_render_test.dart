@@ -21,14 +21,15 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
 
-/// Renders the calm backlog split on an iPhone-sized screen with the app's real fonts: the device
-/// stat line while copies of saved conversations are being checked, and On the Way with its
-/// "Being checked" section open. With `--dart-define=BACKLOG_CHECKING_RENDER_OUTPUT=<dir>` it also
+/// Renders the calm backlog split on an iPhone-sized screen with the app's real fonts: backup copies
+/// of saved conversations never count on the device stat line or On the Way (ruling David
+/// 2026-11-29); only the Offline Sync inventory lists them. With `--dart-define=BACKLOG_CHECKING_RENDER_OUTPUT=<dir>` it also
 /// writes the PNGs used as PR evidence; otherwise it is a layout and overflow check.
 
 Future<void> _loadFonts() async {
@@ -210,7 +211,7 @@ void main() {
     await tester.pump();
   }
 
-  Widget statLine(int? catchUp, int checking) => Scaffold(
+  Widget statLine(AudioPipelineStatus pipeline) => Scaffold(
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(OmiSpacing.md),
@@ -219,28 +220,35 @@ void main() {
               isCharging: false,
               heardTodaySeconds: 4 * 3600,
               onDeviceSeconds: 0,
-              catchUpSeconds: catchUp,
-              checkingSeconds: checking,
-              catchUpCaption: 'on its way',
+              pipeline: pipeline,
               onOpenCatchUp: () {},
             ),
           ),
         ),
       );
 
-  testWidgets('device line with only copies being checked', (tester) async {
-    await pump(tester, statLine(0, 15 * 3600));
-    expect(find.byKey(const Key('device_stat_checking')), findsOneWidget);
-    await shoot(tester, '001-mobile-ios-device-checking-only');
+  AudioPipelineStatus statusOf(List<Wal> wals) => AudioPipelineStatus.of(wals,
+      transferActive: false, uploadsFailing: false, online: true, nowSeconds: _baseSeconds + 7 * 3600);
+
+  testWidgets('device line with only backup copies says nothing about them', (tester) async {
+    final status = statusOf([_at(0, 900, conversationId: 'conv-1')]);
+    expect(status, AudioPipelineStatus.calm);
+    await pump(tester, statLine(status));
+    expect(find.byKey(const Key('device_stat_on_device')), findsOneWidget);
+    expect(find.textContaining('15h'), findsNothing);
+    expect(find.textContaining('checked'), findsNothing);
+    await shoot(tester, '001-mobile-ios-device-copies-ignored');
   });
 
-  testWidgets('device line with waiting audio and copies', (tester) async {
-    await pump(tester, statLine(45 * 60, 15 * 3600));
-    expect(find.text('+ 15h being checked'), findsOneWidget);
-    await shoot(tester, '002-mobile-ios-device-catching-up-and-checking');
+  testWidgets('device line with uploading audio and copies counts only the audio', (tester) async {
+    await pump(tester, statLine(statusOf([_at(0, 45), _at(3600, 900, conversationId: 'conv-1')])));
+    expect(find.byKey(const Key('device_stat_uploading')), findsOneWidget);
+    expect(find.text('45m'), findsOneWidget);
+    expect(find.textContaining('checked'), findsNothing);
+    await shoot(tester, '002-mobile-ios-device-uploading-not-copies');
   });
 
-  testWidgets('On the Way with Being checked open', (tester) async {
+  testWidgets('On the Way lists no backup copies', (tester) async {
     final sync = _FakeSync(wals: [
       _at(0, 12),
       _at(3 * 3600, 95, conversationId: 'conv-1'),
@@ -253,8 +261,9 @@ void main() {
           multiFileSync: true, clock: () => DateTime.fromMillisecondsSinceEpoch((_baseSeconds + 7 * 3600) * 1000)),
       sync: sync,
     );
-    await tester.tap(find.byKey(const Key('on_the_way_checking_summary')));
-    await tester.pumpAndSettle();
-    await shoot(tester, '003-mobile-ios-on-the-way-being-checked');
+    expect(find.byKey(const Key('on_the_way_checking_summary')), findsNothing);
+    expect(find.text('Being checked'), findsNothing);
+    expect(find.byKey(const Key('on_the_way_days')), findsOneWidget, reason: 'the real 12 minutes are still listed');
+    await shoot(tester, '003-mobile-ios-on-the-way-without-copies');
   });
 }

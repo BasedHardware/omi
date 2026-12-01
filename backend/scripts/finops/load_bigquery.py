@@ -63,6 +63,8 @@ SCHEMAS = {
         ("run_id", "STRING"),
         ("computed_at", "TIMESTAMP"),
         ("inputs_settled", "BOOL"),
+        ("basis_version", "STRING"),
+        ("settlement_revision", "STRING"),
     ],
     "unit_cost_reconciliation": [
         ("date", "DATE"),
@@ -827,6 +829,8 @@ def build_rows(
 
 
 def main() -> None:
+    from settled_plan_costs import check_date_bound, load_allocations, plan_dates
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--derived", required=True)
     ap.add_argument("--raw", required=True)
@@ -850,6 +854,9 @@ def main() -> None:
         tables, dates = build_rows(
             pathlib.Path(a.derived), pathlib.Path(a.raw), a.run_id, computed_at, a.settled_through, snapshot_date
         )
+        allocation_dates = plan_dates(tables["unit_cost_daily"])
+        if allocation_dates:
+            check_date_bound(allocation_dates)
     sys.stderr.write("writer identity: %s | dates: %s\n" % (acct, ", ".join(dates)))
     for t, rows in tables.items():
         sys.stderr.write("  %-26s %d rows\n" % (t, len(rows)))
@@ -878,7 +885,10 @@ def main() -> None:
         if a.spend_only:
             break
         ensure_table(name)
-        loaded[name] = load_replace(name, tables[name], dates)
+        rows = tables[name]
+        if name == "unit_cost_daily":
+            rows = rows + load_allocations(bq, PROJECT, DATASET, rows, a.run_id, computed_at)
+        loaded[name] = load_replace(name, rows, dates)
     print(
         json.dumps(
             {"run_id": a.run_id, "dates": dates, "rows_loaded": loaded, "dataset": "%s.%s" % (PROJECT, DATASET)},

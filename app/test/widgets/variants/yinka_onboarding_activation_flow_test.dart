@@ -34,6 +34,9 @@ class _FakeCapture implements ActivationCapture {
 
   @override
   Future<void> cancel() async => cancelled = true;
+
+  @override
+  bool get usesDevice => true;
 }
 
 /// Omi never finishes its notes (a slow network or a slow server).

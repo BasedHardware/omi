@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -12,6 +11,7 @@ import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/pages/voice_profile/voice_profile_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -46,15 +46,9 @@ class SpeechProfileCardWidget extends StatelessWidget {
                     badge: true,
                     onTap: () async {
                       PlatformManager.instance.analytics.pageOpened('Speech Profile Memories');
-                      bool hasSpeakerProfile = SharedPreferencesUtil().hasSpeakerProfile;
-                      await openVoiceProfile(context);
-                      final newHasSpeakerProfile = SharedPreferencesUtil().hasSpeakerProfile;
-                      if (hasSpeakerProfile != newHasSpeakerProfile) {
-                        if (!context.mounted) return;
-                        await context.read<CaptureProvider>().onRecordProfileSettingChanged();
-                        if (!context.mounted) return;
-                        context.read<HomeProvider>().setSpeakerProfile(newHasSpeakerProfile);
-                      }
+                      // The page updates HomeProvider and reconnects capture itself once the voice
+                      // sample is saved, which hides this card.
+                      await openVoiceProfile(context, entry: VoiceProfileEntry.home);
                     },
                   );
                 },

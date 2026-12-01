@@ -138,7 +138,7 @@ class _ActivationFlowState extends State<ActivationFlow> {
         ),
       );
     }
-    return PipelineActivationCapture(context);
+    return PipelineActivationCapture(context, expectDevice: true);
   }
 
   Future<void> _afterRating() async {
