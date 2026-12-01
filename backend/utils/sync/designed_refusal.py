@@ -22,6 +22,8 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Optional, ParamSpec, TypeVar
 
+from utils.observability.sync_failure import mark_sync_designed_upload_refusal
+
 logger = logging.getLogger(__name__)
 
 _CLOUD_TRACE_ID = re.compile(r'([0-9a-fA-F]{32})(?:/|$)')
@@ -90,5 +92,6 @@ def designed_refusal_outcome(fn: Callable[P, Awaitable[R]]) -> Callable[P, Await
 def _record(request: _Request, final: Any) -> None:
     if request.mark is None or final is not request.outcome or getattr(final, 'status_code', None) != 503:
         return
+    mark_sync_designed_upload_refusal()
     uid, reason, trace = request.mark
     logger.info('sync_upload_refused uid=%s status=503 reason=%s trace=%s', uid, reason, trace)

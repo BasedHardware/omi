@@ -42,6 +42,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.privacy_check_metrics import STATUS_SKIP
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_store import FirestoreStore
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.sync_record_wait_cache import cached_decode_failure, remember_decode_failure
 from database.sync_ledger import (
@@ -75,12 +76,14 @@ from utils.batch_pipeline.provider_stt_admission import provider_enqueue
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
+from utils.batch_pipeline.language_probe_authorization import LanguageProbeDenied
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
 from utils.batch_pipeline.retention import batch_artifact_authorize
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.fallback import record_fallback
+from utils.observability.sync_failure import mark_sync_failure, set_sync_failure_phase
 from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
 from utils.sync.admission_responses import sync_content_in_progress_response
 from utils.sync.stage import current_stage
@@ -1299,6 +1302,7 @@ async def _upload_failure_response(
     content_id: str,
     paths: list[str],
 ) -> JSONResponse:
+    set_sync_failure_phase(phase)
     if isinstance(error, (FutureCaptureRefused, FutureCaptureRetry)):
         return JSONResponse(status_code=error.status_code, headers=error.headers, content=error.detail)
     # A transaction may have committed even when its reply was lost. Keep
@@ -1327,6 +1331,16 @@ async def _upload_failure_response(
         'yes' if deterministic else 'no',
         round((time.monotonic() - started) * 1000),
     )
+    if isinstance(error, FirestoreContentionExhausted):
+        mark_sync_failure(503, 'firestore_contention')
+    elif isinstance(error, LanguageProbeDenied):
+        mark_sync_failure(503, 'language_probe_denied')
+    elif isinstance(error, ValueError):
+        mark_sync_failure(503, 'invalid_input')
+    elif isinstance(error, HTTPException):
+        mark_sync_failure(503, 'upstream_http')
+    else:
+        mark_sync_failure(503, 'exception')
     return _sync_unavailable_response()
 
 
