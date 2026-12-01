@@ -44,7 +44,7 @@ class Settings:
 
     @property
     def configured(self) -> bool:
-        return self.mind_api_key.startswith("mind_") and bool(self.mind_base_url) and bool(self.allowed_uids) and bool(self.webhook_secret)
+        return bool(self.mind_api_key) and bool(self.mind_base_url) and bool(self.allowed_uids) and bool(self.webhook_secret)
 
     def allows(self, uid: str) -> bool:
         # Compare bytes: compare_digest raises TypeError for non-ASCII str input.
@@ -77,7 +77,7 @@ class ReceiptCache:
 
 
 def delivery_key(uid: str, idempotency_header: str, entry: dict[str, Any]) -> str:
-    """Omi's X-Omi-Idempotency-Key when sent, otherwise a hash of the uid and the exact entry."""
+    """Omi's Idempotency-Key header when sent, otherwise a hash of the uid and the exact entry."""
     header = idempotency_header.strip()
     if header:
         # Hash rather than truncate long keys so distinct keys never collide.

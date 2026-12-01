@@ -101,7 +101,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         entry = conversation_to_entry(conversation)
         if entry is None:
             return JSONResponse({"status": "skipped"})
-        key = delivery_key(uid, request.headers.get("x-omi-idempotency-key", ""), entry)
+        # Omi's webhook sender sets Idempotency-Key; the older X-Omi-Idempotency-Key is still accepted.
+        idem = request.headers.get("idempotency-key") or request.headers.get("x-omi-idempotency-key", "")
+        key = delivery_key(uid, idem, entry)
         # Serialize saves so a retry that races the first delivery still finds its receipt.
         async with save_lock:
             existing = receipts.get(key)

@@ -111,7 +111,9 @@ class SettingsAndReceiptTests(unittest.TestCase):
         no_secret = mind_entry.Settings("mind_k", "https://mind.test", frozenset({"uid-1"}))
         self.assertFalse(no_secret.configured)
         self.assertFalse(no_secret.token_ok(""))
-        self.assertFalse(mind_entry.Settings("not-a-mind-key", "https://mind.test", frozenset({"uid-1"}), SECRET).configured)
+        self.assertFalse(mind_entry.Settings("", "https://mind.test", frozenset({"uid-1"}), SECRET).configured)
+        # Any non-empty key counts, so a future key-format change can't silently turn the server into a 503.
+        self.assertTrue(mind_entry.Settings("other-format-key", "https://mind.test", frozenset({"uid-1"}), SECRET).configured)
 
     def test_non_ascii_uid_is_rejected_not_raised(self) -> None:
         self.assertFalse(SETTINGS.allows("üid-1"))
@@ -188,6 +190,18 @@ class WebhookTests(unittest.TestCase):
         self.assertTrue(fourth.get("duplicate"))
         self.assertFalse(third.get("duplicate", False))
         self.assertEqual(save.await_count, 2)
+
+    def test_retry_with_real_omi_idempotency_header(self) -> None:
+        # Omi's backend (utils/webhooks.py) sends Idempotency-Key on every delivery.
+        first_body = dict(SAMPLE, structured=dict(SAMPLE["structured"], title="First"))
+        retry_body = dict(SAMPLE, structured=dict(SAMPLE["structured"], title="First, edited"))
+        headers = {"Idempotency-Key": "omi-delivery-7"}
+        with mock.patch.object(main, "save_entry", mock.AsyncMock(return_value="e7")) as save:
+            first = self.client.post("/webhook/memory", params=AUTH, json=first_body, headers=headers).json()
+            second = self.client.post("/webhook/memory", params=AUTH, json=retry_body, headers=headers).json()
+        self.assertEqual(first, {"status": "saved", "entry_id": "e7"})
+        self.assertEqual(second, {"status": "saved", "entry_id": "e7", "duplicate": True})
+        self.assertEqual(save.await_count, 1)
 
     def test_failed_save_is_retried(self) -> None:
         request = httpx.Request("POST", "https://mind.test/developer/v1/entries")

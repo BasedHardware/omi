@@ -13,10 +13,12 @@ https://omi-mind.vercel.app ([source](https://github.com/theastraway/omi-mind)).
 - Memory-creation trigger: one MIND entry per Omi conversation
 - Summary, action items and a speaker-labelled transcript (capped at 20k characters)
 - Tags by Omi category and folder; discarded conversations are skipped
-- Every delivery must carry your shared secret (`?token=`); requests without it get `401`
+- Every delivery must carry your shared secret (`?token=`); requests without it get `401`.
+  The secret is part of the URL, so turn off or restrict access logs on your server and any reverse proxy
 - Only uids on `OMI_ALLOWED_UIDS` are accepted; everyone else gets `{"status": "ignored"}`
 - Request bodies are read in a stream and cut off at 1 MB; MIND calls time out after 10 s
-- Retried deliveries (same `X-Omi-Idempotency-Key`, or the identical conversation) return the
+- Retried deliveries (same `Idempotency-Key` header, which Omi's webhook sender sets, or the identical
+  conversation) return the
   existing entry instead of saving a duplicate (kept in memory, per process)
 
 ## How it works
