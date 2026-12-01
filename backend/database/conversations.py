@@ -34,8 +34,8 @@ from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database import users as users_db
 from database.dream_dirty import after_write
+from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
-from database.conversation_effect_fence import require_active_account
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -1887,7 +1887,11 @@ def persist_processing_result_with_lifecycle(
             return declined('foreign_owner')
         handback = current_handback()
         if handback is not None:
-            require_active_account(transaction, db, uid)
+            marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
+            if account_deletion_marker_blocks_access(
+                marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+            ):
+                return declined('deleted')
             if (
                 user_ref.collection('deleted_conversations')
                 .document(conversation_data['id'])

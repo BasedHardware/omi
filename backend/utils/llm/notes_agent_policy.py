@@ -18,7 +18,7 @@ import os
 from dataclasses import dataclass, replace
 from typing import Optional
 
-from config.finalization_notes import notes_agent_enabled as enabled
+from config.finalization_notes import NOTES_AGENT_ENABLED as FLAG, notes_agent_enabled as enabled
 from utils.other.request_deadline import capped_deadline_seconds
 
 LOOKUP_EFFICIENCY = 'CONVERSATION_NOTES_AGENT_LOOKUP_EFFICIENCY_ENABLED'
