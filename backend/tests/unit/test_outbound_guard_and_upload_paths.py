@@ -123,6 +123,62 @@ def test_chat_tool_request_targets_the_checked_address(monkeypatch):
     assert seen['follow_redirects'] is False
 
 
+def test_chat_tool_falls_back_to_the_next_checked_address(monkeypatch):
+    monkeypatch.setattr(
+        'utils.http_client.socket.getaddrinfo',
+        lambda host, port: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.35', 0)),
+        ],
+    )
+    monkeypatch.setattr(app_tools, 'get_cached_user_geolocation', lambda uid: None)
+    monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
+    monkeypatch.setattr(app_tools, 'record_app_webhook_success', lambda *a, **k: None)
+    tried = []
+
+    class _Client(_NoNetwork):
+        async def request(self, method, url, **kwargs):
+            tried.append(url)
+            if '93.184.216.34' in url:
+                raise httpx.ConnectError('unreachable')
+            return httpx.Response(200, json={'result': 'ok'})
+
+    monkeypatch.setattr(app_tools.httpx, 'AsyncClient', _Client)
+
+    tool = ChatTool(name='probe', description='d', endpoint='https://tool.example/run')
+    result = asyncio.run(app_tools._call_tool_endpoint({}, {'configurable': {'user_id': 'u'}}, tool, 'app-fb-1'))
+
+    assert 'ok' in result
+    assert tried == ['https://93.184.216.34/run', 'https://93.184.216.35/run']
+
+
+def test_rejected_chat_tool_endpoint_releases_the_breaker_probe(monkeypatch):
+    _resolve_to(monkeypatch, '10.1.2.3')
+    monkeypatch.setattr(app_tools, 'get_cached_user_geolocation', lambda uid: None)
+    monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
+    monkeypatch.setattr(app_tools, 'record_app_webhook_failure', lambda *a, **k: None)
+    monkeypatch.setattr(app_tools, '_handle_app_webhook_disable', lambda *a, **k: None)
+    monkeypatch.setattr(app_tools.httpx, 'AsyncClient', _NoNetwork)
+    calls = []
+
+    class _Breaker:
+        def allow_request(self):
+            return True
+
+        def record_failure(self):
+            calls.append('failure')
+
+        def record_success(self):
+            calls.append('success')
+
+    monkeypatch.setattr(app_tools, 'get_webhook_circuit_breaker', lambda url: _Breaker())
+
+    tool = ChatTool(name='probe', description='d', endpoint='http://internal.example/admin')
+    asyncio.run(app_tools._call_tool_endpoint({}, {'configurable': {'user_id': 'u'}}, tool, 'app-cb-1'))
+
+    assert calls == ['failure']
+
+
 # --- manifest + re-enable probe --------------------------------------------------
 
 
@@ -195,7 +251,7 @@ def test_oauth_metadata_redirect_to_private_address_is_not_followed(monkeypatch)
     requested = []
 
     class _Client(_NoNetwork):
-        async def get(self, url, **kwargs):
+        async def request(self, method, url, **kwargs):
             requested.append(url)
             return httpx.Response(
                 302,

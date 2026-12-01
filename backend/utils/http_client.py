@@ -164,16 +164,41 @@ def safe_request_target(url: str) -> tuple[str, dict]:
     return pin_to_resolved_ip(url, resolved_ip)
 
 
-async def safe_request_target_async(url: str) -> tuple[str, dict]:
-    """`safe_request_target` with the blocking DNS lookup off the event loop.
+PINNED_FALLBACK_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
 
-    For developer-controlled URLs (MCP servers, chat tools, manifests): request
-    the returned pinned URL with the returned headers/extensions merged in, and
-    never follow redirects, or the guard can be stepped around.
-    """
+
+async def safe_request_targets_async(url: str) -> list[tuple[str, dict]]:
+    """`safe_request_targets` with the blocking DNS lookup off the event loop."""
     from utils.executors import db_executor, run_blocking
 
-    return await run_blocking(db_executor, safe_request_target, url)
+    return await run_blocking(db_executor, safe_request_targets, url)
+
+
+async def pinned_request(
+    client: httpx.AsyncClient, method: str, url: str, *, headers: dict | None = None, **kwargs
+) -> httpx.Response:
+    """Request a developer-controlled URL (MCP server, chat tool, OAuth endpoint).
+
+    Raises UnsafeWebhookURLError when any resolved address is non-public. Otherwise
+    tries each checked address in order (falling through only on connect failures),
+    keeping the original Host and TLS SNI; redirects are never followed, since a
+    redirect could leave the checked address.
+    """
+    last_error: Exception | None = None
+    for pinned_url, pin in await safe_request_targets_async(url):
+        try:
+            return await client.request(
+                method,
+                pinned_url,
+                headers={**(headers or {}), **pin['headers']},
+                extensions=pin['extensions'],
+                follow_redirects=False,
+                **kwargs,
+            )
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
 
 
 def safe_request_targets(url: str) -> list[tuple[str, dict]]:

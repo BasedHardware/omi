@@ -9,6 +9,7 @@ Handles:
 """
 
 import asyncio
+import contextlib
 import base64
 import hashlib
 import json
@@ -21,7 +22,7 @@ import httpx
 
 from database import redis_db
 from models.app import ChatTool
-from utils.http_client import safe_request_target_async
+from utils.http_client import PINNED_FALLBACK_ERRORS, pinned_request, safe_request_targets_async
 from utils.log_sanitizer import sanitize
 import logging
 
@@ -39,19 +40,31 @@ MCP_PROTOCOL_VERSION = "2025-03-26"
 _MAX_METADATA_REDIRECTS = 3
 
 
-async def _pinned(url: str, headers: Optional[dict[str, str]] = None) -> tuple[str, dict[str, Any]]:
-    """Pin a user-supplied MCP/OAuth URL to a checked public address.
-
-    Every URL here comes from the user's MCP server or its metadata, so it is
-    resolved once, rejected if non-public (UnsafeWebhookURLError), and then
-    connected to by that address. Returns (pinned_url, request kwargs).
-    """
-    pinned_url, pin = await safe_request_target_async(url)
-    return pinned_url, {
-        "headers": {**(headers or {}), **pin["headers"]},
-        "extensions": pin["extensions"],
-        "follow_redirects": False,
-    }
+@contextlib.asynccontextmanager
+async def _pinned_stream(client: httpx.AsyncClient, url: str, headers: dict[str, str]):
+    """Open a GET stream to a user-supplied URL through the public-address guard,
+    trying each checked address in order (see `pinned_request`)."""
+    last_error: Optional[Exception] = None
+    for pinned_url, pin in await safe_request_targets_async(url):
+        cm = client.stream(
+            "GET",
+            pinned_url,
+            headers={**headers, **pin["headers"]},
+            extensions=pin["extensions"],
+            follow_redirects=False,
+        )
+        try:
+            stream = await cm.__aenter__()
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+            continue
+        try:
+            yield stream
+        finally:
+            await cm.__aexit__(None, None, None)
+        return
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
 
 
 # ---------------------------------------------------------------------------
@@ -74,8 +87,7 @@ async def discover_oauth_metadata(server_url: str) -> Optional[dict[str, Any]]:
             # Follow redirects by hand so every hop is re-checked and pinned.
             resp: Optional[httpx.Response] = None
             for _ in range(_MAX_METADATA_REDIRECTS + 1):
-                pinned_url, kwargs = await _pinned(metadata_url)
-                resp = await client.get(pinned_url, **kwargs)
+                resp = await pinned_request(client, "GET", metadata_url)
                 if resp.is_redirect and resp.headers.get("location"):
                     metadata_url = urljoin(metadata_url, resp.headers["location"])
                     continue
@@ -110,9 +122,8 @@ async def register_oauth_client(
     if scopes:
         payload["scope"] = " ".join(scopes)
 
-    pinned_url, kwargs = await _pinned(registration_endpoint)
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(pinned_url, json=payload, **kwargs)
+        resp = await pinned_request(client, "POST", registration_endpoint, json=payload)
         resp.raise_for_status()
         data = resp.json()
         logger.info(f"[MCP OAuth] Registration response: {sanitize(data)}")
@@ -176,9 +187,8 @@ async def exchange_oauth_code(
     if code_verifier:
         payload["code_verifier"] = code_verifier
 
-    pinned_url, kwargs = await _pinned(token_endpoint)
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(pinned_url, data=payload, **kwargs)
+        resp = await pinned_request(client, "POST", token_endpoint, data=payload)
         resp.raise_for_status()
         data = resp.json()
         token_type = data.get("token_type", "Bearer")
@@ -211,9 +221,8 @@ async def refresh_oauth_token(
     if client_secret:
         payload["client_secret"] = client_secret
 
-    pinned_url, kwargs = await _pinned(token_endpoint)
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(pinned_url, data=payload, **kwargs)
+        resp = await pinned_request(client, "POST", token_endpoint, data=payload)
         resp.raise_for_status()
         data = resp.json()
         return {
@@ -280,9 +289,8 @@ async def _mcp_post(
     if session_id:
         headers["Mcp-Session-Id"] = session_id
 
-    pinned_url, kwargs = await _pinned(server_url, headers)
     async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        resp = await client.post(pinned_url, json=payload, **kwargs)
+        resp = await pinned_request(client, "POST", server_url, json=payload, headers=headers)
 
         if resp.status_code == 401:
             raise PermissionError("MCP server returned 401 Unauthorized")
@@ -365,13 +373,12 @@ async def _sse_send_and_receive_inner(
     responses: list[dict[str, Any]] = []
     post_endpoint: Optional[str] = None
 
-    pinned_sse_url, sse_kwargs = await _pinned(sse_url, headers)
     # No keep-alive: pinned connections present another hostname, so a pooled
     # connection must never be reused for the (possibly different) POST host.
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, connect=10.0), limits=httpx.Limits(max_keepalive_connections=0)
     ) as client:
-        async with client.stream("GET", pinned_sse_url, **sse_kwargs) as stream:
+        async with _pinned_stream(client, sse_url, headers) as stream:
             if stream.status_code == 401:
                 raise PermissionError("MCP server returned 401 Unauthorized")
             if stream.status_code >= 400 or 300 <= stream.status_code < 400:
@@ -415,8 +422,9 @@ async def _sse_send_and_receive_inner(
                             if access_token:
                                 post_headers["Authorization"] = f"Bearer {access_token}"
                             for payload in payloads:
-                                pinned_post_url, post_kwargs = await _pinned(post_endpoint, post_headers)
-                                post_response = await client.post(pinned_post_url, json=payload, **post_kwargs)
+                                post_response = await pinned_request(
+                                    client, "POST", post_endpoint, json=payload, headers=post_headers
+                                )
                                 if 300 <= post_response.status_code < 400:
                                     raise httpx.HTTPStatusError(
                                         f'SSE endpoint redirected with {post_response.status_code}',

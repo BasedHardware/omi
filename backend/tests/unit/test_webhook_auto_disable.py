@@ -23,8 +23,6 @@ from utils import webhooks as webhooks_module
 
 pytestmark = pytest.mark.usefixtures('public_dns')
 
-pytestmark = pytest.mark.usefixtures('public_dns')
-
 
 def _logical_url(url, kwargs):
     """The URL a probe was meant for: requests are pinned to the resolved IP and carry the host in `Host`."""

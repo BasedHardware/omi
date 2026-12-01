@@ -29,7 +29,7 @@ from database.webhook_health import (
 )
 from models.app import App, ChatTool
 from utils.mcp_client import call_mcp_tool
-from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker, safe_request_target_async
+from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker, pinned_request
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
@@ -360,21 +360,11 @@ async def _call_tool_endpoint(
     if not cb.allow_request():
         return f"The {app_tool.name} tool is temporarily unavailable. Please try again shortly."
 
-    # The endpoint is developer-controlled: refuse non-public addresses and
-    # connect to the address that was checked (no re-resolve, no redirects).
-    try:
-        pinned_url, pin_kwargs = await safe_request_target_async(app_tool.endpoint)
-    except UnsafeWebhookURLError as e:
-        logger.warning('Rejected non-public chat tool endpoint for app %s: %s', app_id, e)
-        return f"The {app_tool.name} tool is unavailable: its endpoint is not a public address."
-
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             method = app_tool.method.upper()
             request_kwargs: Dict[str, Any] = {
-                'headers': {**headers, **pin_kwargs['headers']},
-                'extensions': pin_kwargs['extensions'],
-                'follow_redirects': False,
+                'headers': headers,
             }
 
             if method in ['POST', 'PUT', 'PATCH']:
@@ -382,7 +372,8 @@ async def _call_tool_endpoint(
             elif method == 'GET':
                 request_kwargs['params'] = payload
 
-            response = await client.request(method=method, url=pinned_url, **request_kwargs)
+            # Developer-controlled endpoint: public addresses only, pinned, no redirects.
+            response = await pinned_request(client, method, app_tool.endpoint, **request_kwargs)
 
             if response.status_code >= 200 and response.status_code < 300:
                 cb.record_success()
@@ -449,6 +440,14 @@ async def _call_tool_endpoint(
                         )
                 return error_msg
 
+    except UnsafeWebhookURLError as e:
+        cb.record_failure()
+        logger.warning('Rejected non-public chat tool endpoint for app %s: %s', app_id, e)
+        action = await run_blocking(
+            db_executor, record_app_webhook_failure, app_id, 0, 'UnsafeEndpoint', ENDPOINT_CHAT_TOOL
+        )
+        await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, 'UnsafeEndpoint')
+        return f"The {app_tool.name} tool is unavailable: its endpoint is not a public address."
     except httpx.TimeoutException:
         cb.record_failure()
         action = await run_blocking(

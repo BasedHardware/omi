@@ -1,4 +1,5 @@
 import os
+import uuid
 from typing import List, Optional
 
 import av
@@ -111,11 +112,21 @@ def get_speech_profile_status(uid: str = Depends(auth.get_current_user_uid)):
 @max_part_size(SPEECH_PROFILE_MAX_PART_SIZE)
 def upload_profile(file: UploadFile, uid: str = Depends(auth.get_current_user_uid)):
     os.makedirs(f'_temp/{uid}', exist_ok=True)
-    # Server-chosen name: the client filename must never reach the path (traversal).
-    file_path = f"_temp/{uid}/speech_profile.wav"
-    with open(file_path, 'wb') as f:
-        f.write(file.file.read())
+    # Server-chosen, per-request name: the client filename must never reach the path
+    # (traversal), and overlapping uploads for one user must not share a file.
+    file_path = f"_temp/{uid}/{uuid.uuid4().hex}.wav"
+    try:
+        with open(file_path, 'wb') as f:
+            f.write(file.file.read())
+        return _store_profile_sample(uid, file_path)
+    finally:
+        try:
+            os.remove(file_path)
+        except FileNotFoundError:
+            pass
 
+
+def _store_profile_sample(uid: str, file_path: str):
     try:
         aseg = AudioSegment.from_wav(file_path)
     except Exception:
