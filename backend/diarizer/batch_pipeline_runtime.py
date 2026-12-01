@@ -34,6 +34,7 @@ from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
+from diarizer.batch_pipeline_mps import mps_daemon
 from config.batch_pipeline_providers import provider_config
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_store import FirestoreStore
@@ -524,7 +525,11 @@ def main() -> None:
     processes = worker_processes()
     if processes > 1 and PROCESS_INDEX_ENV not in os.environ:
         logger.info('event=batch_worker outcome=supervising processes=%d', processes)
-        raise SystemExit(supervise_processes(processes, int(os.getenv('PORT', '8080'))))
+        with mps_daemon(processes) as mps_env:
+            # Children inherit the pipe directory and become MPS clients; {} keeps time-slicing.
+            os.environ.update(mps_env)
+            code = supervise_processes(processes, int(os.getenv('PORT', '8080')))
+        raise SystemExit(code)
     # Namespace validation is mandatory before either cloud client is touched.
     namespace = os.environ['BATCH_PIPELINE_NAMESPACE']
     store = FirestoreStore(namespace)

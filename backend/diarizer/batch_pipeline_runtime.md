@@ -105,6 +105,21 @@ and the supervisor waits for each drain. Any child that exits unrequested,
 including a fatal-CUDA quarantine, drains its siblings and the supervisor exits
 non-zero so Kubernetes replaces the pod and its GPU state.
 
+With more than one process the supervisor also starts an NVIDIA MPS control
+daemon (`nvidia-cuda-mps-control -d`, from the GKE driver mount
+`/usr/local/nvidia/bin`) in a private pipe directory before it spawns the
+children, which inherit `CUDA_MPS_PIPE_DIRECTORY` and become MPS clients.
+Without MPS the children time-slice the GPU one context at a time; with it their
+kernels run concurrently. On the dev L4 (public corpus, depth 4, 2026-12-01) MPS
+gave 193.5 against 182.3 audio-h/GPU-h at two processes and 240.5 against 205.5
+at three, with bit-identical words, clocks and turns
+(`data/run-2026-11-30-gpu-efficiency/sweepA-result.md` in omi-workspace). A
+missing binary or a failed start logs `event=batch_worker_mps outcome=unavailable`
+and leaves time-slicing; `BATCH_PIPELINE_MPS_ENABLED=false` is the kill switch.
+A fatal GPU fault in one MPS client can end its siblings' contexts, which the
+supervisor already answers by replacing the pod. After the children drain, the
+supervisor sends the daemon `quit`.
+
 Host memory scales with the count: the chart takes pod resources from
 `processResources.<count>` and refuses a count without an entry. Two processes
 double the one-process sizing (24Gi request / 26Gi limit, 6 / 8 CPU; the limit stays under node allocatable minus daemons) inside
