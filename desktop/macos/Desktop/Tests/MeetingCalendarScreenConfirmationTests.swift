@@ -3,8 +3,9 @@ import XCTest
 @testable import Omi_Computer
 
 /// SCA-6159: Only Meetings missed an 89-minute Chrome Meet call that had an in-progress calendar
-/// event with a Meet link and the call on screen, because neither the call-title nor the browser
-/// microphone signal fired. An in-progress meeting-link event plus the call on screen confirms.
+/// event with a Meet link and the call on screen. An in-progress Meet event whose call is on screen
+/// in an audible browser confirms; the confirmed call holds while that browser keeps its call audio
+/// and the event is in progress or the call is on screen.
 @MainActor
 final class MeetingCalendarScreenConfirmationTests: XCTestCase {
   private var now = Date(timeIntervalSince1970: 1_000_000)
@@ -25,10 +26,12 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
       meetingLink: url)
   }
 
-  /// Chrome shows the call but neither holds the mic nor plays audio, so today's signals are silent.
-  private func screen(_ titles: [String] = ["Meet - GCP // Omi Sync"]) -> CallAudioSnapshot {
+  /// Chrome windows; `audio` is a muted user in a live call (Chrome plays the call, mic idle).
+  private func screen(_ titles: [String] = ["Meet - GCP // Omi Sync"], audio: Bool = true) -> CallAudioSnapshot {
     CallAudioSnapshot(
-      processes: [], defaultInputDeviceID: 1,
+      processes: audio
+        ? [.init(bundleID: "com.google.chrome.helper", pid: 2, isRunningInput: false, isRunningOutput: true)] : [],
+      defaultInputDeviceID: 1,
       browserWindows: titles.map { .init(bundleID: "com.google.chrome", title: $0) })
   }
 
@@ -57,18 +60,22 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
       snapshot, calendarEventIDs: Set(meetings.map(\.calendarEventID)), calendarMeetings: meetings)
   }
 
-  private func confirm(_ detector: MeetingDetector, _ meetings: [ActiveCalendarMeeting]) {
-    apply(detector, screen(), meetings)
+  private func confirm(
+    _ detector: MeetingDetector, _ meetings: [ActiveCalendarMeeting], _ snapshot: CallAudioSnapshot? = nil
+  ) {
+    apply(detector, snapshot ?? screen(), meetings)
     now += MeetingDetectionTiming.confirmationPeriod
-    apply(detector, screen(), meetings)
+    apply(detector, snapshot ?? screen(), meetings)
   }
 
-  func testInProgressMeetingLinkEventWithCallOnScreenConfirmsWithoutTitleOrMicSignal() {
+  func testInProgressMeetEventWithItsCallOnScreenConfirms() {
+    // The code appears outside the catalog's "Meet - " title shape, so only the calendar rule sees it.
+    let codeOnly = screen(["Call abc-defg-hij - Google Chrome"])
     XCTAssertFalse(
-      MeetingCallObservation.isDetected(snapshot: screen(), mode: .onlyMeetings, processInputAPIAvailable: true),
-      "precondition: the existing signals stay silent for this snapshot")
+      MeetingCallObservation.isDetected(snapshot: codeOnly, mode: .onlyMeetings, processInputAPIAvailable: true),
+      "precondition: the title catalog does not fire")
     let detector = detector()
-    confirm(detector, [meeting()])
+    confirm(detector, [meeting()], codeOnly)
     XCTAssertTrue(detector.isMeetingActive)
     XCTAssertTrue(detector.isMeetingConfirmed)
     XCTAssertEqual(confirmedEdges, [true])
@@ -76,31 +83,41 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
     XCTAssertEqual(evidence.first?.properties["calendar_screen_matched"] as? Bool, true)
   }
 
-  func testMeetCodeAndOtherProductTitlesCountAsTheCallOnScreen() {
+  func testOnlyMeetCodeOrNamedMeetTabTitlesCountAsTheCall() {
     let meet = meeting()
     XCTAssertEqual(MeetingCalendarScreenConfirmation.meetCode(in: meet.meetingLink), "abc-defg-hij")
-    for title in ["Meet - abc-defg-hij", "Meet – GCP // Omi Sync - Camera and microphone recording"] {
+    for title in [
+      "Meet - abc-defg-hij", "Meet - GCP // Omi Sync",
+      "Meet – GCP  //  Omi Sync - Camera and microphone recording",
+    ] {
       XCTAssertTrue(MeetingCalendarScreenConfirmation.isOnScreen(meet, windows: screen([title]).browserWindows), title)
+    }
+    for title in [
+      "GCP // Omi Sync - Meet notes - Google Docs", "GCP // Omi Sync notes - Google Docs",
+      "Meet - another-meet-xyz", "Meet - Weekly Update", "Inbox - Gmail",
+    ] {
+      XCTAssertFalse(MeetingCalendarScreenConfirmation.isOnScreen(meet, windows: screen([title]).browserWindows), title)
     }
     let teams = meeting(
       title: "Design review", link: "https://teams.microsoft.com/l/meetup-join/abc", platform: "Teams")
-    XCTAssertTrue(
+    XCTAssertFalse(
       MeetingCalendarScreenConfirmation.isOnScreen(
-        teams, windows: screen(["Design review | Microsoft Teams"]).browserWindows))
+        teams, windows: screen(["Design review | Microsoft Teams"]).browserWindows),
+      "no non-Meet title shape is evidenced yet")
+  }
+
+  func testSilentBrowserNeverConfirmsALobbyLeftPageOrStaleTab() {
+    let detector = detector()
+    confirm(detector, [meeting()], screen(["Meet - abc-defg-hij"], audio: false))
+    XCTAssertFalse(detector.isMeetingActive)
+    XCTAssertFalse(detector.isMeetingConfirmed)
+    XCTAssertTrue(confirmedEdges.isEmpty)
   }
 
   func testInProgressEventWithoutTheCallOnScreenDoesNotConfirm() {
     let detector = detector()
-    for titles in [
-      [],
-      ["Inbox - Gmail"],
-      // Named after the meeting, but not the call: the product word only appears inside the event title.
-      ["GCP // Omi Sync notes - Google Docs"],
-      ["Meet - another-meet-xyz"],
-    ] {
-      apply(detector, screen(titles), [meeting()])
-      now += 30
-      apply(detector, screen(titles), [meeting()])
+    for titles in [[], ["Inbox - Gmail"], ["GCP // Omi Sync - Meet notes - Google Docs"]] {
+      confirm(detector, [meeting()], screen(titles))
       XCTAssertFalse(detector.isMeetingActive, "\(titles)")
       XCTAssertFalse(detector.isMeetingConfirmed, "\(titles)")
     }
@@ -109,74 +126,36 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
 
   func testCallOnScreenWithoutAnInProgressEventFollowsExistingBehaviour() {
     let detector = detector()
-    let upcoming = meeting(startOffset: 300)
-    let ended = meeting(startOffset: -1_900)
-    for meetings in [[], [upcoming], [ended]] {
-      apply(detector, screen(), meetings)
-      now += 30
-      apply(detector, screen(), meetings)
-      XCTAssertFalse(detector.isMeetingActive, "no audio and no in-progress event: the old rule does not fire")
+    let codeOnly = screen(["Call abc-defg-hij - Google Chrome"])
+    for meetings in [[], [meeting(startOffset: 300)], [meeting(startOffset: -1_900)]] {
+      confirm(detector, meetings, codeOnly)
+      XCTAssertFalse(detector.isMeetingActive, "no in-progress event: only the existing catalog applies")
     }
     XCTAssertTrue(confirmedEdges.isEmpty)
 
-    // With Chrome audio the existing title rule still confirms, calendar or not.
-    var withAudio = screen()
-    withAudio.processes = [
-      .init(bundleID: "com.google.chrome.helper", pid: 2, isRunningInput: true, isRunningOutput: true)
-    ]
-    detector.applySnapshot(withAudio)
-    now += MeetingDetectionTiming.confirmationPeriod
-    detector.applySnapshot(withAudio)
+    // A catalog title with browser audio confirms exactly as before, calendar or not.
+    confirm(detector, [])
     XCTAssertTrue(detector.isMeetingConfirmed)
     XCTAssertEqual(evidence.map(\.calendarScreenMatched), [false])
   }
 
-  func testKillSwitchRestoresTitleAndMicrophoneOnlyDetection() {
-    killSwitch = true
-    let detector = detector()
-    confirm(detector, [meeting()])
-    XCTAssertFalse(detector.isMeetingActive)
-    XCTAssertFalse(detector.isMeetingConfirmed)
-
-    // The switch is read on every poll: clearing it takes effect without a new detector.
-    killSwitch = false
-    confirm(detector, [meeting()])
-    XCTAssertTrue(detector.isMeetingConfirmed)
-
-    // Setting it mid-meeting drops calendar evidence; the ordinary off grace and hold apply.
-    killSwitch = true
-    apply(detector, screen(), [meeting()])
-    now += 8
-    apply(detector, screen(), [meeting()])
-    XCTAssertFalse(detector.isMeetingActive)
-    XCTAssertNotNil(detector.resumeOffAt)
-  }
-
-  func testAlwaysModeIsUnchanged() {
-    XCTAssertTrue(MeetingCalendarScreenConfirmation.isEnabled(killSwitchEnabled: false))
-    let detector = detector(mode: .always)
-    confirm(detector, [meeting()])
-    XCTAssertFalse(detector.isMeetingActive)
-    XCTAssertFalse(detector.isMeetingConfirmed)
-  }
-
-  func testConfirmedCalendarCallSurvivesTabSwitchesUntilTheEventEnds() {
+  func testConfirmedCalendarCallHoldsThroughTabSwitchesUntilTheCallEnds() {
     let event = meeting(startOffset: -60, duration: 600)
     let detector = detector()
     confirm(detector, [event])
-    // The user switches to another tab: the event is still in progress, so capture stays open.
+    // Another tab is in front; Chrome still plays the call and the event is in progress.
     for _ in 0..<10 {
       now += 4
       apply(detector, screen(["Inbox - Gmail"]), [event])
       XCTAssertTrue(detector.isMeetingActive)
     }
-    // Past the scheduled end the call is still on screen: it still counts.
+    // Past the scheduled end, the audible call on screen still counts.
     now = event.endTime.addingTimeInterval(60)
     apply(detector, screen(), [])
     XCTAssertTrue(detector.isMeetingActive)
     XCTAssertEqual(captureEdges, [true])
 
-    // Event over and call gone: off grace, then the ordinary four-minute resume window.
+    // Event over and call off screen: off grace, then the ordinary four-minute resume window.
     apply(detector, screen(["Inbox - Gmail"]), [])
     now += 8
     apply(detector, screen(["Inbox - Gmail"]), [])
@@ -191,9 +170,54 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
     XCTAssertEqual(captureEdges, [true, false])
   }
 
+  func testLeavingTheCallEarlyClosesCaptureWhileTheEventRuns() {
+    let event = meeting()
+    let detector = detector()
+    confirm(detector, [event])
+    apply(detector, screen(["Inbox - Gmail"], audio: false), [event])
+    now += 8
+    apply(detector, screen(["Inbox - Gmail"], audio: false), [event])
+    XCTAssertFalse(detector.isMeetingActive, "an in-progress event without the call's audio is not a call")
+    XCTAssertNotNil(detector.resumeOffAt)
+  }
+
+  func testKillSwitchRestoresTheOldTabSwitchBehaviour() {
+    killSwitch = true
+    let detector = detector()
+    confirm(detector, [meeting()], screen(["Call abc-defg-hij - Google Chrome"]))
+    XCTAssertFalse(detector.isMeetingActive)
+
+    confirm(detector, [meeting()])
+    XCTAssertTrue(detector.isMeetingConfirmed, "the catalog title still confirms")
+    XCTAssertEqual(evidence.map(\.calendarScreenMatched), [false])
+    apply(detector, screen(["Inbox - Gmail"]), [meeting()])
+    now += 8
+    apply(detector, screen(["Inbox - Gmail"]), [meeting()])
+    XCTAssertFalse(detector.isMeetingActive, "kill switch: audio with a non-call title closes capture, as before")
+
+    // The switch is read on every poll: clearing it holds the same call without a new detector.
+    killSwitch = false
+    apply(detector, screen(), [meeting()])
+    XCTAssertTrue(detector.isMeetingActive)
+    now += 4
+    apply(detector, screen(["Inbox - Gmail"]), [meeting()])
+    now += 8
+    apply(detector, screen(["Inbox - Gmail"]), [meeting()])
+    XCTAssertTrue(detector.isMeetingActive)
+  }
+
+  func testAlwaysModeIsUnchanged() {
+    XCTAssertTrue(MeetingCalendarScreenConfirmation.isEnabled(killSwitchEnabled: false))
+    let detector = detector(mode: .always)
+    confirm(detector, [meeting()], screen(["Call abc-defg-hij - Google Chrome"]))
+    XCTAssertFalse(detector.isMeetingActive)
+    XCTAssertFalse(detector.isMeetingConfirmed)
+  }
+
   func testUnconfirmedCalendarEvidenceDoesNotLingerPastItsOnScreenEvidence() {
     let detector = detector()
-    apply(detector, screen(), [meeting()])
+    let codeOnly = screen(["Call abc-defg-hij - Google Chrome"])
+    apply(detector, codeOnly, [meeting()])
     XCTAssertTrue(detector.isMeetingActive, "capture opens provisionally on first evidence")
     now += 4
     apply(detector, screen(["Inbox - Gmail"]), [meeting()])

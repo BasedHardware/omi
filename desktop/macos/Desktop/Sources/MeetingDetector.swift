@@ -52,9 +52,10 @@ final class MeetingDetector {
   private let calendarMeetings: @Sendable () async -> [ActiveCalendarMeeting]
   private var latestCalendarMeetings: [ActiveCalendarMeeting] = []
   private let calendarScreenConfirmationEnabled: () -> Bool
-  /// Calendar meetings seen in progress and on screen during the current meeting. After
-  /// confirmation they sustain it until each one has ended and left the screen.
-  private var calendarCallMeetings: [ActiveCalendarMeeting] = []
+  /// Calendar meetings seen in progress, on screen and audible during the current meeting, with
+  /// the browser families that showed them. After confirmation they sustain it while that browser
+  /// keeps its call audio and the event is in progress or the call is still on screen.
+  private var calendarCalls: [(meeting: ActiveCalendarMeeting, families: Set<String>)] = []
   private var calendarTask: Task<Void, Never>?
   private var calendarProbeStartedAt: Date?
   private var calendarProbeGeneration: UInt64 = 0
@@ -331,8 +332,7 @@ final class MeetingDetector {
     let signalDetected = MeetingCallObservation.isDetected(
       snapshot: snapshot, mode: mode, processInputAPIAvailable: processInputAPIAvailable,
       sustainingApps: sustainingApps)
-    let calendarDetected = calendarScreenDetection(
-      windows: snapshot.browserWindows, meetings: calendarMeetings, at: timestamp)
+    let calendarDetected = calendarScreenDetection(snapshot: snapshot, meetings: calendarMeetings, at: timestamp)
     let detected = signalDetected || calendarDetected
     let callIDs =
       detected
@@ -358,26 +358,42 @@ final class MeetingDetector {
     applyDetected(detected, callIDs: callIDs, calendarEventIDs: calendarEventIDs)
   }
 
-  /// Only Meetings: an in-progress calendar meeting whose call is on screen counts as detected.
-  /// A confirmed meeting that one of those calendar meetings backed stays detected while that
-  /// event is in progress or its call is still on screen. Off when the kill switch is set.
+  /// Only Meetings: an in-progress calendar meeting whose call is on screen, in a browser that is
+  /// playing or capturing audio, counts as detected (see `MeetingCalendarScreenConfirmation`).
+  /// Off, and forgotten, while the kill switch is set.
   private func calendarScreenDetection(
-    windows: [CallAudioBrowserWindow], meetings: [ActiveCalendarMeeting], at timestamp: Date
+    snapshot: CallAudioSnapshot, meetings: [ActiveCalendarMeeting], at timestamp: Date
   ) -> Bool {
     guard mode == .onlyMeetings, calendarScreenConfirmationEnabled() else {
-      calendarCallMeetings = []
+      calendarCalls = []
       return false
     }
-    let onScreen = MeetingCalendarScreenConfirmation.onScreenMeetings(meetings, windows: windows, now: timestamp)
-    for meeting in onScreen where !calendarCallMeetings.contains(meeting) {
-      calendarCallMeetings.removeAll { $0.calendarEventID == meeting.calendarEventID }
-      calendarCallMeetings.append(meeting)
+    let audible = MeetingCalendarScreenConfirmation.audioActiveBrowserFamilies(snapshot)
+    // 14.0-14.3 has no process audio API: like the title catalog fallback, the window alone counts.
+    let corroborated = { (families: Set<String>) in
+      !self.processInputAPIAvailable || !families.isDisjoint(with: audible)
     }
-    if !onScreen.isEmpty { return true }
+    var matched = false
+    for meeting in meetings where MeetingCalendarScreenConfirmation.isInProgress(meeting, at: timestamp) {
+      let families = Set(
+        MeetingCalendarScreenConfirmation.callWindows(meeting, windows: snapshot.browserWindows)
+          .compactMap { MeetingCallObservation.browserFamily($0.bundleID) })
+      guard !families.isEmpty, corroborated(families) else { continue }
+      matched = true
+      if let index = calendarCalls.firstIndex(where: { $0.meeting.calendarEventID == meeting.calendarEventID }) {
+        calendarCalls[index] = (meeting, calendarCalls[index].families.union(families))
+      } else {
+        calendarCalls.append((meeting, families))
+      }
+    }
+    if matched { return true }
     guard isMeetingConfirmed else { return false }
-    return calendarCallMeetings.contains {
-      MeetingCalendarScreenConfirmation.isInProgress($0, at: timestamp)
-        || MeetingCalendarScreenConfirmation.isOnScreen($0, windows: windows)
+    return calendarCalls.contains { call in
+      let onScreen = MeetingCalendarScreenConfirmation.isOnScreen(call.meeting, windows: snapshot.browserWindows)
+      // Without audio evidence a hidden tab proves nothing, so only the visible call sustains.
+      guard processInputAPIAvailable else { return onScreen }
+      return corroborated(call.families)
+        && (onScreen || MeetingCalendarScreenConfirmation.isInProgress(call.meeting, at: timestamp))
     }
   }
 
@@ -487,7 +503,7 @@ final class MeetingDetector {
         confirmedSince = nil
         noticeRequested = false
         noticePresented = false
-        calendarCallMeetings = []
+        calendarCalls = []
       }
       callTracker.reset()
       hasPendingCallChange = false
@@ -518,7 +534,7 @@ final class MeetingDetector {
     confirmedApps = []
     confirmedCallIDs = []
     confirmedCalendarIDs = []
-    calendarCallMeetings = []
+    calendarCalls = []
     callTracker.reset()
     hasPendingCallChange = false
     onConfirmedChange(false)
