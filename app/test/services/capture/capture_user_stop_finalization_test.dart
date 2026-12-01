@@ -5,11 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/phone_mic_pigeon.g.dart';
 import 'package:omi/services/capture/capture_end.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
@@ -105,7 +107,7 @@ void main() {
       expectUserStopThenClose(socket);
     });
 
-    test('session roll and capture-end signal both release the active recording before reporting', () async {
+    test('session roll and capture end release before reporting even if speech telemetry throws', () async {
       await connectPendant();
       final controller = world.controller;
       final recording = controller.activeRecordingId;
@@ -119,7 +121,19 @@ void main() {
         now: world.clock.now,
       );
       controller.installMobileStandardBatch(lane);
-      lane.onSpeech!(recording, world.clock.now(), null);
+      var analyticsAttempts = 0;
+      controller.homeRowTelemetry = HomeRowTelemetry(
+        elapsedMs: () => 1000,
+        appState: () => HomeRowClockStartedSurface.foregroundPreviewOff,
+        holdEnabled: () => true,
+        identityEpoch: () => 1,
+        emit: (_) {
+          analyticsAttempts++;
+          throw StateError('analytics failed');
+        },
+      )..batchFrame((recordingId: recording!, windowRevision: 1));
+      lane.onSpeech!(recording, world.clock.now(), 1);
+      expect(analyticsAttempts, 1);
       final events = <(String, String)>[];
       controller.onMobileBatchCaptureEnded = (id) => events.add(('release', id));
       controller.captureEndReporter = _RecordingEndReporter((signal) {

@@ -2,10 +2,10 @@
   "id": "mobile-home-row-latency",
   "kind": "question",
   "owner": "Cost/Pipeline",
-  "question": "For iOS mobile Standard batch capture, what share of detected-speech and End-tap clocks reach a matching Home row within 30 minutes, and how do observed p50/p90 compare between the effective hold arms for each clock and start state?",
+  "question": "For iOS mobile Standard batch capture, what share of detected-speech and End-tap clocks reach a matching Home row within 30 minutes, and how do observed p50/p90 compare between the effective hold arms for each clock and start state? Run the operational PostHog query at contracts/analytics/consumers/mobile-home-row-latency.hogql.",
   "query": "contracts/analytics/consumers/mobile-home-row-latency.sql",
   "events": ["homeRowClockStarted", "homeRowFirstVisible", "homeRowCompletedVisible"],
   "namespace_property": "$app_namespace",
   "dimensions": ["git_sha", "build_number"],
-  "zero_policy": "Require a numbered iOS build, settled analytics identity and mature starts. An observed start without its matching render is missing, including app termination and a Home row never visited. No starts means no coverage. The 2% ingestion sample is consistent per distinct_id across all three names. Report observed capture and user counts alongside any reweighted count."
+  "zero_policy": "Require a numbered iOS build, settled analytics identity and mature starts. An observed start without its matching render is missing, including a Home row never visited and termination after the start was emitted. Shared Finish flows report the tap after the outcome is classified, excluding known no-result outcomes. A termination before classification is outside that denominator. No starts means no coverage. The 2% ingestion sample is consistent per distinct_id across all three names. Report observed capture and user counts alongside any reweighted count."
 }

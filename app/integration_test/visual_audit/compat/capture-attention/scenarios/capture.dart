@@ -42,6 +42,9 @@ enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPen
 
 /// A capture provider reporting one fixed live state, with a short transcript.
 class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
+  // The historical suite also runs on revisions before Home telemetry existed.
+  Null get homeRowTelemetry => null;
+
   @override
   LivePreviewController? get livePreview => null;
   @override

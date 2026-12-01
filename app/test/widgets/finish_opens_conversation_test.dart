@@ -32,10 +32,12 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -153,6 +155,10 @@ class _Capture extends CaptureProvider {
   CreateConversationResponse? answer;
   final Future<void>? answerDelay;
   var finishes = 0;
+  bool savedForLater = false;
+
+  @override
+  String? get activeRecordingId => homeRowTelemetry == null ? super.activeRecordingId : 'mobile-batch';
   final finishWindowIds = <String?>[];
   final receivedSegmentIds = <String>{};
 
@@ -196,6 +202,7 @@ class _Capture extends CaptureProvider {
     finishes++;
     finishWindowIds.add(liveConversationId);
     await answerDelay;
+    if (savedForLater) throw FinishMadeNoRequest();
     final reply = answer;
     return InProgressProcessOutcome(response: reply, absence: reply == null ? failure : null);
   }
@@ -424,6 +431,57 @@ void main() {
       final capture = uploading()..verifiedLiveServerRecordingId = 'uploaded-2';
       expect(LiveConversationEndButton.phoneCaptures(open(), capture, currentLiveId: 'live'), isTrue);
     });
+  });
+
+  testWidgets('Finish without a Home result does not emit an End denominator', (tester) async {
+    final capture = _Capture();
+    final events = <RegisteredEvent>[];
+    capture.homeRowTelemetry = HomeRowTelemetry(
+      elapsedMs: () => 1000,
+      appState: () => HomeRowClockStartedSurface.foregroundPreviewOff,
+      holdEnabled: () => true,
+      identityEpoch: () => 1,
+      emit: events.add,
+    )..batchFrame((recordingId: 'mobile-batch', windowRevision: 0));
+    await _pump(tester, capture);
+    final context = tester.element(find.byType(LiveEpisodePage));
+
+    expect(await finishLiveCapture(context, capture), isA<FinishNothingNew>());
+    expect(capture.finishes, 0);
+
+    capture.savedForLater = true;
+    expect(await finishLiveCapture(context, capture, liveConversationId: 'mobile'), isA<FinishSavedForLater>());
+    expect(events, isEmpty);
+
+    // Reusing the window proves the excluded Finish released its pending clock.
+    capture.savedForLater = false;
+    capture.failure = ProcessAbsence.transport;
+    expect(await finishLiveCapture(context, capture, liveConversationId: 'mobile'), isA<FinishFailed>());
+    expect(events.single.properties['clock'], 'completed_visible');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a throwing Home analytics sink preserves the Finish outcome', (tester) async {
+    var emitted = 0;
+    final capture = _Capture()
+      ..answer = CreateConversationResponse(messages: const [], conversation: _conversation('mobile'))
+      ..homeRowTelemetry = (HomeRowTelemetry(
+        elapsedMs: () => 1000,
+        appState: () => HomeRowClockStartedSurface.foregroundPreviewOff,
+        holdEnabled: () => true,
+        identityEpoch: () => 1,
+        emit: (_) {
+          emitted++;
+          throw StateError('analytics failed');
+        },
+      )..batchFrame((recordingId: 'mobile-batch', windowRevision: 0)));
+    await _pump(tester, capture);
+    final outcome =
+        await finishLiveCapture(tester.element(find.byType(LiveEpisodePage)), capture, liveConversationId: 'mobile');
+    expect(outcome, isA<FinishOpened>());
+    expect(capture.finishes, 1);
+    expect(emitted, 1);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('Home Wrap Up keeps the owned live window id on retry', (tester) async {

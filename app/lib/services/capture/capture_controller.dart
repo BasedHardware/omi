@@ -242,9 +242,12 @@ class CaptureController extends ChangeNotifier
   }
 
   void noteHomeRowEndTap({String? conversationId}) {
-    if (homeRowTelemetry case final telemetry?) {
-      if (_homeCaptureKey case final key?) telemetry.endTap(key, conversationId: conversationId);
-    }
+    beginHomeRowEndTap(conversationId: conversationId)?.call(true);
+  }
+
+  void Function(bool)? beginHomeRowEndTap({String? conversationId}) {
+    final key = _homeCaptureKey;
+    return key == null ? null : homeRowTelemetry?.beginEndTap(key, conversationId: conversationId);
   }
 
   /// End-of-recording clock for pendant audio the batch lane journals. Fed by
