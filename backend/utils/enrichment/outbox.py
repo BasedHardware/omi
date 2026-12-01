@@ -931,11 +931,13 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     custody = bool(
                         process_context and (process_context.get('redirect_to') or process_context.get('defer_reason'))
                     )
-                    if process_context and process_context.get('hold_skipped'):
-                        discarded = True  # No new paid obligation: prior receipt or late-content cap.
-                    if output is None and preserves_admitted(row) and not discarded and not blocked and not custody:
+                    settled = discarded or bool(
+                        process_context
+                        and (process_context.get('hold_skipped') or process_context.get('completed_go_revision'))
+                    )
+                    if output is None and preserves_admitted(row) and not settled and not blocked and not custody:
                         raise FirstSummaryCallbackPending('first-summary callback has no output yet')
-                    if output is not None and not summary_seen and not discarded and not blocked:
+                    if output is not None and not summary_seen and not settled and not blocked:
                         raise summary_delivery.SummaryOutputUnavailable('first-summary output is empty')
         except processing_hold.ProcessingDeferred as error:
             process_context = {'defer_reason': error.reason, 'defer_until': error.available_at}

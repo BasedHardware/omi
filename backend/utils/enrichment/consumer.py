@@ -318,11 +318,12 @@ class EnrichmentConsumer:
                     )
                     blocked = bool(context and context.get('blocked_reason'))
                     custody = bool(context and (context.get('redirect_to') or context.get('defer_reason')))
-                    if context and context.get('hold_skipped'):
-                        discarded = True
-                    if output is None and preserves_admitted(row) and not discarded and not blocked and not custody:
+                    settled = discarded or bool(
+                        context and (context.get('hold_skipped') or context.get('completed_go_revision'))
+                    )
+                    if output is None and preserves_admitted(row) and not settled and not blocked and not custody:
                         return _callback_pending('admitted_no_output', now)
-                    if output is not None and not summary_seen and not discarded and not blocked:
+                    if output is not None and not summary_seen and not settled and not blocked:
                         raise summary_delivery.SummaryOutputUnavailable('first-summary output is empty')
         except processing_hold.ProcessingDeferred as error:
             return Result(
