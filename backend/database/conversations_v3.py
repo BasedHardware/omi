@@ -881,7 +881,7 @@ def load(
     unlocked_page: UnlockedPage | None = None,
     unlocked_limit=None,
     lease_token=None,
-    lease_state=None,
+    lease_state: dict[str, Any] | None = None,
     pending_page: PendingPage | None = None,
     batch_gets=False,
     firestore_client=None,
@@ -907,8 +907,10 @@ def load(
     opened = decode_row(uid, coll.document(conversation_id).get()) if conversation_id else None
     skip_terminal = not conversation_id and bounded_pending_enabled()
     # A listed owner's charge above has just written the lease; only an unlisted owner reuses the claim's copy.
-    reuse_state = lease_state is not None and not conversation_id and allowed == (0, 0)
-    state = lease_state if reuse_state else leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
+    if lease_state is not None and not conversation_id and allowed == (0, 0):
+        state = lease_state
+    else:
+        state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
     quarantined = (
         _held_ids(state, datetime.now(timezone.utc))
         if unlocked_page is not None and not conversation_id and size_quarantine_filters()

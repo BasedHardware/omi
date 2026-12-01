@@ -439,7 +439,7 @@ async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=
     overflow = None
     for index, options in enumerate(attempts):
         try:
-            extra = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
+            extra: dict[str, Any] = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
             if lease_row is not None:
                 extra['batch_gets'] = True
                 if not index:
@@ -1378,12 +1378,13 @@ async def reconcile(
                 **({'lease_row': lease_row, 'clock': clock} if lean else {}),
             )
         else:
+            reuse: dict[str, Any] = {'lease_state': lease_row, 'batch_gets': True} if lean else {}
             recordings, existing, cached = await run_blocking(
                 db_executor,
                 store.load,
                 uid,
                 **({'conversation_id': conversation_id} if on_open and conversation_id else {}),
-                **({'lease_state': lease_row, 'batch_gets': True} if lean else {}),
+                **reuse,
                 lease_token=token,
             )
         # The legacy backfill delete set must never depend on native Finish planning.
