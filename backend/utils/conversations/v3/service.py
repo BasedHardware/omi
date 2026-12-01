@@ -2004,9 +2004,15 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     ),
                 )
                 decline = fence.persistence_declined()
-        except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
+        except (
+            pass_budget.PassBudgetSpent,
+            models.BackfillNotesDeletionBlocked,
+            models.BackfillNotesAdmissionTimeout,
+        ) as error:
             if backfill_prior is not None:
                 writers.park_backfill_processing(uid, row['id'], token, backfill_prior)
+            elif isinstance(error, pass_budget.PassBudgetSpent):
+                writers.refund_processing_attempt(uid, row, token)
             raise
         if decline is not None:
             writers.settle_processing(

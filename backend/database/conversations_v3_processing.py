@@ -910,16 +910,39 @@ def acquire_open_summary(uid, cid, *, firestore_client=None):
             ).to_dict()
             or {}
         )
-        attempts = row.get('v3_process_attempts', 0)
-        if (
-            row.get('v3_process_pending')
-            and attempts
-            and not (row.get('deleted') or row.get('is_locked'))
-            and python_owns_finalization(row)
-        ):
-            tx.update(ref, {'v3_process_attempts': attempts - 1})
+        _refund_processing_attempt(tx, ref, row)
 
     return leases.acquire(uid, 'summary-' + cid, promote_llm=True, on_promote=refund, firestore_client=firestore_client)
+
+
+def _refund_processing_attempt(tx, ref, row):
+    attempts = row.get('v3_process_attempts') or 0
+    if (
+        row.get('v3_process_pending')
+        and attempts > 0
+        and not (row.get('deleted') or row.get('is_locked'))
+        and python_owns_finalization(row)
+    ):
+        tx.update(ref, {'v3_process_attempts': attempts - 1})
+
+
+def refund_processing_attempt(uid, row, token, *, firestore_client=None):
+    """Refund a policy yield only while this worker owns the charged summary attempt."""
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(row['id'])
+    held = leases.lease_ref(client, uid, 'summary-' + row['id'])
+    fingerprint = processing_hash(row)
+
+    @firestore.transactional
+    def refund(tx):
+        current = ref.get(transaction=tx).to_dict() or {}
+        lease = held.get(transaction=tx).to_dict() or {}
+        if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
+            raise Conflict('lease_lost')
+        if current.get('v3_process_fingerprint') == fingerprint:
+            _refund_processing_attempt(tx, ref, current)
+
+    run_preloaded_transaction_with_contention_retry(client, refund)
 
 
 def begin_processing(uid, row, token, *, force=False, backfill_prior=None, firestore_client=None):

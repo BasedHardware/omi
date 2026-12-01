@@ -34,6 +34,7 @@ from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSE
 from utils.conversations.v3 import (
     created,
     handoff,
+    live_tail,
     memory,
     pass_budget,
     policy,
@@ -1094,6 +1095,42 @@ async def test_reconcile_yields_between_summaries_and_retries_only_remaining_wor
 
     assert await route.reconcile(body, request_, _retry=1) == {'outcome': 'committed'}
     assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_settles(monkeypatch, request_, strict):
+    off(monkeypatch)
+    monkeypatch.delenv('CONVERSATIONS_V3_PASS_BUDGET', raising=False)
+    row = owed_row()
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = {**row, 'v3_process_attempts': 1, 'v3_process_fingerprint': writers.processing_hash(row)}
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
+    monkeypatch.setattr(created, 'deliver', AsyncMock())
+    now = 0.0
+    monkeypatch.setattr(pass_budget, 'monotonic', lambda: now)
+
+    def notes(uid, language, conversation, *, persistence_observer, **kwargs):
+        nonlocal now
+        assert strict.rows[key]['v3_process_attempts'] == 2
+        if now == 0.0:
+            now += pass_budget.PASS_SECONDS
+            asyncio.run(service.models.within_notes_admission(AsyncMock()))
+        strict.rows[key]['status'] = 'completed'
+        persistence_observer(True)
+        return SimpleNamespace(status='completed')
+
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+    body = route.ReconcileRequest(uid=UID, stage='summary', cid=row['id'])
+    yielded = await route.reconcile(body, request_, _retry=0)
+    assert yielded.status_code == 409 and b'policy_defer' in yielded.body
+    assert strict.rows[key]['v3_process_pending']
+    assert strict.rows[key]['v3_process_attempts'] == 1
+
+    assert await route.reconcile(body, request_, _retry=1) == {'outcome': 'done'}
+    assert not strict.rows[key]['v3_process_pending']
+    assert not strict.rows[key]['v3_process_failed']
+    assert strict.rows[key]['v3_process_attempts'] == 0
 
 
 @pytest.mark.asyncio
