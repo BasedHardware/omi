@@ -336,7 +336,7 @@ class LiveWordsSession:
         try:
             # Same-task timeout keeps ownership of the candidate explicit on cancellation.
             async with asyncio.timeout(DIAL_TIMEOUT_SECONDS):
-                raw = await process_audio_soniox(words, SAMPLE_RATE, self.language, uid=self.uid)
+                raw = await process_audio_soniox(words, SAMPLE_RATE, self.language)
             if self.stop_reason is not None:
                 return
             self.socket = track_live_stt_socket(raw, PROVIDER)
