@@ -364,6 +364,17 @@ async def _derive_outline(
         return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], preview_fields
 
 
+async def _renew_lease(uid, key, token, clock=None):
+    """Renew the pass's lease. ``clock`` (experiment lean_builder_pass) holds when the pass last took or
+    renewed it: the renewal is then skipped until a third of the lease's life has passed, the cadence the
+    keeper of a paid call uses. Every lease-fenced write still checks the token and the expiry itself."""
+    if clock is not None and time.monotonic() - clock[0] < leases.LEASE_SECONDS / 3:
+        return
+    await run_blocking(db_executor, leases.renew, uid, key, token)
+    if clock is not None:
+        clock[0] = time.monotonic()
+
+
 async def _release_reconcile_lease(uid, key, token, *, primary_failed):
     try:
         await run_blocking(db_executor, leases.release, uid, key, token)
@@ -391,15 +402,26 @@ def _within(options, ceiling):
     return pending <= ceiling[0] and unlocked <= ceiling[1] and pending + unlocked <= ceiling[2]
 
 
-async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=None):
+async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=None, lease_row=None, clock=None):
     """Reduce pending seeds without clipping any selected source's ownership closure.
 
     ``seed_ceiling`` is the retry after a commit-time locked-closure batch cap: only the ladder's attempts
-    within that (pending, unlocked, total) ceiling run."""
-    if parked in store.BOUNDED_RETRY_REASONS:
+    within that (pending, unlocked, total) ceiling run.
+
+    ``lease_row`` and ``clock`` are experiment lean_builder_pass: the lease document the pass's own claim
+    wrote, and when it was taken. With them the first load reuses that document and the pending page the
+    terminal scan read, and fetches closure sources in batched reads."""
+    marked = parked in store.BOUNDED_RETRY_REASONS
+    if marked:
         # Spend a legacy park's one early attempt under this lease before any paid work.
         await run_blocking(db_executor, store.mark_bounded_attempt, uid, token)
-    remembered = await run_blocking(db_executor, store.clear_terminal_pending, uid, token)
+    pending_page = None
+    if lease_row is not None:
+        remembered, pending_page = await run_blocking(
+            db_executor, store.clear_terminal_pending, uid, token, lease_row=lease_row
+        )
+    else:
+        remembered = await run_blocking(db_executor, store.clear_terminal_pending, uid, token)
     budget_reasons = {'v3_derived_budget', 'v3_source_closure_budget'}
     sizes = (32, 8, 1)
     if parked == 'document_too_large' or remembered == 1:
@@ -419,13 +441,20 @@ async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=
     overflow = None
     for index, options in enumerate(attempts):
         try:
-            extra = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
+            extra: dict[str, Any] = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
+            if lease_row is not None:
+                extra['batch_gets'] = True
+                if not index:
+                    # Only the first attempt: a retry down the ladder reads the pending page and the lease anew.
+                    extra['pending_page'] = pending_page
+                    if not marked:
+                        extra['lease_state'] = lease_row
             result = await run_blocking(db_executor, store.load, uid, **options, **extra, lease_token=token)
         except Conflict as error:
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
                 raise
             overflow = error
-            await run_blocking(db_executor, leases.renew, uid, 'builder', token)
+            await _renew_lease(uid, 'builder', token, clock)
         else:
             if _lane_without_seed(options, unlocked_page):
                 # A lane with nothing of its own to load is not progress: the overflow still stands and
@@ -606,6 +635,7 @@ async def _reconcile_outlines(
     retry_failed_outlines,
     flex_owner_deadline,
     keep_stored=False,
+    clock=None,
 ):
     # Keep a bounded cache; every fingerprint is checked even for finished stretches.
     if retry_failed_outlines:
@@ -617,23 +647,33 @@ async def _reconcile_outlines(
     unmatched_previews = {key: row for key, row in previews.items() if key not in scoped_preview_keys}
     consumed_previews = set()
     outlines, cache = [], []
-    sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
+    # Experiment outline_context_on_demand: the account background (profile, bound people, the day's earlier
+    # titles) is read only when a stretch needs a model call. A stored outline is first looked up by what was
+    # said alone (``lines_key``); a stretch found that way keeps its outline and its stored fingerprint.
+    on_demand = reliability_experiments.enabled(reliability_experiments.OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY, uid)
+    by_lines = {row['lines_key']: row for row in cached if row.get('lines_key')} if on_demand else {}
+    # While every stored row carries a lines key, a stretch no row matches by lines cannot match by fingerprint.
+    every_row_keyed = on_demand and len(by_lines) == len(cached)
+    sources = None if on_demand else await run_blocking(db_executor, context.outline_sources, uid, groups)
     for group in groups:
-        await run_blocking(db_executor, leases.renew, uid, key, token)
+        await _renew_lease(uid, key, token, clock)
         messages = outline.messages(group, timezone.utc, cohesion=cohesion, silence_gap=silence_gap)
-        messages.append(
-            (
-                'human',
-                context.outline_block(group, sources, [entry['title'] for entries in outlines for entry in entries]),
-            )
-        )
+        previous = outlines[-1][-1] if outlines else None
         # Resume evidence is part of the cache key too.
-        if outlines:
-            previous = outlines[-1][-1]
-            messages.append(('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line']))
-        fingerprint = context.cache_key(group, messages)
-        hit = saved.get(fingerprint)
+        preceding = (
+            [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
+        )
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        lines_key = context.lines_key(group, messages, preceding) if on_demand else None
+        hit = by_lines.get(lines_key) if on_demand else None
+        fingerprint = hit['fingerprint'] if hit else None
+        if hit is None and not (every_row_keyed and not (group['outline_ready'] or on_open or preview_key)):
+            if sources is None:
+                sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
+            titles = [entry['title'] for entries in outlines for entry in entries]
+            messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
+            fingerprint = context.cache_key(group, messages)
+            hit = saved.get(fingerprint)
         preview = previews.get(preview_key) if preview_key else None
         if preview_key and preview is None and hit is None:
             matched_key = outline.matching_preview(group, unmatched_previews)
@@ -687,7 +727,8 @@ async def _reconcile_outlines(
         ):
             if preview_key and not group['locked'] and not outline_failed:
                 preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
-            cache.append({'fingerprint': fingerprint, 'entries': entries, **preview_fields})
+            keyed = {'lines_key': lines_key} if on_demand else {}
+            cache.append({'fingerprint': fingerprint, 'entries': entries, **keyed, **preview_fields})
 
     partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or keep_stored:
@@ -1245,7 +1286,32 @@ async def reconcile(
     parked = None
     moved = set()
     deferred: dict[str, datetime] = {}
+    # Experiment lean_builder_pass (the live builder only): the same pass with fewer database round trips.
+    # The back-off state is read inside the lease claim, that claim's copy of the lease document serves the
+    # load, and the lease is renewed by age instead of before every stretch and the commit.
+    lean = False
+    lease_row = clock = token = None
     if not on_open and not derive:
+        await reliability_experiments.warm(uid)
+        lean = reliability_experiments.enabled(reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY, uid)
+    if lean:
+
+        def backoff_gate(row):
+            # As below: a batch-cap retry (_seed_ceiling) is already past this gate.
+            until = store.backoff_of(row)[0]
+            return 'backoff' if _seed_ceiling is None and until and until > datetime.now(timezone.utc) else None
+
+        token, lease_row, refused = await run_blocking(
+            db_executor, leases.acquire_observed, uid, key, gate=backoff_gate
+        )
+        parked = lease_row.get('v3_blocked_reason')
+        if refused:
+            metrics.RECONCILES.labels('backoff').inc()
+            with suspend_committed_write_count():
+                await _drain_blocked(uid, parked, lane)
+            return 'backoff'
+        clock = [time.monotonic()]
+    elif not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
         # (mark_bounded_attempt) may have restored a park's future backoff, which must not stop the smaller load.
@@ -1264,7 +1330,8 @@ async def reconcile(
         else None
     )
     promote = {'promote_llm': True} if on_open and promote_llm and flex_enabled and not derive else {}
-    token = await run_blocking(db_executor, leases.acquire, uid, key, **promote)
+    if not lean:
+        token = await run_blocking(db_executor, leases.acquire, uid, key, **promote)
     if token is None:
         metrics.RECONCILES.labels('busy').inc()
         return 'busy'
@@ -1306,14 +1373,21 @@ async def reconcile(
         elif not on_open and bounded_pending_enabled():
             unlocked_page = UnlockedPage()
             recordings, existing, cached, bounded_pending_limit = await _load_live_batch(
-                uid, token, parked, unlocked_page, _seed_ceiling
+                uid,
+                token,
+                parked,
+                unlocked_page,
+                _seed_ceiling,
+                **({'lease_row': lease_row, 'clock': clock} if lean else {}),
             )
         else:
+            reuse: dict[str, Any] = {'lease_state': lease_row, 'batch_gets': True} if lean else {}
             recordings, existing, cached = await run_blocking(
                 db_executor,
                 store.load,
                 uid,
                 **({'conversation_id': conversation_id} if on_open and conversation_id else {}),
+                **reuse,
                 lease_token=token,
             )
         # The legacy backfill delete set must never depend on native Finish planning.
@@ -1403,6 +1477,7 @@ async def reconcile(
             retry_failed_outlines=retry_failed_outlines,
             flex_owner_deadline=flex_owner_deadline,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
+            **({'clock': clock} if lean else {}),
         )
 
         refine_locked = (
@@ -1449,7 +1524,8 @@ async def reconcile(
         # never overwritten and never retried in a loop (each replan may cost outline work).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.
         unseen = [] if derive else [row['id'] for row in rows if row['id'] not in existing]
-        adopted = await run_blocking(db_executor, store.adoptable, uid, unseen) if unseen else {}
+        batched = {'batched': True} if lean else {}
+        adopted = await run_blocking(db_executor, store.adoptable, uid, unseen, **batched) if unseen else {}
         if adopted:
             metrics.ADOPTED.inc(len(adopted))
             logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
@@ -1502,7 +1578,7 @@ async def reconcile(
                 await run_blocking(db_executor, rederive_store.drop_stale_priors, uid, run_id, stale)
                 await run_blocking(db_executor, backfill_runs.save_priors, uid, run_id, priors)
             unlocked_wake = await _wake_unvisited_unlocked(uid, unlocked_page, token)
-            await run_blocking(db_executor, leases.renew, uid, key, token)
+            await _renew_lease(uid, key, token, clock)
             moved = await run_blocking(
                 db_executor,
                 _commit,

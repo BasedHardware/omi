@@ -45,6 +45,9 @@ STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
+LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
+OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
+TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -215,6 +218,38 @@ EXPERIMENTS = {
         'timing preview), newest first, within 128 rows and 256 KiB. The cache key is unchanged, so a stretch '
         'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
         'writes only the outlines of the stretches it visited, as on main.'
+    ),
+    LEAN_BUILDER_PASS_FLAG_KEY: (
+        'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '
+        'writes its own bookkeeping less often. It stores the same conversations: every change is to how the pass '
+        'fetches documents or keeps its lease, never to what it plans or commits. (1) The back-off state is read '
+        'inside the transaction that takes the builder lease, and that copy of the lease document serves the load, '
+        'instead of two more reads of it. (2) The lease is renewed only once a third of its 240 s has passed, '
+        'instead of before every stretch and before the commit; the commit and every other lease-fenced write '
+        'still check the token and the expiry. (3) The pending recording rows the terminal-marker scan read seed '
+        'the load instead of the same query run again, and with no terminal marker on that page the fenced clear '
+        'transaction (a read of the lease and of the deletion marker) is not run. (4) Source recording rows of a '
+        'closure round and planned ids outside the closure are fetched in batched reads instead of one read each. '
+        'Off, the pass is unchanged.'
+    ),
+    OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY: (
+        'The outline step reads the account background for its prompt (profile, bound people, the day\'s earlier '
+        'titles: up to 53 documents) only when a stretch needs a model call. A stored outline also carries a key '
+        'of what was said alone (the stretch\'s lines and the conversation before it), and a stretch is first '
+        'looked up by that key; a stretch found that way keeps its outline and its stored fingerprint, and one '
+        'that is not ready for an outline is shown without one, both without the background read. Prompts, '
+        'fingerprints and the attempt budget of a stretch that does get a model call are unchanged. One '
+        'difference in outcome: an outline whose lines are unchanged is kept when only the background changed '
+        '(an earlier conversation renamed, the profile edited); off, that stretch is asked about again. Off, '
+        'the background is read on every pass that has a stretch and outlines match by fingerprint only.'
+    ),
+    TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY: (
+        'The live builder\'s commit looks up a deletion tombstone only for conversations it is about to write '
+        '(and for absorbed, retired and settled ones, as before), not for planned conversations it leaves '
+        'unwritten because they equal what is stored. No tombstoned conversation is ever written, as before. '
+        'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
+        'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
+        'conversation is looked up.'
     ),
 }
 

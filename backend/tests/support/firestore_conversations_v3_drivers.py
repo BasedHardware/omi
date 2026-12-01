@@ -149,6 +149,12 @@ def entries():
         DriverEntry(
             'database.conversations_v3.clear_terminal_pending',
             base={'uid': SHAPE_UID, 'token': 'shape-token'},
+            neutrals={
+                'lease_row': (
+                    None,
+                    'the lease document the claim read; skips a fenced point-read transaction, no query',
+                ),
+            },
             setup=_pending_source,
             patchers=(
                 _transaction_without_rpc,
@@ -166,6 +172,9 @@ def entries():
                 'unlocked_page': (None, 'bounds indexed point reads; source and neighbor query shapes are unchanged'),
                 'unlocked_limit': (None, 'caps indexed point reads; adds no query shape'),
                 'lease_token': (None, 'names the lease the allowance charge must match; adds no query shape'),
+                'lease_state': (None, 'the lease document the claim read; replaces a point read, adds no query shape'),
+                'pending_page': (None, 'rows the terminal scan read with this same pending query; adds no query shape'),
+                'batch_gets': (False, 'batches indexed point reads of source rows; adds no query shape'),
             },
             setup=_pending_source,
             patchers=(_decode,),
