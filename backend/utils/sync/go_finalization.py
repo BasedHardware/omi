@@ -162,10 +162,12 @@ def completed_revision(row: dict) -> bool:
     )
 
 
-def completed_notes_for_current_revision(uid: str, conversation_id: str, row: dict) -> bool:
+def completed_notes_for_current_revision(uid: str, conversation_id: str, row: dict, *, force: bool = False) -> bool:
     """Recognize a settled Go notes write after Python has taken custody."""
-    from utils.conversations.summary_delivery import present
+    from utils.conversations.summary_delivery import REPAIR_CONTEXT, present
 
+    if force or REPAIR_CONTEXT.get() is not None:
+        return False
     custody = completed_go_handback(uid, conversation_id, row)
     revision = row.get('sync_content_revision')
     hold = row.get(processing_hold.FIELD)

@@ -1147,11 +1147,8 @@ def _reprocess_conversation_after_update(
         return sync_defer(context, 'open_live_target')
 
     # An ordinary retry for a settled Go revision has no new notes debt.
-    if (
-        not user_selected
-        and not first_week_forced
-        and REPAIR_CONTEXT.get() is None
-        and go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data)
+    if go_finalization.completed_notes_for_current_revision(
+        uid, conversation_id, conversation_data, force=user_selected or first_week_forced
     ):
         return sync_result('no_op', deserialize_conversation(conversation_data))
 

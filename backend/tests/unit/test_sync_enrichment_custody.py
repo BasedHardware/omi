@@ -338,3 +338,16 @@ def test_go_notes_reuse_requires_current_settled_handback(change):
     assert completed_notes_for_current_revision('u', 'c', row)
     assert not completed_notes_for_current_revision('u', 'c', {**row, **change})
     assert not completed_notes_for_current_revision('another-owner', 'c', row)
+
+
+def test_go_notes_reuse_does_not_short_circuit_forced_processing():
+    from utils.conversations.summary_delivery import REPAIR_CONTEXT
+    from utils.sync.go_finalization import completed_notes_for_current_revision
+
+    row = _completed_go_notes_row()
+    assert not completed_notes_for_current_revision('u', 'c', row, force=True)
+    token = REPAIR_CONTEXT.set({})
+    try:
+        assert not completed_notes_for_current_revision('u', 'c', row)
+    finally:
+        REPAIR_CONTEXT.reset(token)
