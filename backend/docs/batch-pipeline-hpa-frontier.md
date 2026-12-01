@@ -122,7 +122,8 @@ speech loss and treats wedges/latency as alert-only; the lead must confirm the
 separate observer and response authority, not assume automatic hard-3 rollback.
 
 Roll back on timeliness/throughput/T3 regression to targets 32/0.5, keeping
-min 12/max 16, window1800 and 1/600s, e.g. on the same reviewed Helm upgrade command:
+min 12/max 16 (this is a target-only rollback; rolling back the floor itself
+is a separate step that restores both floor values to 6), window1800 and 1/600s, e.g. on the same reviewed Helm upgrade command:
 `--set autoscaling.targetQueuedUnitsPerWorker=32 --set-string autoscaling.targetChainBusyPerWorker=0.5`.
 Alternatively restore the captured known-good release after inspecting its
 values/image. The adapter need not change. Before streaming retirement doubles

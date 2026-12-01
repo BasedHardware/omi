@@ -334,8 +334,10 @@ Production values hold a twelve-worker on-demand GPU floor (2026-12-01; six
 from 11-20, four from 11-01, three before) so batch keeps GPUs through vendor
 outages and L4 stockouts and starts the weekday peak with its nodes standing;
 the node pool minimum matches it and workers roll in place with
-`maxSurge: 0`. Twelve is also the pool's current maximum, so the fleet stays at
-twelve until the operator raises that maximum. See `docs/runbooks/batch-vendor-routing-capacity.md`.
+`maxSurge: 0`. Twelve is also the pool's current maximum (it was lowered after
+the 3 -> 16 step described below), so the HPA may ask for up to 16 but the
+fleet stays at twelve until the operator raises that maximum; the step to
+make the ceiling reachable today is 12 -> 16 or higher. See `docs/runbooks/batch-vendor-routing-capacity.md`.
 The qualified cutover shape (lead f05065, 10-28) is a single OD-pinned HPA,
 now at min12/max16: every replica pins to
 `batch-pipeline-pool`, so the guaranteed floor and scale-out never depend on
