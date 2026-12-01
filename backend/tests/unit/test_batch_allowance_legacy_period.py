@@ -369,11 +369,15 @@ def test_release_replay_is_a_noop_and_the_transaction_rechecks(world):
     second = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW + 1)
     assert first.released == 1 and second.rows_scanned == 0
     assert store.rows[OWNERS, key]['held_count'] == count
-    # A row that left the hold or moved owner after discovery is not touched.
+    # A row that already left the hold is not touched.
     assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-1', key, DEC_NOW))
-    parked(store, queue, 'nov-2', owner='other')
-    assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-2', key, DEC_NOW))
-    assert store.rows['jobs', 'nov-2']['state'] == STATE
+
+
+def test_release_transaction_refuses_another_owners_row(world):
+    store, queue = world
+    parked(store, queue, 'nov-1')
+    assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-1', owner_key('other'), DEC_NOW))
+    assert store.rows['jobs', 'nov-1']['state'] == STATE
 
 
 def test_release_skips_inactive_owners(world):
