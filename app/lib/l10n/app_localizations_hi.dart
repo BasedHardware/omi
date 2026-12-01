@@ -16075,11 +16075,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'सहेजा गया। नई बातचीत शुरू हुई।';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · सबसे नज़दीकी';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'म्यूट / अनम्यूट';
 
   @override

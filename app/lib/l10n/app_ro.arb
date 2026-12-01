@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Vorbește pur și simplu. Omi te ascultă deja, nu trebuie să apeși niciun buton.",
     "deviceOnboardingSkipStep": "Omite acest pas",
     "playbackSkipForward": "Derulează înainte cu {seconds} secunde",
-    "accessoryPickerNearestName": "{name} · Cel mai apropiat",
     "voiceProfileNotesOnTheWay": "Notițele tale sunt în drum spre Acasă",
     "permissionPrimingNotificationsBody": "Omi trimite rezumate ale conversațiilor, mementouri pentru sarcini și răspunsuri din aplicațiile tale. Poți schimba oricând această opțiune în Setări.",
     "consentPromiseNoTraining": "Partenerii noștri AI nu își antrenează modelele pe conversațiile tale.",

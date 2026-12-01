@@ -16105,11 +16105,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'محفوظ ہو گیا۔ نئی گفتگو شروع ہو گئی۔';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · قریب ترین';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'میوٹ / ان میوٹ';
 
   @override

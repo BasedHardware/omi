@@ -15829,11 +15829,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => '已保存。已开始新对话。';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · 最近';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => '静音 / 取消静音';
 
   @override

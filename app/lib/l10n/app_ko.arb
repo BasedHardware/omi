@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "편하게 말씀하세요. Omi가 이미 듣고 있으니 버튼을 누를 필요가 없습니다.",
     "deviceOnboardingSkipStep": "이 단계 건너뛰기",
     "playbackSkipForward": "{seconds}초 앞으로",
-    "accessoryPickerNearestName": "{name} · 가장 가까움",
     "voiceProfileNotesOnTheWay": "메모가 홈으로 전송되고 있습니다",
     "permissionPrimingNotificationsBody": "Omi는 대화 요약, 작업 알림, 앱의 답장을 보냅니다. 언제든 설정에서 변경할 수 있습니다.",
     "consentPromiseNoTraining": "AI 파트너는 회원님의 대화로 모델을 학습하지 않습니다.",
