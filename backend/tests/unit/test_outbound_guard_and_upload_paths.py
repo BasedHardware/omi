@@ -48,6 +48,20 @@ class _NoNetwork:
         raise AssertionError(f'unexpected outbound request via {name}')
 
 
+class _SyncNoNetwork:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __getattr__(self, name):
+        raise AssertionError(f'unexpected outbound request via {name}')
+
+
 # --- address classification ---------------------------------------------------
 
 
@@ -114,14 +128,14 @@ def test_chat_tool_request_targets_the_checked_address(monkeypatch):
 
 def test_manifest_on_private_address_is_not_fetched(monkeypatch):
     _resolve_to(monkeypatch, '169.254.169.254')
-    monkeypatch.setattr(apps_utils.httpx, 'get', lambda *a, **k: pytest.fail('manifest fetched'))
+    monkeypatch.setattr(apps_utils.httpx, 'Client', _SyncNoNetwork)
 
     assert apps_utils.fetch_app_chat_tools_from_manifest('http://manifest.example/m.json', force_refresh=True) is None
 
 
 def test_reenable_probe_refuses_private_endpoint(monkeypatch):
     _resolve_to(monkeypatch, '127.0.0.1')
-    monkeypatch.setattr(apps_utils.httpx, 'request', lambda *a, **k: pytest.fail('probe sent'))
+    monkeypatch.setattr(apps_utils.httpx, 'Client', _SyncNoNetwork)
 
     app = {'external_integration': {'mcp_server_url': 'http://mcp.example/'}}
     with pytest.raises(HTTPException) as exc_info:
@@ -129,6 +143,28 @@ def test_reenable_probe_refuses_private_endpoint(monkeypatch):
 
     assert exc_info.value.status_code == 400
     assert 'public address' in exc_info.value.detail
+
+
+def test_sync_pinned_request_targets_the_checked_address(monkeypatch):
+    _resolve_to(monkeypatch, '93.184.216.34')
+    seen = {}
+
+    class _Client(_SyncNoNetwork):
+        def __init__(self, *args, **kwargs):
+            seen['client'] = kwargs
+
+        def request(self, method, url, **kwargs):
+            seen.update(method=method, url=url, **kwargs)
+            return httpx.Response(200)
+
+    monkeypatch.setattr(apps_utils.httpx, 'Client', _Client)
+
+    apps_utils._pinned_request('GET', 'https://manifest.example/m.json', headers={'Accept': 'application/json'})
+
+    assert seen['url'] == 'https://93.184.216.34/m.json'
+    assert seen['headers'] == {'Accept': 'application/json', 'Host': 'manifest.example'}
+    assert seen['extensions'] == {'sni_hostname': 'manifest.example'}
+    assert seen['client']['follow_redirects'] is False
 
 
 # --- MCP client ------------------------------------------------------------------

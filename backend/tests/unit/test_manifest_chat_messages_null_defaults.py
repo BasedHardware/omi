@@ -43,8 +43,8 @@ def _fetch_manifest(monkeypatch, chat_messages):
     monkeypatch.setattr(app_utils, "get_generic_cache", lambda key: None)
     monkeypatch.setattr(app_utils, "set_generic_cache", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        app_utils.httpx,
-        "get",
+        app_utils,
+        "_pinned_request",
         lambda *args, **kwargs: _FakeResponse({"tools": [], "chat_messages": chat_messages}),
     )
     return app_utils.fetch_app_chat_tools_from_manifest("https://example.com/.well-known/omi-tools.json")

@@ -72,6 +72,7 @@ async def discover_oauth_metadata(server_url: str) -> Optional[dict[str, Any]]:
     async with httpx.AsyncClient(timeout=15.0) as client:
         try:
             # Follow redirects by hand so every hop is re-checked and pinned.
+            resp: Optional[httpx.Response] = None
             for _ in range(_MAX_METADATA_REDIRECTS + 1):
                 pinned_url, kwargs = await _pinned(metadata_url)
                 resp = await client.get(pinned_url, **kwargs)
@@ -79,7 +80,7 @@ async def discover_oauth_metadata(server_url: str) -> Optional[dict[str, Any]]:
                     metadata_url = urljoin(metadata_url, resp.headers["location"])
                     continue
                 break
-            if resp.status_code == 200:
+            if resp is not None and resp.status_code == 200:
                 data = resp.json()
                 return {
                     "authorization_endpoint": data.get("authorization_endpoint"),

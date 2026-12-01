@@ -148,6 +148,33 @@ def _safe_build_app(app_dict: dict[str, Any]) -> Optional[App]:
         return None
 
 
+def _pinned_request(
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 10.0,
+    follow_redirects: bool = False,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send one request to a developer-controlled URL through the public-address guard.
+
+    Resolves once, raises UnsafeWebhookURLError for a non-public address, then connects
+    to the checked address with the original Host and TLS SNI. Redirects are never
+    followed (a redirect could leave the checked address); `follow_redirects` is
+    accepted for call-site clarity only.
+    """
+    pinned_url, pin = safe_request_target(url)
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        return client.request(
+            method,
+            pinned_url,
+            headers={**(headers or {}), **pin['headers']},
+            extensions=pin['extensions'],
+            **kwargs,
+        )
+
+
 def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: Dict[str, Any], app_id: str) -> None:
     """Validate all configured endpoints before allowing a disabled app to be re-enabled.
 
@@ -201,16 +228,7 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             # Must match delivery, which pins the destination IP and so cannot follow
             # redirects. Checking with redirects followed passed endpoints that then
             # failed on the very first real webhook.
-            pinned_url, pin_kwargs = safe_request_target(url)
-            resp = httpx.request(
-                method,
-                pinned_url,
-                json={},
-                timeout=10.0,
-                follow_redirects=False,
-                headers=pin_kwargs['headers'],
-                extensions=pin_kwargs['extensions'],
-            )
+            resp = _pinned_request(method, url, json={}, timeout=10.0, follow_redirects=False)
             if 300 <= resp.status_code < 400:
                 raise HTTPException(
                     status_code=400,
@@ -1633,14 +1651,11 @@ def fetch_app_chat_tools_from_manifest(
     try:
         logger.info(f"📥 Fetching chat tools manifest from: {manifest_url}")
 
-        # Developer-controlled URL: only public addresses, pinned, no redirects.
-        pinned_url, pin_kwargs = safe_request_target(manifest_url)
-        response = httpx.get(
-            pinned_url,
+        response = _pinned_request(
+            'GET',
+            manifest_url,
             timeout=float(timeout),
-            headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0', **pin_kwargs['headers']},
-            extensions=pin_kwargs['extensions'],
-            follow_redirects=False,
+            headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
         )
 
         if response.status_code != 200:
