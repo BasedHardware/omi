@@ -251,17 +251,75 @@ def test_client_flags_endpoint_filters_by_surface(store):
         pytest.param(('android',), False, id='android'),
     ],
 )
-def test_client_flags_endpoint_requires_one_exact_platform(store, platform_headers, enabled):
-    store.docs = {'ios-only': {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile'], 'platforms': ['ios']}}
+def test_client_flags_endpoint_requires_one_exact_platform(store, monkeypatch, platform_headers, enabled):
+    monkeypatch.setenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD', '1665')
+    ios_rule = {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile'], 'platforms': ['ios']}
+    store.docs = {'ios-only': ios_rule, 'mobile-batch-upload-hold': ios_rule}
     app = FastAPI()
     app.include_router(flags_router.router)
     app.dependency_overrides[get_current_user_uid] = lambda: 'u'
     headers = [('X-App-Platform', value) for value in platform_headers]
+    headers.append(('X-App-Build', '1665'))
     response = TestClient(app).get('/v1/flags', params={'surface': 'mobile'}, headers=headers)
     assert response.status_code == 200
     assert response.json() == {
         'version': 1,
-        'flags': [{'key': 'ios-only', 'enabled': enabled, 'variant': None, 'payload_json': None}],
+        'flags': [
+            {'key': 'ios-only', 'enabled': enabled, 'variant': None, 'payload_json': None},
+            {'key': 'mobile-batch-upload-hold', 'enabled': enabled, 'variant': None, 'payload_json': None},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    'uid,build_headers,floor,enabled',
+    [
+        pytest.param('uid-43', ('1664',), '1665', False, id='in-bucket-below-floor'),
+        pytest.param('uid-43', ('1665',), '1665', True, id='same-uid-at-floor'),
+        pytest.param('uid-43', ('1666',), '1665', True, id='same-uid-above-floor'),
+        pytest.param('uid-0', ('1665',), '1665', False, id='out-of-bucket-at-floor'),
+        pytest.param('uid-1', ('1664',), '1665', False, id='allowlisted-below-floor'),
+        pytest.param('uid-1', ('1665',), '1665', True, id='allowlisted-at-floor'),
+        pytest.param('uid-43', (), '1665', False, id='missing-header'),
+        pytest.param('uid-43', ('1665', '1665'), '1665', False, id='duplicate-header'),
+        pytest.param('uid-43', ('1665,1665',), '1665', False, id='coalesced-duplicate-header'),
+        pytest.param('uid-43', ('1665.0',), '1665', False, id='malformed-header'),
+        pytest.param('uid-43', ('1665',), '0', False, id='production-placeholder'),
+        pytest.param('uid-43', ('1665',), None, False, id='unset-floor'),
+        pytest.param('uid-43', ('1665',), 'invalid', False, id='invalid-floor'),
+    ],
+)
+def test_client_flags_endpoint_gates_ios_batch_hold_builds(store, monkeypatch, uid, build_headers, floor, enabled):
+    if floor is None:
+        monkeypatch.delenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD', raising=False)
+    else:
+        monkeypatch.setenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD', floor)
+    key = 'mobile-batch-upload-hold'
+    store.docs = {
+        key: {
+            'active': True,
+            'rollout_percentage': 5,
+            'surfaces': ['mobile'],
+            'platforms': ['ios'],
+            'allow_uids': ['uid-1'],
+        },
+        'unrelated': {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile'], 'platforms': ['ios']},
+    }
+    # Fixed accounts on each side of the existing 5% PostHog bucket.
+    assert posthog_hash(key, 'uid-43') < 0.05 <= posthog_hash(key, 'uid-0')
+    assert posthog_hash(key, 'uid-1') >= 0.05
+    app = FastAPI()
+    app.include_router(flags_router.router)
+    app.dependency_overrides[get_current_user_uid] = lambda: uid
+    headers = [('X-App-Platform', 'ios'), *(('X-App-Build', value) for value in build_headers)]
+    response = TestClient(app).get('/v1/flags', params={'surface': 'mobile'}, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        'version': 1,
+        'flags': [
+            {'key': key, 'enabled': enabled, 'variant': None, 'payload_json': None},
+            {'key': 'unrelated', 'enabled': True, 'variant': None, 'payload_json': None},
+        ],
     }
 
 
