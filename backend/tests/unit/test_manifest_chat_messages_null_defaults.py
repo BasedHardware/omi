@@ -15,6 +15,8 @@ Fix: coerce to the declared defaults at parse time, where both write paths consu
 
 import os
 
+import pytest
+
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
@@ -23,6 +25,8 @@ os.environ.setdefault("OPENAI_API_KEY", "test-openai-key-not-real")
 os.environ.setdefault("PINECONE_API_KEY", "test-pinecone-key-not-real")
 
 import utils.apps as app_utils
+
+pytestmark = pytest.mark.usefixtures('public_dns')
 
 
 class _FakeResponse:

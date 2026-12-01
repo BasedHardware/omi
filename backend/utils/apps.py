@@ -80,6 +80,7 @@ from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
 from utils.llm.usage_tracker import track_usage, Features
 from utils.plugin_transport import plugin_transport
+from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
 from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketplace_reviewer
@@ -200,7 +201,16 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             # Must match delivery, which pins the destination IP and so cannot follow
             # redirects. Checking with redirects followed passed endpoints that then
             # failed on the very first real webhook.
-            resp = httpx.request(method, url, json={}, timeout=10.0, follow_redirects=False)
+            pinned_url, pin_kwargs = safe_request_target(url)
+            resp = httpx.request(
+                method,
+                pinned_url,
+                json={},
+                timeout=10.0,
+                follow_redirects=False,
+                headers=pin_kwargs['headers'],
+                extensions=pin_kwargs['extensions'],
+            )
             if 300 <= resp.status_code < 400:
                 raise HTTPException(
                     status_code=400,
@@ -221,6 +231,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
         except httpx.ConnectError:
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
+            )
+        except UnsafeWebhookURLError:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint must be a public address. Fix it before re-enabling.',
             )
         except HTTPException:
             raise
@@ -1618,10 +1633,14 @@ def fetch_app_chat_tools_from_manifest(
     try:
         logger.info(f"📥 Fetching chat tools manifest from: {manifest_url}")
 
+        # Developer-controlled URL: only public addresses, pinned, no redirects.
+        pinned_url, pin_kwargs = safe_request_target(manifest_url)
         response = httpx.get(
-            manifest_url,
+            pinned_url,
             timeout=float(timeout),
-            headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
+            headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0', **pin_kwargs['headers']},
+            extensions=pin_kwargs['extensions'],
+            follow_redirects=False,
         )
 
         if response.status_code != 200:
@@ -1686,6 +1705,9 @@ def fetch_app_chat_tools_from_manifest(
 
         return result
 
+    except UnsafeWebhookURLError as e:
+        logger.warning(f"⚠️ Manifest URL rejected (not a public address): {e}")
+        return None
     except httpx.TimeoutException:
         logger.warning(f"⚠️ Manifest fetch timed out: {manifest_url}")
         return None

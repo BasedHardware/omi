@@ -21,6 +21,7 @@ import httpx
 
 from database import redis_db
 from models.app import ChatTool
+from utils.http_client import safe_request_target_async
 from utils.log_sanitizer import sanitize
 import logging
 
@@ -29,6 +30,28 @@ logger = logging.getLogger(__name__)
 MCP_CLIENT_NAME = "Omi"
 MCP_CLIENT_VERSION = "1.0.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
+
+
+# ---------------------------------------------------------------------------
+# Outbound guard
+# ---------------------------------------------------------------------------
+
+_MAX_METADATA_REDIRECTS = 3
+
+
+async def _pinned(url: str, headers: Optional[dict[str, str]] = None) -> tuple[str, dict[str, Any]]:
+    """Pin a user-supplied MCP/OAuth URL to a checked public address.
+
+    Every URL here comes from the user's MCP server or its metadata, so it is
+    resolved once, rejected if non-public (UnsafeWebhookURLError), and then
+    connected to by that address. Returns (pinned_url, request kwargs).
+    """
+    pinned_url, pin = await safe_request_target_async(url)
+    return pinned_url, {
+        "headers": {**(headers or {}), **pin["headers"]},
+        "extensions": pin["extensions"],
+        "follow_redirects": False,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -48,7 +71,14 @@ async def discover_oauth_metadata(server_url: str) -> Optional[dict[str, Any]]:
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         try:
-            resp = await client.get(metadata_url, follow_redirects=True)
+            # Follow redirects by hand so every hop is re-checked and pinned.
+            for _ in range(_MAX_METADATA_REDIRECTS + 1):
+                pinned_url, kwargs = await _pinned(metadata_url)
+                resp = await client.get(pinned_url, **kwargs)
+                if resp.is_redirect and resp.headers.get("location"):
+                    metadata_url = urljoin(metadata_url, resp.headers["location"])
+                    continue
+                break
             if resp.status_code == 200:
                 data = resp.json()
                 return {
@@ -79,8 +109,9 @@ async def register_oauth_client(
     if scopes:
         payload["scope"] = " ".join(scopes)
 
+    pinned_url, kwargs = await _pinned(registration_endpoint)
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(registration_endpoint, json=payload)
+        resp = await client.post(pinned_url, json=payload, **kwargs)
         resp.raise_for_status()
         data = resp.json()
         logger.info(f"[MCP OAuth] Registration response: {sanitize(data)}")
@@ -144,8 +175,9 @@ async def exchange_oauth_code(
     if code_verifier:
         payload["code_verifier"] = code_verifier
 
+    pinned_url, kwargs = await _pinned(token_endpoint)
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(token_endpoint, data=payload)
+        resp = await client.post(pinned_url, data=payload, **kwargs)
         resp.raise_for_status()
         data = resp.json()
         token_type = data.get("token_type", "Bearer")
@@ -178,8 +210,9 @@ async def refresh_oauth_token(
     if client_secret:
         payload["client_secret"] = client_secret
 
+    pinned_url, kwargs = await _pinned(token_endpoint)
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(token_endpoint, data=payload)
+        resp = await client.post(pinned_url, data=payload, **kwargs)
         resp.raise_for_status()
         data = resp.json()
         return {
@@ -246,8 +279,9 @@ async def _mcp_post(
     if session_id:
         headers["Mcp-Session-Id"] = session_id
 
+    pinned_url, kwargs = await _pinned(server_url, headers)
     async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        resp = await client.post(server_url, json=payload, headers=headers, follow_redirects=False)
+        resp = await client.post(pinned_url, json=payload, **kwargs)
 
         if resp.status_code == 401:
             raise PermissionError("MCP server returned 401 Unauthorized")
@@ -330,8 +364,13 @@ async def _sse_send_and_receive_inner(
     responses: list[dict[str, Any]] = []
     post_endpoint: Optional[str] = None
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        async with client.stream("GET", sse_url, headers=headers, follow_redirects=False) as stream:
+    pinned_sse_url, sse_kwargs = await _pinned(sse_url, headers)
+    # No keep-alive: pinned connections present another hostname, so a pooled
+    # connection must never be reused for the (possibly different) POST host.
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0, connect=10.0), limits=httpx.Limits(max_keepalive_connections=0)
+    ) as client:
+        async with client.stream("GET", pinned_sse_url, **sse_kwargs) as stream:
             if stream.status_code == 401:
                 raise PermissionError("MCP server returned 401 Unauthorized")
             if stream.status_code >= 400 or 300 <= stream.status_code < 400:
@@ -375,12 +414,8 @@ async def _sse_send_and_receive_inner(
                             if access_token:
                                 post_headers["Authorization"] = f"Bearer {access_token}"
                             for payload in payloads:
-                                post_response = await client.post(
-                                    post_endpoint,
-                                    json=payload,
-                                    headers=post_headers,
-                                    follow_redirects=False,
-                                )
+                                pinned_post_url, post_kwargs = await _pinned(post_endpoint, post_headers)
+                                post_response = await client.post(pinned_post_url, json=payload, **post_kwargs)
                                 if 300 <= post_response.status_code < 400:
                                     raise httpx.HTTPStatusError(
                                         f'SSE endpoint redirected with {post_response.status_code}',

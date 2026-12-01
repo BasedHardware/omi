@@ -111,7 +111,8 @@ def get_speech_profile_status(uid: str = Depends(auth.get_current_user_uid)):
 @max_part_size(SPEECH_PROFILE_MAX_PART_SIZE)
 def upload_profile(file: UploadFile, uid: str = Depends(auth.get_current_user_uid)):
     os.makedirs(f'_temp/{uid}', exist_ok=True)
-    file_path = f"_temp/{uid}/{file.filename}"
+    # Server-chosen name: the client filename must never reach the path (traversal).
+    file_path = f"_temp/{uid}/speech_profile.wav"
     with open(file_path, 'wb') as f:
         f.write(file.file.read())
 

@@ -21,6 +21,17 @@ from testing.import_isolation import load_module_fresh, stub_modules
 from utils.apps import validate_app_endpoints_for_reenable
 from utils import webhooks as webhooks_module
 
+pytestmark = pytest.mark.usefixtures('public_dns')
+
+
+def _logical_url(url, kwargs):
+    """The URL a probe was meant for: requests are pinned to the resolved IP and carry the host in `Host`."""
+    from urllib.parse import urlsplit
+
+    host = (kwargs.get('headers') or {}).get('Host')
+    return urlsplit(url)._replace(netloc=host).geturl() if host else url
+
+
 _BACKEND = os.path.join(os.path.dirname(__file__), '..', '..')
 
 
@@ -927,7 +938,7 @@ class TestReEnableRouterBehavior:
         call_urls = []
 
         def mock_request(method, url, **kwargs):
-            call_urls.append((method, url))
+            call_urls.append((method, _logical_url(url, kwargs)))
             resp = MagicMock()
             resp.status_code = 200
             return resp
@@ -979,7 +990,7 @@ class TestReEnableRouterBehavior:
         probed_urls = []
 
         def mock_request(method, url, **kwargs):
-            probed_urls.append(url)
+            probed_urls.append(_logical_url(url, kwargs))
             resp = MagicMock()
             resp.status_code = 200
             return resp
@@ -998,7 +1009,7 @@ class TestReEnableRouterBehavior:
         probed_urls = []
 
         def mock_request(method, url, **kwargs):
-            probed_urls.append(url)
+            probed_urls.append(_logical_url(url, kwargs))
             resp = MagicMock()
             resp.status_code = 200
             return resp
@@ -1017,7 +1028,7 @@ class TestReEnableRouterBehavior:
         probed_urls = []
 
         def mock_request(method, url, **kwargs):
-            probed_urls.append(url)
+            probed_urls.append(_logical_url(url, kwargs))
             resp = MagicMock()
             resp.status_code = 200
             return resp

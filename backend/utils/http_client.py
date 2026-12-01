@@ -42,6 +42,11 @@ def _is_unsafe_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     mapped = getattr(ip, 'ipv4_mapped', None)
     if mapped is not None:
         ip = mapped
+    # 6to4 (2002::/16) and Teredo (2001::/32) embed an IPv4 target; judge that
+    # address too instead of relying on the runtime's is_private table.
+    embedded = getattr(ip, 'sixtofour', None) or (getattr(ip, 'teredo', None) or (None, None))[1]
+    if embedded is not None and _is_unsafe_ip(embedded):
+        return True
     if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NETWORK:
         return True
     return (
@@ -157,6 +162,18 @@ def safe_request_target(url: str) -> tuple[str, dict]:
     for anything private/loopback/link-local/reserved/unresolvable."""
     resolved_ip = assert_public_http_url(url)
     return pin_to_resolved_ip(url, resolved_ip)
+
+
+async def safe_request_target_async(url: str) -> tuple[str, dict]:
+    """`safe_request_target` with the blocking DNS lookup off the event loop.
+
+    For developer-controlled URLs (MCP servers, chat tools, manifests): request
+    the returned pinned URL with the returned headers/extensions merged in, and
+    never follow redirects, or the guard can be stepped around.
+    """
+    from utils.executors import db_executor, run_blocking
+
+    return await run_blocking(db_executor, safe_request_target, url)
 
 
 def safe_request_targets(url: str) -> list[tuple[str, dict]]:
