@@ -77,7 +77,7 @@ from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
-from utils.sync import legacy_dark
+from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
 from utils.batch_pipeline.retention import batch_artifact_authorize
@@ -960,7 +960,7 @@ async def accept_upload(
             vendor_table=vendor_table,
             store=store,
             priority=int(seed.priority),
-            sync_predecessor=sync_predecessor,
+            sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
         )
         # Contract (c): admission records the route it actually takes. A unit that
         # stays on Parakeet keeps only the BYOK funding decision (lane 6's dispatch

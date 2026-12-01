@@ -18,6 +18,7 @@ from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
 from utils.batch_pipeline import vendor_route_metrics as m
 from utils.batch_pipeline.provider_stt_admission import PENDING as PROVIDER_PENDING
+from utils.sync.lanes import SyncLane
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.observability.reasons import VendorHealthReason, VendorRouteReason as Reason
 
@@ -217,15 +218,31 @@ def test_sync_predecessor_route_matrix(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'sync_predecessor,saturated,expected_provider,expected_stamp',
-    [(True, True, True, False), (True, False, False, False), (False, True, False, True)],
+    'lane,recording_age_seconds,priority,sync_predecessor,saturated,expected_provider,expected_stamp',
+    [
+        (SyncLane.FRESH, 0, Priority.FRESH, True, True, True, False),
+        (SyncLane.FRESH, 0, Priority.FRESH, True, False, False, False),
+        (SyncLane.FRESH, 0, Priority.FRESH, False, True, False, True),
+        pytest.param(SyncLane.FRESH, 3600, Priority.RECENT, True, True, True, False, id='saturated-recent-fresh'),
+        pytest.param(
+            SyncLane.BACKFILL, 86400, Priority.RECENT, True, True, False, True, id='saturated-recent-backfill'
+        ),
+    ],
 )
 async def test_sync_predecessor_enqueue_boundary(
-    monkeypatch, sync_predecessor, saturated, expected_provider, expected_stamp
+    monkeypatch, lane, recording_age_seconds, priority, sync_predecessor, saturated, expected_provider, expected_stamp
 ):
     _cohort(monkeypatch)
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', 'fresh,recent')
-    monkeypatch.setattr(gpu_overflow, 'saturated', lambda *_: saturated)
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'true')
+    sampled_priorities = []
+
+    def backlog(_store, sampled_priority):
+        sampled_priorities.append(sampled_priority)
+        return saturated
+
+    monkeypatch.setattr(gpu_overflow, 'saturated', backlog)
     monkeypatch.setattr(intake, 'accept_upload', partial(intake.accept_upload, sync_predecessor=sync_predecessor))
     store, dispatches = MemoryStore(), []
     store.namespace = 'batch_pipeline_dev'
@@ -261,11 +278,15 @@ async def test_sync_predecessor_enqueue_boundary(
         batch_percent=100.0,
         stop_after_staging=False,
         store=store,
+        lane=lane.value,
+        recording_age_seconds=recording_age_seconds,
     )
     assert response.status_code == 202
     assert len(staged) == 1
     segment = staged[0].segment_id
     job = store.rows['jobs', segment]
+    assert job['priority'] == int(priority)
+    assert sampled_priorities == ([int(priority)] if sync_predecessor and lane is SyncLane.FRESH else [])
     assert job['state'] == (PROVIDER_PENDING if expected_provider else 'ready')
     assert job['requires_compute_admission'] is not expected_provider
     assert ('overflow_language' in job) is expected_stamp
