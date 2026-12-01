@@ -156,13 +156,8 @@ class LiveAudioArchive:
                 raise RuntimeError('server batch capture owner unavailable before first audio')
             self._server_audio_marked.add(conversation_id)
         # Queue bounded commits ahead of pusher's batched upload without
-        # stalling capture/STT clocks. Uncommitted data never retires PCM.
-        if (
-            (self.durable or (self._admitted(request.uid, 'STOP_PCM') and self._admitted(request.uid, 'READ')))
-            and pack.start is not None
-            and pack.end is not None
-            and pack.end - pack.start >= 60 - 0.0001
-        ):
+        # stalling capture/STT clocks.
+        if self.durable and pack.start is not None and pack.end is not None and pack.end - pack.start >= 60 - 0.0001:
             await self.flush(channel)
 
     def _disable(self, reason: str):

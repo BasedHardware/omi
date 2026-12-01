@@ -603,11 +603,6 @@
       "review_by": "2026-12-06",
       "reason": "Preserve the saturation backlog threshold pending a permanent budget slot on SCA-3850"
     },
-    "BATCH_VENDOR_OVERFLOW_PRIORITIES": {
-      "owner": "Pipeline / Omi Control Owners (Sol)",
-      "review_by": "2026-12-06",
-      "reason": "Preserve operator control over overflow eligibility by priority pending a permanent budget slot on SCA-3850"
-    },
     "BATCH_VENDOR_ROUTE_TABLE": {
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",

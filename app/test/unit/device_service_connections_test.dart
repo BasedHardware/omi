@@ -247,6 +247,38 @@ void main() {
     expect(built[glassId]!.transport.disposed, isFalse);
   });
 
+  test('a device the accessory picker authorized connects without a scan or a saved entry', () async {
+    const pickedId = 'A1B2C3D4-0000-4000-8000-0000000000AA';
+    expect(await service.ensureConnection(pickedId, force: true), isNull, reason: 'unknown ids still do nothing');
+
+    service.addAuthorizedDevice(_device(pickedId, type: DeviceType.limitless));
+    final connection = await service.ensureConnection(pickedId, force: true);
+
+    expect(connection?.status, DeviceConnectionState.connected);
+    expect(built[pickedId]!.device.type, DeviceType.limitless);
+  });
+
+  test('forgetting a device also gives it back to the accessory setup', () async {
+    final removed = <String>[];
+    final accessoryService = DeviceService(
+      connectionBuilder: (device) => built[device.id] = _FakeConnection(device),
+      removeAccessory: (id) async {
+        removed.add(id);
+        return true;
+      },
+    );
+    await accessoryService.ensureConnection(audioId, force: true);
+    await accessoryService.forgetDevice(audioId);
+    expect(removed, [audioId]);
+
+    mockBleHostApi('unmanageDevice');
+    final failing = DeviceService(
+      connectionBuilder: (device) => _FakeConnection(device),
+      removeAccessory: (_) async => throw StateError('session gone'),
+    );
+    await failing.forgetDevice(glassId); // a failed removal never strands the forget
+  });
+
   test('stopping the service tears down every connection', () async {
     await service.ensureConnection(audioId, force: true);
     await service.ensureConnection(glassId, force: true);

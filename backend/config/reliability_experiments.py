@@ -40,6 +40,7 @@ COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
+STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -144,6 +145,20 @@ EXPERIMENTS = {
         'exception to "client-authored text is display only": phone-authored words reach the summary prompt, '
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
+    ),
+    STAGE_QUEUES_FLAG_KEY: (
+        'A rollout switch, not a behaviour change: it only chooses where the next stage of an account\'s '
+        'conversation work runs (utils/conversations/v3/handoff.py is its one reader). On, the grouping task '
+        '(grouping, outline and title, queue conversations-v3) enqueues one task per owed summary to '
+        'conversations-v3-summary instead of writing the summaries itself (the rewrite of an automatic '
+        'conversation\'s summary goes to conversations-v3-memory, the lowest priority, and a user-ended '
+        'conversation\'s summary to conversations-v3-user); a summary leaves memory extraction '
+        'owed on the conversation (v3_memory_pending) and a task on conversations-v3-memory does it; and a wake '
+        'that carries a user End goes to conversations-v3-user, where one task groups the account and writes the '
+        'summary of the user-ended conversation back to back. An enqueue that fails (a queue that does not exist '
+        'yet included) runs the stage in the current task, counted as a fallback. Handlers never read the switch: '
+        'they do whatever is owed, so switching an account either way strands nothing. Off, every stage runs '
+        'inside the grouping task on the shared queue, as before.'
     ),
 }
 

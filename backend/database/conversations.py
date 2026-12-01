@@ -2924,7 +2924,51 @@ def get_home_hybrid_conversations(
     return [*recent_rows, *tail_rows]
 
 
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+def _prepare_mcp_conversation_for_read(data, uid):
+    raw = data.get('transcript_segments')
+    if transcript_multipart.is_multipart(raw):
+        from google.api_core.exceptions import GoogleAPICallError
+
+        try:
+            # Resolve explicitly so an unavailable child cannot become an empty page.
+            data['transcript_segments'] = decode_transcript_segments_blob(uid, raw, True)
+        except (transcript_pointer.TranscriptPointerError, TranscriptSegmentsDecodeError, GoogleAPICallError):
+            data.pop('transcript_segments')
+            data['_mcp_transcript_unavailable'] = True
+    prepared = prepare_conversation_for_read(data, uid)
+    if prepared is not None:
+        prepared.pop('transcript_correction_overlay', None)
+    return prepared
+
+
+def _mcp_multipart_revision(uid: str, client: Any, doc_id: str, data: Dict[str, Any], raw: Any) -> Optional[str]:
+    from google.api_core.exceptions import GoogleAPICallError
+
+    from database import review_store
+    from utils.agent_capabilities.transcripts import load_overlay_document
+
+    try:
+        manifest = transcript_multipart.Manifest.parse(raw)
+        if manifest.conversation_id != doc_id:
+            return None
+        correction_digest = None
+        if data.get('has_transcript_corrections'):
+            overlay = data.get('transcript_correction_overlay')
+            if overlay is None:
+                # Bind and render from the same legacy side document snapshot.
+                overlay = load_overlay_document(uid, doc_id, firestore_client=client)
+                data['transcript_correction_overlay'] = overlay
+            correction_digest = review_store.fingerprint(overlay)
+    except (transcript_multipart.InvalidMultipartTranscript, review_store.ReviewConflict, GoogleAPICallError):
+        return None
+    return manifest.paging_revision(
+        enhanced=data.get('data_protection_level') == 'enhanced',
+        compressed=bool(data.get('transcript_segments_compressed')),
+        correction_digest=correction_digest,
+    )
+
+
+@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read)
 def get_mcp_conversations_by_id(
     uid: str,
     conversation_ids: List[str],
@@ -2933,8 +2977,9 @@ def get_mcp_conversations_by_id(
     include_discarded: bool = False,
     firestore_client: Any = None,
     extra_field_paths: Optional[List[str]] = None,
+    expected_transcript_revision: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Return MCP card fields, optionally with transcript blobs, without photos or other result payloads."""
+    """Return MCP card fields and transcript. An empty expected revision is a legacy inline cursor."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     conversations_ref = client.collection('users').document(uid).collection(conversations_collection)
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversation_ids]
@@ -2955,9 +3000,20 @@ def get_mcp_conversations_by_id(
             continue
         if not is_visible_conversation(data, include_discarded=include_discarded, presentation=True):
             continue
-        if transcript_multipart.is_multipart(data.get('transcript_segments')):
-            revision = firestore_revision_datetime(doc.update_time)
-            data['_mcp_multipart_revision'] = revision.isoformat() if revision else None
+        raw = data.get('transcript_segments')
+        revision = None
+        if transcript_multipart.is_multipart(raw):
+            if not data.get('is_locked'):
+                revision = _mcp_multipart_revision(uid, client, doc.id, data, raw)
+                if revision is None:
+                    data['_mcp_transcript_unavailable'] = True
+                else:
+                    data['_mcp_multipart_revision'] = revision
+            if revision is None:
+                data.pop('transcript_segments')
+        if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
+            # The handler still checks current visibility and access before it returns restart.
+            data.pop('transcript_segments', None)
         data.setdefault('id', doc.id)
         conversations_by_id[str(data['id'])] = data
     return [
