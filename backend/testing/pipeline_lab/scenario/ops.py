@@ -185,6 +185,7 @@ class ScenarioOps(ProductV3Ops):
         self.stand_ins: dict[str, int] = {}
         self.stand_in_sources: dict[str, dict[str, int]] = {}  # stand-in -> words source -> count
         self.stt_sources: dict[str, str] = {}  # label -> cassette source, for audio_file recordings
+        self.stt_routes: dict[str, dict[str, Any]] = {}  # label -> what STT routing decided, when routing is on
         self.finish_taps: list[dict[str, Any]] = []  # one row per Finish tap (checks.finish_tap_row)
         self.transcribe_calls = 0  # fast-finish STT provider calls (budget vendor_calls.stt)
         self.seeded: set[str] = set()  # handles of ``seed`` history rows: not the run's conversations
@@ -539,9 +540,10 @@ class ScenarioOps(ProductV3Ops):
             return self.home.write_home_snapshot(at)
 
     def facts(self) -> dict[str, Any]:
-        """What the non-snapshot checks read (``checks.evaluate``): fast-finish outcomes and Finish taps."""
+        """What the non-snapshot checks read (``checks.evaluate``): fast-finish outcomes, STT routes, Finish taps."""
         return {
             'fast_finish': dict(self.fast_finish_outcomes),
+            'stt_routes': dict(self.stt_routes),
             'finish_taps': list(self.finish_taps),
             'queues': self.tasks.stats() if self.tasks is not None else {},
         }
