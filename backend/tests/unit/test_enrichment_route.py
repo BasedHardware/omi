@@ -94,14 +94,27 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
     assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token  # the queue retry reclaims
 
 
-def test_pending_go_admission_retries_then_retires_after_go_completes(rows, client, sweep_query, monkeypatch):
+@pytest.mark.parametrize(
+    'endpoint, kind, processed_body',
+    [
+        ('/v2/enrichment/run', 'enrichment', {'status': 'done', 'reason': 'processed'}),
+        ('/v1/conversation-finalization-jobs/run', 'sync_reprocess', {'status': 'processed'}),
+    ],
+)
+@pytest.mark.parametrize('structured', [SUMMARY.structured, {}], ids=['summary', 'empty-projection'])
+def test_pending_go_admission_retries_then_retires_after_go_completes(
+    rows, client, sweep_query, monkeypatch, endpoint, kind, processed_body, structured
+):
     from utils.sync import go_finalization
 
     state_rows, tasks = rows
     source = {'finalization_engine': 'pending', 'finalization_owner_epoch': 1, 'sync_content_revision': 3}
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: dict(source))
     monkeypatch.setattr(callback.conversations_db, 'get_conversation_raw_snapshot', lambda *_args, **_kwargs: source)
-    monkeypatch.setattr(callback, 'deserialize_conversation', lambda _: SUMMARY)
+    monkeypatch.setattr(callback, 'deserialize_conversation', lambda _: SimpleNamespace(structured=structured))
+    monkeypatch.setattr(batch_enrichment, 'discard_blocked', lambda _row_id: False)
+    empty_failure = Mock(return_value=EmptyFailureOutcome.OWNER_MISMATCH)
+    monkeypatch.setattr(summary_processing, 'record_empty_failure', empty_failure)
     process = Mock()
     monkeypatch.setattr(callback, 'process_conversation', process)
     now = 600.0
@@ -118,14 +131,16 @@ def test_pending_go_admission_retries_then_retires_after_go_completes(rows, clie
     monkeypatch.setattr(go_finalization, 'admit_pending', admit)
     state_rows[KEY]['summary_deadline_at'] = 1800.0
     original = deepcopy(state_rows[KEY])
-    payload = {'kind': 'enrichment', 'key': KEY, 'task_token': original['task_token']}
+    payload = {'kind': kind, 'key': KEY, 'task_token': original['task_token']}
 
-    assert client.post('/v2/enrichment/run', json=payload).status_code == 409
+    assert client.post(endpoint, json=payload).status_code == 409
     assert state_rows[KEY]['task_token'] == original['task_token']
+    now = max(now, state_rows[KEY]['lease_until'])
     admit.side_effect = bind
-    assert client.post('/v2/enrichment/run', json=payload).status_code == 409
+    assert client.post(endpoint, json=payload).status_code == 409
     assert admit.call_count == 2
-    assert client.post('/v2/enrichment/run', json=payload).json() == {'status': 'deferred', 'reason': 'not_due'}
+    now = max(now, state_rows[KEY]['lease_until'])
+    assert client.post(endpoint, json=payload).json()['status'] == 'deferred'
     assert reprocess.ownership_parked(state_rows[KEY])
     for field in ('document_id', 'uid', 'conversation_id', 'first_pending_at', 'summary_deadline_at', 'dispatch'):
         assert state_rows[KEY].get(field) == original.get(field)
@@ -144,9 +159,14 @@ def test_pending_go_admission_retries_then_retires_after_go_completes(rows, clie
     source['go_finalization_custody']['go_fanout_sync_revision'] = 3
     assert reprocess.sweep(now=now)['repaired'] == 1
     assert tasks[-1]['task_token'] != original['task_token']
-    result = client.post('/v2/enrichment/run', json={**payload, 'task_token': tasks[-1]['task_token']})
-    assert result.json() == {'status': 'done', 'reason': 'processed'}
-    assert state_rows.get(KEY, {}).get('dormant', True)
+    resumed_payload = {**payload, 'task_token': tasks[-1]['task_token']}
+    assert client.post(endpoint, json=payload).json()['status'] == 'stale'
+    assert client.post(endpoint, json=resumed_payload).json() == processed_body
+    if structured:
+        assert state_rows[KEY]['dormant'] and state_rows[KEY]['summary_seen']
+    else:
+        assert KEY not in state_rows
+    empty_failure.assert_not_called()
     process.assert_not_called()
 
 

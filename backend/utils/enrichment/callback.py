@@ -68,6 +68,8 @@ def enrich_conversation(
     context = PROCESS_CONTEXT.get()
     if conversation_data is not None and not python_owns_finalization(conversation_data):
         if go_finalization.completed_revision(conversation_data):
+            if context is not None and not user_selected and not first_week_forced and REPAIR_CONTEXT.get() is None:
+                context['completed_go_revision'] = True
             return sync_result('no_op', deserialize_conversation(conversation_data))
         go_finalization.release_for_python(uid, conversation_id, conversation_data)
         conversation_data = conversations_db.get_conversation(
