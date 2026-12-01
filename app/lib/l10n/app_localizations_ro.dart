@@ -16213,6 +16213,91 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Folosești alt dispozitiv? Vezi toate dispozitivele compatibile';
 
   @override
+  String get connectAgentChatApps => 'Aplicații de chat';
+
+  @override
+  String get connectClaudeTitle => 'Conectează Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Durează aproximativ un minut. Adaugi Omi o singură dată în Claude și îl poți folosi pe telefon și pe computer.';
+
+  @override
+  String get connectClaudeStepCopy => 'Copiem linkul serverului Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Linkul va fi în clipboard când se deschide Claude.';
+
+  @override
+  String get connectClaudeStepAdd => 'Lipește-l într-un conector personalizat';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude se deschide la „Adaugă un conector personalizat”. Dă-i numele Omi și lipește linkul.';
+
+  @override
+  String get connectClaudeStepApprove => 'Atinge Adaugă, apoi Conectează și autentifică-te în Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Folosește același cont ca aici, apoi revino. Verificăm automat conexiunea.';
+
+  @override
+  String get connectClaudeOpen => 'Copiază linkul și deschide Claude';
+
+  @override
+  String get disconnectClaude => 'Deconectează Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Deconectezi Claude?';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'Claude nu va mai putea accesa amintirile, conversațiile sau sarcinile tale din Omi.';
+
+  @override
+  String get connectAiPromptTitle => 'Folosește Omi cu AI-ul pe care îl folosești deja';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Conectează-l o singură dată, apoi întreabă despre conversațiile, amintirile și sarcinile tale.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'O atingere';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Aproximativ un minut';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Nu folosesc instrumente AI';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Dacă Claude solicită un OAuth Client ID, introdu $clientId și lasă secretul clientului necompletat.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Te poți conecta oricând din Setări › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor și altele';
+
+  @override
+  String get connectAiPromptGearHint => 'Conectează ChatGPT, Claude sau agenții tăi oricând din Setări.';
+
+  @override
+  String get recapNotifyTitle => 'Rezumatul tău zilnic este gata';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi îți face rezumatul zilei: cele mai importante momente, decizii și sarcini. Activează notificările ca să primești fiecare rezumat imediat ce este gata.';
+
+  @override
+  String get recapNotifyAllow => 'Activează notificările';
+
+  @override
   String get livePreviewLiveTextReason => 'Vezi cum apar cuvintele tale în timp ce vorbești.';
 
   @override

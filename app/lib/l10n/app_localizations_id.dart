@@ -16161,6 +16161,89 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Menggunakan perangkat lain? Lihat semua perangkat yang didukung';
 
   @override
+  String get connectAgentChatApps => 'Aplikasi chat';
+
+  @override
+  String get connectClaudeTitle => 'Hubungkan Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Perlu sekitar satu menit. Tambahkan Omi sekali di Claude, lalu Omi bisa digunakan di ponsel dan komputer Anda.';
+
+  @override
+  String get connectClaudeStepCopy => 'Kami menyalin tautan server Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Tautan ada di papan klip saat Claude terbuka.';
+
+  @override
+  String get connectClaudeStepAdd => 'Tempelkan ke konektor kustom';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude akan membuka formulir Tambahkan konektor kustom. Beri nama Omi, lalu tempelkan tautannya.';
+
+  @override
+  String get connectClaudeStepApprove => 'Ketuk Tambahkan, lalu Hubungkan, dan masuk ke Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Gunakan akun yang sama seperti yang Anda gunakan di sini, lalu kembali. Kami akan memeriksa koneksi secara otomatis.';
+
+  @override
+  String get connectClaudeOpen => 'Salin Tautan dan Buka Claude';
+
+  @override
+  String get disconnectClaude => 'Putuskan Koneksi Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Putuskan koneksi Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude tidak lagi dapat membaca memori, percakapan, atau tugas Omi Anda.';
+
+  @override
+  String get connectAiPromptTitle => 'Gunakan Omi di AI yang sudah Anda pakai';
+
+  @override
+  String get connectAiPromptSubtitle => 'Hubungkan sekali, lalu tanyakan tentang percakapan, memori, dan tugas Anda.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Sekali ketuk';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Sekitar satu menit';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Saya Tidak Menggunakan Alat AI';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Jika Claude meminta OAuth Client ID, masukkan $clientId dan biarkan client secret kosong.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Anda dapat menghubungkan kapan saja di Pengaturan › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, dan lainnya';
+
+  @override
+  String get connectAiPromptGearHint => 'Hubungkan ChatGPT, Claude, atau agen Anda kapan saja di Pengaturan.';
+
+  @override
+  String get recapNotifyTitle => 'Rekap harian Anda siap';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi merangkum harimu: hal-hal penting, keputusan, dan tugas. Aktifkan notifikasi agar Anda menerima setiap rangkuman begitu siap.';
+
+  @override
+  String get recapNotifyAllow => 'Aktifkan notifikasi';
+
+  @override
   String get livePreviewLiveTextReason => 'Lihat kata-kata Anda muncul saat Anda berbicara.';
 
   @override

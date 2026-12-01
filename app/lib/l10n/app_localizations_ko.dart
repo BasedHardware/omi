@@ -15909,6 +15909,85 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingHelpOtherDevices => '다른 기기를 사용하시나요? 지원되는 기기 모두 보기';
 
   @override
+  String get connectAgentChatApps => '채팅 앱';
+
+  @override
+  String get connectClaudeTitle => 'Claude 연결';
+
+  @override
+  String get connectClaudeSubtitle => '약 1분이면 됩니다. Claude에 Omi를 한 번 추가하면 휴대폰과 컴퓨터에서 모두 사용할 수 있습니다.';
+
+  @override
+  String get connectClaudeStepCopy => 'Omi 서버 링크를 복사합니다';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Claude가 열릴 때 링크가 클립보드에 복사되어 있습니다.';
+
+  @override
+  String get connectClaudeStepAdd => '맞춤 커넥터에 붙여넣기';
+
+  @override
+  String get connectClaudeStepAddBody => 'Claude에서 맞춤 커넥터 추가 화면이 열립니다. 이름을 Omi로 지정하고 링크를 붙여넣으세요.';
+
+  @override
+  String get connectClaudeStepApprove => '추가를 누른 다음 연결을 누르고 Omi에 로그인하세요';
+
+  @override
+  String get connectClaudeStepApproveBody => '여기서 사용하는 계정으로 로그인한 다음 앱으로 돌아오세요. 연결은 자동으로 확인됩니다.';
+
+  @override
+  String get connectClaudeOpen => '링크 복사 후 Claude 열기';
+
+  @override
+  String get disconnectClaude => 'Claude 연결 해제';
+
+  @override
+  String get disconnectClaudeQuestion => 'Claude 연결을 해제할까요?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude에서 더 이상 Omi의 기억, 대화, 작업을 읽을 수 없습니다.';
+
+  @override
+  String get connectAiPromptTitle => '이미 사용 중인 AI에 Omi 연결하기';
+
+  @override
+  String get connectAiPromptSubtitle => '한 번 연결하면 대화, 기억, 작업에 대해 물어볼 수 있습니다.';
+
+  @override
+  String get connectAiPromptChatGptDetail => '한 번 탭';
+
+  @override
+  String get connectAiPromptClaudeDetail => '약 1분';
+
+  @override
+  String get connectAiPromptNoAiTools => 'AI 도구를 사용하지 않아요';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Claude에서 OAuth 클라이언트 ID를 요청하면 $clientId를 입력하고 클라이언트 시크릿은 비워 두세요.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return '설정 › $destination에서 언제든지 연결할 수 있습니다.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor 등';
+
+  @override
+  String get connectAiPromptGearHint => '설정에서 언제든지 ChatGPT, Claude 또는 에이전트를 연결할 수 있습니다.';
+
+  @override
+  String get recapNotifyTitle => '오늘의 요약이 준비됐어요';
+
+  @override
+  String get recapNotifyBody => 'Omi가 하루의 주요 내용, 결정 사항, 작업을 요약해 드려요. 요약이 준비되는 즉시 받으려면 알림을 켜세요.';
+
+  @override
+  String get recapNotifyAllow => '알림 켜기';
+
+  @override
   String get livePreviewLiveTextReason => '말하는 대로 내 말이 화면에 표시됩니다.';
 
   @override
