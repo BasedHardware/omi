@@ -200,6 +200,22 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
         # whether the stored transcript can participate in this pass.
         data = {key: value for key, value in data.items() if key != 'transcript_segments'}
         segments = []
+    elif (
+        raw_transcript
+        and data.get('transcript_segments_compressed')
+        and (
+            isinstance(raw_transcript, bytes)
+            or (isinstance(raw_transcript, str) and data.get('data_protection_level') == 'enhanced')
+        )
+    ):
+        # Keep the authenticated, unrevealed JSON for the normal reader. Its timed sidecar and privacy
+        # filters must still run on the original segment fields. A strict read also reports rejected sidecars.
+        from utils.conversations.speaker_grouping_storage import FIELD, reveal_segments
+
+        segments = conversations.decode_transcript_segments_blob(uid, raw_transcript, True, require_decryption=True)
+        if any(isinstance(segment, dict) and FIELD in segment for segment in segments):
+            reveal_segments([dict(segment) if isinstance(segment, dict) else segment for segment in segments], uid)
+        data = {**data, 'transcript_segments': segments}
     else:
         segments = conversations.decode_transcript_segments_verified(
             uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
@@ -221,10 +237,13 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
 
 
 def _decode_builder_candidate(uid, snapshot, *, defer_multipart, raw=None):
-    if defer_multipart:
-        data = (snapshot.to_dict() or {}) if raw is None else raw
-        if transcript_multipart.is_multipart(data.get('transcript_segments')):
-            return decode_row(uid, snapshot, data=data, defer_multipart=True)
+    if raw is None and not defer_multipart:
+        return decode_row(uid, snapshot)
+    data = (snapshot.to_dict() or {}) if raw is None else raw
+    if defer_multipart and transcript_multipart.is_multipart(data.get('transcript_segments')):
+        return decode_row(uid, snapshot, data=data, defer_multipart=True)
+    if isinstance(data.get('transcript_segments'), (bytes, str)):
+        return decode_row(uid, snapshot, data=data)
     return decode_row(uid, snapshot)
 
 
@@ -323,7 +342,12 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         and raw.get('started_at')
     ):
         try:
-            row = decode_row(uid, snapshot)
+            # Inline blobs are immutable. Uncompressed lists are mutated by strict sidecar reveal and
+            # must stay independent from the raw snapshot used by the failure and source-fence paths.
+            if isinstance(raw.get('transcript_segments'), (bytes, str)):
+                row = decode_row(uid, snapshot, data=dict(raw))
+            else:
+                row = decode_row(uid, snapshot)
         except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
             row = None
         if row is not None:
