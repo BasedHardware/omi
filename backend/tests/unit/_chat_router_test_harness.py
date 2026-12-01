@@ -164,6 +164,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     redis_db.r = MagicMock()
 
     executors = install('utils.executors', ModuleType('utils.executors'))
+    executors.get_executor_metrics = MagicMock(return_value=[])
     executors.critical_executor = MagicMock()
     executors.db_executor = MagicMock()
     executors.llm_executor = MagicMock()
