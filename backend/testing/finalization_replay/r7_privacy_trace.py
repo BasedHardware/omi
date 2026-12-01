@@ -28,8 +28,10 @@ class PrivacySources:
 def privacy_call_site(*, write=False):
     write_probe = sys.modules.get('database.firestore_write_probe') if write else None
     frame = sys._getframe(1)
+    fallback = ''
     while frame:
         module = frame.f_globals.get('__name__', '')
+        name = frame.f_code.co_name
         if (
             module.startswith(('database.', 'utils.', 'routers.', 'llm_gateway.'))
             and module
@@ -38,11 +40,23 @@ def privacy_call_site(*, write=False):
                 'database.firestore_write_probe',
                 'database.privacy_check_metrics',
             }
-            and not (write_probe and write_probe._is_write_plumbing(module, frame.f_code.co_name))
+            and not (write_probe and write_probe._is_write_plumbing(module, name))
         ):
-            return f'{module}::{frame.f_code.co_qualname}'
+            site = f'{module}::{frame.f_code.co_qualname}'
+            if not fallback:
+                fallback = site
+            if not (
+                (
+                    module == 'database.batch_pipeline_privacy'
+                    and frame.f_code.co_qualname.startswith(
+                        ('_assert_batch_write_allowed', 'assert_batch_write_allowed')
+                    )
+                )
+                or (module == 'database._client' and name == 'run_transactional')
+            ):
+                return site
         frame = frame.f_back
-    return ''
+    return fallback
 
 
 @contextmanager
