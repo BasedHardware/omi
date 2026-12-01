@@ -18,6 +18,8 @@ from config.batch_pipeline import (
     recovered_merge_release_enabled,
     recovery_owner_only_enabled,
     recovery_dispatch_interval_seconds,
+    recovery_fresh_window_seconds,
+    RECOVERY_WINDOW_DISPATCH_WORKERS,
     projection_hold_recovery_enabled,
     projection_outbox_enabled,
     serving_metrics_min_refresh_seconds,
@@ -356,6 +358,30 @@ class Serving:
         if self.recovery is None or not self._leads(True):
             return None
         return self.recovery.sweep()
+
+    async def dispatch_fresh_recovery(self):
+        """Window-loop tick: hand lately refused units to recovery, a few side by side, on the
+        maintenance leader. Runs beside ``dispatch_recovery``, which is unchanged; nothing happens
+        unless the fresh window is set."""
+        recovery = self.recovery
+        if recovery is None or not recovery_fresh_window_seconds():
+            return None
+        if not await run_blocking(sync_executor, self._leads, True):
+            return None
+        if not recovery.begin_window_pass():
+            return {}  # The previous window pass of this instance is still dispatching.
+        try:
+            candidates = await run_blocking(sync_executor, recovery.plan_windows)
+            gate = asyncio.Semaphore(RECOVERY_WINDOW_DISPATCH_WORKERS)
+
+            async def hand_over(candidate):
+                # Orchestrated here so no worker thread waits on another (executor rules).
+                async with gate:
+                    return await run_blocking(sync_executor, recovery.dispatch_candidate, candidate)
+
+            return recovery.tally(await asyncio.gather(*(hand_over(candidate) for candidate in candidates)))
+        finally:
+            recovery.end_window_pass()
 
     def sweep_held_dead_letters(self, *, periodic=False):
         if not batch_held_dead_letter_enabled() or not self._leads(periodic):
@@ -802,6 +828,25 @@ def start_serving_from_env():
             except asyncio.TimeoutError:
                 pass
 
+    async def dispatch_fresh_recovery():
+        # Lately refused units get a pass of their own, so the document-order sweep above keeps
+        # its pace and its duties whether or not this is on. Idle unless the fresh window is set.
+        while not stop.is_set():
+            interval = recovery_dispatch_interval_seconds()
+            if interval > 0 and recovery_fresh_window_seconds():
+                try:
+                    service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                    await service.dispatch_fresh_recovery()
+                except Exception as error:
+                    logging.getLogger(__name__).error(
+                        'event=batch_serving action=fresh_recovery_dispatch outcome=retry exception_type=%s',
+                        type(error).__name__,
+                    )
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=interval if interval > 0 else 20)
+            except asyncio.TimeoutError:
+                pass
+
     async def drain_upload_holds():
         from utils.batch_pipeline.upload_coalescing import drain as drain_uploads
 
@@ -841,6 +886,7 @@ def start_serving_from_env():
                     _supervise_allowance_holds(stop),
                     drain(),
                     dispatch_recovery(),
+                    dispatch_fresh_recovery(),
                     _supervise_held_dead_letters(stop),
                     drain_upload_holds(),
                     _supervise_fresh_guard(stop),

@@ -15,6 +15,12 @@ window for the derived `account_operations` receipts. Preview it with
 The policy applies to `expires_at` on receipts. The owner row and durable epoch
 head keep their existing lifetime.
 
+`language-decision-retention.json` separately declares the seven-day TTL on
+`language_decisions`, the content-free sticky multilingual LID decision per
+conversation that sync intake reuses instead of probing again. Preview it with
+`scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/language-decision-retention.json`.
+Readers ignore an expired row, so the policy only reclaims storage.
+
 Encrypted staged audio/result objects are erased 24 hours after successful
 projection. `expire_completed_segment` arms cleanup only once the projection is
 ready; the maintenance pump drains `cleanup_completed_artifacts`. Receipt TTL is

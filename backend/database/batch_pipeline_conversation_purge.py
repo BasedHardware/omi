@@ -55,6 +55,8 @@ DEPENDENT_TABLES = (
     'coalesce_groups',
     'coalesce_sources',
     'coalesce_heads',
+    # Appended last: a resumed checkpoint names tables by index, so earlier positions never move.
+    'language_decisions',
 )
 # A unit stops starting rows at either bound; each row is a few bounded RPCs.
 UNIT_MAX_ROWS = 10
