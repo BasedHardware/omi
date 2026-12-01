@@ -199,7 +199,8 @@ named (`label`). Every field of one row must hold for the same conversation.
 
 **Queues, switches and failures.** By default a loopback queue has no limit, a task takes no time and a failed
 task is not delivered again. A scenario's `queues` block turns on the queue model (`v3/tasks.py`): `limits` gives
-a queue `slots` (tasks run at once), `min_backoff` / `max_backoff` and `max_attempts`; `missing` names queues
+a queue `slots` (tasks run at once), `min_backoff` / `max_backoff`, `max_attempts` and `lose` (the first N tasks
+created there are accepted and never delivered: a lost task); `missing` names queues
 that do not exist (creating a task there fails as Cloud Tasks' `NotFound`); `cost` is how long a task holds its
 slot (`task` seconds plus `llm_call` seconds per request it made to the fake gateway); `filler` puts synthetic
 tasks into a queue that only hold a slot, standing in for other owners' work, so a backlog can be scripted. With

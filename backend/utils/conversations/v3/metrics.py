@@ -50,6 +50,11 @@ MEMORY_EXTRACTIONS = Counter(
     'Memory extractions owed by a summary pass that ran as their own stage, by outcome',
     ['outcome'],
 )
+MEMORY_SWEEPS = Counter(
+    'omi_conversations_v3_memory_sweeps_total',
+    'Owed memory extractions the periodic sweep found past their due time, by what it did with them',
+    ['outcome'],
+)
 STAGE_HANDOFFS = Counter(
     'omi_conversations_v3_stage_handoffs_total',
     'How a conversation stage was started after the one before it: enqueued to its queue or run in the same task',

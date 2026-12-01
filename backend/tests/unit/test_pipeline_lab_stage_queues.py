@@ -132,6 +132,16 @@ def test_a_missing_queue_refuses_the_task_as_cloud_tasks_does():
     assert tasks.pending() == 0 and tasks.stats() == {'gone': {'refused': 1}}
 
 
+def test_a_queue_that_loses_tasks_accepts_them_keeps_their_names_and_never_delivers_them():
+    tasks, clock = queue(q=QueueModel(lose=1))
+    assert tasks.enqueue('q', URL + MEMORY_PATH, 'a', {'uid': 'u', 'cid': 'c'}) is True  # the create succeeded
+    assert tasks.pending() == 0 and take(tasks, clock) is None
+    assert tasks.enqueue('q', URL + MEMORY_PATH, 'a', {'uid': 'u', 'cid': 'c'}) is False  # the name stays taken
+    assert tasks.enqueue('q', URL + MEMORY_PATH, 'b', {'uid': 'u', 'cid': 'c'}) is True  # only the first is lost
+    assert take(tasks, clock).name == 'b'
+    assert tasks.stats()['q'] == {'created': 2, 'duplicates': 1, 'lost': 1}
+
+
 # ---- the driver -----------------------------------------------------------------------------------
 
 
@@ -274,7 +284,10 @@ def test_the_queues_block_becomes_the_queue_model():
     parsed = scenario(
         queues={
             'cost': {'task': 1, 'llm_call': 8},
-            'limits': {'conversations-v3-summary': {'slots': 2, 'min_backoff': 5, 'max_attempts': 3}},
+            'limits': {
+                'conversations-v3-summary': {'slots': 2, 'min_backoff': 5, 'max_attempts': 3},
+                'conversations-v3-user': {'lose': 1},
+            },
             'missing': ['conversations-v3-memory'],
             'filler': [{'queue': 'conversations-v3', 'at': 60, 'tasks': 4, 'seconds': 300}],
         }
@@ -284,6 +297,7 @@ def test_the_queues_block_becomes_the_queue_model():
     assert models['default'] == QueueModel()
     assert models['queues']['conversations-v3-summary'] == QueueModel(slots=2, min_backoff=5, max_attempts=3)
     assert models['queues']['conversations-v3-memory'].missing is True
+    assert models['queues']['conversations-v3-user'] == QueueModel(lose=1)
     assert [(f.queue, f.at, f.tasks, f.seconds) for f in parsed.queues.filler] == [('conversations-v3', 60, 4, 300)]
     assert queue_models(scenario(queues={})) == {'queues': {}, 'default': QueueModel()}
 
@@ -293,6 +307,7 @@ def test_the_queues_block_becomes_the_queue_model():
     [
         {'limits': {'Bad Name': {'slots': 1}}},
         {'limits': {'q': {'slots': 0}}},
+        {'limits': {'q': {'lose': 0}}},
         {'limits': {'q': {'speed': 1}}},
         {'limits': {'q': {'slots': 1}}, 'missing': ['q']},
         {'filler': [{'queue': 'q', 'at': 0, 'tasks': 0, 'seconds': 10}]},
@@ -375,13 +390,14 @@ def test_stand_in_notes_name_filler_faults_and_scripted_model_failures():
     notes = stand_in_notes(
         {
             'stand_ins': {'memory_fault': 1},
-            'queues': {'conversations-v3': {'filler': 3, 'ran': 2}},
+            'queues': {'conversations-v3': {'filler': 3, 'ran': 2}, 'conversations-v3-memory': {'lost': 1}},
             'llm_failures': [{'model': 'm', 'status': 503, 'served': 2, 'left': 0}],
         }
     )
     assert {(row['name'], row['count']) for row in notes if row['count']} == {
         ('memory_fault', 1),
         ('queue_filler', 3),
+        ('queue_lost_tasks', 1),
         ('model_failures', 2),
     }
     assert all(row['text'] for row in notes)

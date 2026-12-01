@@ -134,6 +134,17 @@ def stand_in_notes(result: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "queues.filler), standing in for other owners' work in the same queue; they ran no product code.",
             }
         )
+    lost = sum(int(row.get('lost') or 0) for row in queues.values())
+    if lost:
+        out.append(
+            {
+                'name': 'queue_lost_tasks',
+                'count': lost,
+                'text': "A Cloud Tasks queue accepted tasks and never delivered them (the scenario's "
+                'queues.limits.<queue>.lose), standing in for tasks that used every delivery on refusals or were '
+                'purged; the refusals themselves were not played.',
+            }
+        )
     failed = sum(int(rule.get('served') or 0) for rule in result.get('llm_failures') or [])
     if failed:
         out.append(

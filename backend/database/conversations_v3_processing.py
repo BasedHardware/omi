@@ -690,6 +690,16 @@ MEMORY_CLAIM = timedelta(minutes=5)
 MEMORY_MAX_ATTEMPTS = 5
 MEMORY_PAGE = 64
 MEMORY_PENDING_FIELD = 'v3_memory_pending'
+# The sweep's clock (``due_memory``): when an owed extraction that nobody finished is offered a task again.
+# Longer than a claim, so the sweep never reads a row a worker is extracting, and longer than the first
+# deliveries of a task that answers "busy" (30 s, 60 s, 120 s, 240 s on the memory queue).
+MEMORY_DUE_FIELD = 'v3_memory_due_at'
+MEMORY_SWEEP_GRACE = timedelta(minutes=15)
+MEMORY_SWEEP_MAX_WAIT = timedelta(hours=6)
+# Visits before the sweep stops reading a marker nothing could serve (about 32 hours after the first one):
+# an obligation that cannot be met must not stay in the due index and schedule no-op work forever.
+MEMORY_MAX_SWEEPS = 10
+MEMORY_SWEEP_PAGE = 500
 
 
 def memory_patch(content_hash):
@@ -699,10 +709,12 @@ def memory_patch(content_hash):
         'v3_memory_hash': content_hash,
         'v3_memory_attempts': 0,
         'v3_memory_claim_until': None,
+        MEMORY_DUE_FIELD: datetime.now(timezone.utc) + MEMORY_SWEEP_GRACE,
+        'v3_memory_sweeps': 0,
     }
 
 
-_MEMORY_CLEARED = {MEMORY_PENDING_FIELD: False, 'v3_memory_claim_until': None}
+_MEMORY_CLEARED = {MEMORY_PENDING_FIELD: False, 'v3_memory_claim_until': None, MEMORY_DUE_FIELD: None}
 
 
 MEMORY_LOCK_SECONDS = 300
@@ -814,7 +826,15 @@ def claim_memory(uid, cid, *, firestore_client=None):
             tx.update(ref, _MEMORY_CLEARED)
             dropped.append('dropped_exhausted')
             return None
-        tx.update(ref, {'v3_memory_attempts': attempt, 'v3_memory_claim_until': now + MEMORY_CLAIM})
+        tx.update(
+            ref,
+            {
+                'v3_memory_attempts': attempt,
+                'v3_memory_claim_until': now + MEMORY_CLAIM,
+                # A worker has it: the sweep looks again only if this delivery and its retries come to nothing.
+                MEMORY_DUE_FIELD: now + MEMORY_SWEEP_GRACE,
+            },
+        )
         return attempt, row.get('v3_memory_hash'), snapshot
 
     result = run_preloaded_transaction_with_contention_retry(client, claim)
@@ -856,6 +876,70 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, firestore_clien
         return False
 
     return run_preloaded_transaction_with_contention_retry(client, finish)
+
+
+def due_memory(now, *, limit=MEMORY_SWEEP_PAGE, firestore_client=None):
+    """Owed memory extractions, of every owner, that are past their sweep time: ``(uid, cid, row)``.
+
+    The one cross-owner read of the memory stage, for ``memory.sweep``. Oldest due first and at most
+    ``limit`` rows a call, so its cost is bounded whatever is owed; ``defer_memory`` moves each row it
+    returned out of the next call's range. Normally empty: an extraction clears its marker long before
+    ``MEMORY_SWEEP_GRACE``. Needs the collection-group index on the marker and the due time
+    (``conversations_v3_memory_due_sweep``).
+    """
+    client = firestore_client or store.get_firestore_client()
+    query = (
+        client.collection_group('conversations')
+        .where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+        .where(filter=FieldFilter(MEMORY_DUE_FIELD, '<=', now))
+        .order_by(MEMORY_DUE_FIELD)
+        .order_by('__name__')
+        .limit(limit)
+    )
+    due = []
+    for snapshot in query.stream():
+        parts = snapshot.reference.path.split('/')
+        if len(parts) == 4 and parts[0] == 'users':
+            due.append((parts[1], parts[3], snapshot.to_dict() or {}))
+    return due
+
+
+def memory_sweep_wait(sweeps) -> timedelta:
+    """How long a swept marker waits for its next sweep: the grace, doubled each time, at most six hours."""
+    return min(MEMORY_SWEEP_GRACE * 2 ** min(max(int(sweeps or 0), 0), 16), MEMORY_SWEEP_MAX_WAIT)
+
+
+def defer_memory(uid, cid, content_hash, sweeps, now, *, firestore_client=None):
+    """Move a swept marker's due time on, so the next sweep does not read it again.
+
+    Returns ``moved``, ``retired`` or ``stale``. Fenced by the content hash and the sweep count the sweep
+    read: a summary that settled in between armed the marker again with its own due time, which is left
+    alone (``stale``). The wait grows with every sweep (``memory_sweep_wait``). The ``MEMORY_MAX_SWEEPS``-th
+    visit removes the due time instead (``retired``): the sweep never reads the marker again, and the
+    extraction stays owed the way it was before the sweep existed, served when the owner's next summary
+    arms memory.
+    """
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+    sweeps = int(sweeps or 0)
+
+    @firestore.transactional
+    def defer(tx):
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        if (
+            not snapshot.exists
+            or not row.get(MEMORY_PENDING_FIELD)
+            or row.get('v3_memory_hash') != content_hash
+            or int(row.get('v3_memory_sweeps') or 0) != sweeps
+        ):
+            return 'stale'
+        retired = sweeps + 1 >= MEMORY_MAX_SWEEPS
+        due = None if retired else now + memory_sweep_wait(sweeps)
+        tx.update(ref, {MEMORY_DUE_FIELD: due, 'v3_memory_sweeps': sweeps + 1})
+        return 'retired' if retired else 'moved'
+
+    return run_preloaded_transaction_with_contention_retry(client, defer)
 
 
 def processing_hash(row):

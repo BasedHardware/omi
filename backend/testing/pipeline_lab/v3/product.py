@@ -254,7 +254,8 @@ class ProductV3Ops:
         from database._client import get_firestore_client
 
         coll = get_firestore_client().collection('users').document(uid).collection('conversations')
-        for name in ('v3_pending', 'v3_process_pending'):
+        # v3_memory_pending: an owed memory extraction is served by the sweep when its task is gone.
+        for name in ('v3_pending', 'v3_process_pending', 'v3_memory_pending'):
             if next(iter(coll.where(filter=FieldFilter(name, '==', True)).limit(1).stream()), None) is not None:
                 return True
         return False

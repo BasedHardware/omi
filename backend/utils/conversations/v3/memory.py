@@ -20,6 +20,10 @@ older text, and replacing a conversation's memories is idempotent. One extractio
 a Redis lock, not a correctness fence: concurrent extractions for one owner lose each other's
 compare-and-set on the owner's memory state and repeat their model calls
 (``writers.acquire_memory_lock``).
+
+A marker whose task is gone (it used every delivery, or was never created) would otherwise wait for the
+same owner's next summary, and for an owner who stops recording that never comes. ``sweep`` offers such
+a marker a task again, on the clock ``v3_memory_due_at`` that the settle and every claim move forward.
 """
 
 import logging
@@ -29,10 +33,12 @@ from uuid import uuid4
 
 from database import conversations_v3_processing as writers
 from models.conversation import Conversation
+from models.finalization_owner import python_owns_finalization
 from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
 from utils.conversations.v3 import handoff, metrics, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -120,3 +126,77 @@ async def deliver(uid, lane=handoff.BACKGROUND):
 async def run_task(uid, cid):
     """A task on the memory queue: ``extract`` for one conversation."""
     return await extract(uid, cid)
+
+
+def _offer(uid, cid, row, now):
+    """Offer one swept marker a task again; returns the outcome counted by ``sweep``.
+
+    The task has the name ``deliver`` gave it, so one that is only slow, in a backlog on the memory
+    queue, refuses the duplicate (``waiting``) and no conversation gets a second task. The price: a task
+    that was created and then lost without claiming (it used its deliveries on refusals, or the queue was
+    purged) keeps its name taken, and the marker gets its new task on the first sweep after the name's
+    clock slot ends (``triggers.STAGE_NAME_SLOT_SECONDS``, an hour). A task that claimed before it was
+    lost, or was never created, is replaced by the first sweep. The task goes to the memory queue for an
+    owner whose stages are split and to the builder queue otherwise (the owner left the rollout with an
+    extraction owed) or when the memory queue refuses it. A marker that cannot be served now is only moved
+    on: a rewrite's settle arms it again, a claim is a worker extracting it.
+    """
+    claimed = row.get('v3_memory_claim_until')
+    content_hash, attempts = row.get('v3_memory_hash'), int(row.get('v3_memory_attempts') or 0)
+    if not python_owns_finalization(row):
+        outcome = 'not_owned'
+    elif row.get('v3_process_pending'):
+        outcome = 'summary_owed'
+    elif isinstance(claimed, datetime) and claimed > now:
+        outcome = 'claimed'
+    else:
+        created = None
+        if handoff.step(uid, handoff.BACKGROUND, handoff.MEMORY) == handoff.ENQUEUE:
+            try:
+                created = triggers.enqueue_memory(uid, cid, content_hash, attempts)
+            except Exception as error:
+                logger.warning('event=v3_memory_sweep outcome=queue_refused exception_type=%s', type(error).__name__)
+        if created is None:
+            # Raises when the builder queue refuses it too: the marker keeps its due time for the next sweep.
+            created = triggers.enqueue_memory(uid, cid, content_hash, attempts, retry_at=now)
+        outcome = 'enqueued' if created else 'waiting'
+    if writers.defer_memory(uid, cid, content_hash, row.get('v3_memory_sweeps'), now) == 'retired':
+        # The last visit: the marker leaves the sweep's range and waits for the owner's next summary.
+        metrics.safe_metric(lambda: metrics.MEMORY_SWEEPS.labels('retired').inc())
+    return outcome
+
+
+async def sweep():
+    """Offer a task to every owed extraction past its due time; returns the owners that got a new task.
+
+    Part of the builder's periodic sweep (``service.sweep``), which must not fail because of this step:
+    an unreadable index or queue is logged and counted, and the markers stay due.
+    Cost: one query of at most ``writers.MEMORY_SWEEP_PAGE`` rows a sweep (none when nothing is overdue),
+    and one more read, one write and one task creation for each row it returns; a marker is read at most
+    ``writers.MEMORY_MAX_SWEEPS`` times.
+    """
+    now = datetime.now(timezone.utc)
+    try:
+        due = await run_blocking(db_executor, writers.due_memory, now)
+    except Exception as error:
+        logger.warning('event=v3_memory_sweep outcome=unavailable exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='conversations_v3',
+            from_mode='memory_sweep',
+            to_mode='next_summary',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return set()
+    owners = set()
+    for uid, cid, row in due:
+        try:
+            outcome = await run_blocking(db_executor, _offer, uid, cid, row, now)
+        except Exception as error:
+            outcome = 'failed'
+            logger.warning('event=v3_memory_sweep outcome=failed exception_type=%s', type(error).__name__)
+        metrics.safe_metric(lambda outcome=outcome: metrics.MEMORY_SWEEPS.labels(outcome).inc())
+        if outcome == 'enqueued':
+            owners.add(uid)
+    return owners

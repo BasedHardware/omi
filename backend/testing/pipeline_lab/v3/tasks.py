@@ -46,7 +46,12 @@ FILLER = 'filler'
 
 @dataclass(frozen=True)
 class QueueModel:
-    """One queue's limits. ``slots`` None = no limit; ``retries`` False = a failed task is dropped."""
+    """One queue's limits. ``slots`` None = no limit; ``retries`` False = a failed task is dropped.
+
+    ``lose`` stands in for a task that disappears without doing its work (it used every delivery on
+    answers nobody scripted, or the queue was purged): the create succeeds and the name stays taken, as
+    Cloud Tasks keeps it, but the task never runs.
+    """
 
     slots: Optional[int] = None
     retries: bool = True
@@ -54,6 +59,7 @@ class QueueModel:
     max_backoff: float = 300.0
     max_attempts: int = 10
     missing: bool = False
+    lose: int = 0  # the first ``lose`` tasks created here are accepted and never delivered
 
     def backoff(self, attempt: int) -> float:
         """Seconds before delivery ``attempt + 1`` (``attempt`` counts from 0)."""
@@ -121,6 +127,7 @@ class LoopbackTasks:
         self._default = default  # the model of a queue not named in ``queues`` (None: the unmodelled queue)
         self._busy: dict[str, list[float]] = {}  # queue -> instants its taken slots free up
         self._stats: dict[str, dict[str, int]] = {}
+        self._lost: dict[str, int] = {}  # queue -> tasks already lost to ``QueueModel.lose``
         self.created = 0
         self.duplicates = 0
 
@@ -136,7 +143,7 @@ class LoopbackTasks:
     def stats(self) -> dict[str, dict[str, int]]:
         """Per queue: tasks ``created``, ``duplicates`` refused, creates ``refused`` (queue missing), product
         tasks ``ran`` to a normal answer, ``retries`` (deliveries after a failed one), tasks ``dropped`` after
-        their last delivery failed, and ``filler`` tasks run."""
+        their last delivery failed, tasks ``lost`` (created, never delivered) and ``filler`` tasks run."""
         with self._lock:
             return {queue: dict(sorted(row.items())) for queue, row in sorted(self._stats.items())}
 
@@ -189,18 +196,23 @@ class LoopbackTasks:
                 outcome = 'duplicate'
             else:
                 self._names.add((queue, task_id))
-                task = Task(due, next(self._seq), task_id, queue, url, dict(payload or {}), now)
-                heapq.heappush(self._heaps.setdefault(queue, []), task)
                 self.created += 1
                 self._count(queue, 'created')
                 outcome = 'created'
+                if model is not None and self._lost.get(queue, 0) < model.lose:
+                    self._lost[queue] = self._lost.get(queue, 0) + 1
+                    self._count(queue, 'lost')
+                    outcome = 'lost'
+                else:
+                    task = Task(due, next(self._seq), task_id, queue, url, dict(payload or {}), now)
+                    heapq.heappush(self._heaps.setdefault(queue, []), task)
         if self._log is not None:
             row = {'event': 'enqueue', 'outcome': outcome, 'name': task_id, 'queue': queue, 'path': urlsplit(url).path}
             row.update({'due': _iso(due), 'enqueued_at': _iso(now)})
             self._log(row)
         if outcome == 'refused':
             raise _queue_missing(queue)
-        return outcome == 'created'
+        return outcome in ('created', 'lost')
 
     def next_due(self) -> Optional[float]:
         """The earliest instant a task can start (due, and a slot of its queue free)."""

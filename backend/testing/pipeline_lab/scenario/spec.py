@@ -73,7 +73,8 @@ must still pass: a scenario whose unnamed check fails is ``failed``, not ``xfail
 - ``queue`` (a Cloud Tasks queue name): what the loopback queue counted for it so far (``v3/tasks.py``
   ``stats``), each an exact count: ``created`` (tasks created), ``ran`` (product tasks that ran to a normal
   answer), ``retries`` (deliveries after a failed one), ``refused`` (creates refused because the queue is
-  ``missing``), ``dropped`` (tasks whose last delivery failed). A queue nothing touched counts zero.
+  ``missing``), ``dropped`` (tasks whose last delivery failed), ``lost`` (tasks the queue accepted and never
+  delivered, ``limits.<queue>.lose``). A queue nothing touched counts zero.
 - ``home_paging: "visible_once"``: at the end, Home is paged to its end as the app pages it
   (``home.page_to_end``) and every visible conversation (each ``seed`` row of kind ``visible`` and each
   conversation the run shows as visible) appears exactly once, and no hidden one appears. No ``at``.
@@ -108,7 +109,9 @@ owner words claimed, for ``owner_precision``) is ``null`` and fails a ``_min``. 
 
 ``queues`` turns on the loopback queue model (``v3/tasks.py``) for the run; without it a queue has no limit,
 a task takes no time and a failed task is not delivered again, as before. ``limits`` gives a queue ``slots``
-(tasks run at once), ``min_backoff`` / ``max_backoff`` (seconds) and ``max_attempts``; a queue not listed has
+(tasks run at once), ``min_backoff`` / ``max_backoff`` (seconds), ``max_attempts`` and ``lose`` (the first
+``lose`` tasks created on the queue are accepted, keep their name taken and are never delivered: a task that
+disappeared without doing its work); a queue not listed has
 no slot limit and production's builder-queue retry numbers (30 s doubling to 300 s, 10 deliveries).
 ``missing`` names queues that do not exist: creating a task there fails as Cloud Tasks' ``NotFound``.
 ``cost`` is how long a task holds its slot: ``task`` seconds plus ``llm_call`` seconds per request it made to
@@ -218,8 +221,8 @@ BOOL_FIELDS = (
     'summary_owed',
 )  # fmt: skip
 RECORDING_FIELDS = ('fast_finish',)
-QUEUE_FIELDS = ('created', 'ran', 'retries', 'refused', 'dropped')
-QUEUE_LIMIT_KEYS = ('slots', 'min_backoff', 'max_backoff', 'max_attempts')
+QUEUE_FIELDS = ('created', 'ran', 'retries', 'refused', 'dropped', 'lost')
+QUEUE_LIMIT_KEYS = ('slots', 'min_backoff', 'max_backoff', 'max_attempts', 'lose')
 _QUEUE_NAME = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
 RESPONSE_FIELDS = ('outcome', 'titled', 'has_notes', 'discarded', 'recordings', 'recordings_include')
 RESPONSE_OUTCOMES = ('in_progress', 'no_pointer', 'not_found')
@@ -854,7 +857,7 @@ def _queues(raw: Any) -> Optional[Queues]:
             raise ScenarioError(f'{where}: expected an object')
         _keys(item, QUEUE_LIMIT_KEYS, where)
         row: dict[str, float] = {}
-        for key in ('slots', 'max_attempts'):
+        for key in ('slots', 'max_attempts', 'lose'):
             if key in item:
                 row[key] = _count(item[key], f'{where}.{key}')
                 if row[key] < 1:

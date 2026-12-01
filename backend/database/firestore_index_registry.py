@@ -80,6 +80,13 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('v3_pending'), _asc('v3_pending_since'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
+        # Owed memory extractions past their sweep time, across owners (conversations_v3_processing.due_memory).
+        'conversations_v3_memory_due_sweep',
+        'conversations',
+        'COLLECTION_GROUP',
+        (_asc('v3_memory_pending'), _asc('v3_memory_due_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'conversations_v3_active_legacy_meter',
         'conversations',
         'COLLECTION_GROUP',

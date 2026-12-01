@@ -13,6 +13,7 @@ os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 
 import re  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
+from functools import partial  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest.mock import AsyncMock, MagicMock  # noqa: E402
@@ -566,7 +567,12 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch,
 
 
 @pytest.mark.parametrize(
-    'metric', ['omi_conversations_v3_stage_handoffs_total', 'omi_conversations_v3_memory_extractions_total']
+    'metric',
+    [
+        'omi_conversations_v3_stage_handoffs_total',
+        'omi_conversations_v3_memory_extractions_total',
+        'omi_conversations_v3_memory_sweeps_total',
+    ],
 )
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_sidecar.yaml'])
 def test_the_stage_counters_survive_the_scrape_allow_lists(metric, profile):
@@ -965,6 +971,318 @@ async def test_an_extraction_that_failed_in_the_task_gets_its_own_retry_task(mon
     assert schedule_at is not None
     assert await memory.run_task(UID, 'c') == 'done'  # that task, served whatever the switch says by then
     assert stage.extracted == [('c', 1)]
+
+
+# ---- the sweep offers a task to an extraction nobody finished --------------------------------------
+
+
+def memory_sweeps(outcome):
+    return memory.metrics.MEMORY_SWEEPS.labels(outcome)._value.get()
+
+
+def test_a_settle_and_every_claim_move_the_sweep_time_on_and_a_clear_removes_it(strict, monkeypatch):
+    strict.rows[C] = derived(v3_process_pending=True)
+    before = datetime.now(timezone.utc)
+    settle(strict, memory_hash='h1')
+    armed = strict.rows[C]['v3_memory_due_at']
+    assert before + writers.MEMORY_SWEEP_GRACE <= armed and strict.rows[C]['v3_memory_sweeps'] == 0
+    # Longer than a claim: a row a worker is extracting is never in the sweep's range.
+    assert writers.MEMORY_SWEEP_GRACE > writers.MEMORY_CLAIM
+    strict.rows[C]['v3_memory_due_at'] = AT  # long overdue
+    attempt, content_hash = claim(strict)
+    claimed = strict.rows[C]['v3_memory_due_at']
+    assert claimed >= before + writers.MEMORY_SWEEP_GRACE and claimed > strict.rows[C]['v3_memory_claim_until']
+    writers.finish_memory(UID, 'c', attempt, content_hash, extracted=False, firestore_client=strict)
+    assert strict.rows[C]['v3_memory_due_at'] == claimed  # a failed extraction stays due after the grace
+    attempt, content_hash = claim(strict)
+    writers.finish_memory(UID, 'c', attempt, content_hash, extracted=True, firestore_client=strict)
+    assert strict.rows[C]['v3_memory_due_at'] is None
+
+
+def test_the_wait_between_sweeps_of_one_marker_doubles_up_to_six_hours():
+    waits = [writers.memory_sweep_wait(n) for n in (None, 0, 1, 2, 3, 4, 5, 6, 1000)]
+    assert waits[:5] == [timedelta(minutes=m) for m in (15, 15, 30, 60, 120)]
+    assert waits[5:] == [timedelta(hours=4)] + [timedelta(hours=6)] * 3
+
+
+def test_a_swept_marker_is_moved_on_unless_a_summary_armed_it_again(strict):
+    strict.rows[C] = derived(**writers.memory_patch('h1'))
+    assert writers.defer_memory(UID, 'c', 'h1', 0, AT, firestore_client=strict) == 'moved'
+    row = strict.rows[C]
+    assert (row['v3_memory_due_at'], row['v3_memory_sweeps']) == (AT + timedelta(minutes=15), 1)
+    # The sweep's read is stale: another sweep already moved it, or a summary settled and armed it anew.
+    assert writers.defer_memory(UID, 'c', 'h1', 0, AT, firestore_client=strict) == 'stale'
+    assert writers.defer_memory(UID, 'c', 'h0', 1, AT, firestore_client=strict) == 'stale'
+    assert writers.defer_memory(UID, 'c', 'h1', 1, AT, firestore_client=strict) == 'moved'
+    assert strict.rows[C]['v3_memory_due_at'] == AT + timedelta(minutes=30)
+    strict.rows[C].update(v3_memory_pending=False)
+    assert writers.defer_memory(UID, 'c', 'h1', 2, AT, firestore_client=strict) == 'stale'
+    assert writers.defer_memory(UID, 'gone', 'h1', 0, AT, firestore_client=strict) == 'stale'
+
+
+@pytest.mark.asyncio
+async def test_a_marker_nothing_could_serve_leaves_the_sweep_after_its_last_visit(monkeypatch, swept):
+    """No due index entry that schedules no-op work forever; the extraction itself stays owed."""
+    on(monkeypatch)
+    swept.rows[C] = swept.overdue(v3_process_pending=True)  # a summary that never settles
+    before = memory_sweeps('retired')
+    visits = 0
+    while swept.rows[C]['v3_memory_due_at'] is not None:
+        swept.rows[C]['v3_memory_due_at'] = AT
+        assert await memory.sweep() == set()
+        visits += 1
+    row = swept.rows[C]
+    assert visits == writers.MEMORY_MAX_SWEEPS == 10 and memory_sweeps('retired') == before + 1
+    assert row['v3_memory_pending'] is True and swept.tasks.seen == []
+    assert await memory.sweep() == set() and row['v3_memory_sweeps'] == 10  # never read again
+    # The summary settles after all: its settle arms the marker with a fresh due time and count.
+    row.update(writers.memory_patch('h2'))
+    assert row['v3_memory_due_at'] is not None and row['v3_memory_sweeps'] == 0
+
+
+class DueQuery:
+    """Records the one query ``due_memory`` builds and answers it with ``docs``."""
+
+    def __init__(self, docs):
+        self.docs, self.calls = docs, []
+
+    def collection_group(self, name):
+        self.calls.append(('collection_group', name))
+        return self
+
+    def where(self, *, filter):
+        self.calls.append(('where', filter.field_path, filter.op_string, filter.value))
+        return self
+
+    def order_by(self, field):
+        self.calls.append(('order_by', field))
+        return self
+
+    def limit(self, count):
+        self.calls.append(('limit', count))
+        return self
+
+    def stream(self):
+        return list(self.docs)
+
+
+def test_the_sweep_query_is_one_bounded_page_of_overdue_markers_across_owners():
+    def doc(path, **row):
+        return SimpleNamespace(reference=SimpleNamespace(path=path), to_dict=lambda: row)
+
+    client = DueQuery(
+        [
+            doc('users/a/conversations/c1', v3_memory_hash='h1'),
+            doc('users/b/conversations/c2', v3_memory_hash='h2'),
+            doc('archive/x/users/a/conversations/c3'),  # not an owner's conversation: never served
+        ]
+    )
+    assert writers.due_memory(AT, firestore_client=client) == [
+        ('a', 'c1', {'v3_memory_hash': 'h1'}),
+        ('b', 'c2', {'v3_memory_hash': 'h2'}),
+    ]
+    assert client.calls == [
+        ('collection_group', 'conversations'),
+        ('where', 'v3_memory_pending', '==', True),
+        ('where', 'v3_memory_due_at', '<=', AT),
+        ('order_by', 'v3_memory_due_at'),
+        ('order_by', '__name__'),
+        ('limit', writers.MEMORY_SWEEP_PAGE),
+    ]
+    assert writers.MEMORY_SWEEP_PAGE == 500
+
+
+@pytest.fixture
+def swept(stage, strict, monkeypatch):
+    """The memory stage with the sweep's query answered from the fake rows, as Firestore would."""
+
+    def due_memory(now, *, limit=writers.MEMORY_SWEEP_PAGE):
+        rows = [
+            (key[1], key[3], dict(row))
+            for key, row in strict.rows.items()
+            if key[2] == 'conversations'
+            and row.get('v3_memory_pending') is True
+            and isinstance(row.get('v3_memory_due_at'), datetime)
+            and row['v3_memory_due_at'] <= now
+        ]
+        return sorted(rows, key=lambda item: (item[2]['v3_memory_due_at'], item[0], item[1]))[:limit]
+
+    monkeypatch.setattr(writers, 'due_memory', due_memory)
+    monkeypatch.setattr(writers, 'defer_memory', partial(writers.defer_memory, firestore_client=strict))
+    stage.overdue = lambda **updates: derived(**{**writers.memory_patch('h1'), 'v3_memory_due_at': AT, **updates})
+    return stage
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_leaves_a_marker_inside_its_grace_alone(monkeypatch, swept):
+    on(monkeypatch)
+    swept.rows[C] = derived(**writers.memory_patch('h1'))  # armed just now: its task is on its way
+    assert await memory.sweep() == set()
+    assert swept.tasks.seen == [] and swept.rows[C]['v3_memory_sweeps'] == 0
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_gives_a_lost_extraction_its_task_back(monkeypatch, swept):
+    """The task used every delivery (or was never created) and the owner records nothing more."""
+    on(monkeypatch)
+    swept.rows[C] = swept.overdue(v3_memory_attempts=2)
+    before = memory_sweeps('enqueued')
+    assert await memory.sweep() == {UID}
+    [(queue, url, name, payload, schedule_at)] = swept.tasks.seen
+    assert (queue, url, payload, schedule_at) == (
+        'conversations-v3-memory',
+        triggers.MEMORY_PATH,
+        {'uid': UID, 'cid': 'c'},
+        None,
+    )
+    assert memory_sweeps('enqueued') == before + 1
+    # The name deliver() would give this work, so a sweep never adds a second task to one still queued.
+    triggers.enqueue_memory(UID, 'c', 'h1', 2)
+    assert swept.tasks.seen[-1][2] == name
+    row = swept.rows[C]
+    assert row['v3_memory_sweeps'] == 1 and row['v3_memory_due_at'] > datetime.now(timezone.utc)
+    assert await memory.sweep() == set() and len(swept.tasks.seen) == 2  # moved on: not offered again
+    assert await memory.run_task(UID, 'c') == 'done'
+    assert swept.extracted == [('c', 1)] and row['v3_memory_pending'] is False and row['v3_memory_due_at'] is None
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_adds_no_second_task_to_one_still_waiting(monkeypatch, swept):
+    on(monkeypatch)
+    swept.rows[C] = swept.overdue()
+    triggers.enqueue_memory(UID, 'c', 'h1', 0)  # deliver()'s task, waiting in a backlog
+    before = memory_sweeps('waiting')
+    assert await memory.sweep() == set()
+    assert [name for _, _, name, _, _ in swept.tasks.seen] == [swept.tasks.seen[0][2]] * 2
+    assert memory_sweeps('waiting') == before + 1 and swept.rows[C]['v3_memory_sweeps'] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_lost_task_that_never_claimed_is_replaced_once_its_name_slot_ends(monkeypatch, swept):
+    """Cloud Tasks keeps a finished or purged task's name taken; the name changes with the clock slot."""
+    on(monkeypatch)
+    swept.rows[C] = swept.overdue()
+    clock = SimpleNamespace(now=AT + timedelta(minutes=20))  # twenty minutes into the name's hour
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.now
+
+    monkeypatch.setattr(triggers, 'datetime', Clock)
+    triggers.enqueue_memory(UID, 'c', 'h1', 0)  # created, then lost without a claim
+    waits = []
+    for expected in ('waiting', 'waiting', 'enqueued'):
+        swept.rows[C]['v3_memory_due_at'] = AT  # its time has come again
+        at = datetime.now(timezone.utc)
+        assert await memory.sweep() == ({UID} if expected == 'enqueued' else set())
+        waits.append(round((swept.rows[C]['v3_memory_due_at'] - at).total_seconds() / 60))
+        clock.now += timedelta(minutes=waits[-1])
+    assert waits == [15, 30, 60]  # the third sweep is past the hour the first name was made in
+    assert len({name for _, _, name, _, _ in swept.tasks.seen}) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_serves_an_owner_who_left_the_rollout_on_the_builder_queue(monkeypatch, swept):
+    off(monkeypatch)
+    swept.rows[C] = swept.overdue()
+    assert await memory.sweep() == {UID}
+    [(queue, url, _, payload, schedule_at)] = swept.tasks.seen
+    assert (queue, url, payload) == ('conversations-v3', triggers.MEMORY_PATH, {'uid': UID, 'cid': 'c'})
+    assert schedule_at is not None and swept.extracted == []  # a task, never a model call inside the sweep
+    assert await memory.run_task(UID, 'c') == 'done' and swept.extracted == [('c', 1)]
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_falls_back_to_the_builder_queue_when_the_memory_queue_refuses(monkeypatch, swept):
+    on(monkeypatch)
+    swept.tasks.missing.add('conversations-v3-memory')
+    swept.rows[C] = swept.overdue()
+    assert await memory.sweep() == {UID}
+    assert [queue for queue, *_ in swept.tasks.seen] == ['conversations-v3']
+    assert swept.rows[C]['v3_memory_sweeps'] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_marker_no_queue_took_stays_due_for_the_next_sweep(monkeypatch, swept):
+    on(monkeypatch)
+    swept.tasks.missing.update({'conversations-v3-memory', 'conversations-v3'})
+    swept.rows[C] = swept.overdue()
+    before = memory_sweeps('failed')
+    assert await memory.sweep() == set()
+    row = swept.rows[C]
+    assert memory_sweeps('failed') == before + 1
+    assert (row['v3_memory_due_at'], row['v3_memory_sweeps'], row['v3_memory_pending']) == (AT, 0, True)
+    swept.tasks.missing.clear()
+    assert await memory.sweep() == {UID}
+
+
+@pytest.mark.parametrize(
+    'state, outcome',
+    [
+        ({'v3_process_pending': True}, 'summary_owed'),  # the rewrite's settle arms the extraction again
+        ({'v3_memory_claim_until': datetime(2999, 1, 1, tzinfo=timezone.utc)}, 'claimed'),
+        ({'finalization_owner': 'go'}, 'not_owned'),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_marker_that_cannot_be_served_now_is_only_moved_on(monkeypatch, swept, state, outcome):
+    on(monkeypatch)
+    swept.rows[C] = swept.overdue(**state)
+    if outcome == 'not_owned':
+        monkeypatch.setattr(memory, 'python_owns_finalization', lambda row: False)
+    before = memory_sweeps(outcome)
+    assert await memory.sweep() == set()
+    assert swept.tasks.seen == [] and memory_sweeps(outcome) == before + 1
+    row = swept.rows[C]
+    assert row['v3_memory_pending'] is True and row['v3_memory_sweeps'] == 1 and row['v3_memory_due_at'] > AT
+
+
+@pytest.mark.asyncio
+async def test_one_bad_marker_does_not_stop_the_sweep_of_the_rest(monkeypatch, swept, strict):
+    on(monkeypatch)
+    other = ('users', 'other', 'conversations', 'd')
+    swept.rows[C] = swept.overdue()
+    swept.rows[other] = swept.overdue(id='d', v3_memory_due_at=AT + timedelta(seconds=1))
+    real = triggers.enqueue_memory
+
+    def enqueue(uid, *args, **kwargs):
+        if uid == UID:
+            raise RuntimeError('tasks api')
+        return real(uid, *args, **kwargs)
+
+    monkeypatch.setattr(triggers, 'enqueue_memory', enqueue)
+    assert await memory.sweep() == {'other'}
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_index_is_counted_and_never_fails_the_builder_sweep(monkeypatch, inline):
+    def unavailable(now):
+        raise RuntimeError('FAILED_PRECONDITION: The query requires an index')
+
+    monkeypatch.setattr(writers, 'due_memory', unavailable)
+    counter = OMI_FALLBACK_TOTAL.labels(
+        component='conversations_v3',
+        from_mode='memory_sweep',
+        to_mode='next_summary',
+        reason='unavailable',
+        outcome='degraded',
+    )
+    before = counter._value.get()
+    assert await memory.sweep() == set()
+    assert counter._value.get() == before + 1
+
+
+@pytest.mark.asyncio
+async def test_the_builder_sweep_runs_the_memory_sweep_and_counts_its_owners(monkeypatch, inline, tasks):
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: SweepQuery([]))
+    monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
+
+    async def memory_sweep():
+        return {'a', 'b'}
+
+    monkeypatch.setattr(memory, 'sweep', memory_sweep)
+    assert await service.sweep() == 2
 
 
 # ---- task routes ----------------------------------------------------------------------------------

@@ -2181,6 +2181,9 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    from utils.conversations.v3 import memory  # imported here for the reason _after_summaries gives
+
+    users |= await memory.sweep()
     return len(users)
 
 

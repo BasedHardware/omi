@@ -73,10 +73,25 @@ Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3
 
 Rollback: deactivate the rule. Nothing is stranded: handlers serve whatever a conversation owes whatever the
 switch says. A summary task in flight still writes its summary; a memory marker (`v3_memory_pending`) armed
-before the flip is served by its task, or by the next task of the owner that leaves one owed. Known limit: a
-memory task that used all its deliveries on 503 answers (the owner extracting other conversations the whole
-time) leaves its marker until the owner's next summary that defers memory; with the switch off for that owner
-that does not happen again, so re-admit the owner or run `memory.extract(uid, conversation_id)` by hand.
+before the flip is served by its task, or by the next task of the owner that leaves one owed, or by the sweep.
+
+Lost memory tasks: the builder sweep (`conversations-v3-sweep`, every 5 minutes) also offers a task to every
+owed extraction past its due time `v3_memory_due_at` (`memory.sweep`). The settle sets that time 15 minutes
+ahead and every claim moves it 15 minutes on, so only a marker whose task is gone or stuck is read. The task
+has the name the hand-off gave it: one still waiting in a backlog refuses the duplicate, one that was never
+created or had claimed before it was lost is replaced at once, and one lost without a claim (deliveries used
+on refusals during an overload, a purged queue) is replaced on the first sweep after the clock hour in its
+name ends, so within about two hours. Each sweep moves a marker it read on by 15 minutes, doubling up to
+6 hours, and reads at most 500 markers. After its tenth visit (about 32 hours) a marker leaves the sweep: it
+stays owed and is served when the owner's next summary arms memory, as before the sweep existed. An owner
+outside the rollout gets the task on `conversations-v3`.
+`omi_conversations_v3_memory_sweeps_total{outcome}`: `enqueued`, `waiting` (name taken), `summary_owed`,
+`claimed`, `not_owned`, `failed` (no queue took the task; the marker stays due), `retired` (the tenth visit;
+any rate here is extractions the sweep could not get done). A steady `enqueued` rate
+means memory tasks are being lost: look at the memory queue's 429, 503 and 404 answers. The query needs the
+collection-group index `conversations_v3_memory_due_sweep`; without it the step logs
+`event=v3_memory_sweep outcome=unavailable`, counts
+`omi_fallback_total{component="conversations_v3",from_mode="memory_sweep"}` and the rest of the sweep runs.
 
 Rolling the code back is not the same as deactivating the rule. A revision from before the split has no
 memory route: it answers 404 to memory tasks until the queue drops them, and nothing on that revision serves a

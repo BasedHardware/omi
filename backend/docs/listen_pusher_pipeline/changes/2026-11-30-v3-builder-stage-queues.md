@@ -51,8 +51,15 @@ An enqueue that fails runs the stage in the task that tried and is counted
 are declared with `enabled: false` in `deploy/ops/prod.yaml` and `staging.yaml`, so nothing creates them until
 that line changes; until they exist an admitted account behaves as with the switch off.
 
-Metrics: `omi_conversations_v3_stage_handoffs_total{stage,mode}` and
-`omi_conversations_v3_memory_extractions_total{outcome}`.
+A memory marker whose task is gone does not wait for the owner's next summary: the builder sweep offers a
+task to every owed extraction past its due time (`memory.sweep`, `v3_memory_due_at`; the settle and every claim
+move that time 15 minutes ahead). The query is one collection-group page of at most 500 rows a sweep, empty
+while extractions finish in time; a row it returns costs one more read, one write and one task creation, and
+its next visit is 15 minutes later, doubling up to 6 hours, and the tenth visit is the last. Runbook:
+`docs/runbooks/conversations-v3.md`.
+
+Metrics: `omi_conversations_v3_stage_handoffs_total{stage,mode}`,
+`omi_conversations_v3_memory_extractions_total{outcome}` and `omi_conversations_v3_memory_sweeps_total{outcome}`.
 
 ## Cost
 
@@ -65,7 +72,7 @@ that writes no summary reads and writes nothing more than before.
 Unit tests: `tests/unit/test_conversations_v3_stage_queues.py`, `tests/unit/test_pipeline_lab_stage_queues.py`.
 Pipeline lab scenarios `stage_queues_*` (`testing/pipeline_lab/scenario/scenarios/`): automatic end, user End,
 user End during a backlog, late text after the summary, the switch flipped with work in flight, missing queues,
-failures. `scenario compare --arms testing/pipeline_lab/scenario/fixtures/arms/stage_queues.json` runs any
+failures, a lost memory task. `scenario compare --arms testing/pipeline_lab/scenario/fixtures/arms/stage_queues.json` runs any
 scenario with the switch on against off and reports metric `stages` (conversations, title and summary digest,
 memory runs). The lab's loopback queue gained slots, retries, filler load and missing queues for these
 (`testing/pipeline_lab/README.md`, Scenarios).
