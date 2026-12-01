@@ -7,7 +7,12 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.responses import StreamingResponse
 
-from utils.observability.sync_failure import SyncFinalFailureMiddleware, mark_sync_failure, sync_failure_phase
+from utils.observability.sync_failure import (
+    SyncFinalFailureMiddleware,
+    mark_sync_deadline,
+    mark_sync_failure,
+    set_sync_failure_phase,
+)
 from utils.other.timeout import TimeoutMiddleware
 from utils.sync import designed_refusal
 
@@ -43,7 +48,7 @@ def _markers(caplog):
 def test_intake_failure_uses_registered_route_and_bounded_trace_link(app, caplog):
     @app.post(UPLOAD)
     async def intake():
-        sync_failure_phase('admit')
+        set_sync_failure_phase('admit')
         mark_sync_failure(503, 'firestore_contention')
         return JSONResponse(status_code=503, content={'uid': 'private-account-id'})
 
@@ -56,7 +61,7 @@ def test_intake_failure_uses_registered_route_and_bounded_trace_link(app, caplog
 def test_reconcile_deadline_uses_current_phase_and_final_reason(app, caplog):
     @app.post(RECONCILE)
     async def reconcile():
-        sync_failure_phase('summary')
+        set_sync_failure_phase('summary')
         mark_sync_failure(503, 'owner_busy')
         await asyncio.sleep(0.2)
 
@@ -91,7 +96,7 @@ def test_only_the_existing_exact_designed_refusal_suppresses_diagnostics(app, ca
 def test_unhandled_500_uses_template_and_does_not_log_exception_or_raw_url(app, caplog):
     @app.post('/internal/{account}')
     async def broken(account: str):
-        sync_failure_phase(account)
+        set_sync_failure_phase(account)
         raise RuntimeError(account)
 
     assert _send(app, '/internal/private-account-id', cloud_header='private-account-id').status_code == 500
@@ -112,3 +117,18 @@ def test_late_exception_cannot_reclassify_started_response(app, caplog):
 
     assert _send(app, UPLOAD).status_code == 200
     assert _markers(caplog) == []
+
+
+def test_deadline_keeps_the_phase_when_late_handler_work_advances(app, caplog):
+    @app.post(RECONCILE)
+    async def reconcile():
+        set_sync_failure_phase('summary')
+        mark_sync_deadline()
+        set_sync_failure_phase('reconcile')
+        mark_sync_failure(503, 'owner_busy')
+        return JSONResponse(status_code=504, content={})
+
+    assert _send(app, RECONCILE).status_code == 504
+    assert _markers(caplog) == [
+        f'event=sync_final_5xx method=POST route={RECONCILE} phase=summary reason=deadline status=504 trace={TRACE_ID}'
+    ]

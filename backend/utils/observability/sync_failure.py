@@ -19,6 +19,7 @@ _METHODS = frozenset({'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'
 _PHASES = frozenset(
     {
         'upload',
+        'intake',
         'custody',
         'receipt_read',
         'ownership_fence',
@@ -40,7 +41,6 @@ _PHASES = frozenset(
 )
 Reason = Literal[
     'custody_unavailable',
-    'deadline',
     'exception',
     'firestore_contention',
     'invalid_input',
@@ -57,23 +57,30 @@ class _RequestFailure:
     phase: str | None = None
     outcome: tuple[int, Reason] | None = None
     designed_upload_refusal: bool = False
+    deadline_phase: tuple[str | None] | None = None
 
 
 _request_failure: ContextVar[_RequestFailure | None] = ContextVar('sync_request_failure', default=None)
 
 
-def sync_failure_phase(phase: str) -> str:
+def set_sync_failure_phase(phase: str) -> None:
     failure = _request_failure.get()
     if failure is not None:
         failure.phase = phase if phase in _PHASES else None
         failure.outcome = None
-    return phase
 
 
 def mark_sync_failure(status: int, reason: Reason) -> None:
     failure = _request_failure.get()
     if failure is not None:
         failure.outcome = (status, reason)
+
+
+def mark_sync_deadline() -> None:
+    failure = _request_failure.get()
+    if failure is not None:
+        # The handler can still unwind or advance after the timeout wins.
+        failure.deadline_phase = (failure.phase,)
 
 
 def mark_sync_designed_upload_refusal() -> None:
@@ -106,8 +113,13 @@ class SyncFinalFailureMiddleware:
                 path = scope['path'] if scope['path'] in (_UPLOAD, _RECONCILE) else 'unmatched'
             if method == 'POST' and path == _UPLOAD and status == 503 and failure.designed_upload_refusal:
                 return
-            phase = failure.phase or {_UPLOAD: 'upload', _RECONCILE: 'reconcile'}.get(path, 'request')
+            deadline = failure.deadline_phase if status == 504 else None
+            phase = (deadline[0] if deadline else failure.phase) or {_UPLOAD: 'upload', _RECONCILE: 'reconcile'}.get(
+                path, 'request'
+            )
             reason = failure.outcome[1] if failure.outcome and failure.outcome[0] == status else fallback
+            if deadline:
+                reason = 'deadline'
             headers = dict(scope.get('headers', ()))
             # Cloud Run request logs use the cloud header. Prefer its trace ID
             # when both tracing protocols are present.
