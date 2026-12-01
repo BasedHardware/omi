@@ -37,6 +37,62 @@ worktree. Leave `CONVERSATIONS_V3_FIRST_APP_BUILD` unset in source. At rollout,
 lead2 sets it through the shared runtime source from the first TestFlight build
 containing this PR; unset/invalid yields unknown and cannot qualify deletion evidence.
 
+## Stage queues
+
+Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
+`utils/conversations/v3/handoff.py`). It only chooses where the next stage of an owner's work runs. Design and
+evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+
+| Queue | Carries | Handler |
+|---|---|---|
+| `conversations-v3` | builder wakes: grouping, outline, title | `POST /v1/conversations-v3/reconcile` |
+| `conversations-v3-summary` | one conversation's first summary and derived effects | same route, payload `stage: summary`, `cid` |
+| `conversations-v3-memory` | the lowest priority, work nobody waits for: one conversation's memory extraction, and the rewrite of an automatic conversation's summary (`v3_rewrites` > 0, not user-ended) | `POST /v1/conversations-v3/memory`; a rewrite is a reconcile-route task with `stage: summary` |
+| `conversations-v3-user` | wakes that carry a user's End (grouping and that conversation's summary in one task), and the summary task, first or rewrite, of a user-ended conversation a background pass found owed | reconcile route, payload `lane: user` or `stage: summary` |
+
+Size the memory queue for both of its loads: one extraction per summarised conversation plus the rewrites
+(`omi_conversations_v3_summary_writes_total{kind="rewrite"}` against `kind="first"`).
+
+Order of a rollout:
+
+1. **Create the queues.** They are declared with `enabled: false` in `backend/deploy/ops/prod.yaml` (and
+   `staging.yaml`); set `enabled: true` and let the config-train create them. Until they exist every hand-off
+   to them fails and the stage runs in the task that tried, so an admitted account behaves as with the switch
+   off, and `omi_fallback_total{component="conversations_v3",from_mode="stage_queue"}` rises.
+2. **Deploy before admitting.** `backend-sync` (the task handlers) must run a commit with the memory route
+   before any account is admitted: an older revision answers 404 to memory tasks (the queue retries them) and
+   runs a whole builder pass for a summary task, which is correct but is the old cost. Services that create
+   user-End wakes (`backend`, `backend-listen`, `pusher`, `backend-integration`) read the switch to choose
+   the queue; one that cannot read it sends the wake on the shared queue, which is correct and slower.
+3. **Admit accounts** with `scripts/omi_flags.py set stage_queues --active --allow <uid>`, then by percent.
+
+Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
+(`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
+(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`);
+`omi_conversations_v3_end_to_summary_seconds` by `end`.
+
+Rollback: deactivate the rule. Nothing is stranded: handlers serve whatever a conversation owes whatever the
+switch says. A summary task in flight still writes its summary; a memory marker (`v3_memory_pending`) armed
+before the flip is served by its task, or by the next task of the owner that leaves one owed. Known limit: a
+memory task that used all its deliveries on 503 answers (the owner extracting other conversations the whole
+time) leaves its marker until the owner's next summary that defers memory; with the switch off for that owner
+that does not happen again, so re-admit the owner or run `memory.extract(uid, conversation_id)` by hand.
+
+Rolling the code back is not the same as deactivating the rule. A revision from before the split has no
+memory route: it answers 404 to memory tasks until the queue drops them, and nothing on that revision serves a
+marker. Before moving `backend-sync` to such a revision, deactivate the rule, wait for
+`conversations-v3-memory` to drain (depth zero, no task retrying), then roll back. Summary tasks need no wait:
+the older revision runs a whole builder pass for them. Conversations left with `v3_memory_pending` after an
+unplanned rollback get their memories when a revision with the route serves again and the owner's next
+summary defers memory, or by running `memory.extract(uid, conversation_id)` for them.
+
+Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
+`backend/deploy/cloud_run_gmp_sync.yaml`).
+
+Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
+dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
+conversation's summary.
+
 ## Per-owner holdout
 
 An owner in the `conversations-v3-holdout` rollout cohort keeps legacy intake for NEW captures at

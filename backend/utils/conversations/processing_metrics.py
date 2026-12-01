@@ -20,6 +20,8 @@ RETRYABLE_PROCESSING_ROUTES = frozenset(
         # provider 5xx on the v3 outline path is retried, not an unhandled 500.
         'conversations_v3_reconcile',
         'conversations_v3_backfill',
+        # The memory stage's own task (utils/conversations/v3/memory.py).
+        'conversations_v3_memory',
     }
 )
 
