@@ -734,9 +734,9 @@ def fresh_recovery_candidates(client, namespace: str, since: float, limit: int =
     if after:
         query = query.start_after({'enqueued_at': after['at'], '__name__': collection.document(after['id'])})
     rows = []
-    for doc in query.limit(max(1, min(limit, 64))).stream():
+    for doc in query.select(('owner_id', 'enqueued_at')).limit(max(1, min(limit, 64))).stream():
         job = doc.to_dict() or {}
-        rows.append((doc.id, job['owner_id'], job['enqueued_at']))
+        rows.append((doc.id, job.get('owner_id'), job['enqueued_at']))
     return rows
 
 

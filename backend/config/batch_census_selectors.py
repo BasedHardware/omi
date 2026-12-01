@@ -147,7 +147,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'recovery window pass (every 5 s on the leader) while BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS is set',
         date(2026, 12, 18),
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
-        'f18f48762c33163b7ac6987041b1987306132c907523fa09e5c65933a9bb9144',
+        '7e1cf3e3618b02fee71119a5e700855f78139a6810a6ba66f29d017c006c8710',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',

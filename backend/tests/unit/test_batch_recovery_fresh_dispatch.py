@@ -91,8 +91,14 @@ class _FreshQuery:
     def start_after(self, cursor):
         return _FreshQuery(self.docs, self.filters, self.order, (cursor['enqueued_at'], cursor['__name__']), self.count)
 
+    def select(self, fields):
+        assert fields == ('owner_id', 'enqueued_at')
+        self.fields = fields
+        return self
+
     def limit(self, count):
-        return _FreshQuery(self.docs, self.filters, self.order, self.after, count)
+        self.count = count
+        return self
 
     def stream(self):
         assert self.order == ('enqueued_at', '__name__')
@@ -100,7 +106,12 @@ class _FreshQuery:
         rows = sorted((data['enqueued_at'], doc_id) for doc_id, data in self.docs.items() if keep(data))
         return iter(
             [
-                SimpleNamespace(id=doc_id, to_dict=lambda doc_id=doc_id: dict(self.docs[doc_id]))
+                SimpleNamespace(
+                    id=doc_id,
+                    to_dict=lambda doc_id=doc_id: {
+                        k: self.docs[doc_id][k] for k in self.fields if k in self.docs[doc_id]
+                    },
+                )
                 for at, doc_id in rows
                 if self.after is None or (at, doc_id) > self.after
             ][: self.count]
@@ -169,6 +180,16 @@ def test_window_pass_hands_lately_refused_units_over_oldest_first(lane):
     assert lane.fresh.call_args.kwargs == {'limit': 8, 'after': None}
     lane.fresh.assert_called_once()  # No catch-up page unless its window is set.
     lane.walk.assert_not_called()  # The window pass never reads the sweep's page.
+
+
+def test_ownerless_row_advances_the_window_cursor_without_dispatch(lane):
+    lane.fresh.side_effect = [
+        [(f'missing-{i}', None, 32.0) for i in range(8)],
+        [('valid', OWNER, 33.0)],
+    ]
+    assert lane.recovery.window_pass() == {'queued': 1}
+    assert dispatched(lane.recovery) == ['valid']
+    assert lane.fresh.call_args.kwargs['after'] == {'at': 32.0, 'id': 'missing-7'}
 
 
 def test_a_full_fresh_page_continues_on_the_next_pass_and_a_short_one_wraps(lane):

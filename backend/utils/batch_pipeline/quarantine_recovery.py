@@ -971,7 +971,11 @@ class QuarantineRecovery:
                     # The pass is full: the next one continues right after the last row taken.
                     rows, full = rows[:index], True
                     break
-                if segment_id not in skipped and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id):
+                if (
+                    owner_id
+                    and segment_id not in skipped
+                    and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
+                ):
                     admitted.append((segment_id, owner_id))
                     oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
             # A full page continues from its last row; a short one reached the newest unit, so the
