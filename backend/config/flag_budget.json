@@ -60,6 +60,11 @@
       "review_by": "2026-12-10",
       "reason": "ship-on kill switch for multilingual-profile routing; retire after the production readback"
     },
+    "BATCH_LANGUAGE_DECISION_REUSE_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2026-12-30",
+      "reason": "ship-on kill switch for per-conversation LID decision reuse; retire after the probe-hours production readback"
+    },
     "BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED": {
       "owner": "batch record lane",
       "review_by": "2026-12-28"

@@ -7512,6 +7512,22 @@ supported pin, so this also holds for a conversation the record lane already gav
 to `batch_sync_v1`, which skips admission (`pin_untrusted`, same switch). Explicit `single_language_mode` and an existing owner win.
 False trusts the pin again (2026-11-26, changes note `2026-11-26-multilingual-profile-routing.md`).
 
+Per-conversation LID decision reuse (`BATCH_LANGUAGE_DECISION_REUSE_ENABLED`, default on): once a fresh
+intake probe for an upload with a conversation id is a confident vendor answer (`audio_lid` evidence only,
+at or above the audio-LID confidence floor) naming a language Parakeet does not serve, intake records that
+decision for the owner and conversation in `batch_pipeline_{stage}_language_decisions` for seven days
+(`expires_at`). The row carries `owner_key` and `conversation_id`, so account and conversation erasure
+delete it like the other batch rows, and it is written in one batch store transaction behind the standard
+batch write fence (`check_privacy`: the authorized owner privacy generation and the source conversations'
+tombstones), after re-reading the row: a purge that finished first refuses the write (`fenced`), and a live
+decision another upload committed first is kept, never overwritten. Both probe sites, the sampled
+pre-pass and the per-unit loop, read it at most once per upload and reuse a live record as the same
+`LanguageDecision` instead of probing, so the frozen `stt_language*` proof is identical to a fresh
+multilingual answer. A Parakeet-safe answer is never recorded or reused, and a stored decision the current
+floors would call safe is probed again. Read or write errors probe as before and never fail the upload.
+False restores per-unit probing with no reads or writes (2026-11-30, changes note
+`2026-11-30-lid-decision-reuse.md`).
+
 Batch self-LID evidence is bound to the authenticated item's owner, segment and
 versioned intake context. The worker requires nonempty job, content and source
 provenance, a finite probability, and a probe duration matching the first 30

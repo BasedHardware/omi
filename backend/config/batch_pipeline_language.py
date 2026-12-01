@@ -42,6 +42,14 @@ def multilingual_profile_routing_enabled() -> bool:
     )
 
 
+def language_decision_reuse_enabled() -> bool:
+    """Ship-on kill switch; false probes every unit again and neither reads nor writes conversation decisions."""
+    return default_on(
+        'BATCH_LANGUAGE_DECISION_REUSE_ENABLED',
+        os.getenv('BATCH_LANGUAGE_DECISION_REUSE_ENABLED', 'true').strip().lower() != 'false',
+    )
+
+
 # A live session counts as unsupported speech when at least this many of its classified transcript
 # segments, and this share of them, are in languages batch Parakeet cannot transcribe. The projection counts
 # segments (utils/stt/language_policy.py increments once per classified segment), not words. A stray
