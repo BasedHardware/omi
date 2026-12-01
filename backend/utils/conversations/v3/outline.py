@@ -788,6 +788,11 @@ def settle_older_cap(rows, end):
     return shifted(min([*landings, *arrivals], default=end), policy.SETTLE_OLDER_SYNC_CAP)
 
 
+def before_cap(rows, due):
+    """``due``, moved back to the earliest cap (SETTLE_CAP) a held row carries: no retry is scheduled after it."""
+    return min([due, *(row[SETTLE_CAP] for row in rows if row.get(SETTLE_CAP) is not None)])
+
+
 def settle_older_deadline(rows, end):
     """When a held older device-sync stretch of ``rows``, whose speech ends at ``end``, is planned: the sync window
     after the latest valid landing of its own sources, never past its cap. The loader and the plan both use it. None

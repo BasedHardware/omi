@@ -790,11 +790,9 @@ async def _after_projection(
         for due in sorted({due for due in settling if due > now}):
             unscheduled |= not await _wake_settlement(uid, due)
         if any(due <= now for due in settling):
-            # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
-            # wake's own name, retried while the builder is busy.
-            # Never after the stretch's cap: the pass at the cap plans it.
-            caps = [r[outline.SETTLE_CAP] for r in recordings.values() if r.get(outline.SETTLE_CAP) is not None]
-            unscheduled |= not await _wake_settlement(uid, min([now + RACE_RETRY, *caps]))
+            # Held past its deadline (an unloaded pending sibling): look again in a minute (never after the stretch's
+            # cap), under the settlement wake's own name, retried while the builder is busy.
+            unscheduled |= not await _wake_settlement(uid, outline.before_cap(recordings.values(), now + RACE_RETRY))
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
