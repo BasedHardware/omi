@@ -388,13 +388,14 @@ def test_v3_first_summary_observation_uses_only_the_committed_write(writer, monk
     samples = []
 
     def observe(seconds):
-        assert len(writer.commits) == 1
-        samples.append(seconds)
+        # Record the commit count instead of asserting here: safe_metric swallows a failed assert.
+        samples.append((seconds, len(writer.commits)))
 
     monkeypatch.setattr(metrics.SERVER_TO_SUMMARY.labels('auto'), 'observe', observe)
     assert db.persist_processing_result_with_lifecycle('u', payload())
     if expected:
-        assert len(samples) == 1 and 15 <= samples[0] < 30
+        assert len(samples) == 1 and 15 <= samples[0][0] < 30
+        assert samples[0][1] == 1, 'observed before the write committed'
         writer.document.update(writer.commits[0])
         assert db.persist_processing_result_with_lifecycle('u', payload())
         assert len(samples) == 1

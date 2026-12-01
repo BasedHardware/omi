@@ -1553,6 +1553,39 @@ def test_speech_gaps_are_observed_at_group_lock_once_across_topic_splits_and_rep
     max_gap.observe.assert_called_once_with(220)
 
 
+def test_settled_stretch_gaps_ignore_window_order_and_late_appends(monkeypatch):
+    from unittest.mock import Mock
+    from utils.conversations.v3 import outline, planner
+
+    segments = [{'text': 'first', 'start': 0, 'end': 20}, {'text': 'second', 'start': 155, 'end': 165}]
+    record = source(transcript_segments=segments)
+    settled = outline.stretches([record], AT + timedelta(minutes=20))
+    key = planner.stretch_key(settled[0])
+    open_tail = {'id': 'tail', planner.STRETCH_FIELD: key, 'status': 'in_progress'}
+    done_tail = {**open_tail, 'status': 'processing'}
+    # A continuation routed after the planned windows, new in this pass.
+    continuation = {'id': 'cont', planner.STRETCH_FIELD: key, 'status': 'processing', planner.HOME_OWNER_FIELD: 'tail'}
+    max_gap = Mock()
+    monkeypatch.setattr(service.metrics, 'SPEECH_GAP', Mock())
+    monkeypatch.setattr(service.metrics, 'MAX_SPEECH_GAP', max_gap)
+
+    # First settlement still counts once even when a new row is ordered after the real tail.
+    service._observe_settled_speech_gaps(
+        settled, [done_tail, continuation], {'tail': open_tail}, {'r': record}, continuity=False
+    )
+    max_gap.observe.assert_called_once_with(135)
+    # A late append to the settled stretch creates a row with no prior; the stretch is not observed again.
+    late = {'id': 'late', planner.STRETCH_FIELD: key, 'status': 'processing'}
+    service._observe_settled_speech_gaps(
+        settled,
+        [done_tail, continuation, late],
+        {'tail': done_tail, 'cont': continuation},
+        {'r': record},
+        continuity=False,
+    )
+    max_gap.observe.assert_called_once_with(135)
+
+
 def test_group_gap_subtracts_unrecorded_reconnect_time(monkeypatch):
     from utils.conversations.v3 import outline
 

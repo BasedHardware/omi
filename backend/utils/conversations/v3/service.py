@@ -1695,17 +1695,24 @@ async def _maybe_publish_live_title(uid, key, token, row):
 
 
 def _observe_settled_speech_gaps(groups, rows, existing, recordings, *, continuity):
-    # A group can produce several topic/size windows, some of which close before the group does.
-    # Its final window's first lock is the settlement boundary. Nothing is observed for a replan
-    # or late append to an already locked window.
-    tails = {row[planner.STRETCH_FIELD]: row for row in rows if planner.STRETCH_FIELD in row}
+    # A stretch can produce several topic/size windows plus continuations routed after them, so no
+    # single row stands for it. It settles in the pass where every planned window is locked and at
+    # least one of its stored rows was still open (or none was stored yet). A replan, replay or late
+    # append to an already settled stretch finds every stored row locked and observes nothing.
+    by_stretch = {}
+    for row in rows:
+        if planner.STRETCH_FIELD in row:
+            by_stretch.setdefault(row[planner.STRETCH_FIELD], []).append(row)
     for group in groups:
-        tail = tails.get(planner.stretch_key(group))
-        if not group['finished'] or tail is None or tail.get('backfilled') or planner.is_unlocked(tail):
+        own = by_stretch.get(planner.stretch_key(group))
+        if not group['finished'] or not own:
             continue
-        prior = existing.get(tail['id'])
-        if prior is None or planner.is_unlocked(prior):
-            metrics.observe_speech_gaps(outline.speech_gaps(group['lines'], recordings, continuity=continuity))
+        if any(row.get('backfilled') or planner.is_unlocked(row) for row in own):
+            continue
+        priors = [existing[row['id']] for row in own if existing.get(row['id']) is not None]
+        if priors and not any(planner.is_unlocked(prior) for prior in priors):
+            continue
+        metrics.observe_speech_gaps(outline.speech_gaps(group['lines'], recordings, continuity=continuity))
 
 
 def _commit(

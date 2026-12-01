@@ -135,6 +135,11 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             assert re.fullmatch(expression, name), name
         for name in (
             'omi_conversations_v3_end_or_landing_to_summary_seconds_bucket',
+            'omi_conversations_v3_end_to_summary_by_arm_seconds_bucket',
+            'omi_conversations_v3_finish_to_visible_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_to_done_shown_seconds_bucket',
+            'omi_conversations_v3_speech_gap_seconds_bucket',
+            'omi_conversations_v3_group_max_speech_gap_seconds_count',
             'omi_conversations_v3_summary_wait_total',
             'omi_conversations_v3_fast_finish_skipped_total',
             'omi_batch_pipeline_admitted_to_text_by_priority_seconds_count',

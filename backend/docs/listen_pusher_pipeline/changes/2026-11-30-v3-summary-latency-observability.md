@@ -32,3 +32,21 @@ scrape keeps the families outside its fast filter. No extra Firestore read or wr
 for the new fields.
 
 See the [listen pipeline contract](../../listen_pusher_pipeline.mdx).
+
+## Rollout and flag state
+
+Always on: there is no flag. Every observation runs after its commit inside `safe_metric`, so a metric
+failure never affects the write. The arm label reads the existing `fast_end_feedback` reliability experiment;
+it does not change that experiment's state. The settled speech-gap observation runs once per stretch, in the
+pass where every planned window is locked and a stored row was still open; replays and late appends to a
+settled stretch observe nothing. Rollback is reverting this change; the two receipt booleans left on rows are
+inert without it.
+
+## Evidence
+
+The 2026-11-30 production investigation (read-only `ro-prod` aggregates) found `end_to_summary{end="auto"}`
+p50 ≈ 33 min dominated by late-arriving audio, no arm-labelled latency metric, and no way to size the 300 s
+silence gap. Tests: `test_summary_persistence.py`, `test_conversations_v3_review.py`,
+`test_conversations_v3_live_passes.py` (reconcile-level gap observation), `test_conversations_v3_created_delivery.py`,
+`test_reliability_experiment_fast_end_feedback.py`, `test_batch_capture_to_text_latency.py`, and the scrape
+contracts `test_attach_cloud_run_gmp_sidecar.py` and `test_serving_podmonitoring_chart.py`.
