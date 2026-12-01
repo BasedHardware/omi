@@ -1028,6 +1028,7 @@ def silent_finish_rows(uid, recordings, existing, planned):
                 'recording_pieces': [],
                 'v3_recording_ids': [rid],
                 '_v3_claims': {rid: [{'start': start, 'end': end}]},
+                'discarded': False,
                 'terminal_no_derived_effects': True,
                 'sync_content_revision': 1,
                 **({policy.NATIVE_MANUAL_BINDING: binding} if binding else {}),

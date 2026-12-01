@@ -156,6 +156,7 @@ async def test_silent_finish_commits_one_visible_card_across_retry(strict, monke
         assert await reconcile_at(strict, monkeypatch, T0 + timedelta(hours=1)) == 'committed'
         (card,) = derived(strict)
         assert card['manual_end'] and card['home_hidden'] is False and card['tile_state'] == 'done'
+        assert card['discarded'] is False  # Home queries explicitly for false.
         assert card['terminal_no_derived_effects'] and not card.get('v3_process_pending')
         assert [claim['conversation_id'] for claim in strict.rows[path('r')]['claims']] == [card['id']]
         strict.rows[path('r')]['v3_pending'] = True
