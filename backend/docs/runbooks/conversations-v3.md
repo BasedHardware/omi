@@ -93,6 +93,28 @@ Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_AT
 dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
 conversation's summary.
 
+## Fewer database requests per pass
+
+Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
+less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
+reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
+asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes). Design,
+the two declared differences in outcome and the evidence:
+`backend/docs/listen_pusher_pipeline/changes/2026-12-01-v3-builder-fewer-requests.md`.
+
+- Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: agree it
+  with the owner of conversation deletion first.
+- Watch per committed pass on admitted accounts: reads and writes by origin
+  `http:/v1/conversations-v3/reconcile`, `omi_conversations_v3_builder_commit_total` by outcome,
+  `omi_conversations_v3_races_total{reason="lease_lost"}`, `omi_conversations_v3_model_calls_total{kind="outline"}`
+  and `omi_conversations_v3_blocked_total{reason="target_deleted"}`. None of the last four should rise.
+- A lease lost mid-pass is found by the commit (or by the next lease-fenced write) instead of by the next
+  renewal: the pass is answered `raced` as before, a little later.
+- Rollback: deactivate the rule. Stored outlines keep an ignored `lines_key` field until their next rewrite.
+- Old against new on a database: `tests/integration/test_conversations_v3_fewer_requests_firestore.py`
+  (Firestore emulator), and `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` in the
+  pipeline lab.
+
 ## Per-owner holdout
 
 An owner in the `conversations-v3-holdout` rollout cohort keeps legacy intake for NEW captures at

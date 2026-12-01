@@ -60,6 +60,7 @@ from config.record_wal_duplicate import (
     has_retained_custody,
 )
 from config.refactor_modes import pipeline_ledger_enabled
+from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
 from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
@@ -366,7 +367,7 @@ def speech_end(row):
     return end
 
 
-def adoptable(uid, ids, *, firestore_client=None):
+def adoptable(uid, ids, *, batched=False, firestore_client=None):
     """Derived rows that already own a planned id but were outside the loaded closure.
 
     Only live derived rows qualify: a deleted or tombstoned target keeps raising, so a rebuild can
@@ -375,9 +376,10 @@ def adoptable(uid, ids, *, firestore_client=None):
     """
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
+    tombstones = client.collection('users').document(uid).collection('deleted_conversations')
     found = {}
-    for cid in ids:
-        snapshot = coll.document(cid).get()
+    candidates = []
+    for cid, snapshot in _source_snapshots(client, coll, list(ids), batched=batched):
         raw = snapshot.to_dict() or {} if snapshot.exists else {}
         if (
             not (raw.get('v3_derived') or raw.get(policy.NATIVE_MANUAL_SETTLED))
@@ -385,8 +387,10 @@ def adoptable(uid, ids, *, firestore_client=None):
             or raw.get('recording')
         ):
             continue
-        tombstone = client.collection('users').document(uid).collection('deleted_conversations').document(cid).get()
-        if tombstone.exists:
+        candidates.append((cid, snapshot))
+    deleted = dict(_source_snapshots(client, tombstones, [cid for cid, _ in candidates], batched=batched))
+    for cid, snapshot in candidates:
+        if deleted[cid].exists:
             continue
         row = decode_row(uid, snapshot)
         if row:
@@ -618,7 +622,11 @@ def _early_bounded_retry(row, reason):
 def backoff_state(uid, *, firestore_client=None):
     """(v3_backoff_until, v3_blocked_reason) from the owner's builder lease doc."""
     client = firestore_client or get_firestore_client()
-    row = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
+    return backoff_of(leases.lease_ref(client, uid, 'builder').get().to_dict() or {})
+
+
+def backoff_of(row):
+    """``backoff_state`` for a builder lease document the caller already holds."""
     reason = row.get('v3_blocked_reason')
     if bounded_pending_enabled() and reason in BOUNDED_RETRY_REASONS and _early_bounded_retry(row, reason):
         return None, reason
@@ -648,14 +656,39 @@ def _oldest_pending(coll, limit):
     return coll.where(filter=FieldFilter('v3_pending', '==', True)).order_by('v3_pending_since').limit(limit)
 
 
-def clear_terminal_pending(uid, token, *, firestore_client=None):
-    """Clear terminal markers and return the page limit to use for the remaining backlog."""
+class PendingPage:
+    """The pending recording rows the terminal scan read, less the markers it cleared, oldest first.
+
+    ``complete`` says the scan saw every pending row (it came back short of its limit). ``load`` seeds from
+    this page instead of asking the same question again when the page provably holds the rows that query
+    would return (``first``)."""
+
+    def __init__(self, snapshots, complete):
+        self.snapshots, self.complete = snapshots, complete
+
+    def first(self, count):
+        return self.snapshots[:count] if self.complete or len(self.snapshots) >= count else None
+
+
+def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None):
+    """Clear terminal markers and return the page limit to use for the remaining backlog.
+
+    ``lease_row`` (experiment lean_builder_pass) is the lease document the pass's own claim just wrote. With
+    it the answer is ``(page limit, PendingPage)``, the pending page this scan read. And with no terminal
+    marker on that page there is nothing to clear, so the fenced transaction (a read of the lease and of the
+    deletion marker) is not run: the limit comes from ``lease_row``, and the projection commit still checks
+    the lease and the deletion marker in its own transaction before it writes."""
     client = firestore_client or get_firestore_client()
     if account_deletion_blocks_user_work(uid):
         raise Conflict('account_deletion')
     coll = user_conversations(client, uid)
     page = list(_oldest_pending(coll, TERMINAL_PENDING_SCAN_LIMIT).stream())
     candidates = {doc.id: doc.update_time for doc in page if _is_discarded_or_deleted(doc.to_dict() or {})}
+    complete = len(page) < TERMINAL_PENDING_SCAN_LIMIT
+    if lease_row is not None and not candidates:
+        remembered = lease_row.get('v3_bounded_pending_limit')
+        return (remembered if remembered in (1, 8) and len(page) >= remembered else None), PendingPage(page, complete)
+    cleared: set[str] = set()
     held = leases.lease_ref(client, uid, 'builder')
     deletion_ref = account_deletion_document(uid, firestore_client=client)
 
@@ -684,12 +717,18 @@ def clear_terminal_pending(uid, token, *, firestore_client=None):
                 matching.append(ref)
         for ref in matching:
             tx.update(ref, TERMINAL_PENDING_CLEAR)
+        # Reset on every attempt: only the attempt that commits says which markers went.
+        cleared.clear()
+        cleared.update(ref.id for ref in matching)
         remembered = lease.get('v3_bounded_pending_limit')
         # When the smaller page would already include the whole backlog, try the full page.
         # Only the final projection commit can clear the saved limit.
         return remembered if remembered in (1, 8) and len(page) - len(matching) >= remembered else None
 
-    return run_preloaded_transaction_with_contention_retry(client, clear)
+    remembered = run_preloaded_transaction_with_contention_retry(client, clear)
+    if lease_row is None:
+        return remembered
+    return remembered, PendingPage([doc for doc in page if doc.id not in cleared], complete)
 
 
 def _is_discarded_or_deleted(row):
@@ -842,8 +881,17 @@ def load(
     unlocked_page: UnlockedPage | None = None,
     unlocked_limit=None,
     lease_token=None,
+    lease_state=None,
+    pending_page: PendingPage | None = None,
+    batch_gets=False,
     firestore_client=None,
 ):
+    """Load the pass's recording rows, the conversations they feed and the stored outlines.
+
+    ``lease_state``, ``pending_page`` and ``batch_gets`` are experiment lean_builder_pass: the builder lease
+    document and the pending page this pass already read are used instead of reading them again, and the
+    source rows of a closure round are fetched in one batched read instead of one read each. All three
+    change how the same documents are fetched, never which."""
     client = firestore_client or get_firestore_client()
     defer_multipart = not conversation_id and multipart_transcript_write_enabled()
     if account_deletion_blocks_user_work(uid):
@@ -858,7 +906,9 @@ def load(
     margin = max(timedelta(minutes=20), silence_gap)
     opened = decode_row(uid, coll.document(conversation_id).get()) if conversation_id else None
     skip_terminal = not conversation_id and bounded_pending_enabled()
-    state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
+    # A listed owner's charge above has just written the lease; only an unlisted owner reuses the claim's copy.
+    reuse_state = lease_state is not None and not conversation_id and allowed == (0, 0)
+    state = lease_state if reuse_state else leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
     quarantined = (
         _held_ids(state, datetime.now(timezone.utc))
         if unlocked_page is not None and not conversation_id and size_quarantine_filters()
@@ -878,7 +928,11 @@ def load(
     else:
         # A zero limit seeds only unlocked windows (the bounded retry's one-lane fallback).
         # Over-fetch by the set-aside ids so a quarantined head never hides the backlog behind it.
-        pending = list(_oldest_pending(coll, pending_limit + len(quarantined)).stream()) if pending_limit else []
+        seeded = pending_page.first(pending_limit + len(quarantined)) if pending_page and pending_limit else None
+        if seeded is not None:
+            pending = list(seeded)
+        else:
+            pending = list(_oldest_pending(coll, pending_limit + len(quarantined)).stream()) if pending_limit else []
         pending = [doc for doc in pending if doc.id not in quarantined][:pending_limit]
     recordings, unreadable = {}, {}
     for doc in pending:
@@ -1020,8 +1074,8 @@ def load(
         # Every source read counts, missing ones included, and the bound is checked before reading.
         if len(recordings) + len(unreadable) + len(missing) + len(unseen) > SOURCE_LIMIT:
             raise Conflict('v3_source_closure_budget')
-        for rid in sorted(unseen):
-            row = recording_input(uid, coll.document(rid).get(), skip_terminal=skip_terminal)
+        for rid, source in _source_snapshots(client, coll, sorted(unseen), batched=batch_gets):
+            row = recording_input(uid, source, skip_terminal=skip_terminal)
             if not row:
                 missing.add(rid)
             elif row.get('_v3_unreadable'):
@@ -1119,6 +1173,20 @@ def load(
         cursor = ordered_unlocked[-1] if ordered_unlocked else state.get('v3_unlocked_cursor')
         unlocked_page.cursor = cursor if unlocked_page.remaining else None
     return {**recordings, **unreadable}, existing, cache
+
+
+def _source_snapshots(client, coll, ids, *, batched):
+    """Each id with its document, in the given order: one read each, or one batched read per chunk."""
+    if not batched:
+        for rid in ids:
+            yield rid, coll.document(rid).get()
+        return
+    for start in range(0, len(ids), CLAIM_READ_CHUNK):
+        chunk = ids[start : start + CLAIM_READ_CHUNK]
+        # BatchGet can return snapshots out of order, including missing documents.
+        snapshots = {snapshot.reference.id: snapshot for snapshot in client.get_all([coll.document(i) for i in chunk])}
+        for rid in chunk:
+            yield rid, snapshots[rid]
 
 
 def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None):
@@ -1622,6 +1690,7 @@ def commit_projection(
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'
     settle_enabled = terminal_settled.serving(uid)
     skip_unchanged = skip_unchanged_writes_enabled()
+    written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
     written_rows, skipped_rows = set(), set()
     # What the current transaction attempt writes, kept by reference and sized only after a failure.
     staged = {}
@@ -1690,16 +1759,18 @@ def commit_projection(
         if retired and merge_donors_have_tasks(uid, retired, firestore_client=client, transaction=tx):
             raise Conflict('rederive_live_donor_tasks')
         tombstones = client.collection('users').document(uid).collection('deleted_conversations')
-        tombstone_ids = list(
-            dict.fromkeys(
-                [*(row['id'] for row in batch_rows), *absorbed, *((retire.keys() | settle.keys()) if final else ())]
-            )
-        )
-        if any(
-            snapshot.exists
-            for _, snapshot in _projection_snapshots(client, tombstones, tx, tombstone_ids, batch_reads=batch_reads)
-        ):
-            raise Conflict('target_deleted')
+        patched = [*absorbed, *((retire.keys() | settle.keys()) if final else ())]
+
+        def refuse_deleted(ids):
+            ids = list(dict.fromkeys(ids))
+            if any(
+                snapshot.exists
+                for _, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
+            ):
+                raise Conflict('target_deleted')
+
+        if not written_only:
+            refuse_deleted([*(row['id'] for row in batch_rows), *patched])
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
         if any(
             snapshot.exists for _, snapshot in _projection_snapshots(client, coll, tx, new_ids, batch_reads=batch_reads)
@@ -1742,6 +1813,41 @@ def commit_projection(
         for row in batch_prepared:
             if transcript_multipart.STAGED_FIELD not in row:
                 filter_processing_write(tx, user, row)
+
+        def staged_row(prepared_row):
+            """The document this batch would store for a planned row, and its staged multipart write."""
+            row = prepared_row
+            if final and row['id'] in retire:
+                # A live re-derive survivor's bridge list lands with the bridges it names.
+                row = {**row, **retire[row['id']]}
+            # Planned settles (failure patch, unavailable preview) close here; the planner row keeps any prior stamp.
+            row = terminal_settled.stamp(observed.get(row['id']) or {}, dict(row), now=now, enabled=settle_enabled)
+            candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
+            if candidate is not None:
+                row['transcript_segments'] = candidate['manifest']
+                row['transcript_parts_present'] = True
+            return row, candidate
+
+        def stored_already(row):
+            return (
+                skip_unchanged
+                and row['id'] in observed
+                and write_equality.or_write(write_equality.same_conversation, uid, observed[row['id']], row)
+            )
+
+        # Experiment tombstone_check_written_rows: a planned row that is left unwritten (it equals what is
+        # stored) is not looked up among the tombstones. Decided once here, with every read still ahead of
+        # every write, and the loop below writes exactly the rows this decision did not skip.
+        unchanged = {}
+        if written_only:
+            parts = set()
+            for raw, prepared_row in zip(batch_rows, batch_prepared):
+                if not raw.get('deleted'):
+                    row, candidate = staged_row(prepared_row)
+                    unchanged[row['id']] = stored_already(row)
+                    if candidate is not None:
+                        parts.add(row['id'])  # its transcript parts are written even when the row is not
+            refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched])
         watch.phase('commit')
         skipped_ids = set()
         skipped_patches, written = set(), set()
@@ -1758,17 +1864,9 @@ def commit_projection(
         for raw, prepared_row in zip(batch_rows, batch_prepared):
             if raw.get('deleted'):
                 continue
-            row = prepared_row
-            if final and row['id'] in retire:
-                # A live re-derive survivor's bridge list lands with the bridges it names.
-                row = {**row, **retire[row['id']]}
-            # Planned settles (failure patch, unavailable preview) close here; the planner row keeps any prior stamp.
-            row = terminal_settled.stamp(observed.get(row['id']) or {}, dict(row), now=now, enabled=settle_enabled)
+            row, candidate = staged_row(prepared_row)
             cid = row['id']
-            candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
-                row['transcript_segments'] = candidate['manifest']
-                row['transcript_parts_present'] = True
                 # The next batch checks exactly what this attempt published.
                 prepared_row.pop(transcript_multipart.STAGED_FIELD)
                 prepared_row['transcript_segments'] = row['transcript_segments']
@@ -1781,11 +1879,7 @@ def commit_projection(
                     # A digest names immutable encoded bytes. Repeating the same
                     # write can safely reuse a part from an earlier revision.
                     tx.set(parts_ref.document(part_id), {'blob': payload})
-            if (
-                skip_unchanged
-                and cid in observed
-                and write_equality.or_write(write_equality.same_conversation, uid, observed[cid], row)
-            ):
+            if unchanged[cid] if cid in unchanged else stored_already(row):
                 skipped_ids.add(cid)
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.

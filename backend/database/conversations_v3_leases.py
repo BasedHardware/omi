@@ -41,6 +41,35 @@ def acquire(uid, key, *, promote_llm=False, on_promote=None, now=None, firestore
     return run_preloaded_transaction_with_contention_retry(client, claim)
 
 
+def acquire_observed(uid, key, *, gate=None, now=None, firestore_client=None):
+    """Take the lease like ``acquire`` and hand back the lease document the claim read.
+
+    Returns ``(token, row, refusal)``. ``gate(row)`` runs on the document inside the claim, before the
+    held check; a non-None answer is returned as ``refusal`` and nothing is written (``token`` is None).
+    A lease someone else holds answers ``(None, row, None)``. On success ``row`` is the document as
+    written, so the caller needs no second read of it.
+    """
+    client = firestore_client or get_firestore_client()
+    now = now or datetime.now(timezone.utc)
+    token = uuid4().hex
+    ref = lease_ref(client, uid, key)
+
+    @firestore.transactional
+    def claim(tx):
+        row = ref.get(transaction=tx).to_dict() or {}
+        refusal = gate(row) if gate is not None else None
+        if refusal is not None:
+            return None, row, refusal
+        if row.get('until') and row['until'] > now:
+            return None, row, None
+        row.pop('llm_preemptible', None)
+        row = {**row, 'token': token, 'until': now + timedelta(seconds=LEASE_SECONDS)}
+        tx.set(ref, row)
+        return token, row, None
+
+    return run_preloaded_transaction_with_contention_retry(client, claim)
+
+
 def release(uid, key, token, *, firestore_client=None):
     client = firestore_client or get_firestore_client()
     ref = lease_ref(client, uid, key)
