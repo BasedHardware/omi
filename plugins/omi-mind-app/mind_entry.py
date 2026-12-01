@@ -19,6 +19,8 @@ MAX_TRANSCRIPT_CHARS = 20_000
 MAX_TITLE_CHARS = 120
 REQUEST_TIMEOUT_SECONDS = 10.0
 RECEIPT_CACHE_SIZE = 1024
+DEFAULT_MIND_BASE_URL = "https://m-i-n-d.ai"
+TRUNCATION_MARKER = "\n...[transcript truncated]"
 
 
 @dataclass(frozen=True)
@@ -32,7 +34,7 @@ class Settings:
     def from_env(cls) -> Settings:
         return cls(
             mind_api_key=os.environ.get("MIND_API_KEY", "").strip(),
-            mind_base_url=os.environ.get("MIND_BASE_URL", "https://m-i-n-d.ai").strip().rstrip("/"),
+            mind_base_url=(os.environ.get("MIND_BASE_URL", "").strip() or DEFAULT_MIND_BASE_URL).rstrip("/"),
             allowed_uids=frozenset(
                 part.strip() for part in os.environ.get("OMI_ALLOWED_UIDS", "").split(",") if part.strip()
             ),
@@ -41,10 +43,12 @@ class Settings:
 
     @property
     def configured(self) -> bool:
-        return bool(self.mind_api_key) and bool(self.allowed_uids) and bool(self.webhook_secret)
+        return bool(self.mind_api_key) and bool(self.mind_base_url) and bool(self.allowed_uids) and bool(self.webhook_secret)
 
     def allows(self, uid: str) -> bool:
-        return any(hmac.compare_digest(uid, allowed) for allowed in self.allowed_uids)
+        # Compare bytes: compare_digest raises TypeError for non-ASCII str input.
+        given = uid.encode()
+        return any(hmac.compare_digest(given, allowed.encode()) for allowed in self.allowed_uids)
 
     def token_ok(self, token: str) -> bool:
         """The uid is caller-controlled, so every delivery must also carry the shared secret."""
@@ -149,7 +153,7 @@ def conversation_to_entry(conversation: Any) -> dict[str, Any] | None:
     if segments:
         transcript = "\n".join(f"{_speaker(s)}: {_text(s.get('text'))}" for s in segments)
         if len(transcript) > MAX_TRANSCRIPT_CHARS:
-            transcript = transcript[:MAX_TRANSCRIPT_CHARS] + "\n...[transcript truncated]"
+            transcript = transcript[: MAX_TRANSCRIPT_CHARS - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
         lines += ["", "Transcript:", transcript]
     conversation_id = _text(conversation.get("id"))
     if conversation_id:

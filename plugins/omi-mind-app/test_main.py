@@ -92,6 +92,8 @@ class ConversationToEntryTests(unittest.TestCase):
         assert entry is not None
         self.assertEqual(entry["title"], "word word word word word word word word word word")
         self.assertIn("[transcript truncated]", entry["content"])
+        transcript = entry["content"].split("Transcript:\n", 1)[1]
+        self.assertLessEqual(len(transcript), mind_entry.MAX_TRANSCRIPT_CHARS)
 
 
 class SettingsAndReceiptTests(unittest.TestCase):
@@ -103,6 +105,16 @@ class SettingsAndReceiptTests(unittest.TestCase):
         no_secret = mind_entry.Settings("mind_k", "https://mind.test", frozenset({"uid-1"}))
         self.assertFalse(no_secret.configured)
         self.assertFalse(no_secret.token_ok(""))
+
+    def test_non_ascii_uid_is_rejected_not_raised(self) -> None:
+        self.assertFalse(SETTINGS.allows("üid-1"))
+        self.assertFalse(SETTINGS.token_ok("sécret"))
+
+    def test_empty_base_url_falls_back_and_blank_is_unconfigured(self) -> None:
+        env = {"MIND_API_KEY": "mind_k", "MIND_BASE_URL": " ", "OMI_ALLOWED_UIDS": "a", "OMI_WEBHOOK_SECRET": "s"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(mind_entry.Settings.from_env().mind_base_url, "https://m-i-n-d.ai")
+        self.assertFalse(mind_entry.Settings("mind_k", "", frozenset({"a"}), "s").configured)
 
     def test_from_env_normalizes_base_url(self) -> None:
         env = {"MIND_API_KEY": " mind_k ", "MIND_BASE_URL": "https://mind.test/ ", "OMI_ALLOWED_UIDS": "a, b,", "OMI_WEBHOOK_SECRET": "s"}
@@ -203,6 +215,11 @@ class WebhookTests(unittest.TestCase):
             response = self.client.post("/webhook/memory", params=AUTH, json=SAMPLE)
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()["error"], "mind_key_rejected")
+
+    def test_non_ascii_uid_gets_normal_rejection(self) -> None:
+        response = self.client.post("/webhook/memory", params={"uid": "üid", "token": SECRET}, json=SAMPLE)
+        self.assertEqual(response.json(), {"status": "ignored"})
+        self.assertEqual(self.client.get("/setup/status", params={"uid": "üid"}).json(), {"is_setup_completed": False})
 
     def test_unconfigured_server_returns_503(self) -> None:
         client = TestClient(main.create_app(mind_entry.Settings(mind_api_key="", mind_base_url="https://mind.test", allowed_uids=frozenset())))

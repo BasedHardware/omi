@@ -71,7 +71,7 @@ seconds; ask any MIND-connected agent "what did we decide in yesterday's standup
 ```bash
 python3 test_main.py                              # stdlib-only tests (what repo CI runs)
 pip install -r requirements.txt && python3 test_main.py   # adds the HTTP tests
-MIND_E2E_API_KEY=mind_test_key python3 test_main.py  # adds a live round trip
+MIND_E2E_API_KEY=<a real mind_ key for a test account> python3 test_main.py  # adds a live round trip
 ```
 
 ## License
