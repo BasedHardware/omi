@@ -66,6 +66,7 @@ from utils.sync.processing_hold import MAX_HOLD_SECONDS
 from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
 from database.batch_pipeline_projection_usage import charge_chain, extend_chain, usage_stamp
+from database.batch_pipeline_legacy_period import binding_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -716,6 +717,7 @@ class ProjectionStore:
         source = 'sync_backfill'
         source_deleted = False
         sibling_jobs = []
+        bound_jobs = []
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -741,6 +743,7 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
+            bound_jobs.append(job)
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
@@ -787,7 +790,8 @@ class ProjectionStore:
         updates = {}
         if int(seconds) - int(charged) > 0 and ledger.get('status') != 'completed':
             # Lane 6 ruling B(a): bill a cap-hold unit to its funded month across a rollover.
-            stamp = usage_stamp(stamp, intake.get('usage_period'))
+            # SCA-6157: pre-rollover stock bills its capture month, recorded with its admission.
+            stamp = usage_stamp(stamp, binding_period(bound_jobs) or intake.get('usage_period'))
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
 

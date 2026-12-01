@@ -14,7 +14,7 @@ import time
 from prometheus_client import Counter, Gauge, Histogram
 from google.api_core.exceptions import NotFound
 
-from utils.batch_pipeline.admission import admitted_as_byok
+from utils.batch_pipeline.admission import admitted_as_byok, legacy_admitted
 from utils.stt_cap_dispatch import sync_allowed, funded_allowance
 from config.stt_cap_dispatch import offline_admission_enabled as cap_enabled
 from utils.observability.stt_cap_dispatch import record_audio
@@ -243,8 +243,9 @@ class QuarantineRecovery:
         try:
             # The allowance and consent are rechecked before spending the extra call.
             ready = self.second_stt is not second_transcribe or independent_ready()
-            if ready and sync_allowed(
-                owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE
+            if ready and (
+                legacy_admitted(job, DispatchPath.QUARANTINE)
+                or sync_allowed(owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 if not record_recognizer(
                     self.store, item.segment_id, token, 'recovery', provider, 'started', None, measured, claim=True
@@ -490,6 +491,7 @@ class QuarantineRecovery:
             if (
                 not disposition
                 and (not byok or language_guarded(job))
+                and not legacy_admitted(job, DispatchPath.QUARANTINE)
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 return 'held'
@@ -534,6 +536,7 @@ class QuarantineRecovery:
                 local_payload is None
                 and inspection_failure is None
                 and (not byok or language_guarded(job))
+                and not legacy_admitted(job, DispatchPath.QUARANTINE)
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 if measured_vad is not None:

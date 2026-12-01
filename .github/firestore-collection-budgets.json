@@ -331,6 +331,42 @@
       "reviewed": "2026-11-14"
     },
     {
+      "site": "backend/utils/batch_pipeline/allowance_legacy_release.py",
+      "expression": "f'{store.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Pipeline allowance parking (SCA-6157)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-01",
+      "unit": "held legacy row released (one-time)",
+      "reads_per_unit_budget": 64,
+      "reads_per_day_budget": 20000000,
+      "source": "SCA-6157 one-time release of pre-rollover rows re-parked after the 2026-12-01 rollover (~200k held rows; omi_batch_allowance_held_units ~196k). Discovery reads one projected row per held row scanned per owner (<=100/page on the existing allowance owner index); each candidate transaction rereads the row, owner hold, scheduler control, predecessor and privacy (same family as the SCA-2195 64/row reserve, which covers one retry and short redirects). <=250k rows scanned and <=200k candidates gives <=13M for one pass at 50 rows/s (~70 min). Two passes plus dry-run expected. Not a recurring scan; the tool is deleted after completion."
+    },
+    {
+      "site": "backend/utils/batch_pipeline/allowance_legacy_release.py",
+      "expression": "f'{store.namespace}_{OWNERS}'",
+      "collection_pattern": "batch_pipeline_*_allowance_holds",
+      "owner": "Pipeline allowance parking (SCA-6157)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-01",
+      "unit": "allowance owner listed",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 20000,
+      "source": "SCA-6157: owner pages of 20 by document id (projection active, held_count), a few thousand owners per pass, <=2 passes plus dry-run."
+    },
+    {
+      "site": "backend/scripts/batch_pipeline_allowance_legacy_release.py",
+      "expression": "f'{store.namespace}_migrations'",
+      "collection_pattern": "batch_pipeline_*_migrations",
+      "owner": "Pipeline allowance parking (SCA-6157)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-01",
+      "unit": "legacy release owner page",
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 2000,
+      "source": "SCA-6157: one checkpoint read at start and one CAS read per owner page in apply mode; a few hundred pages per pass. Dry run never reads it."
+    },
+    {
       "site": "backend/utils/batch_pipeline/parked_sweep.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
