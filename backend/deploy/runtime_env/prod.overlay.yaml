@@ -237,7 +237,7 @@ overlay:
           value: '0'
           category: rollout
         SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: vi7SA9ckQCe4ccobWNxlbdcNdC23
+          value: ''
           category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
@@ -415,10 +415,10 @@ overlay:
           value: 'true'
           category: rollout
         TRANSCRIPTION_SHADOW_UID_ALLOWLIST:
-          value: vi7SA9ckQCe4ccobWNxlbdcNdC23
+          value: ''
           category: rollout
         TRANSCRIPTION_SHADOW_PERCENT:
-          value: '5'
+          value: '0'
           category: rollout
         TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
           value: '1200'
@@ -468,7 +468,7 @@ overlay:
           value: '0'
           category: rollout
         SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: vi7SA9ckQCe4ccobWNxlbdcNdC23
+          value: ''
           category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
@@ -826,7 +826,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_SHADOW_PERCENT:
-            value: '5'
+            value: '0'
             category: rollout
           TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
             value: '1200'
@@ -1292,7 +1292,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_SHADOW_PERCENT:
-            value: '5'
+            value: '0'
             category: rollout
           TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
             value: '1200'
@@ -1757,7 +1757,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_SHADOW_PERCENT:
-            value: '5'
+            value: '0'
             category: rollout
           TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS:
             value: '1200'
