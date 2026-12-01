@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from config import sync_reprocess
 from database import users
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from models.conversation import CreateConversation
@@ -33,7 +32,6 @@ from utils.enrichment import callback, outbox
 from utils.enrichment.consumer import EnrichmentConsumer
 from utils.rollout import go_finalization_admission as rollout
 from utils.sync import go_finalization, processing_hold
-from utils.sync.pipeline import _reprocess_merged_conversations
 from utils.workers.consumer import run_push
 
 ENTRYPOINT = 'go_serving_sync_admission_from_fresh_held_assignment'
@@ -120,7 +118,7 @@ def fixture_controls(state):
 
 
 def assign_and_enqueue(state, scope):
-    require(processing_hold.enabled(), 'fresh serving assignment requires hold ON')
+    require(processing_hold.scheduling_enabled(), 'fresh serving assignment requires hold scheduling')
     with suspend_meter():
         require(not state.conversation.get().exists, 'conversation was seeded before assignment')
     row = _assignment_row(
@@ -140,11 +138,10 @@ def assign_and_enqueue(state, scope):
         and all(field not in stored for field in (ENGINE_FIELD, EPOCH_FIELD, CUSTODY_FIELD)),
         'assignment did not create an unowned held source',
     )
-    scope.enter_context(patch.object(sync_reprocess, 'coalesce_enabled', return_value=True))
     scope.enter_context(patch.object(outbox, '_enqueue', return_value=None))
     row_id = outbox.key(state.uid, state.cid)
     ref = state.client.collection(outbox.COLLECTION).document(row_id)
-    _reprocess_merged_conversations(state.uid, {'_merged': {state.cid: row.get('language') or 'en'}})
+    outbox.mark(state.uid, state.cid, row.get('language') or 'en', sync_hold=True)
     with suspend_meter():
         marked = ref.get().to_dict() or {}
     require(
