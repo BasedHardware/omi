@@ -439,10 +439,13 @@ class Pump:
             worker_metrics.admission('timeout')
             return {}, set()
         expired = threading.Event()
-        observed = {} if candidate else None
-        pending = asyncio.run_coroutine_threadsafe(self._authorize_flight(leases, expired, observed), loop)
+        observed: dict[str, float] = {}
+        pending = asyncio.run_coroutine_threadsafe(
+            self._authorize_flight(leases, expired, observed if candidate else None), loop
+        )
         try:
-            handoff = self.worker.run_prepared_vad(candidate, pending) if candidate else None
+            run_vad = getattr(self.worker, 'run_prepared_vad', None)
+            handoff = run_vad(candidate, pending) if candidate and run_vad else None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError

@@ -41,7 +41,7 @@ class DispatchVad:
 
     def candidate(self):
         with self._lock:
-            if not self._waiting or self._spans is not None:
+            if self._waiting is None or self._valid is None or self._spans is not None:
                 return None
             prepared = self._waiting()
             if prepared is None or prepared.cancelled or not self._valid():
@@ -51,5 +51,11 @@ class DispatchVad:
 
     def save(self, prepared, spans):
         with self._lock:
-            if not prepared.cancelled and self._waiting and self._waiting() is prepared and self._valid():
+            if (
+                not prepared.cancelled
+                and self._waiting is not None
+                and self._waiting() is prepared
+                and self._valid is not None
+                and self._valid()
+            ):
                 self._spans = spans

@@ -476,9 +476,12 @@ class PipelineWorker:
 
     def run_prepared_vad(self, candidate, pending, synchronize):
         """Advance one queued lane at the existing exclusive GPU owner."""
+        lookahead = self._lookahead
+        if lookahead is None:
+            return None
         handle = candidate.handles[0]
         with handle.pin_ready() as decoded:
-            if decoded is None or pending.done() or self.dispatch_vad_candidate() is not candidate:
+            if decoded is None or pending.done() or lookahead.candidate() is not candidate:
                 return None
             samples = decoded[0]
             actual = len(samples) / SAMPLE_RATE
@@ -501,7 +504,7 @@ class PipelineWorker:
                     self._fatal(exc)
             ready_at = time.monotonic()
             if spans is not None:
-                self._lookahead.save(candidate, spans)
+                lookahead.save(candidate, spans)
             return ready_at
 
     def _fatal(self, exc):
