@@ -48,6 +48,22 @@ def test_storage_value_equality(before, after, equal):
     assert equality.same_value(before, after) is equal
 
 
+@pytest.mark.parametrize(
+    ('left', 'right'),
+    [(1, True), (-0.0, 0.0), (2**64, 2**64), (float('nan'), float('nan')), ('\ud800', '\ud800')],
+)
+def test_compressed_nested_transcript_uses_firestore_literal_semantics(left, right):
+    def transcript(value):
+        return [{'text': 'line', 'extra': {'nested': [value]}}]
+
+    def blob(value):
+        return zlib.compress(json.dumps(transcript(value)).encode())
+
+    assert equality._same_transcript('synthetic', blob(left), blob(right)) == equality.same_value(
+        transcript(left), transcript(right)
+    )
+
+
 def test_missing_fields_and_transforms_are_not_equal_patches():
     assert not equality.same_patch({}, {'a': None})
     assert not equality.same_patch({}, {'a': firestore.DELETE_FIELD})
