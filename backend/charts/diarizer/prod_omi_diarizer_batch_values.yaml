@@ -41,10 +41,9 @@ nodeSelector:
 resources:
   limits:
     memory: 10Gi
-# Surge instead of the live diarizer's maxSurge 0: at the one-pod floor,
-# maxUnavailable 1 takes the batch route to zero pods for a GPU node scale-up
-# plus model load on every rollout or pool move. Surge costs one extra T4 node
-# for the length of the rollout.
+# Surge instead of the live diarizer's maxSurge 0: keep serving capacity
+# while the next GPU node starts and loads the model. Surge costs one extra
+# T4 node for the length of the rollout.
 strategy:
   type: RollingUpdate
   rollingUpdate:
@@ -88,7 +87,9 @@ podMonitoring:
   enabled: false
 autoscaling:
   enabled: true
-  minReplicas: 1
+  # SCA-6057: keep three replicas warm. Most 429s arrived with one or two
+  # available pods while the HPA was already requesting more capacity.
+  minReplicas: 3
   # C031 measurement: T4 DCGM 1.0% over 24h to 2026-11-09 05:33Z,
   # HPA pinned at min 1; peak hour ~0.52 GPU-h.
   # Gate: omi_diarization_v2_queue_depth p95 < 2, oldest queued < 300 s,

@@ -212,7 +212,7 @@ def test_parakeet_guard_retirement_is_scoped_and_batch_keeps_own_replicas(parake
     )
     batch = [o for o in yaml.load_all(result, Loader=yaml.CSafeLoader) if o]
     assert 'replicas' not in next(o for o in batch if o['kind'] == 'Deployment')['spec']
-    assert next(o for o in batch if o['kind'] == 'HorizontalPodAutoscaler')['spec']['minReplicas'] == 1
+    assert next(o for o in batch if o['kind'] == 'HorizontalPodAutoscaler')['spec']['minReplicas'] == 3
 
 
 @pytest.mark.parametrize('extra', [(), ('--set', 'autoscaling.enabled=true,maintenanceMode=false,replicaCount=12')])

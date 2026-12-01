@@ -44,7 +44,7 @@ def test_batch_scheduling_and_resources_are_disjoint_from_embedding():
     assert {t['key']: t['value'] for t in pod['tolerations']}['omi.ai/diarizer-batch'] == 'true'
     assert live['Deployment']['spec']['template']['spec']['affinity']['nodeAffinity']
     assert all(batch[k]['metadata']['name'] != live[k]['metadata']['name'] for k in batch if k in live)
-    assert batch['HorizontalPodAutoscaler']['spec']['minReplicas'] == 1
+    assert batch['HorizontalPodAutoscaler']['spec']['minReplicas'] == 3
     assert batch['HorizontalPodAutoscaler']['spec']['maxReplicas'] == 5  # C031 burst ceiling; +1 additive warm fallback
     assert live['BackendConfig']['spec']['timeoutSec'] == 30
     assert batch['BackendConfig']['spec']['timeoutSec'] == 900
@@ -73,7 +73,7 @@ def test_batch_pod_fits_the_n1_standard_4_pool_and_surges_on_rollout():
     assert float(requests['cpu']) <= float(limits['cpu']) <= SMALLEST_POOL_FREE_CPU
     assert _gi(requests['memory']) <= _gi(limits['memory']) <= SMALLEST_POOL_FREE_MEM_GI
     assert requests['nvidia.com/gpu'] == limits['nvidia.com/gpu'] == 1
-    # One-pod floor: never take the route to zero pods during a rollout or pool move.
+    # Retain serving capacity during a rollout or pool move.
     assert deployment['spec']['strategy']['rollingUpdate'] == {'maxUnavailable': 0, 'maxSurge': 1}
     # The live diarizer keeps its own strategy and 12Gi limit.
     live = rendered(False)['Deployment']

@@ -1,13 +1,13 @@
 """Regression pins for the diarizer-batch release autoscaling contract.
 
-The batch diarizer holds one n1-standard-8 + T4 node per replica; its only
+The batch diarizer holds one T4 node per replica; its only
 scale signal is the per-pod omi_diarization_v2_queue_depth metric exposed by
 the prometheus-adapter. The gauge reports 0..3 (AdmissionQueue capacity,
 backend/diarizer/admission.py). These pins keep the queue-depth target
 (raised 1 -> 2 on 2026-11-01, marginfleet) from silently reverting to
 one-node-per-item provisioning, keep it strictly below the metric ceiling so
-a saturated pod always reads above target and scales out, and keep the
-David-only floor at 1.
+a saturated pod always reads above target. The three-replica floor keeps
+capacity available while the node pool and the remaining pods scale up.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def _render() -> dict:
 def test_batch_values_pin_queue_depth_target_and_floor():
     values = _load(BATCH_VALUES)["autoscaling"]
     assert values["enabled"] is True
-    assert values["minReplicas"] == 1, "floor is David-only at 1; see file header"
+    assert values["minReplicas"] == 3
     assert values["maxReplicas"] == 5
     assert _load(BATCH_VALUES)["warmFallback"]["maxTotalReplicas"] == values["maxReplicas"] + 1 == 6
     target = values["queueDepthAverageValue"]
@@ -98,7 +98,7 @@ def test_batch_queue_depth_target_stays_below_metric_ceiling():
 
 def test_batch_hpa_renders_single_queue_depth_metric():
     spec = _render()["spec"]
-    assert spec["minReplicas"] == 1
+    assert spec["minReplicas"] == 3
     assert spec["maxReplicas"] == 5
     metrics = spec["metrics"]
     assert len(metrics) == 1, f"expected only the queue-depth metric, got {metrics}"
