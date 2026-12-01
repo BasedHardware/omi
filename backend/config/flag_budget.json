@@ -358,12 +358,12 @@
       "owner": "Pipeline / SCA-1894",
       "review_by": "2026-12-06",
       "registry": "config/feature-flags.yaml",
-      "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
+      "reason": "SCA-3850: align with the approved registry extension; qualify synthetic load and obtain lead approval before the first CPU scheduler step. Renewed through December 6 for the production-use review and keep-or-retire decision due December 3 at 16:00 UTC (SCA-3850)."
     },
     "BATCH_PIPELINE_PROTECTED_SHARE_PERCENT": {
       "owner": "Pipeline / SCA-1894",
       "review_by": "2026-12-06",
-      "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
+      "reason": "SCA-3850: review the share limit with the protected-share scheduler canary decision. Renewed through December 6 for the production-use review and keep-or-retire decision due December 3 at 16:00 UTC (SCA-3850)."
     },
     "BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED": {
       "owner": "provider-stt drain",
@@ -1160,12 +1160,12 @@
     "SYNC_BACKFILL_WORKER_API_URL": {
       "owner": "infracost / syncsplit",
       "review_by": "2026-12-06",
-      "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
+      "reason": "SCA-3850: worker service URL; review a permanent budget slot with syncsplit. Renewed through December 6 for the production-use review and keep-or-retire decision due December 3 at 16:00 UTC (SCA-3850)."
     },
     "SYNC_BACKFILL_WORKER_AUDIENCE": {
       "owner": "infracost / syncsplit",
       "review_by": "2026-12-06",
-      "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
+      "reason": "SCA-3850: worker service token audience; review a permanent budget slot with syncsplit. Renewed through December 6 for the production-use review and keep-or-retire decision due December 3 at 16:00 UTC (SCA-3850)."
     },
     "SYNC_CAPTURE_END_SILENCE_SECONDS": {
       "owner": "lifecycle-owner (SCA-1766)",
@@ -1299,7 +1299,7 @@
     "LISTEN_BATCH_RECONNECT_ENABLED": {
       "owner": "capture-quality / Release",
       "review_by": "2026-12-06",
-      "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
+      "reason": "SCA-3682: Release decision by November 27 after listen drains; target gate removal by November 30 or relabel the registry entry if the go-ahead slips. Renewed through December 6 for the production-use review and keep-or-retire decision due December 3 at 16:00 UTC (SCA-3850)."
     },
     "LISTEN_BATCH_RECONNECT_GRACE_SECONDS": {
       "owner": "capture-quality / Release",
