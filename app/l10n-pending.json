@@ -111,9 +111,9 @@
       }
     },
     {
-      "key": "connectAgentTileWaiting",
-      "en": "Waiting",
-      "description": "Short state under an AI agent's logo tile: Omi made a key for the agent, but the agent has not used it yet."
+      "key": "connectAgentOtherAgentDetail",
+      "en": "Claude Code, Codex, Cursor, and more",
+      "description": "Subtitle under the 'Other Agent' row in the list of AI agents: examples of agents it covers (product names, keep as is)."
     }
   ]
 }

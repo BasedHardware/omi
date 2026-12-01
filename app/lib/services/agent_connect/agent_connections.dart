@@ -52,17 +52,14 @@ bool isClaudeClientId(String clientId, {Set<String> ids = claudeClientIds}) {
 /// Agents that run on their own computer. They cannot approve Omi in the phone's browser, so each
 /// gets its own MCP key, handed over through a one-time zkr link inside a copy-paste prompt.
 ///
-/// Order is the order of the logo grid: coding agents first, then personal agents, then the
-/// catch-all. Keys made before an agent had its own tile (under the catch-all) stay with it.
+/// Order is the order on screen: personal agents with their own computer, then the catch-all,
+/// which covers coding agents (Claude Code, Codex, Cursor) through the same generic prompt.
 enum ComputerAgent {
-  claudeCode('Claude Code'),
-  codex('Codex'),
-  cursor('Cursor'),
-  openClaw('OpenClaw'),
-  hermes('Hermes'),
   grokBot('Grok Bot'),
   muse('Muse'),
   instinct('Instinct'),
+  hermes('Hermes'),
+  openClaw('OpenClaw'),
   other(null);
 
   const ComputerAgent(this.brandName);

@@ -28581,11 +28581,11 @@ abstract class AppLocalizations {
   /// **'You can connect anytime in Settings › {destination}.'**
   String connectAiPromptSettingsHint(String destination);
 
-  /// Short state under an AI agent's logo tile: Omi made a key for the agent, but the agent has not used it yet.
+  /// Subtitle under the 'Other Agent' row in the list of AI agents: examples of agents it covers (product names, keep as is).
   ///
   /// In en, this message translates to:
-  /// **'Waiting'**
-  String get connectAgentTileWaiting;
+  /// **'Claude Code, Codex, Cursor, and more'**
+  String get connectAgentOtherAgentDetail;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

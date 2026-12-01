@@ -4899,5 +4899,5 @@
     "connectAiPromptNoAiTools": "I Don't Use AI Tools",
     "connectClaudeClientIdHint": "If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.",
     "connectAiPromptSettingsHint": "You can connect anytime in Settings › {destination}.",
-    "connectAgentTileWaiting": "Waiting"
+    "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor, and more"
 }

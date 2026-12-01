@@ -173,7 +173,13 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                     ],
                   ),
                   const SizedBox(height: OmiSpacing.xl),
-                  AgentGridSection(connections: connections, onTap: _openAgent),
+                  OmiSettingsGroup(
+                    header: l10n.connectAgentComputerAgents,
+                    headerSubtitle: l10n.connectAgentComputerAgentsSubtitle,
+                    children: [
+                      for (final agent in ComputerAgent.values) _agentRow(context, agent, connections),
+                    ],
+                  ),
                   const SizedBox(height: OmiSpacing.xl),
                   Center(
                     child: OmiButton.tertiary(
@@ -186,6 +192,18 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _agentRow(BuildContext context, ComputerAgent agent, AgentConnections connections) {
+    final key = connections.agentKeys[agent];
+    return OmiSettingsRow(
+      key: ValueKey('connect_agent_${agent.name}'),
+      leading: AgentLogo.forAgent(agent),
+      title: agent.brandName ?? context.l10n.connectAgentOtherAgent,
+      subtitle: agentRowSubtitle(context, agent, connections),
+      trailing: key == null ? _connectButton(() => _openAgent(agent)) : null,
+      onTap: () => _openAgent(agent),
     );
   }
 

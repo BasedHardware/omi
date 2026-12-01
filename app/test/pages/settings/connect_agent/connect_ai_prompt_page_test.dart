@@ -44,7 +44,7 @@ void main() {
   testWidgets('offers ChatGPT, Claude and another agent, and makes nothing on its own', (tester) async {
     final backend = await pumpHome(tester, FakeAgentBackend());
     expect(find.text('Bring Omi into the AI you already use'), findsOneWidget);
-    for (final text in ['ChatGPT', 'One tap', 'Claude', 'About a minute', 'Codex', 'Grok Bot', 'Other Agent']) {
+    for (final text in ['ChatGPT', 'One tap', 'Claude', 'About a minute', 'Grok Bot', 'Hermes', 'Other Agent']) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
     expect(find.text("I Don't Use AI Tools"), findsOneWidget);
@@ -99,18 +99,18 @@ void main() {
     await tester.tapAt(const Offset(195, 20)); // the scrim
     await settle(tester);
 
-    final codex = find.byKey(const ValueKey('connect_ai_prompt_agent_codex'));
-    await tester.ensureVisible(codex);
-    await tester.tap(codex);
+    final grokBot = find.byKey(const ValueKey('connect_ai_prompt_agent_grokBot'));
+    await tester.ensureVisible(grokBot);
+    await tester.tap(grokBot);
     await settle(tester);
-    expect(find.text('Connect Codex'), findsOneWidget);
+    expect(find.text('Connect Grok Bot'), findsOneWidget);
     expect(backend.created, isEmpty);
     await tester.tap(find.byKey(const ValueKey('agent_key_copy_prompt')));
     await settle(tester);
     // Each agent gets its own key, so it can be revoked on its own.
-    expect(backend.created, ['Codex (Omi app)']);
+    expect(backend.created, ['Grok Bot (Omi app)']);
     expect(copied.last, contains(fakeAgentLink));
     expect(events.map((e) => e.$2['option']).whereType<String>(), ['claude', 'agent']);
-    expect(events.last.$2['agent'], 'codex');
+    expect(events.last.$2['agent'], 'grokBot');
   });
 }

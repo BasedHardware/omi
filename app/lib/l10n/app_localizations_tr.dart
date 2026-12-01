@@ -16234,5 +16234,5 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get connectAgentTileWaiting => 'Waiting';
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, and more';
 }

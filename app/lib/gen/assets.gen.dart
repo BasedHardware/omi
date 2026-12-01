@@ -22,12 +22,9 @@ class $AssetsAgentLogosGen {
   AssetGenImage get claude =>
       const AssetGenImage('assets/agent_logos/claude.png');
 
-  /// File path: assets/agent_logos/cursor.png
-  AssetGenImage get cursor =>
-      const AssetGenImage('assets/agent_logos/cursor.png');
-
-  /// File path: assets/agent_logos/grok.png
-  AssetGenImage get grok => const AssetGenImage('assets/agent_logos/grok.png');
+  /// File path: assets/agent_logos/grok_bot.png
+  AssetGenImage get grokBot =>
+      const AssetGenImage('assets/agent_logos/grok_bot.png');
 
   /// File path: assets/agent_logos/hermes.png
   AssetGenImage get hermes =>
@@ -49,7 +46,7 @@ class $AssetsAgentLogosGen {
 
   /// List of all assets
   List<AssetGenImage> get values =>
-      [chatgpt, claude, cursor, grok, hermes, instinct, muse, omi, openclaw];
+      [chatgpt, claude, grokBot, hermes, instinct, muse, omi, openclaw];
 }
 
 class $AssetsCompetitorLogosGen {

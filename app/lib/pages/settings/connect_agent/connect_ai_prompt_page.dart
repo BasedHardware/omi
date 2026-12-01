@@ -226,11 +226,23 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
                         ),
                       ],
                     ),
-                    const SizedBox(height: OmiSpacing.lg),
-                    AgentGridSection(
-                      connections: connections,
-                      onTap: _openAgent,
-                      keyPrefix: 'connect_ai_prompt_agent',
+                    const SizedBox(height: OmiSpacing.xl),
+                    OmiSettingsGroup(
+                      header: l10n.connectAgentComputerAgents,
+                      headerSubtitle: l10n.connectAgentComputerAgentsSubtitle,
+                      children: [
+                        for (final agent in ComputerAgent.values)
+                          _row(
+                            key: 'connect_ai_prompt_agent_${agent.name}',
+                            logo: AgentLogos.forAgent(agent),
+                            title: agent.brandName ?? l10n.connectAgentOtherAgent,
+                            detail: agentRowSubtitle(context, agent, connections),
+                            // Connected once the agent has used its key; until then the row says
+                            // it is waiting.
+                            connected: connections.agentKeys[agent]?.lastUsedAt != null,
+                            onTap: () => _openAgent(agent),
+                          ),
+                      ],
                     ),
                   ],
                 ),
@@ -260,9 +272,9 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
 
   Widget _row({
     required String key,
-    required String logo,
+    required String? logo,
     required String title,
-    required String detail,
+    required String? detail,
     required bool connected,
     required VoidCallback onTap,
   }) {

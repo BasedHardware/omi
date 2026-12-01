@@ -60,8 +60,8 @@ Future<void> _loadFonts() async {
 
 /// On a phone, text with no family (the app bar title) uses the system font; the test engine's
 /// default is a placeholder face, so the evidence theme names SF Pro for it.
-ThemeData _evidenceTheme() {
-  final theme = buildOmiTheme(brightness: Brightness.dark);
+ThemeData _evidenceTheme([Brightness brightness = Brightness.dark]) {
+  final theme = buildOmiTheme(brightness: brightness);
   return theme.copyWith(
     appBarTheme: theme.appBarTheme.copyWith(
       titleTextStyle: theme.appBarTheme.titleTextStyle?.copyWith(fontFamily: 'SF Pro Display'),
@@ -111,17 +111,22 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   }
 
-  Future<FakeAgentBackend> pump(WidgetTester tester, FakeAgentBackend backend, {Widget? home}) async {
+  Future<FakeAgentBackend> pump(
+    WidgetTester tester,
+    FakeAgentBackend backend, {
+    Widget? home,
+    Brightness brightness = Brightness.dark,
+  }) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    OmiColors.active = OmiColors.forBrightness(brightness);
     await tester.pumpWidget(RepaintBoundary(
       key: boundary,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: _evidenceTheme(),
+        theme: _evidenceTheme(brightness),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: home ?? ConnectAgentPage(service: backend.service()),
@@ -137,8 +142,26 @@ void main() {
     await shoot(tester, 'p1-connect-ai-prompt');
   });
 
-  testWidgets('P2 Connect AI prompt with ChatGPT connected and Codex waiting', (tester) async {
-    final backend = FakeAgentBackend(chatGptConnected: true, keys: {'Codex': null});
+  testWidgets('P1L Connect AI prompt, light', (tester) async {
+    final backend = FakeAgentBackend();
+    await pump(
+      tester,
+      backend,
+      home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}),
+      brightness: Brightness.light,
+    );
+    await shoot(tester, 'p1l-connect-ai-prompt-light');
+  });
+
+  testWidgets('P3L Claude sheet, light', (tester) async {
+    await pump(tester, FakeAgentBackend(), brightness: Brightness.light);
+    await tester.tap(find.byKey(const ValueKey('connect_agent_claude')));
+    await settle(tester);
+    await shoot(tester, 'p3l-claude-connect-sheet-light');
+  });
+
+  testWidgets('P2 Connect AI prompt with ChatGPT connected and Muse waiting', (tester) async {
+    final backend = FakeAgentBackend(chatGptConnected: true, keys: {'Muse': null});
     await pump(tester, backend, home: ConnectAiPromptPage(service: backend.service(), track: (_, __) {}));
     await shoot(tester, 'p2-connect-ai-prompt-connected');
   });
