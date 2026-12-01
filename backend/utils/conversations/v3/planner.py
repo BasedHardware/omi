@@ -894,7 +894,18 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         'structured': {
             **(existing or {}).get('structured', {}),
             'title': title or '',
-            'overview': (window['line'] if preview else structured.get('overview')) or window['line'],
+            # A manual Finish publishes its name before notes. The outline's one-line
+            # topic is not the summary the user is waiting for.
+            'overview': (
+                ''
+                if manual_end
+                and not (
+                    prior.get('v3_notes_written')
+                    or prior.get('summary_covers_through')
+                    and prior['summary_covers_through'] >= end
+                )
+                else (window['line'] if preview else structured.get('overview')) or window['line']
+            ),
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
     }
