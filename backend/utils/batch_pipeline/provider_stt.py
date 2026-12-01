@@ -1360,7 +1360,7 @@ class ProviderSttStage:
 
     def _release_slot(self, segment_id: str, service: str, lease: float | None) -> None:
         if lease is not None:
-            self.health.release_reservation(service, segment_id, lease)
+            getattr(self.health, 'release_reservation')(service, segment_id, lease)
 
     def _release_call_slot(self, plan: _Call) -> None:
         self._release_slot(plan.segment_id, plan.service, plan.slot_lease)
