@@ -662,7 +662,10 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     protection = await run_blocking(db_executor, artifacts.authorize, seed)
     # These read hints belong to the encrypted worker manifest. Keep the
     # walker output for operator plans and partial continuations stable.
-    finish_route = await run_blocking(db_executor, native_finish_route, uid, current)
+    # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
+    finish_route = await run_blocking(
+        db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
+    )
     iterator = retained_record_units(
         uid,
         conversation_id,

@@ -301,7 +301,7 @@ class ConversationsV3Provider extends ChangeNotifier {
   Future<void> Function()? _summaryRowsFallback;
   void Function(ServerConversation row)? _summaryShowRow;
 
-  final Map<String, String> _endTitles = {};
+  final Map<String, ({String title, DateTime expiresAt})> _endTitles = {};
 
   /// An End response may name its conversation before its canonical outline lands. Display only.
   String? endTitleFor(String conversationId, {String? canonicalTitle}) {
@@ -309,7 +309,12 @@ class ConversationsV3Provider extends ChangeNotifier {
       _endTitles.remove(conversationId);
       return canonicalTitle;
     }
-    return _uid() == _owner ? _endTitles[conversationId] : null;
+    final preview = _endTitles[conversationId];
+    if (preview != null && !clock.now().isBefore(preview.expiresAt)) {
+      _endTitles.remove(conversationId);
+      return null;
+    }
+    return _uid() == _owner ? preview?.title : null;
   }
 
   void rememberEndTitle(ServerConversation response, {required String? conversationId}) {
@@ -322,7 +327,8 @@ class ConversationsV3Provider extends ChangeNotifier {
         response.status == ConversationStatus.in_progress) return;
     final title = response.structured.title.trim();
     if (title.isEmpty) return;
-    _endTitles[conversationId] = title;
+    _endTitles.remove(conversationId);
+    _endTitles[conversationId] = (title: title, expiresAt: clock.now().add(const Duration(minutes: 20)));
     while (_endTitles.length > 10) {
       _endTitles.remove(_endTitles.keys.first);
     }

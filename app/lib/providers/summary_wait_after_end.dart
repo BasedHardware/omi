@@ -19,7 +19,7 @@ import 'package:omi/utils/reliability_experiments.dart';
 /// [outlineAttempts] held requests, and the summary request up to [summaryAttempts].
 ///
 /// It owns no polling and changes nothing on screen by itself. One run per conversation at a time.
-/// Only an answer that carries news is applied: the conversation left live, or its summary is stored.
+/// Only an answer that carries news is applied: the conversation left live, a title arrived, or its summary is stored.
 /// A request that fails, or a server that does not hold the request, ends the run; the app's existing
 /// polls carry on as before, so the baseline behaviour is the fallback. Off, [start] does nothing.
 class SummaryWaitAfterEnd {

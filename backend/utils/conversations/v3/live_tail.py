@@ -27,8 +27,8 @@ with them:
 
 TRUST: this is a deliberate exception to the rule that client-authored text is display only
 (``tests/unit/test_client_processing_trust_boundary.py`` proves that rule for ``client_processing``,
-and stays as it is). Phone-authored words reach one model call, the notes prompt of the conversation
-their End closed, so what those notes say (title, summary, the action items they propose) can
+and stays as it is). Phone-authored words reach the notes prompt of the conversation their End closed
+and the transient End-title prompt, so what those notes say (title, summary, the action items they propose) can
 reflect them, and so can whatever reads the notes afterwards. The bounds: on only under the
 experiment, at most ``MAX_WORDS`` words and ``MAX_CHARS`` characters, plain text with control
 characters removed, only words timed inside the ended conversation and before the End, dropped where

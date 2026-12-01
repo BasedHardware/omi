@@ -132,13 +132,14 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     final text = widget.controller?.text ?? '';
     // At rest the title is drawn as text so a long one ends in "…" instead of being cut off; the
     // field stays underneath (invisible) so a tap still lands in it and starts editing.
-    final atRest = text.isNotEmpty && !(widget.focusNode?.hasFocus ?? false);
+    final preview = widget.displayText?.call(text) ?? text;
+    final atRest = (text.isNotEmpty || preview.isNotEmpty) && !(widget.focusNode?.hasFocus ?? false);
     final field = _buildField(context);
     if (!atRest) return field;
     return Stack(
       children: [
-        Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
-        Positioned.fill(
+        SizedBox(
+          width: double.infinity,
           child: IgnorePointer(
             child: ExcludeSemantics(
               child: Text(
@@ -149,6 +150,12 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
                 style: widget.style,
               ),
             ),
+          ),
+        ),
+        Positioned.fill(
+          child: Semantics(
+            label: text.isEmpty ? preview : null,
+            child: Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
           ),
         ),
       ],

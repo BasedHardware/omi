@@ -448,6 +448,30 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
         'utils/conversations/v3/manual_cuts.py',
         'utils/conversations/v3/service.py',
     }
+    title_tree = ast.parse((BACKEND / 'utils/conversations/v3/end_title.py').read_text())
+    title_tail_calls = {
+        node.func.attr
+        for node in ast.walk(title_tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == 'live_tail'
+    }
+    assert title_tail_calls == {'enabled', 'accept', 'uncovered', 'text'}
+    for node in ast.walk(title_tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in {'set', 'update', 'put', 'add', 'create'}:
+            continue
+        assert isinstance(node.func.value, ast.Name) and node.func.value.id == 'r' and node.func.attr == 'set'
+        value = node.args[1]
+        assert (isinstance(value, ast.Name) and value.id == 'claim') or (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and value.func.attr == 'encrypt'
+            and isinstance(value.args[0], ast.Name)
+            and value.args[0].id == 'title'
+        ), 'only a claim or encrypted generated title may enter the cache, never draft words'
     # The transcript writer of the grouping pass (planner.build) never sees the tail.
     assert 'live_tail' not in (BACKEND / 'utils/conversations/v3/planner.py').read_text()
 

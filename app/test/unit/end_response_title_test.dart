@@ -2,6 +2,7 @@
 // They survive empty reads, yield to canonical titles and never cross an account boundary.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:clock/clock.dart';
 import 'package:omi/backend/http/api/conversations_v3.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -35,8 +36,19 @@ void main() {
     await provider.refresh();
     expect(provider.endTitleFor('conversation', canonicalTitle: ''), 'Planning the visit');
     expect(provider.endTitleFor('conversation', canonicalTitle: 'Canonical title'), 'Canonical title');
+    await provider.refresh();
     expect(provider.endTitleFor('conversation', canonicalTitle: ''), isNull,
         reason: 'a later empty read must not revive the retired preview');
+    provider.dispose();
+  });
+
+  test('a transient End title expires at the finish deadline', () {
+    final provider = ConversationsV3Provider(uid: () => 'owner');
+    final start = DateTime.utc(2026, 12, 1);
+    withClock(Clock.fixed(start), () => provider.rememberEndTitle(response(), conversationId: 'conversation'));
+    withClock(Clock.fixed(start.add(const Duration(minutes: 21))), () {
+      expect(provider.endTitleFor('conversation'), isNull);
+    });
     provider.dispose();
   });
 

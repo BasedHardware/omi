@@ -199,5 +199,7 @@ def test_manual_finish_publishes_title_without_calling_the_outline_a_summary():
     assert row['structured']['overview'] == ''
     preview = {**row, 'structured': {**row['structured'], 'overview': 'Old outline topic'}}
     assert planner.build('owner', window, recordings, preview)['structured']['overview'] == ''
+    preview['summary_covers_through'] = row['finished_at'] - timedelta(seconds=1)
+    assert planner.build('owner', window, recordings, preview)['structured']['overview'] == ''
     row.update(v3_notes_written=True, structured={**row['structured'], 'overview': 'Actual notes'})
     assert planner.build('owner', window, recordings, row)['structured']['overview'] == 'Actual notes'

@@ -8,10 +8,12 @@ cache keyed to the native source and End instant deduplicates retries and expire
 
 import hashlib
 import logging
+import uuid
 from concurrent.futures import TimeoutError
 from datetime import datetime, timezone
 
 from utils.conversations.v3 import live_tail
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 WAIT_SECONDS = 3.0
@@ -96,6 +98,7 @@ def _generate(uid, cid, at, segments):
     from utils.conversations.v3 import models
     from utils.generated_compute import generated_compute_scope
 
+    key = claim = None
     try:
         if not live_tail.enabled(uid):
             return ''
@@ -106,12 +109,16 @@ def _generate(uid, cid, at, segments):
         from utils.sync import stage as sync_stage
 
         key = sync_stage.redis_key(f'v3_end_title:{digest}')
-        if not r.set(key, PENDING, nx=True, ex=CACHE_SECONDS):
+        claim = f'{PENDING}:{uuid.uuid4().hex}'
+        if not r.set(key, claim, nx=True, ex=CACHE_SECONDS):
+            claim = None
             cached = r.get(key)
             if isinstance(cached, bytes):
                 cached = cached.decode()
             return (
-                encryption.decrypt(cached, uid) if cached and cached != PENDING and _source(uid, cid) == source else ''
+                encryption.decrypt(cached, uid)
+                if cached and not cached.startswith(PENDING) and _source(uid, cid) == source
+                else ''
             )
         with generated_compute_scope(uid):
             title = models.live_title(uid, segments)
@@ -121,13 +128,25 @@ def _generate(uid, cid, at, segments):
         return title
     except Exception as error:
         logger.warning('event=v3_end_title outcome=unavailable exception_type=%s', type(error).__name__)
+        record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         return ''
+    finally:
+        if key and claim:
+            try:
+                r.eval(
+                    "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end",
+                    1,
+                    key,
+                    claim,
+                )
+            except Exception:
+                pass  # A failed attempt's claim still expires; never disturb another attempt.
 
 
 def answer(uid, cut_id, baseline, raw_tail, ended_at):
     """Enrich only this response, bounded in time; failure leaves the Finish answer untouched."""
     conversation = getattr(baseline, 'conversation', None)
-    if not cut_id or not raw_tail or not isinstance(ended_at, datetime) or conversation is None:
+    if not cut_id or not raw_tail or conversation is None:
         return baseline
     try:
         status = getattr(conversation.status, 'value', conversation.status)
@@ -144,7 +163,7 @@ def answer(uid, cut_id, baseline, raw_tail, ended_at):
         from utils.executors import llm_executor, submit_with_context
 
         at = cut_instant(ended_at, now)
-        if at != ended_at:
+        if ended_at is not None and at != ended_at:
             return baseline
         accepted = live_tail.accept(raw_tail, cut_at=at, uid=uid)
         lines = live_tail.uncovered(accepted or [], conversation.model_dump())
@@ -157,6 +176,7 @@ def answer(uid, cut_id, baseline, raw_tail, ended_at):
         except TimeoutError:
             future.cancel()
             logger.info('event=v3_end_title outcome=deadline')
+            record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
             return baseline
         if not title:
             return baseline
@@ -166,4 +186,5 @@ def answer(uid, cut_id, baseline, raw_tail, ended_at):
         return result
     except Exception as error:
         logger.warning('event=v3_end_title outcome=unavailable exception_type=%s', type(error).__name__)
+        record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         return baseline

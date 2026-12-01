@@ -37,7 +37,8 @@ def enabled(monkeypatch):
     monkeypatch.setattr(live_tail, 'enabled', lambda uid: True)
 
 
-def test_only_transient_title_changes_and_the_existing_identity_survives(enabled, monkeypatch):
+@pytest.mark.parametrize('supplied_clock', [True, False])
+def test_only_transient_title_changes_and_the_existing_identity_survives(enabled, monkeypatch, supplied_clock):
     at = datetime.now(timezone.utc)
     before = response(at)
     snapshot = before.model_dump()
@@ -49,7 +50,7 @@ def test_only_transient_title_changes_and_the_existing_identity_survives(enabled
         return future
 
     monkeypatch.setattr(executors, 'submit_with_context', immediate)
-    result = end_title.answer('owner', 'cut', before, tail(at), at)
+    result = end_title.answer('owner', 'cut', before, tail(at), at if supplied_clock else None)
     assert result.conversation.id == before.conversation.id
     assert result.conversation.structured.title == 'Product launch plans'
     assert result.conversation.structured.overview == ''
@@ -280,3 +281,36 @@ def test_derived_source_privacy_change_during_model_cannot_publish_preview(deriv
     assert model.call_count == 1
     assert cache.set.call_count == 1
     assert before.conversation.structured.title == ''
+
+
+def test_failed_model_releases_its_claim_so_the_same_end_can_retry(enabled, monkeypatch):
+    from database import redis_db
+    from utils import encryption
+    from utils.conversations.v3 import models
+
+    values = {}
+    cache = Mock()
+
+    def set_value(key, value, *, nx=False, ex=None):
+        if nx and key in values:
+            return False
+        values[key] = value
+        return True
+
+    def release(script, count, key, owner):
+        if values.get(key) == owner:
+            values.pop(key)
+
+    cache.set.side_effect = set_value
+    cache.get.side_effect = values.get
+    cache.eval.side_effect = release
+    monkeypatch.setattr(redis_db, 'r', cache)
+    monkeypatch.setattr(end_title, '_source', lambda *a: ('native-record', None))
+    model = Mock(side_effect=[RuntimeError('synthetic failure'), 'Recovered title'])
+    monkeypatch.setattr(models, 'live_title', model)
+    monkeypatch.setattr(encryption, 'encrypt', lambda *a: 'encrypted-title')
+    at = datetime.now(timezone.utc)
+    assert end_title._generate('owner', 'native-record', at, [{'text': 'words'}]) == ''
+    assert values == {}
+    assert end_title._generate('owner', 'native-record', at, [{'text': 'words'}]) == 'Recovered title'
+    assert model.call_count == 2
