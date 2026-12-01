@@ -94,6 +94,85 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
     assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token  # the queue retry reclaims
 
 
+def test_pending_go_admission_retries_then_retires_after_go_completes(rows, client, sweep_query, monkeypatch):
+    from utils.sync import go_finalization
+
+    state_rows, tasks = rows
+    source = {'finalization_engine': 'pending', 'finalization_owner_epoch': 1, 'sync_content_revision': 3}
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: dict(source))
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation_raw_snapshot', lambda *_args, **_kwargs: source)
+    monkeypatch.setattr(callback, 'deserialize_conversation', lambda _: SUMMARY)
+    process = Mock()
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    now = 600.0
+    monkeypatch.setattr(time, 'time', lambda: now)
+    monkeypatch.setattr(
+        sweep_query, 'stream', lambda: [SimpleNamespace(id=KEY, to_dict=lambda: deepcopy(state_rows[KEY]))]
+    )
+
+    def bind(_uid, _cid, _row):
+        source.update(finalization_engine='go', finalization_owner_epoch=2)
+        return False
+
+    admit = Mock(return_value=False)
+    monkeypatch.setattr(go_finalization, 'admit_pending', admit)
+    state_rows[KEY]['summary_deadline_at'] = 1800.0
+    original = deepcopy(state_rows[KEY])
+    payload = {'kind': 'enrichment', 'key': KEY, 'task_token': original['task_token']}
+
+    assert client.post('/v2/enrichment/run', json=payload).status_code == 409
+    assert state_rows[KEY]['task_token'] == original['task_token']
+    admit.side_effect = bind
+    assert client.post('/v2/enrichment/run', json=payload).status_code == 409
+    assert admit.call_count == 2
+    assert client.post('/v2/enrichment/run', json=payload).json() == {'status': 'deferred', 'reason': 'not_due'}
+    assert reprocess.ownership_parked(state_rows[KEY])
+    for field in ('document_id', 'uid', 'conversation_id', 'first_pending_at', 'summary_deadline_at', 'dispatch'):
+        assert state_rows[KEY].get(field) == original.get(field)
+    assert len(tasks) == 1
+
+    now = state_rows[KEY]['due_at']
+    source['go_finalization_custody'] = {
+        'status': 'completed',
+        'fanout_status': 'completed',
+        'go_fanout_sync_revision': 2,
+    }
+    assert reprocess.sweep(now=now)['repaired'] == 0
+    assert len(tasks) == 1
+
+    now = state_rows[KEY]['due_at']
+    source['go_finalization_custody']['go_fanout_sync_revision'] = 3
+    assert reprocess.sweep(now=now)['repaired'] == 1
+    assert tasks[-1]['task_token'] != original['task_token']
+    result = client.post('/v2/enrichment/run', json={**payload, 'task_token': tasks[-1]['task_token']})
+    assert result.json() == {'status': 'done', 'reason': 'processed'}
+    assert state_rows.get(KEY, {}).get('dormant', True)
+    process.assert_not_called()
+
+
+def test_enrichment_handback_requires_the_interrupted_notes_receipt(rows, client, world, monkeypatch):
+    from models.finalization_owner import NotesHandbackUnavailable
+    from utils.conversations import interrupted_notes
+
+    source = world.add('c', 0, 10, finalization_engine='python', finalization_owner_epoch=3, sync_content_revision=3)
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: source)
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    resume = Mock(side_effect=NotesHandbackUnavailable('fixture receipt unavailable'))
+    process = Mock()
+    monkeypatch.setattr(interrupted_notes, 'resume_interrupted_notes', resume)
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    monkeypatch.setattr(time, 'time', lambda: 600.0)
+    token = rows[0][KEY]['task_token']
+
+    result = client.post('/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': token})
+
+    assert result.json() == {'status': 'deferred', 'reason': 'not_due'}
+    resume.assert_called_once_with('u', 'c', source)
+    assert reprocess.ownership_parked(rows[0][KEY])
+    process.assert_not_called()
+
+
 @pytest.mark.parametrize(
     'endpoint, kind, deferred_body, processed_body',
     [

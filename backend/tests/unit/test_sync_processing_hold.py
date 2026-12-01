@@ -680,7 +680,7 @@ def test_default_consumer_defers_foreign_finalization(state, monkeypatch, claime
     monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
 
     source = {'id': 'c', 'status': 'completed', 'sync_relevance': 'review', 'sync_content_revision': 7}
-    foreign = {'finalization_engine': 'pending' if stage == 'source' else 'go', 'finalization_owner_epoch': 1}
+    foreign = {'finalization_engine': 'go', 'finalization_owner_epoch': 1}
     destination = {**source, **foreign, 'id': 'parent'}
     source_path = ('users', 'u', 'conversations', 'c')
     destination_path = ('users', 'u', 'conversations', 'parent')

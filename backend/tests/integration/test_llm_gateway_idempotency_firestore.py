@@ -105,7 +105,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
     monkeypatch.setattr(go_finalization.users_db, 'is_byok_active', lambda _: False)
     monkeypatch.setattr(rollout, '_switch', rollout._Switch(lambda: {'percents': {rollout.RAMP_NAME: 100}}))
     monkeypatch.setattr(
-        rollout.policy, 'in_rollout_cohort', lambda owner, cohort: owner == uid and cohort == rollout.COHORT
+        rollout.policy, 'in_rollout_cohort', lambda owner, cohort, **_: owner == uid and cohort == rollout.COHORT
     )
     assert not go_finalization.allow_new_source('outside-fixture-allowlist')
     now = datetime.now(timezone.utc)

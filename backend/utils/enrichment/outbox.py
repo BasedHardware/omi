@@ -41,6 +41,7 @@ from config.summary_guarantee import (
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
 from config.sync_reprocess import settle_seconds
+from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
 from utils.sync import processing_hold
 
 from config.record_latency import record_notes_eager_enabled
@@ -129,10 +130,6 @@ def _is_document_size_limit(error: BaseException) -> bool:
     return is_document_size_limit_error(error)
 
 
-class FirstSummaryCallbackPending(RuntimeError):
-    """No processing output exists yet; retain the lease/debt without empty-result spend."""
-
-
 class TranscriptUnreadable(RuntimeError):
     """The stored transcript cannot be decrypted; the same bytes cannot succeed on a retry.
 
@@ -179,6 +176,7 @@ def _ownership_released(row: Row, client: Any) -> bool:
     """Probe parked debt on the same conversation path as its callback."""
     from database import conversations as conversations_db
     from utils.sync.bridge_pending import FIELD as bridge_field
+    from utils.sync.go_finalization import completed_revision
 
     cid = row['conversation_id']
     uid = row['uid']
@@ -189,12 +187,28 @@ def _ownership_released(row: Row, client: Any) -> bool:
             uid,
             cid,
             firestore_client=client,
-            field_paths=['finalization_engine', 'finalization_owner_epoch', 'sync_merged_into', bridge_field],
+            field_paths=[
+                'finalization_engine',
+                'finalization_owner_epoch',
+                'sync_merged_into',
+                bridge_field,
+                'deleted',
+                'sync_content_revision',
+                'go_finalization_custody.status',
+                'go_finalization_custody.fanout_status',
+                'go_finalization_custody.go_fanout_sync_revision',
+            ],
         )
         if current is None:
             return True  # Let normal custody settle a disappeared target.
         if not python_owns_finalization(current):
-            return False
+            # This callback can retry a pending bind or acknowledge finished Go work
+            # for its own source. Redirect and effects work still requires Python custody.
+            return (
+                cid == row['conversation_id']
+                and not row.get('effects_only')
+                and (current.get('finalization_engine') == 'pending' or completed_revision(current))
+            )
         if row.get('effects_only'):
             return True  # Lazy enrichment acts on this conversation only.
         bridge = current.get(bridge_field)
