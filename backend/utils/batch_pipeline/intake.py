@@ -674,6 +674,7 @@ async def accept_upload(
     vendor_table: bool = True,
     sync_predecessor: bool = False,
     release: str | None = None,
+    tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
@@ -1274,6 +1275,19 @@ async def accept_upload(
             source_aliases=source_aliases,
             packing_observations=packing_observations,
             intake_refusal=intake_refusal,
+            tail_capture_received_at=(
+                tail_capture_received_at
+                if not (
+                    provider
+                    or record_origin
+                    or decode is not None
+                    or repair_job_id
+                    or _coalescing_group
+                    or adopt
+                    or release
+                )
+                else None
+            ),
         )
         phase = 'wake'
         for row_id, wake_token in wakes.items():
