@@ -79,8 +79,10 @@ class ConnectAiPrompt {
   Future<bool> shouldShow({required bool onboardingLaunch}) async {
     if (_checking || isDone || _heldThisOpen) return false;
     final prefs = SharedPreferencesUtil();
-    // The trial sheet owns the first open after onboarding; the two never stack.
-    if (prefs.homeTrialSheetPending) return false;
+    // The trial sheet owns the first cold launch after onboarding, and decides a few seconds in;
+    // until then the two must not stack. In the launch that ran onboarding it never shows (Home
+    // arms it only on a later launch), so there it does not hold this page back.
+    if (prefs.homeTrialSheetPending && !onboardingLaunch) return false;
     final uid = _uid;
     final anchor = prefs.getInt(anchorKey(uid), defaultValue: -1);
     if (anchor < 0) {

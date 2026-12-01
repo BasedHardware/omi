@@ -111,6 +111,17 @@ void main() {
     expect(await prompt.shouldShow(onboardingLaunch: false), isTrue);
   });
 
+  test('a trial sheet queued for the next launch does not hold back the onboarding launch', () async {
+    // Onboarding finished and queued the trial for the next cold launch; the person stays in this
+    // launch (backgrounding and returning) past the delay.
+    final prompt = gate()..armAfterOnboarding();
+    SharedPreferencesUtil().homeTrialSheetPending = true;
+    now = now.add(const Duration(hours: 12));
+    expect(await prompt.shouldShow(onboardingLaunch: true), isTrue);
+    // A later launch waits for the trial sheet to decide first.
+    expect(await prompt.shouldShow(onboardingLaunch: false), isFalse);
+  });
+
   test('release builds always wait 12 hours', () {
     expect(ConnectAiPrompt.defaultDelay, const Duration(hours: 12));
   });
