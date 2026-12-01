@@ -22,6 +22,7 @@ def compare_and_swap(
     operation: Callable[[Row | None], tuple[Row | None, ResultT]],
     *,
     guard_deletion: bool = False,
+    scanned: firestore.DocumentSnapshot | None = None,
 ) -> ResultT:
     ref = client.collection(COLLECTION).document(document_id)
 
@@ -29,10 +30,15 @@ def compare_and_swap(
     # writes avoid read-lock upgrade deadlocks under simultaneous appends while
     # fencing claims, extension and completion against the exact read revision.
     for attempt in range(10):
-        snapshot = ref.get()
+        from_scan = scanned is not None
+        snapshot = scanned if scanned is not None else ref.get()
+        scanned = None
         old = snapshot.to_dict() if snapshot.exists else None
         new, result = operation(old)
         if new == old:
+            if from_scan:
+                # A no-op has no update-time precondition to validate the scan.
+                continue
             return result
         try:
             uid = new.get('uid') if new is not None else None

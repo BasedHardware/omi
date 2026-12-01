@@ -519,3 +519,44 @@ def test_claim_reuses_its_privacy_transaction_reads(outbox, monkeypatch, created
     else:
         assert isinstance(claim, Claim)
         assert saved['owner'] == claim.lease_token
+
+
+@pytest.mark.parametrize('delete_after_scan', [False, True])
+def test_ownership_sweep_reuses_scan_and_fences_erasure(outbox, monkeypatch, delete_after_scan):
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    client, uid, tasks = outbox
+    reprocess.mark(uid, 'c', 'en', now=0)
+    key = reprocess.key(uid, 'c')
+    ref = client.collection(reprocess.COLLECTION).document(key)
+    original = ref.get().to_dict()
+    parked = reprocess.park_for_ownership(original, now=0)
+    ref.set(parked)
+    tasks.clear()
+    reads = []
+    get = DocumentReference.get
+
+    def count_get(document, *args, **kwargs):
+        if document.path == ref.path:
+            reads.append(document.path)
+        return get(document, *args, **kwargs)
+
+    def ownership_released(row, client):
+        if delete_after_scan:
+            ref.delete()
+        return True
+
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
+    monkeypatch.setattr(reprocess, '_ownership_released', ownership_released)
+    counts = reprocess.sweep(now=parked['due_at'], client=client, wake=tasks.append, cursor=False)
+
+    assert counts == {'repaired': int(not delete_after_scan), 'error': 0}
+    assert len(reads) == int(delete_after_scan)
+    if delete_after_scan:
+        assert not get(ref).exists
+        assert not tasks
+    else:
+        assert len(tasks) == 1
+        saved = get(ref).to_dict()
+        assert not reprocess.ownership_parked(saved)
+        assert saved['task_token'] == tasks[0]['task_token'] != parked['task_token']

@@ -1362,8 +1362,12 @@ def sweep(
             # The existing selector can look ahead during rollback. Never probe early.
             if ownership_parked(candidate) and candidate['due_at'] > current:
                 continue
-            # Commit release/age parking and wake repair against the same row revision.
-            status, row = mutate(snapshot.id, prepare_repair)
+            # The parked row was read by this scan. Its update time can fence
+            # the release without fetching the same outbox row again.
+            if ownership_parked(candidate) and isinstance(snapshot, firestore.DocumentSnapshot):
+                status, row = _cas(client, snapshot.id, prepare_repair, scanned=snapshot)
+            else:
+                status, row = mutate(snapshot.id, prepare_repair)
             if status == 'parked':
                 age_gate.record_parked()
             if status == 'expired' and 'expired' in counts:
