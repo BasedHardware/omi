@@ -1096,7 +1096,7 @@ def test_the_sweep_query_is_one_bounded_page_of_overdue_markers_across_owners():
 def swept(stage, strict, monkeypatch):
     """The memory stage with the sweep's query answered from the fake rows, as Firestore would."""
 
-    def due_memory(now, *, limit=writers.MEMORY_SWEEP_PAGE):
+    def due_memory(now):
         rows = [
             (key[1], key[3], dict(row))
             for key, row in strict.rows.items()
@@ -1105,7 +1105,9 @@ def swept(stage, strict, monkeypatch):
             and isinstance(row.get('v3_memory_due_at'), datetime)
             and row['v3_memory_due_at'] <= now
         ]
-        return sorted(rows, key=lambda item: (item[2]['v3_memory_due_at'], item[0], item[1]))[:limit]
+        return sorted(rows, key=lambda item: (item[2]['v3_memory_due_at'], item[0], item[1]))[
+            : writers.MEMORY_SWEEP_PAGE
+        ]
 
     monkeypatch.setattr(writers, 'due_memory', due_memory)
     monkeypatch.setattr(writers, 'defer_memory', partial(writers.defer_memory, firestore_client=strict))

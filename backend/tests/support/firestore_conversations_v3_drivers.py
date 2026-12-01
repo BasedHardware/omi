@@ -15,6 +15,11 @@ from tests.support.firestore_query_drivers import (
 )
 from utils.other.list_budget import ListReadBudget
 
+# service.sweep imports the memory stage inside its body. A driver freezes the clock only of modules that
+# are loaded when it starts, so load this one first: its sweep query (due_memory) is bounded by "now", and
+# an unfrozen first run would record a different shape value than the next.
+import utils.conversations.v3.memory  # noqa: F401  pylint: disable=unused-import
+
 
 def _pending_source(client, combo, trial):
     if combo.get('conversation_id'):

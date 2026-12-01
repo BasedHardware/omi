@@ -878,11 +878,11 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, firestore_clien
     return run_preloaded_transaction_with_contention_retry(client, finish)
 
 
-def due_memory(now, *, limit=MEMORY_SWEEP_PAGE, firestore_client=None):
+def due_memory(now, *, firestore_client=None):
     """Owed memory extractions, of every owner, that are past their sweep time: ``(uid, cid, row)``.
 
     The one cross-owner read of the memory stage, for ``memory.sweep``. Oldest due first and at most
-    ``limit`` rows a call, so its cost is bounded whatever is owed; ``defer_memory`` moves each row it
+    ``MEMORY_SWEEP_PAGE`` rows a call, so its cost is bounded whatever is owed; ``defer_memory`` moves each row it
     returned out of the next call's range. Normally empty: an extraction clears its marker long before
     ``MEMORY_SWEEP_GRACE``. Needs the collection-group index on the marker and the due time
     (``conversations_v3_memory_due_sweep``).
@@ -894,7 +894,7 @@ def due_memory(now, *, limit=MEMORY_SWEEP_PAGE, firestore_client=None):
         .where(filter=FieldFilter(MEMORY_DUE_FIELD, '<=', now))
         .order_by(MEMORY_DUE_FIELD)
         .order_by('__name__')
-        .limit(limit)
+        .limit(MEMORY_SWEEP_PAGE)
     )
     due = []
     for snapshot in query.stream():
