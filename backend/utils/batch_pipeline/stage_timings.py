@@ -14,6 +14,8 @@ STAGES = frozenset(
         'pull',
         'admission',
         'dispatch_admission',
+        'dispatch_vad',
+        'dispatch_refresh',
         'worker_flight',
         'worker_flight_deep',
         'publication',

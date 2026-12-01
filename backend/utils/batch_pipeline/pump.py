@@ -352,7 +352,7 @@ class Pump:
             await self.sample_metrics()
             self._last_metrics = sampled_at
 
-    def _authorize_call(self, leases: list[LeasedWork], expired: threading.Event | None = None) -> dict:
+    def _authorize_call(self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None) -> dict:
         """One fail-closed HTTP leaf; serialize shared owners across all flights."""
         owners = sorted({v.item.owner_id for v in leases})
         with self._admission_lock_guard:
@@ -370,6 +370,10 @@ class Pump:
                 try:
                     authorize = self.authorize_compute
                     part = (authorize(leases) or {}) if authorize else {}
+                    if observed is not None:
+                        # Observe each grant at the actual HTTP leaf. The executor and
+                        # event loop may deliver its result after other GPU work.
+                        observed.update(dict.fromkeys(part.get('allowed', ()), time.monotonic()))
                     result = {
                         'allowed': list(part.get('allowed') or []),
                         'retry_after': dict(part.get('retry_after') or {}),
@@ -403,25 +407,26 @@ class Pump:
                 if not self._draining_dispatch.done():
                     return {}
                 self._draining_dispatch = None
-            if (
-                len(leases) > ADMISSION_LEASES_PER_CALL
-                and dispatch_parallel_calls_enabled()
-                and admission_parallel_calls_enabled()
-            ):
-                # The event loop fans out to independent HTTP leaves in the dedicated
-                # admission pool. It never waits for the model thread or takes the GPU slot.
-                expired = threading.Event()
-                pending = asyncio.run_coroutine_threadsafe(self._authorize_flight(leases, expired), loop)
+            enabled = dispatch_parallel_calls_enabled() and admission_parallel_calls_enabled()
+            candidate = None
+            if enabled and self.flights > 1:
+                peek = getattr(self.worker, 'dispatch_vad_candidate', None)
+                candidate = peek() if peek else None
+            if enabled and (len(leases) > ADMISSION_LEASES_PER_CALL or candidate):
                 calls = -(-len(leases) // ADMISSION_LEASES_PER_CALL)
-                try:
-                    return pending.result(timeout=ADMISSION_CALL_TIMEOUT_SECONDS * calls)
-                except TimeoutError:
-                    # A delayed HTTP leaf still holds its owner lock. Its eventual
-                    # response cannot admit or publish any work in this flight.
-                    expired.set()
-                    self._draining_dispatch = pending
-                    worker_metrics.admission('timeout')
-                    return {}
+                deadline = time.monotonic() + ADMISSION_CALL_TIMEOUT_SECONDS * calls
+                result, stale = self._dispatch_wave(leases, loop, deadline, candidate)
+                if stale:
+                    # Refresh only grants stranded behind someone else's GPU work.
+                    # Denials retain their reason and retry delay, and settled grants
+                    # outside this subset do not repeat their ledger observation.
+                    result['allowed'] = [segment for segment in result['allowed'] if segment not in stale]
+                    with self.timings.measure('dispatch_refresh'):
+                        refresh, _ = self._dispatch_wave(
+                            [lease for lease in leases if lease.item.segment_id in stale], loop, deadline
+                        )
+                    result = self._merge_admission([result, refresh])
+                return result
             return self._merge_admission(
                 [
                     self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL])
@@ -429,17 +434,46 @@ class Pump:
                 ]
             )
 
+    def _dispatch_wave(self, leases, loop, deadline, candidate=None):
+        if time.monotonic() >= deadline:
+            worker_metrics.admission('timeout')
+            return {}, set()
+        expired = threading.Event()
+        observed = {} if candidate else None
+        pending = asyncio.run_coroutine_threadsafe(self._authorize_flight(leases, expired, observed), loop)
+        try:
+            handoff = self.worker.run_prepared_vad(candidate, pending) if candidate else None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            result = pending.result(timeout=remaining)
+        except TimeoutError:
+            worker_metrics.admission('timeout')
+            expired.set()
+            self._draining_dispatch = pending
+            return {}, set()
+        except BaseException:
+            # Fatal CUDA or cancellation never authorizes ASR with a delayed response.
+            expired.set()
+            self._draining_dispatch = pending
+            raise
+        stale = {segment for segment, answered in observed.items() if answered < handoff} if handoff else set()
+        return result, stale
+
     async def _authorize_flight_timed(self, leases: list[LeasedWork]) -> dict:
         with self.timings.measure('admission'):
             return await self._authorize_flight(leases)
 
-    async def _authorize_flight(self, leases: list[LeasedWork], expired: threading.Event | None = None) -> dict:
+    async def _authorize_flight(
+        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None
+    ) -> dict:
         """Pack first-seen owners; run only owner-disjoint calls together.
 
         Orchestration stays on the event loop, with at most four HTTP leaves
         in the dedicated pool. The number of calls and serial timeout bound
         remain ceil(leases / cap), including a single owner's large flight.
         """
+
         parallel = admission_parallel_calls_enabled()
         ordered = leases
         if parallel:
@@ -463,7 +497,7 @@ class Pump:
                     remaining.append(call)
             parts.extend(
                 await asyncio.gather(
-                    *(run_blocking(admission_executor, self._authorize_call, call, expired) for call in wave)
+                    *(run_blocking(admission_executor, self._authorize_call, call, expired, observed) for call in wave)
                 )
             )
             pending = remaining
@@ -581,6 +615,8 @@ class Pump:
                     else:
                         worker_metrics.admission('unconfigured')
                     permitted = set(receipt.get('allowed') or [])
+                    if dispatch_parallel_calls_enabled() and admission_parallel_calls_enabled():
+                        permitted.difference_update(lost)
                     held = receipt.get('held_reason') or {}
                     retries = receipt.get('retry_after') or {}
                     for segment in segments:
@@ -593,6 +629,13 @@ class Pump:
             if prepare is not None and not (stop_event is not None and stop_event.is_set()):
                 prepared = prepare([v.item for v in leases if v.item.segment_id not in lost])
             if prepared is not None:
+                if dispatch_parallel_calls_enabled() and admission_parallel_calls_enabled() and self.flights > 1:
+                    offer = getattr(self.worker, 'offer_vad', None)
+                    if offer:
+                        segment_ids = prepared.segment_ids
+                        offer(
+                            prepared, lambda: lost.isdisjoint(segment_ids) and not (stop_event and stop_event.is_set())
+                        )
 
                 async def discard_invalid_preparation(handle):
                     while lost.isdisjoint(handle.segment_ids) and not (stop_event is not None and stop_event.is_set()):
