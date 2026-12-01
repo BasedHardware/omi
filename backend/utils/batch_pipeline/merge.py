@@ -81,6 +81,8 @@ _WAIT_BUCKETS = (60, 120, 300, 600, 1800)
 _GONE_EXEMPT_STATES = frozenset({'provider_running', 'privacy_blocked'})
 # Owners whose last refused commit was waiting out the head wait, and when that wait ends.
 WAIT_DUE_TRACKED = 4096
+# Pending rows a gone-head skip reads ahead of the earliest ready row; more keeps the wait.
+GONE_HEAD_PAGE_ROWS = 32
 
 
 class HeadWaitUnavailable(Exception):
@@ -196,19 +198,24 @@ def _gone(job: dict, now: float, wait: float) -> str | None:
     return None
 
 
-def _only_gone_ahead(tx, key: str, row: dict, now: float, wait: float) -> str | None:
-    """The reason of the earliest pending row when every pending row captured before ``row`` is gone.
+def _gone_ahead(page: list[dict], now: float, wait: float) -> dict | None:
+    """The owner's earliest ready pending row and the gone rows captured before it, from a pending page.
 
-    None when any of them may still arrive, when nothing is ahead, or when a full page hides the rest."""
-    position = (row['capture_at'], row['segment_id'])
-    first = None
-    for job in tx.pending_page(key, STALE_HEAD_PAGE_ROWS + 1):
-        if (job['capture_at'], job['segment_id']) >= position:
-            return first
-        reason = _gone(job, now, wait)
-        if reason is None:
+    None when nothing is ahead of it, when any row ahead may still arrive, or when the page ends
+    before a ready row (a longer backlog keeps the wait)."""
+    ahead: list[dict] = []
+    for job in page:
+        if job.get('state') == 'result_ready':
+            if not ahead:
+                return None
+            return {
+                'candidate': job['segment_id'],
+                'ahead': [row['segment_id'] for row in ahead],
+                'reason': _gone(ahead[0], now, wait),
+            }
+        if _gone(job, now, wait) is None:
             return None
-        first = first or reason
+        ahead.append(job)
     return None
 
 
@@ -371,6 +378,21 @@ class OrderedMerge:
         was still inside the head wait, and only for owners the merge_wait_timer rule admits."""
         with self._wait_lock:
             return self._wait_due.pop(owner_id, None)
+
+    def _probe_gone_ahead(self, key: str, now: float, wait: float) -> dict | None:
+        """Read the owner's earliest pending rows once, outside the commit transaction (``_gone_ahead``).
+
+        A failed read is not an error of the commit it would have sped up: the wait simply runs."""
+        try:
+            page = self.store.run(lambda tx: tx.pending_page(key, GONE_HEAD_PAGE_ROWS + 1))
+        except Exception as error:
+            logger.warning(
+                'event=batch_merge outcome=gone_head_probe_retry source=%s exception_type=%s count=1',
+                self.commit_source,
+                type(error).__name__,
+            )
+            return None
+        return _gone_ahead(page, now, wait)
 
     def _catch_up_depth(self) -> int:
         if time.monotonic() < self._fresh_first_retry_at:
@@ -611,7 +633,7 @@ class OrderedMerge:
             tx_fresh: bool = False,
             skip_wait: bool = False,
             allow_aged_gpu: bool = False,
-            skip_gone: bool = False,
+            skip_gone: dict | None = None,
         ):
             blocked.clear()  # Firestore may retry this callback.
             backlog.clear()
@@ -781,16 +803,26 @@ class OrderedMerge:
                 ):
                     return None
                 (skipped_wait if skip_wait else bypass).update(head_state=candidate['state'], waited=now - since)
+                head_segment = candidate['segment_id']
                 try:
                     candidate = tx.first_ready_pending(key)
                 except FailedPrecondition as error:
                     raise HeadWaitUnavailable from error
-                if skip_wait and skip_gone:
-                    # Every pending row captured before the earliest ready one must be gone.
-                    reason = _only_gone_ahead(tx, key, candidate, now, wait) if candidate else None
-                    if reason is None:
+                if skip_wait and skip_gone is not None:
+                    # The rows ahead were read outside this transaction (no lock on the owner's
+                    # other pending rows). Here: the same earliest ready row, the head this
+                    # transaction read is one of them, and each is still pending and still gone.
+                    if not (
+                        candidate
+                        and candidate['segment_id'] == skip_gone['candidate']
+                        and head_segment in skip_gone['ahead']
+                    ):
                         return None
-                    skipped_wait['gone'] = reason
+                    for earlier in skip_gone['ahead']:
+                        row = tx.get('jobs', earlier)
+                        if row.get('merge_pending') and _gone(row, now, wait) is None:
+                            return None  # It may arrive within the wait after all: keep the wait.
+                    skipped_wait['gone'] = skip_gone['reason']
                 elif skip_wait and not (
                     # A native recording unit whose earlier units are settled,
                     # behind nothing but starved rows; anything else keeps the wait.
@@ -1185,10 +1217,12 @@ class OrderedMerge:
                 return None
             skip_wait = now - since < wait
             canary = bool(strict_blocked.get('starved') and merge_stale_head_skip(owner_id))
-            skip_gone = bool(skip_wait and not canary and strict_blocked.get('gone') and gone_rule())
+            skip_gone = None
+            if skip_wait and not canary and strict_blocked.get('gone') and gone_rule():
+                skip_gone = self._probe_gone_ahead(key, now, wait)
             if skip_wait:
                 wait_until(since)
-                if not (canary or skip_gone):
+                if not canary and skip_gone is None:
                     return None
             try:
                 entry = self.store.run(

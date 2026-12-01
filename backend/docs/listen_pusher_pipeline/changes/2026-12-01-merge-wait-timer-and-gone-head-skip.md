@@ -50,10 +50,13 @@ before it is gone:
 | `aged` | admitted at least a day ago and still without a result; a row in `ready`, `retry` or `leased` must also have sat that long on its own clock (due that long, or its lease expired that long ago) |
 
 Never gone: a row `leased` with a live lease, `provider_running`, `privacy_blocked`, and any row requeued,
-released or leased within the last day. The rows ahead are re-read inside the commit transaction: on the
-strict path through the same 129-row pending page the stale-head canary uses, on the fresh-first path
-through the fresh probe page with each passed row read again in the transaction. A longer backlog keeps the
-wait. The committed row carries `gone_head_skip: true` instead of `head_wait_bypass`. The passed rows keep
+released or leased within the last day. The rows ahead are read once outside the commit transaction (the
+owner's 33 earliest pending rows on the strict path, the existing fresh probe page on the fresh-first path)
+and each passed row is read again by id inside it, together with a check that the transaction's own head
+is one of them and that the earliest ready row is the one the read found. So the commit transaction locks
+the passed rows and nothing else of the owner's: an in-transaction page of pending rows, as the canary
+uses, also locks the owner's units that are on a GPU at that moment, and in the whole-chain run that showed
+as extra transaction retries. A longer backlog, or a failed read, keeps the wait. The committed row carries `gone_head_skip: true` instead of `head_wait_bypass`. The passed rows keep
 their place and append later as `late_capture`, exactly as after an expired wait. Units of one sealed
 native recording still commit in order, head wait off still means strict order, and the stale-head canary
 (`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) is unchanged and takes precedence for its listed owners.
@@ -82,6 +85,8 @@ minute or more earlier.
 | Two worker processes hold a timer for one owner | Both drain; the per-owner transaction serialises them. |
 | A unit judged gone gets a result later | It appends as `late_capture`, as it would after an expired wait. |
 | A unit ahead changes state between the read and the commit (leased by a GPU, released) | The commit transaction re-reads it and keeps the wait. |
+| Older audio is admitted ahead between the read and the commit | It is the transaction's head and was not among the rows read: the wait is kept. A row admitted in the middle is not seen and appends late, as it would had it been admitted a moment later. |
+| The read of the rows ahead fails | Logged as `gone_head_probe_retry`; the wait runs. |
 | Flag store unreadable | Both rules read off. |
 
 ## Verification

@@ -19,7 +19,7 @@ from utils.batch_pipeline import merge_wait
 from utils.batch_pipeline.contracts import PoolCapacity, ProjectionBinding, WorkResult
 from utils.batch_pipeline.merge import (
     FRESH_PROBE_ROWS,
-    STALE_HEAD_PAGE_ROWS,
+    GONE_HEAD_PAGE_ROWS,
     WAIT_DUE_TRACKED,
     OrderedMerge,
     _gone,
@@ -244,25 +244,94 @@ def test_on_units_of_one_sealed_recording_still_commit_in_order(monkeypatch):
     assert [merge.commit_next('owner', NOW + 4)['segment_id'] for _ in range(2)] == ['one', 'two']
 
 
-def test_on_the_commit_transaction_rechecks_the_head(monkeypatch):
-    # Between the strict read and the commit transaction the head is leased by a GPU: keep the wait.
+def leased_after_the_probe(monkeypatch, store, merge, segment):
+    """``segment`` is leased by a GPU after the rows ahead were read and before the commit transaction."""
+    probe = merge._probe_gone_ahead
+
+    def then_leased(key, now, wait):
+        found = probe(key, now, wait)
+        store.rows['jobs', segment].update(state='leased', lease_until=NOW + 300)
+        return found
+
+    monkeypatch.setattr(merge, '_probe_gone_ahead', then_leased)
+
+
+def test_on_the_commit_transaction_rechecks_every_passed_row(monkeypatch):
     on(monkeypatch, SKIP)
-    store, merge = world(heads=(AGED_QUEUED,))
+    store, merge = world(heads=(DEAD, AGED_QUEUED))
     ready(store, 'first')
-    probe = store.longest_ready_pending
-
-    def leased_meanwhile(key):
-        store.rows['jobs', 'head-0'].update(state='leased', lease_until=NOW + 300)
-        return probe(key)
-
-    monkeypatch.setattr(store, 'longest_ready_pending', leased_meanwhile)
+    leased_after_the_probe(monkeypatch, store, merge, 'head-1')
     assert merge.commit_next('owner', NOW + 1) is None
     assert store.rows['jobs', 'first']['state'] == 'result_ready'
 
 
+def test_on_a_unit_admitted_ahead_after_the_probe_keeps_the_wait(monkeypatch):
+    # Older audio arrives late and becomes the owner's head between the read and the commit.
+    on(monkeypatch, SKIP)
+    store, merge = world()
+    ready(store, 'first')
+    probe = merge._probe_gone_ahead
+
+    def then_admitted(key, now, wait):
+        found = probe(key, now, wait)
+        Scheduler(store).enqueue(item('older', owner='owner', capture=1), NOW)
+        store.rows['jobs', 'older'].update(fresh_capture=True)
+        return found
+
+    monkeypatch.setattr(merge, '_probe_gone_ahead', then_admitted)
+    assert merge.commit_next('owner', NOW + 1) is None
+    assert store.rows['jobs', 'first']['state'] == 'result_ready'
+
+
+def test_on_a_failed_read_of_the_rows_ahead_keeps_the_wait(monkeypatch, caplog):
+    on(monkeypatch, SKIP)
+    store, merge = world()
+    ready(store, 'first')
+    run = store.run
+
+    def contended(body):
+        if getattr(body, '__name__', '') == '<lambda>' and 'pending_page' in body.__code__.co_names:
+            raise RuntimeError('contention exhausted')
+        return run(body)
+
+    monkeypatch.setattr(store, 'run', contended)
+    with caplog.at_level(logging.WARNING):
+        assert merge.commit_next('owner', NOW + 1) is None
+    assert 'outcome=gone_head_probe_retry' in caplog.text
+    monkeypatch.setattr(store, 'run', run)
+    assert merge.commit_next('owner', NOW + 2)['gone_head_skip'] is True
+
+
+def test_on_the_skip_reads_only_the_rows_ahead_inside_the_commit(monkeypatch):
+    # The commit transaction itself issues no page query: a later unit still on a GPU is never read by it.
+    on(monkeypatch, SKIP)
+    store, merge = world(units=('first', 'later'))
+    ready(store, 'first')
+    pages = []
+    run = store.run
+
+    def spy(body):
+        def wrapped(tx):
+            page = tx.pending_page
+
+            def counted(key, limit):
+                pages.append(limit)
+                return page(key, limit)
+
+            tx.pending_page = counted
+            return body(tx)
+
+        return run(wrapped)
+
+    monkeypatch.setattr(store, 'run', spy)
+    assert merge.commit_next('owner', NOW + 1)['segment_id'] == 'first'
+    # Exactly one page of pending rows is read, by the probe; the commit transaction reads none.
+    assert pages == [GONE_HEAD_PAGE_ROWS + 1]
+
+
 def test_on_more_gone_units_than_one_page_keeps_the_wait(monkeypatch):
     on(monkeypatch, SKIP)
-    store, merge = world(heads=(DEAD,) * (STALE_HEAD_PAGE_ROWS + 1))
+    store, merge = world(heads=(DEAD,) * (GONE_HEAD_PAGE_ROWS + 1))
     ready(store, 'first')
     assert merge.commit_next('owner', NOW + 1) is None
     assert merge.commit_next('owner', NOW + W)['head_wait_bypass'] is True

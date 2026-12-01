@@ -10297,9 +10297,11 @@ pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`
 with `available_at` later than now plus the head wait; or admitted at least
 86,400 s ago (`MERGE_GONE_HEAD_SECONDS`) and still without a result. A row
 `leased` with a live lease, `provider_running` or `privacy_blocked` is never
-gone. The rows ahead are re-read inside the commit transaction (at most 129 on
-the strict path, the 32-row fresh probe page on the fresh-first path; a longer
-backlog keeps the wait). The committed result row carries
+gone. The rows ahead are read once outside the commit transaction (the owner's
+33 earliest pending rows on the strict path, the 32-row fresh probe page on the
+fresh-first path; a longer backlog keeps the wait) and each passed row is read
+again inside it, so the commit locks only those rows and never the owner's
+units still in flight. The committed result row carries
 `gone_head_skip: true` and never `head_wait_bypass`; the passed rows append
 later as `late_capture`, as after an expired wait. Units of one sealed native
 recording still commit in order, and head wait off keeps strict order. A skip

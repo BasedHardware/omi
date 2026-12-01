@@ -148,7 +148,8 @@ EXPERIMENTS = {
         'owner that cannot get a result within it: a dead unit, a queued or retrying unit that is not due '
         'for longer than the wait, or a unit still without a result a day after admission (a unit on a GPU '
         'or in a vendor call right now, and a privacy-blocked unit, always keep the wait). Every earlier '
-        'pending unit must be one of those, re-read inside the commit transaction. The skipped units append '
+        'pending unit must be one of those: read once outside the commit transaction, then each read again '
+        'inside it. The skipped units append '
         'later as late_capture, exactly as they do today after the wait; units of one sealed recording '
         'still commit in order. Off, every unready head makes later results wait.'
     ),
