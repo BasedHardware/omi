@@ -929,6 +929,7 @@ ignore:
 
 
 retired:
+  - {"key":"SONIOX_ORDERED_FINALIZE","aliases":[],"kind":"env","retired":"2026-11-23","reason":"SCA-3889 retired the Soniox ordered-finalize runtime reader in #26136. Reserve the name so live configuration adoption cannot restore the binding."}
   - {"key":"clients_boundary_evidence","aliases":[],"kind":"posthog","retired":"2026-11-22","reason":"SCA-3689 retires the dormant macOS meeting boundary evidence producer. The server intake is retained for released builds.","posthog":{"row":"delete"}}
   - {"key":"DREAM_HUNT_BACKOFF_MODE","aliases":[],"kind":"env","retired":"2026-11-22","reason":"SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort."}
   - {"key":"DREAM_HUNT_BACKOFF_MODE_SERVE_PERCENT","aliases":[],"kind":"env","retired":"2026-11-22","reason":"SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort."}

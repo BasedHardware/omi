@@ -19,6 +19,7 @@ import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Recordings on their way to becoming conversations, opened from the device's Catching up
@@ -91,6 +92,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         // here, but they keep the page from claiming everything is synced.
         final quiet = p.needsAttentionWalsCount > 0 || p.terminallyFailedWalsCount > 0;
         final refusals = p.refusalSummary;
+        final pipeline = p.pipelineStatus(online: online, nowSeconds: nowSeconds);
 
         final Widget body;
         if (work.isEmpty && !quiet && stalled.isEmpty) {
@@ -106,7 +108,11 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                 child: Text(
-                  online ? l.onTheWayUploadsByItself : l.onTheWayUploadsWhenOnline,
+                  pipeline.transferring
+                      ? l.onTheWayMovingFromOmi
+                      : online
+                          ? l.onTheWayUploadsByItself
+                          : l.onTheWayUploadsWhenOnline,
                   style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                 ),
               ),
@@ -124,6 +130,18 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                   OmiSettingsRow(
                     key: const Key('on_the_way_user_action'),
                     title: l.syncCardNeedsAttention(refusals.count),
+                    onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
+                  ),
+                ]),
+                const SizedBox(height: OmiSpacing.lg),
+              ],
+              // A server or account error is named as one; the audio waits safely on the phone.
+              if (pipeline.state == AudioPipelineState.notUploading) ...[
+                OmiSettingsGroup(children: [
+                  OmiSettingsRow(
+                    key: const Key('on_the_way_not_uploading'),
+                    title: l.uploadsNotGoingThrough,
+                    subtitle: l.uploadsSafeOnPhone(pipeline.phoneRecordings),
                     onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
                   ),
                 ]),
@@ -172,23 +190,6 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                       subtitle: l.deviceUploadsWaitingOnServerSubtitle,
                       onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
                     ),
-                  ],
-                ),
-              ],
-              if (work.checking.isNotEmpty) ...[
-                const SizedBox(height: OmiSpacing.lg),
-                _CheckingSection(
-                  key: const Key('on_the_way_checking'),
-                  summary: _totals(work.checking, l),
-                  days: [
-                    for (final day in _groupByDay(work.checking))
-                      (key: _dayKey(day.day), title: dates.dayHeader(day.day), subtitle: _totals(day.items, l)),
-                    if (work.checking.any((i) => i.start == null))
-                      (
-                        key: 'undated',
-                        title: l.onTheWayNoDate,
-                        subtitle: _totals(work.checking.where((i) => i.start == null).toList(), l),
-                      ),
                   ],
                 ),
               ],
@@ -273,7 +274,7 @@ String _heldDate(int seconds, AppLocalizations l) {
 }
 
 class _PendingWork {
-  _PendingWork(this.dated, this.undated, [this.checking = const []]);
+  _PendingWork(this.dated, this.undated);
 
   /// The latest date by which allowance-held uploads will process, or 0 when none is held.
   int get allowanceHeldUntil =>
@@ -307,7 +308,6 @@ class _PendingWork {
     // Rows with no trustworthy time: server work the phone did not start, and recordings whose
     // device clock predates the plausibility floor.
     final undated = <_PendingItem>[];
-    final checking = <_PendingItem>[];
     for (final block in groupRecordingBlocks(pending, joinDeviceCopies: true)) {
       final _PendingItem item;
       if (block.state == WalSyncDisplayState.uploadRejected || SyncPendingWork.needsAttention(block.state)) {
@@ -324,9 +324,8 @@ class _PendingWork {
                 label: l.onTheWayDayProcessesOn(_heldDate(heldUntil, l)), step: 2, allowanceHeldUntil: heldUntil)
             : _PendingItem.block(block, label: l.syncDetailsTranscribing, step: 2);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
-        // Copies of a conversation the server already created: being checked, not queued behind
-        // the uploads that matter. They still upload; they are just not called "Next".
-        checking.add(_PendingItem.block(block, label: l.onTheWayCheckingTitle, step: 1));
+        // Backup copies of a conversation the server already has are not on their way to anything
+        // (ruling David 2026-11-29): only the Offline Sync inventory lists them. They still upload.
         continue;
       } else {
         item = _PendingItem.block(block, label: _syncingLabel(block, l), step: 1);
@@ -355,15 +354,11 @@ class _PendingWork {
               phase == SyncPhase.uploadingToCloud);
       undated.add(_PendingItem.status(label: SyncPendingWork.stageLabel(p, l), step: transferring ? 1 : 2));
     }
-    return _PendingWork(dated, undated, checking);
+    return _PendingWork(dated, undated);
   }
 
   final List<_PendingItem> dated;
   final List<_PendingItem> undated;
-
-  /// Copies of conversations the server already created, kept until it confirms nothing is
-  /// missing. Listed apart, collapsed, and never counted as Next or Queued.
-  final List<_PendingItem> checking;
 
   /// Recordings with audio behind them that have no trustworthy day.
   List<_PendingItem> get undatedRecordings => undated.where((i) => i.isRecording && !i.isServer).toList();
@@ -372,7 +367,7 @@ class _PendingWork {
   /// The stage line shown when a sync runs with no recording listed yet.
   _PendingItem? get status => undated.where((i) => !i.isRecording).firstOrNull;
 
-  bool get isEmpty => dated.isEmpty && undated.isEmpty && checking.isEmpty;
+  bool get isEmpty => dated.isEmpty && undated.isEmpty;
 
   static String _syncingLabel(RecordingBlock block, AppLocalizations l) {
     final onDevice = walIsOnDevice(block.representative);
@@ -535,61 +530,6 @@ class _DayRow extends StatelessWidget {
                       ])),
         ),
       ),
-    );
-  }
-}
-
-/// Copies of conversations the server already created, folded into one quiet row that opens to
-/// their days. They clear on their own once the server confirms nothing is missing, so they never
-/// read as a queue the user has to wait on.
-class _CheckingSection extends StatefulWidget {
-  const _CheckingSection({super.key, required this.summary, required this.days});
-
-  final String summary;
-  final List<({String key, String title, String subtitle})> days;
-
-  @override
-  State<_CheckingSection> createState() => _CheckingSectionState();
-}
-
-class _CheckingSectionState extends State<_CheckingSection> {
-  bool _open = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OmiSettingsGroup(
-          children: [
-            OmiSettingsRow(
-              key: const Key('on_the_way_checking_summary'),
-              title: l.onTheWayCheckingTitle,
-              subtitle: widget.summary,
-              showChevron: false,
-              trailing: Icon(_open ? Icons.expand_less : Icons.expand_more, color: OmiColors.textTertiary),
-              onTap: () => setState(() => _open = !_open),
-            ),
-            if (_open)
-              for (final day in widget.days)
-                _DayRow(
-                  key: Key('on_the_way_checking_day_${day.key}'),
-                  title: day.title,
-                  subtitle: day.subtitle,
-                  status: '',
-                ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
-          child: Text(
-            l.onTheWayCheckingFootnote,
-            key: const Key('on_the_way_checking_footnote'),
-            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-          ),
-        ),
-      ],
     );
   }
 }

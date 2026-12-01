@@ -28,6 +28,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
@@ -325,6 +326,7 @@ Future _init() async {
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
+  FirstRunLaunch.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
   // local_dev only, and only for a stack on another machine: wait for it before the first backend or
   // Auth-emulator request. On a fresh iPhone install iOS blocks those connections until Local Network
   // access is allowed, and a failed first account check or token refresh used to leave the app on an
@@ -355,7 +357,10 @@ Future _init() async {
   }
   await PhysicalQualification.startupStage(
     'autoremove_default',
-    SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault,
+    () async {
+      await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
+      await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+    },
   );
   OnboardingSyncRuntime.initialize();
   SiriIntegration.instance.installEvents();

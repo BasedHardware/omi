@@ -3323,10 +3323,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get recordAudioConversations => 'Tallenna äänikeskusteluja';
 
   @override
-  String get microphoneAccessDescription =>
-      'Omi tarvitsee mikrofonin käyttöoikeuden tallentaakseen keskustelusi ja tarjotakseen transkriptioita.';
-
-  @override
   String get screenRecording => 'Näytön tallennus';
 
   @override
@@ -3576,9 +3572,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get reconnecting => 'Yhdistetään uudelleen…';
-
-  @override
-  String get recordingPaused => 'Tallennus keskeytetty';
 
   @override
   String get recordingActive => 'Tallennus aktiivinen';
@@ -4687,17 +4680,14 @@ class AppLocalizationsFi extends AppLocalizations {
   String get enable => 'Ota käyttöön';
 
   @override
-  String get storeAudioOnPhone => 'Tallenna ääni puhelimeen';
+  String get storeAudioOnPhone => 'Säilytä ääni puhelimessa';
 
   @override
   String get on => 'On';
 
   @override
   String get storeAudioDescription =>
-      'Säilytä kaikki äänitallenteet paikallisesti puhelimessasi. Kun pois käytöstä, vain epäonnistuneet lataukset säilytetään tallennustilan säästämiseksi.';
-
-  @override
-  String get enableLocalStorage => 'Ota paikallinen tallennustila käyttöön';
+      'Viimeisimmät keskustelut toistuvat heti puhelimestasi. Omi säilyttää viimeisten 7 päivän tallenteet, enintään 2 Gt, ja keskeneräiset lataukset aina. Valitse Aina, jos haluat säilyttää kaiken.';
 
   @override
   String get cloudStorageEnabled => 'Pilvitallennustila käytössä';
@@ -6966,9 +6956,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get searchTranscriptOrSummary => 'Hae transkriptiosta tai yhteenvedosta';
 
   @override
-  String get myGoal => 'Tavoitteeni';
-
-  @override
   String get appNotAvailable => 'Hups! Etsimääsi sovellusta ei näytä olevan saatavilla.';
 
   @override
@@ -7709,7 +7696,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingTitleOmi => 'Käynnistä Omi';
 
   @override
-  String get pairingDescOmi => 'Pidä laitetta painettuna, kunnes se värisee, käynnistääksesi sen.';
+  String get pairingDescOmi =>
+      'Pidä painiketta painettuna, kunnes Omi värisee. Punainen valo tarkoittaa, että laite on päällä ja valmis pariliitokseen.';
 
   @override
   String get pairingTitleOmiDevkit => 'Aseta Omi DevKit pariliitostilaan';
@@ -9348,7 +9336,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Lopeta keskustelu';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Tallenna ja lopeta nykyinen keskustelu';
+  String get deviceOnboardingEndConversationDesc => 'Tallentaa tämän keskustelun ja aloittaa uuden';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Mykistä / poista mykistys';
@@ -9378,11 +9366,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Tutustu Omiisi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Kokeile live-litterointia, kysymyksen esittämistä ja kaksoisnapautuksen pikanäppäintä.';
+  String get deviceOnboardingIntroSubtitle => 'Lyhyt käytännön esittely.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Noin 1 minuutti';
+  String get deviceOnboardingIntroDuration => 'Noin 2 minuuttia';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -9917,91 +9904,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get memoryGraph => 'Muistigraafi';
-
-  @override
-  String guidedVoiceExperience(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'unavailable': 'Voice transcription is unavailable right now. Type your answer instead.',
-        'type': 'Type Your Answer Instead',
-        'typing': 'Your answer',
-        'heard': 'Here\'s what I heard',
-        'transcribing': 'Got it, transcribing…',
-        'confirm': 'Use This Answer',
-        'answer': 'Save Answer',
-        'retry': 'Try Speaking Again',
-        'title': 'Here\'s what I\'ll remember',
-        'question': 'What should I focus on this week?',
-        'fallback': 'I’ll use these to help you.',
-        'thinking': 'Thinking about your answers…',
-        'failed': 'We couldn\'t transcribe that answer. You can type it instead or try speaking again.',
-        'engine': 'The microphone couldn\'t start. Try again or type your answer instead.',
-        'retryTranscription': 'Retry transcription',
-        'namePrompt': 'My name is ___, and I usually ___.',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String voiceIntroduction(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'title': 'Let Omi get to know you',
-        'intro':
-            'Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.',
-        'hint': 'Say the whole sentence and finish it in your own words.',
-        'name': 'My name is ___, and I spend most of my time ___.',
-        'work': 'Right now, I am working on ___.',
-        'enjoy': 'Outside of that, I really enjoy ___.',
-        'food': 'My favorite food is ___.',
-        'remember': 'Something I would like help remembering is ___.',
-        'day': 'A good day for me includes ___.',
-        'another': 'Try Another Prompt',
-        'start': 'Start Speaking',
-        'skipPrompt': 'Skip Question',
-        'captured': 'Voice sample captured',
-        'silence': 'Take your time. Speak toward your phone microphone.',
-        'audio': 'Audio detected',
-        'review': 'Here is what I heard',
-        'reviewHint': 'Uncheck anything you don\'t want saved.',
-        'saveVoice': 'Save Voice Profile',
-        'savingVoice': 'Saving your voice profile…',
-        'savedVoice': 'Voice profile saved',
-        'voiceLater': 'Set Up My Voice Later',
-        'keep': 'Save Selected Answers',
-        'without': 'Continue Without Saving Answers',
-        'savedMemories': 'Your memories are saved',
-        'short': 'We need a little more audio. Add one more sentence; your earlier answers are safe.',
-        'addSample': 'Add Another Sentence',
-        'uploadError': 'Your voice profile could not be saved. Retry with the same recording, or set it up later.',
-        'memoryError': 'Some answers could not be saved. Saved items are safe; retry to save the rest.',
-        'transcriptionError': 'We could not transcribe that answer. Try again, keep speaking, or skip this question.',
-        'noMemories': 'You can tell Omi more about yourself whenever you like.',
-        'voiceOnlyHint': 'You can skip any personal prompt and talk about something else.',
-        'goalPrompt': 'Right now my number one goal is to ___.',
-        'savedGoal': 'Your goal is saved',
-        'goalError':
-            'Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.',
-        'goalLong': 'Shorten your goal to 500 characters or fewer, then try again.',
-        'voiceUnavailable':
-            'Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.',
-        'saveFinish': 'Save and Finish',
-        'retryRemaining': 'Retry Remaining',
-        'saveHint': 'Saves your voice profile and checked answers.',
-        'savedAll': 'Your introduction is saved.',
-        'continueSaved': 'Continue With What Is Saved',
-        'reviewAnswers': 'Review Answers',
-        'originalGoal': 'Use Original Wording',
-        'savingAnswers': 'Saving your answers…',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
 
   @override
   String voiceRecognitionStatus(String status) {
@@ -11028,11 +10930,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get speakerTagPromptPlayClip => 'Toista leike';
-
-  @override
-  String speakerTagPromptProgress(int current, int total) {
-    return '$current/$total';
-  }
 
   @override
   String get speakerTagPromptSaveVoicesTitle => 'Muista nimeämiesi ihmisten äänet';
@@ -13396,11 +13293,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Laskutetaan vuosittain';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Säästä $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Aloita hintaan $price';
   }
@@ -13478,7 +13370,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Odottaa tässä puhelimessa';
 
   @override
-  String get syncDetailsTranscribing => 'Lähetetty, odottaa palvelinta';
+  String get syncDetailsTranscribing => 'Muunnetaan tekstiksi';
 
   @override
   String get syncDetailsAudioFiles => 'Äänitiedostot';
@@ -13605,12 +13497,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Korjaa napauttamalla';
-
-  @override
-  String get homePendingTitle => 'Keskusteluja tulossa';
-
-  @override
-  String get homePendingCatchingUp => 'Käsitellään aiempaa ääntä';
 
   @override
   String get onTheWayTitle => 'Tulossa';
@@ -14583,11 +14469,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncRejectionTooLarge => 'Liian suuri';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration puhelimessa';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Lataukset on pysäytetty hetkeksi — ne jatkuvat automaattisesti';
 
   @override
@@ -14620,12 +14501,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Ota live-teksti käyttöön';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'matkalla';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'verkon palattua';
 
   @override
   String get onTheWayUploadsByItself => 'Latautuu itsestään. Keskustelut täydentyvät äänien saapuessa.';
@@ -14965,11 +14840,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Tallentaa turvallisesti';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration saadaan kiinni';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Tiedot tukea varten';
@@ -15911,25 +15781,240 @@ class AppLocalizationsFi extends AppLocalizations {
   String get storageClearFailed => 'Poisto ei onnistunut. Yritä uudelleen.';
 
   @override
-  String get syncDetailsBeingChecked => 'Tallennetuista keskusteluista, tarkistetaan';
+  String get syncDetailsBeingChecked => 'Tallennettujen keskustelujen varmuuskopiot';
 
   @override
-  String get deviceCheckingCopies => 'Tarkistetaan';
+  String get consentPromisesTitle => 'Keskustelusi pysyvät sinun ominasi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'tallennettuja keskusteluja';
+  String get consentPromiseEncrypted => 'Salattu sekä siirron että tallennuksen aikana.';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration tarkistetaan';
+  String get consentPromiseOpenSource =>
+      'Omi on avoimen lähdekoodin sovellus, joten kuka tahansa voi tarkistaa, mitä se tekee.';
+
+  @override
+  String get consentPromiseDeleteAnytime =>
+      'Voit poistaa minkä tahansa keskustelun tai kaikki tietosi milloin tahansa.';
+
+  @override
+  String get consentPromiseNoTraining => 'Tekoälykumppanimme eivät kouluta mallejaan keskusteluillasi.';
+
+  @override
+  String get permissionPrimingBlocked =>
+      'Tämä on poistettu käytöstä asetuksissa. Ota se käyttöön sieltä, jotta voit käyttää sitä.';
+
+  @override
+  String get permissionPrimingNotificationsTitle => 'Saat ilmoituksen heti, kun jatkotoimet ovat valmiita';
+
+  @override
+  String get permissionPrimingNotificationsBody =>
+      'Omi lähettää keskusteluyhteenvetoja, tehtävämuistutuksia ja vastauksia sovelluksistasi. Voit muuttaa tätä milloin tahansa asetuksissa.';
+
+  @override
+  String get permissionPrimingNotificationsCta => 'Salli ilmoitukset';
+
+  @override
+  String get permissionPrimingNotificationsSample => 'Keskustelusi Samin kanssa: 3 jatkotoimea lähetettävänä';
+
+  @override
+  String get permissionPrimingLocationTitle => 'Muista, missä asiat tapahtuivat';
+
+  @override
+  String get permissionPrimingLocationBody =>
+      'Omi merkitsee jokaisen keskustelun paikan, jotta löydät sen myöhemmin sijainnin perusteella. Voit muuttaa tätä milloin tahansa asetuksissa.';
+
+  @override
+  String get permissionPrimingLocationCta => 'Salli sijainti';
+
+  @override
+  String get permissionPrimingLocationSample => 'Kahvilla Samin kanssa · Keskusta';
+
+  @override
+  String get permissionPrimingBackgroundTitle => 'Pidä Omi käynnissä taustalla';
+
+  @override
+  String get pairingHavingTrouble => 'Onko ongelmia?';
+
+  @override
+  String get pairingHoldCloseTitle => 'Pidä Omi lähellä puhelintasi';
+
+  @override
+  String get pairingLookingForOmi => 'Etsitään Omi-laitetta…';
+
+  @override
+  String get pairingConnecting => 'Yhdistetään…';
+
+  @override
+  String get pairingConnected => 'Yhdistetty';
+
+  @override
+  String get pairingPickerClosed => 'Laiteparin muodostusikkuna suljettiin.';
+
+  @override
+  String get pairingReadyTitle => 'Omi on valmis';
+
+  @override
+  String get firstMemoryListeningDevice => 'Kuunnellaan Omin kautta';
+
+  @override
+  String get firstMemoryListeningPhone => 'Kuunnellaan puhelimesi kautta';
+
+  @override
+  String get firstMemoryMicrophoneNeeded => 'Omi tarvitsee mikrofonin kuullakseen sinut.';
+
+  @override
+  String get firstMemoryAllowMicrophone => 'Salli mikrofonin käyttö';
+
+  @override
+  String get firstMemoryCouldNotStart => 'Omi ei voinut aloittaa kuuntelua. Voit ohittaa tämän nyt.';
+
+  @override
+  String get firstMemoryFreeTalkTitle => 'Kerro Omille viikostasi';
+
+  @override
+  String get firstMemoryFreeTalkDevice => 'Puhu vain. Omi kuuntelee jo, eikä painikkeita tarvita.';
+
+  @override
+  String get firstMemoryFreeTalkPhone => 'Puhu vain. Omi kuuntelee toistaiseksi puhelimesi kautta.';
+
+  @override
+  String get firstMemoryFreeTalkHints =>
+      'Esimerkiksi: mitä työstät, mitä teet huviksesi tai kenet tapaat tällä viikolla.';
+
+  @override
+  String get firstMemoryTranscriptPlaceholder => 'Sanasi näkyvät tässä, kun puhut.';
+
+  @override
+  String get pairingAddDevice => 'Lisää laite';
+
+  @override
+  String get pairingAddDeviceHint => 'Käynnistä laite ja pidä se lähellä puhelintasi. Napauta sitten Lisää laite.';
+
+  @override
+  String get pairingLookingForDevice => 'Etsitään laitetta…';
+
+  @override
+  String get pairingConnectFailed =>
+      'Yhdistäminen epäonnistui. Tarkista, että valo on punainen ja laite on puhelimen vieressä, tai valitse toinen laite.';
+
+  @override
+  String get pairingPickerUnavailable => 'Laiteparin muodostusikkunaa ei voitu avata. Yritä hetken kuluttua uudelleen.';
+
+  @override
+  String get pairingSetupFailed => 'Asennusta ei saatu valmiiksi. Pidä laite lähellä puhelintasi ja yritä uudelleen.';
+
+  @override
+  String get deviceOnboardingSkipStep => 'Ohita tämä vaihe';
+
+  @override
+  String get voiceProfileNotesOnTheWay => 'Muistiinpanosi ovat matkalla etusivulle';
+
+  @override
+  String get voiceProfileRecordingInProgress =>
+      'Omi tallentaa parhaillaan keskustelua. Lopeta se ensin ja palaa sitten opettamaan Omille äänesi.';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return '$seconds sekuntia taaksepäin';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Tarkistetaan';
+  String playbackSkipForward(String seconds) {
+    return '$seconds sekuntia eteenpäin';
+  }
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään.';
+  String speakerTalkTime(String duration) {
+    return 'Puheaika $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Toista äänileike kohdasta $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Pysäytä äänileike';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Vaihda nopeudeksi $speed';
+  }
+
+  @override
+  String get deviceCatchUpFromOmi => 'Omi-laitteestasi';
+
+  @override
+  String get deviceNotUploading => 'Ei lataudu';
+
+  @override
+  String get deviceSafeOnPhone => 'turvassa tällä puhelimella';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration latautuu';
+  }
+
+  @override
+  String get onTheWayMovingFromOmi =>
+      'Ääni siirtyy Omistasi tähän puhelimeen. Keskustelut täydentyvät siirron edetessä.';
+
+  @override
+  String get uploadsNotGoingThrough => 'Lataukset eivät onnistu';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta on turvassa tällä puhelimella. Omi yrittää uudelleen automaattisesti.',
+      one: '1 tallenne on turvassa tällä puhelimella. Omi yrittää uudelleen automaattisesti.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Lataus epäonnistui';
+
+  @override
+  String get localAudioKeepRecent => 'Viimeiset 7 päivää';
+
+  @override
+  String get localAudioKeepAlways => 'Aina';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Viimeisimmät keskustelut toistuvat heti. Enintään 2 Gt.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Kaikki tallenteet säilyvät tässä puhelimessa.';
+
+  @override
+  String get syncCardNoNewRecordings => 'Ei uusia tallenteita synkronoitavaksi';
+
+  @override
+  String get deviceAlsoCatchingUp => 'siirretään Omistasi';
+
+  @override
+  String localAudioKeepDays(int days) {
+    return '$days päivää';
+  }
+
+  @override
+  String get localAudioKeepUntilDeleted => 'Kunnes poistat sen';
+
+  @override
+  String get localAudioKeepCurrentSubtitle => 'Nykyinen asetuksesi. Muuta sitä valitsemalla jokin vaihtoehto alta.';
+
+  @override
+  String get localAudioKeepRecentConfirmTitle => 'Säilytetäänkö vain viimeiset 7 päivää?';
+
+  @override
+  String get localAudioKeepRecentConfirmMessage =>
+      'Yli 7 päivää vanha ääni poistetaan tästä puhelimesta. Keskustelusi säilyvät, samoin kaikki ääni, jonka Omi säilyttää pilvessä.';
+
+  @override
+  String get localAudioKeepRecentConfirmAction => 'Poista vanhemmat äänitallenteet';
 
   @override
   String homeLockedTitle(int count) {
@@ -15984,4 +16069,99 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Tarkista Omini';
+
+  @override
+  String get firstMemoryKeepTalking => 'Jatka puhumista…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Äänesi on tunnistettu';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/kk';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Veloitetaan vuosittain: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Säästä $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days päivää maksutta, sitten $perMonth/kk, vuosiveloitus $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Tallennettu. Uusi keskustelu alkoi.';
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Mykistä / poista mykistys';
+
+  @override
+  String get pairingWakeStepPress => 'Pidä painiketta painettuna, kunnes Omi värisee.';
+
+  @override
+  String get pairingWakeStepLight =>
+      'Etsi punaista valoa: se voi palaa tasaisesti tai vilkkua. Punainen valo tarkoittaa, että laite on päällä ja valmis pariliitokseen. Palaako valo jo punaisena? Valmista tuli.';
+
+  @override
+  String get pairingWakeStepClose => 'Pidä se puhelimen vieressä ja napauta Jatka.';
+
+  @override
+  String get pairingChooseDifferentDevice => 'Valitse toinen laite';
+
+  @override
+  String get pairingStillConnecting =>
+      'Yhdistetään yhä… Tarkista, että valo on punainen ja laite on aivan puhelimen vieressä.';
+
+  @override
+  String get pairingSwitchingDevice => 'Pysäytetään tämä laite…';
+
+  @override
+  String get pairingHelpTitle => 'Apua pariliitokseen';
+
+  @override
+  String get pairingHelpLightTitle => 'Valon merkitys';
+
+  @override
+  String get pairingHelpLightRed => 'Punainen: päällä ja valmis pariliitokseen';
+
+  @override
+  String get pairingHelpLightBlinking => 'Vilkkuva punainen: päällä ja odottaa, että puhelin asettaa kellon';
+
+  @override
+  String get pairingHelpLightBlue => 'Sininen: yhdistetty puhelimeen';
+
+  @override
+  String get pairingHelpLightOff => 'Ei valoa: laite on pois päältä tai akku on tyhjä. Lataa sitä muutama minuutti.';
+
+  @override
+  String get pairingHelpPowerTitle => 'Virran kytkeminen ja katkaiseminen';
+
+  @override
+  String get pairingHelpTurnOn => 'Kytke päälle: pidä painiketta painettuna, kunnes Omi värisee.';
+
+  @override
+  String get pairingHelpTurnOff => 'Katkaise virta: pidä painiketta painettuna 3 sekuntia.';
+
+  @override
+  String get pairingHelpWaitAfterOff =>
+      'Sammutitko sen juuri? Odota muutama sekunti ennen kuin käynnistät sen uudelleen.';
+
+  @override
+  String get pairingHelpStillTitle => 'Eikö yhteys vieläkään toimi?';
+
+  @override
+  String get pairingHelpKeepClose => 'Pidä Omi aivan puhelimen vieressä ja Bluetooth päällä.';
+
+  @override
+  String get pairingHelpRestart => 'Sammuta Omi ja käynnistä se uudelleen. Yritä sitten uudestaan.';
+
+  @override
+  String get pairingHelpOtherDevices => 'Käytätkö toista laitetta? Katso kaikki tuetut laitteet';
 }
