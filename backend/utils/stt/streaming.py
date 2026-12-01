@@ -46,10 +46,9 @@ from config.policy.listen import service_models, account_circuit_cooldown
 from utils.stt.live_rollout import (
     configured_chain_enabled,
     window_allocation,
-    window_language,
     window_language_supported,
 )
-from config.parakeet_ja import window_endpoint
+from config.live_stt_gpu_fleet import parakeet_window_endpoint
 from utils.stt.live_health import health
 from utils.stt.language_policy import LiveLanguageProfile, prefer_hintable_soniox
 from utils.async_tasks import create_named_task
@@ -1017,9 +1016,9 @@ def get_stt_service_for_language(
             ):
                 if not window_allocation(window_uid):
                     parakeet_fallback_reason = 'allocation_rejected'
-                elif not window_language_supported(language, requested_language, window_uid):
+                elif not window_language_supported(language, requested_language):
                     parakeet_fallback_reason = 'capability_mismatch'
-                elif window_endpoint(window_language(language, requested_language)):
+                elif parakeet_window_endpoint():
                     return (STTService.parakeet, requested_language, model), parakeet_fallback_reason
                 else:
                     parakeet_fallback_reason = 'config_incomplete'
@@ -1851,6 +1850,12 @@ class SafeModulateSocket(STTSocket):
             await self._ws.close()
         except Exception:
             pass
+        finally:
+            self._record_spend_close()
+
+    def _record_spend_close(self) -> None:
+        # A terminal provider duration has no verified billing semantics here.
+        telemetry_call(self, '_demand_wire', 'close_spend', text_seen=self.stream_end.text_seen)
 
     def _note_wire_audio(self, data: bytes) -> None:
         try:
@@ -1992,6 +1997,8 @@ class SafeModulateSocket(STTSocket):
             self.stream_end.record(self._ws, error=e)
         except Exception as e:
             self._mark_dead(f'ws recv error: {e}', cause=connection_loss_cause(e))
+        finally:
+            self._record_spend_close()
 
     def _handle_partial_utterance(self, msg: Dict[str, Any]) -> None:
         # Modulate sends cumulative partial_utterance messages during streaming

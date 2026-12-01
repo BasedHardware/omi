@@ -14,6 +14,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/capture/capture_end.dart';
+import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import '../../support/on_device_fakes.dart';
@@ -135,6 +136,31 @@ void main() {
     await lane.pendingInitialization;
   }
 
+  test('a delayed close supplies the seal stamp before the publication callback', () async {
+    final sealed = <int?>[];
+    final recorder = MobileBatchBuffer(
+      directory: directory,
+      now: () => clock,
+      onSealed: (wal) => sealed.add(wal.sealedAtMs),
+      publish: (wal) async => published.add(wal),
+    );
+    expect(recorder.append([1], uid: 'owner', codec: BleAudioCodec.opus, now: clock), isTrue);
+    clock = clock.add(const Duration(minutes: 2));
+    await recorder.close();
+
+    final wal = published.single;
+    final stamp = clock.millisecondsSinceEpoch;
+    expect(stamp, greaterThan((wal.timerStart + wal.seconds) * 1000));
+    expect(sealed, [stamp]);
+    final index = wal.toJson();
+    final stamped = Wal.fromJson(index);
+    expect(stamped.sealedAtMs, stamp);
+    expect(Wal.fromJson({...index, 'sealed_at_ms': 'invalid'}).sealedAtMs, isNull);
+    final legacy = Wal.fromJson(index..remove('sealed_at_ms'));
+    expect(legacy.sealedAtMs, isNull);
+    expect(legacy.persistentFingerprint, isNot(stamped.persistentFingerprint));
+  });
+
   test('old servers and missing capability stay streaming', () async {
     final old = MessageServiceStatusEvent.fromJson({'type': 'service_status', 'status': 'ready'});
     lane.authorize(old.mobileStandardBatch);
@@ -209,6 +235,81 @@ void main() {
     expect(published.single.seconds, 60);
     expect(File('${directory.path}/${published.single.filePath}').readAsBytesSync(),
         encodeWalFrames(List.generate(6000, (_) => [0])));
+  });
+
+  test('end_open_conversation: an End seals the speech file being written; later frames open the next file', () async {
+    await enable();
+    vad.value = 0.4;
+    for (var i = 0; i < 5; i++) {
+      expect(route(1), true);
+    }
+    await lane.pendingInference;
+    await buffer.pending;
+    expect(published, isEmpty, reason: 'still speaking: the file stays open');
+
+    lane.sealForEnd();
+    await buffer.pending;
+    expect(published, hasLength(1));
+    expect(published.single.totalFrames, 5);
+
+    lane.sealForEnd();
+    await buffer.pending;
+    expect(published, hasLength(1), reason: 'nothing open: a second End seals nothing');
+
+    expect(route(2), true);
+    lane.sealForEnd();
+    await buffer.pending;
+    expect(published, hasLength(2));
+    expect(published.last.totalFrames, 1);
+  });
+
+  test('a 15-second cap seals four files where the default seals one, losing no frame', () async {
+    buffer.maxFileSeconds = MobileBatchFileCapGate.shortFileSeconds;
+    await enable();
+    for (var i = 0; i < 6000; i++) {
+      expect(route(i % 251), true);
+      await lane.pendingInference;
+    }
+    await buffer.pending;
+    expect(published.map((wal) => wal.seconds), [15, 15, 15, 15]);
+    expect(published.expand((wal) => readFrames(File('${directory.path}/${wal.filePath}'))).toList(),
+        List.generate(6000, (i) => [i % 251]));
+  });
+
+  test('lowering the cap seals an open file that is already longer, and an invalid cap is ignored', () async {
+    await enable();
+    for (var i = 0; i < 2000; i++) {
+      expect(route(0), true);
+      await lane.pendingInference;
+    }
+    buffer.maxFileSeconds = 0;
+    buffer.maxFileSeconds = 61;
+    expect(buffer.maxFileSeconds, MobileBatchBuffer.defaultMaxFileSeconds);
+    buffer.maxFileSeconds = 15;
+    expect(route(0), true);
+    await lane.pendingInference;
+    await buffer.pending;
+    expect(published.single.totalFrames, 2001);
+  });
+
+  test('the file limit scales with a shorter cap so the same span of capture is admitted', () async {
+    final small = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (wal) async => published.add(wal));
+    await small.initialize();
+    small.maxFileSeconds = 15;
+    for (var file = 0; file < 4; file++) {
+      for (var i = 0; i < 1500; i++) {
+        expect(small.append([file], uid: uid, codec: BleAudioCodec.opus, now: clock), true);
+      }
+    }
+    expect(small.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), false);
+    await small.close();
+    expect(published.map((wal) => wal.seconds), [15, 15, 15, 15]);
+  });
+
+  test('only an explicit true shortens the file cap', () async {
+    expect(await MobileBatchFileCapGate.maxFileSeconds(readFlag: (_) async => true), 15);
+    expect(await MobileBatchFileCapGate.maxFileSeconds(readFlag: (_) async => false), 60);
+    expect(await MobileBatchFileCapGate.maxFileSeconds(readFlag: (_) async => throw StateError('offline')), 60);
   });
 
   test('VAD hangover prioritizes speech at two seconds without discarding padding', () async {

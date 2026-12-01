@@ -118,7 +118,7 @@ def test_projection_only_submits_after_the_successful_attempt(monkeypatch):
     monkeypatch.setattr(projection, 'submit_projection_precheck_audit', submit)
     session = SimpleNamespace(policy=None, binding=SimpleNamespace(owner_id=OWNER), tokenless_precheck_hits=[])
 
-    def prepare(transaction, *, speculative):
+    def prepare(transaction, *, speculative, lazy_owner):
         assert speculative
         session.tokenless_precheck_hits[:] = [HIT] if transaction == 'hit' else []
 

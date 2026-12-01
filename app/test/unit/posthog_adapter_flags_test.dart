@@ -68,6 +68,58 @@ void main() {
     expect(calls.map((c) => c.method), isNot(contains('isFeatureEnabled')));
   });
 
+  test('listed flags ride on every event as \$feature/<key>; unlisted and unanswered ones do not', () async {
+    SharedPreferences.setMockInitialValues({});
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('posthog_flutter'),
+      (call) async {
+        calls.add(call);
+        return null;
+      },
+    );
+    Map<String, OmiFlag>? flags = {
+      'on': (enabled: true, variant: null, payloadJson: null),
+      'off': (enabled: false, variant: null, payloadJson: null),
+      'arm': (enabled: true, variant: 'b', payloadJson: null),
+      'unlisted': (enabled: true, variant: null, payloadJson: null),
+    };
+    final adapter = PostHogAnalyticsAdapter(
+        apiKey: 'test', omiFlags: () async => flags, exposedFlags: const {'on', 'off', 'arm', 'no-rule'});
+    await adapter.init();
+    adapter.identify(userId: 'a');
+    calls.clear();
+
+    Map<String, Object?> stamps() => {
+          for (final c in calls)
+            if (c.method == 'register')
+              (c.arguments as Map)['key'] as String: (c.arguments as Map)['value']
+            else if (c.method == 'unregister')
+              (c.arguments as Map)['key'] as String: null,
+        };
+
+    expect(await adapter.reloadFeatureFlags(), isTrue);
+    await adapter.deliver(eventName: 'Chat Message Sent', properties: {'length': 1});
+    // A key the store has no rule for is cleared, so an answer kept from an earlier launch cannot stay.
+    expect(stamps(), {r'$feature/on': true, r'$feature/off': false, r'$feature/arm': 'b', r'$feature/no-rule': null});
+    expect(calls.map((c) => c.method), isNot(contains('reloadFeatureFlags')));
+
+    // A failed refresh changes nothing; another account starts with every stamp cleared.
+    calls.clear();
+    flags = null;
+    expect(await adapter.reloadFeatureFlags(), isFalse);
+    await adapter.deliver(eventName: 'Chat Message Sent', properties: {'length': 1});
+    expect(stamps(), isEmpty);
+    adapter.identify(userId: 'b');
+    await adapter.deliver(eventName: 'Chat Message Sent', properties: {'length': 1});
+    expect(stamps(), {
+      r'$feature/on': null,
+      r'$feature/off': null,
+      r'$feature/arm': null,
+      r'$feature/no-rule': null,
+    });
+  });
+
   test('failed refresh keeps same-account answers; successful empty refresh removes them', () async {
     Map<String, OmiFlag>? flags = {'k': (enabled: true, variant: null, payloadJson: null)};
     final adapter = PostHogAnalyticsAdapter(apiKey: 'test', omiFlags: () async => flags);

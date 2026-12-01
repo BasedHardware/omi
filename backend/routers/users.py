@@ -35,10 +35,12 @@ from database import (
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
 from database.go_queue_erase import ERASE_LEASE_SECONDS
+from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
 from services.users.data_export_response import DataExportStreamingResponse
+from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
@@ -71,8 +73,10 @@ from database.users import (
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
-from utils import ai_profile_refresh, billing_recovery, screen_vector_entitlements
+from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import RetryReason
+from utils.workers.retry import retry_response
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 import database.play_subscriptions as play_subscriptions_db
@@ -146,11 +150,17 @@ from database import user_usage as user_usage_db
 from utils import stripe as stripe_utils
 from utils.cloud_tasks import (
     AccountDeletionTaskAuthentication,
+    account_deletion_queue_path,
     get_account_deletion_tasks_max_attempts,
     verify_account_deletion_cloud_tasks_oidc,
     verify_conversation_batch_purge_cloud_tasks_oidc,
 )
-from database import batch_pipeline_conversation_purge_scans, conversation_batch_purge_jobs
+from database import (
+    batch_pipeline_conversation_purge_scans,
+    conversation_batch_purge_jobs,
+    speaker_evidence_verification as evidence_verification,
+)
+from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
@@ -176,6 +186,7 @@ from utils.other.daily_recap import delivery_allowed as daily_summary_delivery_a
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
+from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
 from utils.other.storage import (
     delete_all_conversation_recordings,
@@ -363,6 +374,22 @@ async def run_account_deletion_wipe(
             status_code=200, content={'status': 'dropped', 'reason': resolution_outcome or 'invalid_job'}
         )
 
+    receipt = None
+    if verification_token := payload.get(evidence_verification.TASK_FIELD):
+        defer, receipt = await run_blocking(
+            db_executor,
+            evidence_verification.admit_task,
+            uid,
+            wipe_job_id,
+            verification_token,
+            account_deletion_queue_path(),
+            request.headers.get('x-cloudtasks-queuename', ''),
+            request.headers.get('x-cloudtasks-taskname', ''),
+            task_authentication.retry_count,
+        )
+        if defer:
+            return retry_response(RetryReason.CALLBACK_PENDING)
+
     lock_key = f'account-deletion:{uid}'
     needs_erase = resolution.get('erase_armed') is True or go_queue_erase_required()
     lease = (ERASE_LEASE_SECONDS,) if needs_erase else ()
@@ -391,8 +418,17 @@ async def run_account_deletion_wipe(
         max_attempts = get_account_deletion_tasks_max_attempts()
         terminal = task_authentication.retry_count >= max_attempts - 1
         erase_args = (wipe_job_id,) if needs_erase else ()
-        ok = await run_deletion_wipe_with_lease(uid, task_authentication.retry_count, terminal, lock_token, *erase_args)
-        if ok:
+        with observe_sweep(receipt):
+            outcome = await run_deletion_wipe_with_lease(
+                uid, task_authentication.retry_count, terminal, lock_token, *erase_args
+            )
+        if outcome == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
+            if receipt is not None:
+                await run_blocking(db_executor, evidence_verification.complete_task, receipt)
+            return JSONResponse(status_code=200, content={'status': outcome})
+        if outcome:
+            if receipt is not None:
+                await run_blocking(db_executor, evidence_verification.complete_task, receipt)
             return JSONResponse(status_code=200, content={'status': 'done'})
 
         if terminal:
@@ -752,7 +788,10 @@ def update_person_name(
 
 @router.delete('/v1/users/people/{person_id}', tags=['v1'], status_code=204)
 def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    delete_person(uid, person_id)
+    try:
+        delete_person(uid, person_id)
+    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
+        raise account_gate_busy_http_exception() from error
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -1296,6 +1335,27 @@ def _byok_unlimited_subscription(
     )
 
 
+def _apply_local_currency_offer(
+    response: UserSubscriptionResponse, uid: str, platform: Optional[str], region: Optional[str]
+) -> None:
+    """A buyer with no paid plan sees price strings in their currency (utils.local_currency)."""
+    if response.subscription.plan != PlanType.basic:
+        return
+    prices = [price for plan in response.available_plans for price in plan.prices]
+    try:
+        offer = local_currency.new_buyer_offer(
+            platform, region, lambda: users_db.get_stripe_customer_id(uid), [price.id for price in prices]
+        )
+    except Exception as e:  # noqa: BLE001 - the strings stay as today
+        logger.warning(f"Local currency price lookup failed: {type(e).__name__}")
+        return
+    if not offer.currency or not offer.amounts or not offer.rows:
+        return
+    for price in prices:
+        interval = offer.rows[price.id]['recurring']['interval']
+        price.price_string = f"{local_currency.display_money(offer.amounts[price.id], offer.currency)}/{interval}"
+
+
 @router.get('/v1/users/me/subscription', tags=['v1'], response_model=UserSubscriptionResponse)
 def get_user_subscription_endpoint(
     request: Request,
@@ -1339,6 +1399,7 @@ def get_user_subscription_endpoint(
         )
         funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
+    _apply_local_currency_offer(response, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
     # Resolve from the real subscription, never the synthetic BYOK response plan.
     try:
         if 'subscription' not in already_read:
@@ -1375,20 +1436,20 @@ def get_user_subscription_endpoint(
         held = response.held_audio
         audio = {'count': held.count, 'seconds': held.seconds} if held else {'count': 0, 'seconds': 0}
         response.processing_backlog = processing_backlog.snapshot(uid, allowance=funded, audio=audio)
-    if play_billing_config.client_uses_play(x_app_platform, x_app_build, uid):
+    if uses_play := play_billing_config.client_uses_play(x_app_platform, x_app_build, uid):
         response.play_billing = PlayBillingConfig.model_validate(play_billing_config.client_config_payload(uid))
         try:
             play_subscriptions_db.remember_account_once(response.play_billing.obfuscated_account_id, uid)
         except Exception:  # noqa: BLE001 - the map only helps bind notification-only tokens
             logger.warning('play_billing account map write failed')
-    _apply_prepaid_code_switch(response, uid)
+    _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
     return response
 
 
-def _apply_prepaid_code_switch(response: UserSubscriptionResponse, uid: str) -> None:
-    """Only the ability to redeem follows the switch. A stored prepaid plan keeps its `prepaid` marker
-    either way, so a redeemed reader never sees Resubscribe when the switch or cohort changes."""
-    if prepaid_code_config.enabled_for(uid):
+def _apply_prepaid_code_switch(response: UserSubscriptionResponse, uid: str, *, uses_play: bool = False) -> None:
+    """Only the ability to redeem follows the switch (a Play build always can). A stored prepaid plan keeps
+    its `prepaid` marker either way, so a redeemed reader never sees Resubscribe when the switch changes."""
+    if uses_play or prepaid_code_config.enabled_for(uid):
         response.prepaid_code_redeem = True
 
 

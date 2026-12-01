@@ -4,11 +4,15 @@ This deployment drains already admitted work; it never admits uploads or enables
 a cohort. All storage and model construction happens after the explicit switch.
 """
 
+from database.batch_coalescing_capabilities import advertise
+from utils.executors import db_executor, run_blocking
+
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import os
+from contextlib import nullcontext
 import signal
 import subprocess
 import sys
@@ -28,10 +32,12 @@ from utils.other.private_sync_get_metrics import OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
 from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
+from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
 from config.batch_pipeline_providers import provider_config
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_store import FirestoreStore
+from database import batch_privacy_write_audit, batch_privacy_write_cache
 from database.firestore_document_probe import FIRESTORE_BILLED_READS_BY_ORIGIN
 from database.privacy_check_metrics import (
     NEGATIVE_LOOKUPS,
@@ -45,10 +51,12 @@ from database.privacy_check_metrics import (
     MEMO_REQUESTS,
 )
 from database.batch_pipeline_shadow_hook import shadow_from_env, shadow_parity_collectors
+from diarizer.asr_spend import AsrSpend
 from diarizer.batch_pipeline import is_fatal_cuda_error
 from diarizer.batch_pipeline_startup import ChainMemoryProbe, load_worker, synchronize_gpu
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.capacity import PoolCapacity
+from utils.batch_pipeline.commit_wake_sender import sender_from_env as commit_wake_sender_from_env
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.language_metrics import ROUTES as LANGUAGE_ROUTES
 from utils.batch_pipeline.correctness_metrics import TRANSITIONS, DURATION, LABELS
@@ -90,12 +98,14 @@ class SynchronizedWorker:
         on_fatal: Callable[[], None] | None = None,
         memory_probe: Any = None,
         timings: StageTimings | None = None,
+        asr_spend: AsrSpend | None = None,
     ):
         self.worker = worker
         self.synchronize = synchronize
         self.on_fatal = on_fatal
         self.memory_probe = memory_probe
         self.timings = timings or StageTimings()
+        self.asr_spend = asr_spend
         self._unavailable = False
 
     def process_batch(self, items, **kwargs):
@@ -115,22 +125,23 @@ class SynchronizedWorker:
         pending = None
         try:
             baseline = self.memory_probe.begin() if self.memory_probe else None
-            try:
-                pending = process(items, **kwargs)
-                return pending
-            finally:
-                # Python completion is not CUDA completion. Never publish before
-                # quiescence, even for a dedicated GPU with no live reservation.
-                # Profiling times the existing synchronize; it adds no new one.
-                self.timings.call('cuda_sync', self.synchronize)
-                if self.memory_probe:
-                    sample = self.memory_probe.finish(baseline)
-                    logger.info(
-                        'event=batch_chain_memory items=%d audio_seconds=%.3f sample=%s',
-                        len(items),
-                        sum(item.duration_seconds for item in items),
-                        sample,
-                    )
+            with self.asr_spend.flight() if self.asr_spend is not None else nullcontext():
+                try:
+                    pending = process(items, **kwargs)
+                    return pending
+                finally:
+                    # Python completion is not CUDA completion. Never publish before
+                    # quiescence, even for a dedicated GPU with no live reservation.
+                    # Profiling times the existing synchronize; it adds no new one.
+                    self.timings.call('cuda_sync', self.synchronize)
+                    if self.memory_probe:
+                        sample = self.memory_probe.finish(baseline)
+                        logger.info(
+                            'event=batch_chain_memory items=%d audio_seconds=%.3f sample=%s',
+                            len(items),
+                            sum(item.duration_seconds for item in items),
+                            sample,
+                        )
         except Exception as error:
             # Synchronization can fail after compute handed off writes. Fatal
             # CUDA must not leave those writes running beyond the receipt.
@@ -163,6 +174,8 @@ def health_server(
         registry.register(AUDIO_SECONDS)
     for collector in ALLOWANCE_WATCH_COLLECTORS:  # batch_gpu observations live in the default registry
         registry.register(collector)
+    for collector in UPLOAD_COLLECTORS:
+        registry.register(collector)
     registry.register(TRANSITIONS)
     registry.register(DURATION)
     registry.register(LABELS)
@@ -176,6 +189,11 @@ def health_server(
         DECISION_MISMATCH,
         SHADOW_CHECKS,
         MEMO_REQUESTS,
+        batch_privacy_write_cache.TOKENLESS,
+        batch_privacy_write_cache.TOKENLESS_SHADOW,
+        batch_privacy_write_audit.AUDIT_BY_ROLE,
+        batch_privacy_write_audit.AUDIT,
+        batch_privacy_write_audit.INCOMPLETE,
     ):
         registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
@@ -243,6 +261,10 @@ async def supervise(pump: Any, state: RuntimeState, stop_event: asyncio.Event, s
 
 
 async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, state: RuntimeState) -> None:
+    try:
+        await run_blocking(db_executor, advertise, store)
+    except Exception:
+        logger.warning('event=batch_coalescing outcome=capability_unavailable')
     config = provider_config()
     if config.pool_kind != 'dedicated_batch':
         raise ValueError('worker deployment requires the dedicated batch GPU pool')
@@ -284,8 +306,10 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             oldest_min_refresh_seconds=60,
         )
         pump = Pump(
-            Scheduler(store, metrics=metrics, pool='batch'),
-            SynchronizedWorker(worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings),
+            Scheduler(store, metrics=metrics),
+            SynchronizedWorker(
+                worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings, asr_spend=AsrSpend(registry)
+            ),
             metrics=metrics,
             timings=timings,
             batch_size=config.batch_size,
@@ -298,6 +322,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             leader=LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30),
             inline_metrics=False,  # supervise() samples on its own task.
             shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()),
+            # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
+            on_committed=commit_wake_sender_from_env(),
         )
         # Sibling processes share the pod's queue view: one sampler per pod
         # keeps Firestore reads and the HPA's per-pod series as with one process.

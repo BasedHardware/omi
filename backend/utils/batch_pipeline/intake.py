@@ -16,11 +16,13 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
-from config.batch_language_recovery import inherited_language
 from config.batch_pipeline_language import (
+    MULTILINGUAL_PROFILE,
     admission_language_exclusion_enabled,
     admission_language_sample_enabled,
     batch_admission_language,
+    pin_untrusted,
+    profile_inherited_language,
 )
 from config.batch_pipeline_vendor_overflow import (
     legacy_capacity_fallback_enabled,
@@ -32,6 +34,8 @@ from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled
 from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
 from config.prerecorded_language import language_guard_enabled, language_class
+from config.reliability_experiments import enabled as experiment
+from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -51,6 +55,7 @@ from database.sync_ledger import (
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.audio import with_context
+from utils.batch_pipeline import frame_outcomes
 from utils.batch_pipeline.capture_decode import decode_units, is_deterministic_decode_failure
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.sync import future_capture_request
@@ -70,9 +75,9 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import gpu_overflow
-from utils.batch_pipeline.provider_stt_admission import provider_enqueue
-from utils.batch_pipeline.route_selection import select_route
-from utils.sync import legacy_dark
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
+from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
+from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
 from utils.batch_pipeline.retention import batch_artifact_authorize
@@ -96,6 +101,7 @@ JOB_PREFIX = 'bp_'
 # Every failed unit settled its one paid recovery without words and waits for a
 # reviewed operator decision server-side. Released apps ACK `completed`.
 HELD_REASON_CODE = 'batch_unit_held'
+ALLOWANCE_HELD_REASON_CODE = 'allowance_held'
 
 
 SAMPLE_SCAN_SECONDS = 600  # a sampled upload is held and classified whole up to this much audio; larger stays legacy
@@ -130,11 +136,28 @@ def _speech_windows(wav: bytes) -> list[bytes] | None:
     return windows
 
 
-def _sampled_refusal(target: dict, user: dict, evidence) -> None:
-    """An unsafe, silent, refused-to-legacy or unclassified sample keeps today's legacy route."""
-    record_admission_exclusion(
-        target.get('language') or user.get('language'), 'unknown_multilingual_conversation', legacy_available=True
-    )
+def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
+    """``batch_admission_language``, with a multilingual-profile upload classified on audio like an unknown one.
+
+    Its admission language is 'multi' (never the conversation's supported pin) where legacy draining or dark
+    admits it unsampled. Outside ``accept_upload``, which is at the type checker's complexity limit."""
+    language, reason = batch_admission_language(user, target)
+    if reason != MULTILINGUAL_PROFILE:
+        return language, reason
+    logger.info('event=batch_admission_language outcome=reclassified reason=%s', reason)
+    return 'multi', 'unknown_multilingual_conversation'
+
+
+def _declared_language(target: dict, user: dict) -> str:
+    """The conversation-or-user declaration; 'multi' for a multilingual-profile user, whose pin is not evidence."""
+    if pin_untrusted(user):
+        return 'multi'
+    return normalized_stt_language(target.get('language') or user.get('language'))
+
+
+def _sampled_refusal(target: dict, user: dict, evidence, reason: str = 'unknown_multilingual_conversation') -> None:
+    """An unsafe, silent, refused-to-legacy or unclassified sample (or an admission exclusion) keeps legacy."""
+    record_admission_exclusion(target.get('language') or user.get('language'), reason, legacy_available=True)
     if evidence is not None:
         evidence.language_excluded = True
     return None
@@ -191,6 +214,12 @@ def _terminally_held(job: dict) -> bool:
     return (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held') or (
         job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired'
     )
+
+
+def _waiting_on_allowance(jobs: list[dict]) -> bool:
+    """Every unit not yet committed is parked behind the monthly allowance, and at least one is."""
+    waiting = [job for job in jobs if job.get('state') != 'committed']
+    return bool(waiting) and all(job.get('state') == 'allowance_held' for job in waiting)
 
 
 def _held_status(jobs: list[dict]) -> tuple[str, str | None] | None:
@@ -276,6 +305,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             return {'_coalescing_intake': intake}
         ledger = tx.get('content', f"{uid}/{intake['content_id']}")
         jobs = [tx.get('jobs', segment) for segment in intake['segment_ids']]
+        if any(job.get('audio_erased_at') is not None for job in jobs):
+            raise BatchPrivacyBlocked('recording_privacy_changed')
         # Polling sometimes redrives a job in this transaction, and partial or
         # complete results may expose conversation IDs. Keep both paths fenced.
         may_redrive = any(job.get('state') == 'dead' and job.get('merge_pending') for job in jobs)
@@ -434,7 +465,13 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
                 )
             )
         )
-        return {
+        if status == 'completed' and experiment('batch_frame_outcomes', uid):
+            # Experiment batch_frame_outcomes: the completed result also names which source
+            # frames became text and which were evaluated and are empty. Computed from the
+            # intake and unit rows this read already holds; a held, failed or unattributable
+            # unit gets no verdict, and a copy keeps the ledger's own result untouched.
+            result = frame_outcomes.attach(result, intake, jobs)
+        answer = {
             'job_id': job_id,
             'status': status,
             'lane': intake['lane'],
@@ -448,15 +485,44 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             'completed_at': ledger.get('completed_at') if completed else None,
             'poll_after_ms': 0 if completed or failed else 3000,
         }
+        if status in {'queued', 'processing'} and not recovering and _waiting_on_allowance(jobs):
+            # Read-only projection of rows this read already holds: the upload waits for the
+            # monthly allowance. The phone shows when (retry_after, seconds to the next UTC month
+            # reset, when the hold controller re-offers it at the latest) and how (upgrade). A
+            # grant or plan change can release it sooner; nothing here writes job or hold state.
+            from utils.sync.held_audio_summary import next_utc_month_start
+
+            answer.update(
+                reason_code=ALLOWANCE_HELD_REASON_CODE,
+                retry_after=max(0, next_utc_month_start() - int(time.time())),
+                poll_after_ms=300000,
+            )
+        return answer
 
     status = store.run(read)
     if status is not None and '_coalescing_intake' in status:
+        if experiment('batch_frame_outcomes', uid):
+            # Experiment batch_frame_outcomes: a coalesced member stores its target's result as
+            # its own receipt. The target's verdicts span every member, so they stay out of it.
+            return member_status(
+                store, uid, status['_coalescing_intake'], partial(_status_without_frame_outcomes, poll=poll)
+            )
         return member_status(store, uid, status['_coalescing_intake'], partial(durable_status, poll=poll))
     if spent_redrives:
         # Class 6 counter: same signal as the nightly scan, once per committed poll re-drive.
         from utils.backlog_metrics import record_transition
 
         record_transition('held_redrive_budget_spent', len(spent_redrives))
+    return status
+
+
+def _status_without_frame_outcomes(store, uid: str, job_id: str, *, poll: bool = False) -> dict | None:
+    status = durable_status(store, uid, job_id, poll=poll)
+    if not status:
+        return status
+    result = status.get('result')
+    if isinstance(result, dict) and frame_outcomes.FIELD in result:
+        return {**status, 'result': {key: value for key, value in result.items() if key != frame_outcomes.FIELD}}
     return status
 
 
@@ -554,6 +620,41 @@ async def _probe_upload_allowance(
         return None
 
 
+def _select_intake_route(
+    language: str,
+    *,
+    uid: str,
+    byok: bool,
+    policy: BatchUnitPolicy,
+    mode: LegacySyncMode,
+    vendor_table: bool,
+    store: FirestoreStore,
+    priority: int,
+    sync_predecessor: bool,
+) -> tuple[SttRoute, bool, str | None]:
+    """Restore immediate overflow at the backend-sync upload boundary only."""
+    saturated = (
+        (lambda: overflow_enabled() and gpu_overflow.saturated(store, priority))
+        if sync_predecessor and priority in overflow_priorities()
+        else None
+    )
+    decision = select_route(
+        language,
+        byok=byok,
+        uid=uid,
+        batch_percent=policy.batch_percent,
+        vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
+        immediate_gpu_overflow=saturated,
+    )
+    provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
+    deferred = (
+        None
+        if sync_predecessor or provider or mode is LegacySyncMode.ON
+        else route_overflow_language(decision, language)
+    )
+    return decision.route, provider, deferred
+
+
 @with_batch_privacy_path(BatchPrivacyPath.SYNC_UPLOAD)
 async def accept_upload(
     *,
@@ -577,6 +678,7 @@ async def accept_upload(
     evidence: IntakeRouteEvidence | None = None,
     repair_job_id: str | None = None,
     vendor_table: bool = True,
+    sync_predecessor: bool = False,
     release: str | None = None,
     _coalescing_group: dict | None = None,
 ) -> JSONResponse | None:
@@ -739,7 +841,7 @@ async def accept_upload(
         admission_language = None
         sampled = False
         if admission_language_exclusion_enabled() and target.get('record_lane_owner') != 'batch_sync_v1':
-            admission_language, exclusion_reason = batch_admission_language(user, target)
+            admission_language, exclusion_reason = _batch_admission(user, target)
             # Exclusion is safe only while this owner still has legacy. Once its
             # legacy is draining/dark the upload is admitted (C8's provider route
             # serves it) instead of being refused by both lanes; a supported
@@ -753,13 +855,7 @@ async def accept_upload(
                 # before any staging, and an unsafe answer keeps the upload on legacy.
                 sampled = True
             elif exclusion_reason and mode is LegacySyncMode.ON:
-                record_admission_exclusion(
-                    target.get('language') or user.get('language'),
-                    exclusion_reason,
-                    legacy_available=True,
-                )
-                if evidence is not None:
-                    evidence.language_excluded = True
+                _sampled_refusal(target, user, evidence, exclusion_reason)
                 future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
                 return None
         fresh = seed.priority == Priority.FRESH
@@ -804,13 +900,13 @@ async def accept_upload(
                     total_files=len(paths),
                     lane=lane,
                 )
-        language = normalized_stt_language(target.get('language') or user.get('language'))
+        language = _declared_language(target, user)
         # Switch-off retains legacy sync's input; new custody inherits known
         # context. Previous batch receipts above always keep their original lane.
         prefs = user.get('transcription_preferences') or {}
         input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
         inherit = language_inheritance_enabled()
-        inherited = inherited_language(target.get('language'), user.get('language')) if inherit else None
+        inherited = profile_inherited_language(target, user, inherit)
         if inherited:
             language = inherited
             if language_class(inherited) == 'supported':
@@ -823,8 +919,9 @@ async def accept_upload(
             language = input_language = 'multi'
         if admission_language is not None:
             language = input_language = admission_language
-        if sampled:
-            # The user's declared language is not capability proof without single-language mode.
+        if sampled or admission_language == 'multi':
+            # The user's declared language (or a multilingual profile's supported pin, admitted unsampled
+            # while legacy drains or is dark) is not capability proof without single-language mode.
             inherited = None
             language = input_language = 'multi'
         if mode is LegacySyncMode.ON and language_guard_enabled() and language_class(input_language) == 'unsupported':
@@ -857,25 +954,17 @@ async def accept_upload(
             return None
         if inherited:
             input_language = inherited
-        # All-vendor routing: outside its cohort, with its kill switch off, or while this
-        # owner's legacy is on, this is resolve_route exactly (today's routing). Configured
-        # priorities may overflow only when their own GPU backlog is past its SLO.
-        route = select_route(
+        route, provider, overflow_language = _select_intake_route(
             language,
-            byok=byok_enabled,
             uid=uid,
-            batch_percent=policy.batch_percent,
-            vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
-            gpu_saturated=(
-                (lambda: overflow_enabled() and gpu_overflow.saturated(store, int(seed.priority)))
-                if int(seed.priority) in overflow_priorities()
-                else None
-            ),
-        ).route
-        # C8: with legacy draining or dark, a language Parakeet cannot serve goes
-        # to the batch provider-STT stage instead of the legacy fallback; inside the
-        # vendor-routing cohort a supported language may also take a vendor route.
-        provider = mode is not LegacySyncMode.ON and route.stt_route == 'provider'
+            byok=byok_enabled,
+            policy=policy,
+            mode=mode,
+            vendor_table=vendor_table,
+            store=store,
+            priority=int(seed.priority),
+            sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+        )
         # Contract (c): admission records the route it actually takes. A unit that
         # stays on Parakeet keeps only the BYOK funding decision (lane 6's dispatch
         # re-check reads job['policy']['provider_reason']).
@@ -989,7 +1078,15 @@ async def accept_upload(
         items = []
         source_aliases = {}
 
+        # Experiment batch_frame_outcomes: the source frames each unit holds, kept for the status read.
+        frame_runs: dict[str, tuple] = {}
+
         def unit_item(unit, index):
+            item = unit_work_item(unit, index)
+            frame_runs[item.segment_id] = getattr(unit, 'coverage_runs', ())
+            return item
+
+        def unit_work_item(unit, index):
             return replace(
                 seed,
                 segment_id=hashlib.sha256(f'{content_id}:{index}'.encode()).hexdigest(),
@@ -1062,6 +1159,7 @@ async def accept_upload(
                         'client_device_id': client_device_id,
                         'client_platform': client_platform,
                     },
+                    record_origin=record_origin,
                 )
                 if alias is not None:
                     staged, proposal = alias
@@ -1113,7 +1211,7 @@ async def accept_upload(
                 },
             )
             phase = 'stage_audio'
-            uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen)
+            uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
             # Provider units are funded by the provider stage, not GPU compute admission.
             items.append(replace(item, audio_uri=uri, requires_compute_admission=not provider))
             phase = 'decode'
@@ -1172,14 +1270,19 @@ async def accept_upload(
                 'lane': lane,
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
+                **context_fields(intake_context),
                 # Funded period the owner's choice was made in (cap-hold re-entry); projection
                 # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
                 **({'usage_period': usage_period} if usage_period else {}),
                 # An automatic release (trial or conversion) is backfill the owner did not tap for;
                 # its rows carry the source so hard-3 and the 2h alarm can count it apart.
                 **({'release': release} if release else {}),
+                # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
+                # encrypted staged audio, which the status route cannot read. Off, nothing is added.
+                **frame_outcomes.intake_fields(uid, frame_runs),
             },
             enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
+            overflow_language=overflow_language,
             adopt=adopt,
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,

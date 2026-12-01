@@ -32,7 +32,7 @@ from utils.batch_pipeline.intake import durable_status
 from utils.other import storage
 from utils.other.local_storage import LocalStorageClient
 from utils.sync import record_token_lease
-from utils.sync.poll_limit import with_poll_hint
+from utils.sync.poll_limit import with_custody_hold_poll_hint
 
 UID, CID, NS = 'synthetic-wal-owner', 'synthetic-record', 'batch_pipeline_dev'
 ROW_PATH = ('users', UID, 'conversations', CID)
@@ -151,6 +151,44 @@ def world(monkeypatch, tmp_path):
         return {path[-1]: row for path, row in client.rows.items() if path[0] == f'{NS}_{table}'}
 
     return SimpleNamespace(client=client, store=store, bucket=bucket, paths=paths, upload=upload, rows=rows)
+
+
+@pytest.mark.parametrize('percent', [None, '0'])
+async def test_zero_position_cohort_uses_ordinary_coverage(world, monkeypatch, percent):
+    from config.record_audio import record_identity
+    from utils.batch_pipeline import record_lease_append, record_wal_duplicate as duplicate
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    monkeypatch.delenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', raising=False)
+    monkeypatch.delenv('RECORD_WAL_SOURCE_POSITIONS_ENABLED', raising=False)
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
+    if percent is None:
+        monkeypatch.delenv('RECORD_WAL_DUPLICATE_PERCENT', raising=False)
+    else:
+        monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', percent)
+
+    canonical = record_identity(UID, CID)[0]
+    world.client.rows[(f'{NS}_intakes', 'bp_' + canonical)] = {'segment_ids': ['segment']}
+    world.client.rows[(f'{NS}_jobs', 'segment')] = {'state': 'committed'}
+    monkeypatch.setattr(live_upload, 'coverage_wait_memo_enabled', lambda: False)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(live_upload.record_wal_sample, 'observe', AsyncMock())
+    retain = AsyncMock()
+    covered = Mock(return_value=False)
+    proof = AsyncMock(return_value=None)
+    monkeypatch.setattr(record_lease_append, 'retain_upload', retain)
+    monkeypatch.setattr(live_upload, '_covered', covered)
+    monkeypatch.setattr(duplicate, 'evaluate', proof)
+
+    ordinary = await world.upload()
+    positioned = await world.upload(capture_claims={world.paths[0].name: {'position': {}}})
+
+    proof.assert_not_awaited()
+    assert retain.await_count == covered.call_count == 2
+    assert ordinary.status_code == positioned.status_code == 503
+    assert ordinary.body == positioned.body
 
 
 @pytest.mark.parametrize(
@@ -282,8 +320,7 @@ async def test_all_files_accepted_before_decode_and_completed_native_job_never_c
         SyncJobStatusResponse(**status)
         assert status['status'] == 'processing' and status.get('result') is None
         assert status['reason_code'] == database.PENDING_REASON
-        assert with_poll_hint(status)['poll_after_ms'] == 300000
-        assert with_poll_hint(status, surface_open=True)['poll_after_ms'] == 300000
+        assert with_custody_hold_poll_hint(status)['poll_after_ms'] == 300000
     assert len(world.bucket.rows) == len(world.rows('wal_files')) == len(world.rows('wal_obligations')) == 2
     assert len(world.rows('wal_outbox')) == 2
     assert world.client.rows[ROW_PATH]['record_upload_revision'] == 8
@@ -592,8 +629,11 @@ async def test_local_storage_adapter_retains_verified_originals_across_restart(w
     assert (await world.upload()).status_code == 202
 
 
-def test_unset_admission_is_off_for_reader_first_deployment(monkeypatch):
+def test_unset_admission_is_on_by_default_with_explicit_kill_switch(monkeypatch):
+    # SCA-5807: every serving reader has been receipt-capable since 2026-11-15.
     monkeypatch.delenv('RECORD_WAL_HANDOFF_ENABLED', raising=False)
+    assert config.handoff_enabled() is True
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     assert config.handoff_enabled() is False
 
 

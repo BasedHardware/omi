@@ -42,6 +42,7 @@ DUE_FIELDS = frozenset(
         'projection_finish_due_at',
         'projection_followup_due_at',
         'record_dead_letter_deadline_at',
+        'overflow_due_at',
     }
 )
 
@@ -255,7 +256,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         200,
         'projection sweep or bounded continuation',
         'Migrate to durable projection wake and qualified due readers',
-        '316ffc0964dd270cd73c7e019125723cbeb88f64819d217463e68535975269c0',
+        'e811d9226d9c81815460dc77a77ea86e876fb8434c5e274db74faffdb08003e4',
     ),
     'database.batch_pipeline_store.protected_capture_page': _legacy(
         'Capture window enforces service cohort while availability is checked locally',
@@ -381,14 +382,28 @@ EXCEPTIONS: dict[str, SelectorException] = {
         100,
         'per provider worker pull',
         'Retire legacy state-first provider claims',
-        'af8624d2b1b48dee230e2b15b8321db8d03f7f3e4bd712145bcae5fb508b41a7',
+        '1b208ed8dea6428cd644e02769fefa42653bf5d2971a1d8ac604800251076fb1',
     ),
     'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep': _legacy(
         'Wrapping compatibility provider sweep checks due only after loading',
         500,
         'provider wake backstop tick',
         'Select only actionable due provider wakes',
-        '6588b6d522fa48ef361b80752381e41491c281501b45d3df586a5c4f67d58176',
+        'daa2d24d76395e072f6d8b4f65b5d29e1932dfd441bf89927be0603a5c5401da',
+    ),
+    'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep_running': _legacy(
+        'Old running jobs may lack an actionable deadline; paginate by their indexed enqueue age',
+        25,
+        'every two minutes on the provider wake backstop',
+        'Stamp a durable provider recovery deadline and migrate legacy running rows',
+        'da164689c12d28b1314d74807f4ad15d8fd2a044d00c92c5873802a57ff7722b',
+    ),
+    'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep_held': _legacy(
+        'A held job whose deferred wake was lost has a stale redrive_at; page held jobs by indexed enqueue age',
+        100,
+        'every two minutes on the provider wake backstop',
+        'Index vendor_hold.redrive_at and bound the page by the overdue redrive',
+        '2791fa0bbef3485a289928868f3e718305a193a3f6794eec04804dd72ea4a4ca',
     ),
     'database.record_seal_worker.pending_page': _legacy(
         'Legacy seal readiness depends on capture barrier checks after page',

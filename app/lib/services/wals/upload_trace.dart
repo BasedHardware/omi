@@ -1,3 +1,14 @@
+enum WalJournalRecovery { fresh, recovered, mixed }
+
+typedef UploadTraceSnapshot = ({
+  String trace,
+  String? holdState,
+  int? holdSealedAtMs,
+  int? sealedAtMs,
+  bool recovered,
+  WalJournalRecovery? journalRecovery,
+});
+
 /// Measures how long a sealed recording file waits on the phone before the
 /// server accepts it, and which upload gate last held it. Measurement only: it
 /// never decides whether or when anything uploads, and losing it changes
@@ -23,12 +34,13 @@ class UploadTrace {
     'other',
   };
   static const int _maxTracked = 256;
+  static const int _maxAgeMs = 86400000;
 
   final DateTime Function() _now;
   String? _lastGate;
   DateTime? _lastGateAt;
   final Map<String, ({int first, int attempts})> _attempts = {};
-  final Map<String, String> _pending = {};
+  final Map<String, UploadTraceSnapshot> _pending = {};
 
   /// An upload pass was held back for [gate]. Unknown labels become `other`.
   void noteGate(String gate) {
@@ -38,7 +50,16 @@ class UploadTrace {
 
   /// Builds the header for an upload whose oldest file is [oldestId], sealed
   /// at [sealedAtSeconds], and parks it under [firstFilePath] for the uploader.
-  void prepare({required String firstFilePath, required String oldestId, required int sealedAtSeconds}) {
+  void prepare({
+    required String firstFilePath,
+    required String oldestId,
+    required int sealedAtSeconds,
+    String? holdState,
+    int? holdSealedAtMs,
+    int? sealedAtMs,
+    bool recovered = false,
+    WalJournalRecovery? journalRecovery,
+  }) {
     if (sealedAtSeconds <= 0) return;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final seen = _attempts[oldestId];
@@ -50,11 +71,42 @@ class UploadTrace {
     final held = gateAt != null && gateAt.millisecondsSinceEpoch ~/ 1000 >= sealedAtSeconds;
     final gate = held ? (_lastGate ?? 'none') : 'none';
     if (_pending.length >= _maxTracked) _pending.remove(_pending.keys.first);
-    _pending[firstFilePath] = 'sealed=$sealedAtSeconds;first=${entry.first};gate=$gate;attempts=${entry.attempts}';
+    _pending[firstFilePath] = (
+      trace: 'sealed=$sealedAtSeconds;first=${entry.first};gate=$gate;attempts=${entry.attempts}',
+      holdState: holdState,
+      holdSealedAtMs: holdSealedAtMs,
+      sealedAtMs: sealedAtMs,
+      recovered: recovered,
+      journalRecovery: journalRecovery,
+    );
   }
 
   /// The header parked for the upload that starts with [firstFilePath], once.
-  String? take(String firstFilePath) => _pending.remove(firstFilePath);
+  UploadTraceSnapshot? take(String firstFilePath) => _pending.remove(firstFilePath);
+
+  /// Evaluate at each HTTP send, including a replay after authentication.
+  Map<String, String> holdHeadersAtSend(UploadTraceSnapshot? upload, {required bool holdEnabled}) {
+    final state = upload?.holdState;
+    if (state == null) return const {};
+    final reportedState = holdEnabled ? state : 'none';
+    final holdSealedAtMs = upload?.holdSealedAtMs;
+    final sealedAtMs = upload?.sealedAtMs;
+    final now = _now().millisecondsSinceEpoch;
+    final sealAge = sealedAtMs != null && sealedAtMs > 0 && sealedAtMs <= now ? now - sealedAtMs : null;
+    final journalRecovery = holdEnabled ? upload?.journalRecovery : null;
+    // A flag-off drain may report none for a WAL previously delayed by a hold.
+    final matchesHoldState = reportedState != 'none' || (state == 'none' && holdSealedAtMs == null);
+    return {
+      'X-Omi-Upload-Hold': reportedState,
+      if (upload?.recovered == true || journalRecovery != null)
+        'X-Omi-Upload-Recovered': upload?.recovered == true ? '1' : '0',
+      if (journalRecovery != null) 'X-Omi-Upload-Journal-Recovery': journalRecovery.name,
+      if (holdEnabled && state != 'none' && holdSealedAtMs != null)
+        'X-Omi-Upload-Hold-Age-Ms': (now - holdSealedAtMs).clamp(0, _maxAgeMs).toString(),
+      if (matchesHoldState && sealAge != null && sealAge <= _maxAgeMs)
+        'X-Omi-Upload-Wal-Seal-Age-Ms': sealAge.toString(),
+    };
+  }
 
   /// The server accepted the upload whose oldest file is [oldestId].
   void accepted(String oldestId) => _attempts.remove(oldestId);

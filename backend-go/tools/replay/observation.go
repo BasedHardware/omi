@@ -3,78 +3,155 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func compareObservations(python, goRun *observation) []difference {
+	return compareObservationsForRun(
+		python,
+		goRun,
+		generatedHomeTokenCounts([]replayCase{{Python: python}}, false),
+		generatedHomeTokenCounts([]replayCase{{Go: goRun}}, true),
+	)
+}
+
+func compareObservationsForRun(python, goRun *observation, pythonTokens, goTokens map[string]int) []difference {
 	diffs := []difference{}
 	compareValue(&diffs, "/status", python.Status, goRun.Status)
-	compareValue(&diffs, "/conversation", python.Document, goConversation(goRun, python))
-	compareFanout(&diffs, python, goRun)
-	compareObject(&diffs, "/derived_documents", python.Derived, goRun.Derived)
+	compareAdmissions(&diffs, python, goRun)
+	compareDocuments(&diffs, python, goRun)
 	compareObject(&diffs, "/effects", python.Effects, goRun.Effects)
 	compareObject(&diffs, "/provider_calls", countProviderCalls(python.ProviderCalls), countProviderCalls(goRun.ProviderCalls))
 	compareObject(&diffs, "/webhooks", webhookGroups(python), webhookGroups(goRun))
+	pythonFinalization, goFinalization := finalizationBeforeErasure(&diffs, python, goRun)
+	pairedErasure := pythonFinalization != python && goFinalization != goRun
+	if !pairedErasure {
+		reviewSpeakerDifferences(&diffs, pythonFinalization, goFinalization)
+	}
+	reviewRuledSyncWrites(&diffs, python, goRun)
+	applyComparisonRules(diffs, python, goRun, pythonTokens, goTokens)
+	if pairedErasure {
+		reviewPostErasurePrivacy(diffs, python, goRun, pythonFinalization, goFinalization)
+		preWipe := []difference{}
+		compareDocuments(&preWipe, pythonFinalization, goFinalization)
+		reviewSpeakerDifferences(&preWipe, pythonFinalization, goFinalization)
+		reviewRuledSyncWrites(&preWipe, pythonFinalization, goFinalization)
+		pyPreTokens := homeTokenCountsForView(pythonTokens, python, pythonFinalization)
+		goPreTokens := homeTokenCountsForView(goTokens, goRun, goFinalization)
+		applyComparisonRules(preWipe, pythonFinalization, goFinalization, pyPreTokens, goPreTokens)
+		validateTimestampEvidence(&preWipe, "python", pythonFinalization)
+		validateTimestampEvidence(&preWipe, "go", goFinalization)
+		validateHomeTokenEvidence(&preWipe, "python", pythonFinalization, pyPreTokens)
+		validateHomeTokenEvidence(&preWipe, "go", goFinalization, goPreTokens)
+		validateBinding(&preWipe, "/python", pythonFinalization, false)
+		validateBinding(&preWipe, "/go", goFinalization, true)
+		validateReviewedGoOnlyFields(&preWipe, pythonFinalization, goFinalization)
+		for _, diff := range preWipe {
+			diff.Path = "/before_erasure" + diff.Path
+			diffs = append(diffs, diff)
+		}
+	}
+	validateTimestampEvidence(&diffs, "python", python)
+	validateTimestampEvidence(&diffs, "go", goRun)
+	validateBatchPrivacyEvidence(&diffs, "python", pythonFinalization)
+	validateBatchPrivacyEvidence(&diffs, "go", goFinalization)
+	validateBatchPrivacyPair(&diffs, pythonFinalization, goFinalization)
+	validateHomeTokenEvidence(&diffs, "python", python, pythonTokens)
+	validateHomeTokenEvidence(&diffs, "go", goRun, goTokens)
+	validateBinding(&diffs, "/python", python, false)
+	validateBinding(&diffs, "/go", goRun, true)
+	validateReviewedGoOnlyFields(&diffs, python, goRun)
+	return diffs
+}
+
+func compareDocuments(diffs *[]difference, python, goRun *observation) {
+	compareValue(diffs, "/conversation", python.Document, goConversation(goRun))
+	compareDerivedDocuments(diffs, python, goRun)
+}
+
+func applyComparisonRules(diffs []difference, python, goRun *observation, pythonTokens, goTokens map[string]int) {
 	for i := range diffs {
 		diff := &diffs[i]
 		switch diff.Kind {
 		case "different_value":
 			if diff.Reason == "" {
-				diff.Reason = allowedDifference(diff.Path, python, goRun)
+				diff.Reason = approvedTimestampDifference(diff.Path, python, goRun)
+			}
+			if diff.Reason == "" {
+				var failureReason string
+				diff.Reason, failureReason = protectedDifferenceEvidence(diff.Path, python, goRun)
+				if diff.Reason == "" && diff.FailureReason == "" {
+					diff.FailureReason = failureReason
+				}
+			}
+			if diff.Reason == "" {
+				diff.Reason = allowedHomeTokenDifference(diff.Path, python, goRun, pythonTokens, goTokens)
+			}
+			if diff.Reason == "" {
+				diff.Reason = approvedGoOnlyDifference(diff.Path, python, goRun)
+			}
+			if diff.Reason == "" {
+				diff.Reason = approvedBatchPrivacyDifference(diff.Path, python, goRun)
+			}
+			if diff.Reason == "" && webhookMatches(diff.Path, python) && webhookMatches(diff.Path, goRun) {
+				diff.Reason = "both webhook keys bind to their own admitted fanout"
 			}
 		case "missing_in_go":
-			if unported(diff.Path) {
+			if diff.Reason == "" {
+				var failureReason string
+				diff.Reason, failureReason = protectedDifferenceEvidence(diff.Path, python, goRun)
+				if diff.Reason == "" && diff.FailureReason == "" {
+					diff.FailureReason = failureReason
+				}
+			}
+			if diff.Reason == "" && unported(diff.Path) {
 				diff.Kind = "unported"
+			}
+		case "missing_in_python":
+			if diff.Reason == "" {
+				var failureReason string
+				diff.Reason, failureReason = protectedDifferenceEvidence(diff.Path, python, goRun)
+				if diff.Reason == "" && diff.FailureReason == "" {
+					diff.FailureReason = failureReason
+				}
+			}
+			if diff.Reason == "" {
+				diff.Reason = approvedGoOnlyDifference(diff.Path, python, goRun)
 			}
 		}
 	}
-	validateBinding(&diffs, "/python", python, false)
-	validateBinding(&diffs, "/go", goRun, true)
-	if (python.Admitted == nil) != (goRun.Admitted == nil) {
-		addDifference(&diffs, "/admitted", "different_value")
-	} else if python.Admitted != nil {
-		compareValue(&diffs, "/admitted/own_key", python.Admitted.OwnKey, goRun.Admitted.OwnKey)
-	}
-	return diffs
 }
 
-// The Python conversation has no fanout key field. Its queue document owns that
-// binding. Compare Go's stored conversation key to the Python queue key separately.
-func goConversation(goRun, python *observation) any {
+func ordinarySyncDiagnosticPair(python, goRun *observation) bool {
+	return python.OrdinarySyncDiagnostic && goRun.OrdinarySyncDiagnostic
+}
+
+func compareAdmissions(diffs *[]difference, python, goRun *observation) {
+	switch {
+	case python.Admitted != nil && goRun.Admitted != nil:
+		compareValue(diffs, "/admitted/own_key", python.Admitted.OwnKey, goRun.Admitted.OwnKey)
+	case python.Admitted != nil:
+		addDifference(diffs, "/admitted", "missing_in_go")
+	case goRun.Admitted != nil:
+		diff := difference{Path: "/admitted", Kind: "missing_in_python"}
+		if ordinarySyncDiagnosticPair(python, goRun) && goRun.Admitted.Engine == "go" {
+			diff.Reason = "ordinary_sync_python_callback_without_admission"
+		}
+		*diffs = append(*diffs, diff)
+	}
+}
+
+// A bound Go fanout key is validated against its own queue and job.
+func goConversation(goRun *observation) any {
 	doc, ok := goRun.Document.(map[string]any)
-	if !ok || python.QueueFanout == "" || documentField(python, "fanout_key") != nil {
+	if !ok || !goAdmissionBinds(goRun) {
 		return goRun.Document
 	}
-	fields := make(map[string]any, len(doc))
-	for name, value := range doc {
-		if name != "fanout_key" {
-			fields[name] = value
-		}
-	}
+	fields := maps.Clone(doc)
+	delete(fields, "fanout_key")
 	return fields
-}
-
-func compareFanout(diffs *[]difference, python, goRun *observation) {
-	if python.Admitted == nil || goRun.Admitted == nil {
-		return
-	}
-	path := "/fanout_key"
-	actual, ok := documentField(goRun, "fanout_key").(string)
-	if !ok || actual == "" {
-		addDifference(diffs, path, "missing_in_go")
-		return
-	}
-	if python.QueueFanout == "" || python.QueueFanout != python.Admitted.Fanout ||
-		actual != goRun.Admitted.Fanout || actual != goRun.QueueFanout {
-		addDifference(diffs, path, "invalid_binding")
-	} else if python.QueueFanout != actual {
-		*diffs = append(*diffs, difference{
-			Path: path, Kind: "different_value",
-			Reason: "Python job and Go conversation fanout keys independently match their admitted bindings",
-		})
-	}
 }
 
 func countProviderCalls(calls []string) map[string]any {
@@ -102,20 +179,36 @@ func objectField(value any, field string) any {
 }
 
 func timestampInWindow(run *observation) bool {
-	stamp, ok := objectField(documentField(run, "updated_at"), "$timestamp").(string)
-	if !ok {
-		return false
-	}
-	t, err := time.Parse(time.RFC3339Nano, stamp)
-	return err == nil && run.UpdatedAtChanged && !run.Started.IsZero() && !run.Finished.Before(run.Started) &&
-		!t.Before(run.Started) && !t.After(run.Finished)
+	return run.UpdatedAtChanged && validTimestampValue(run, documentField(run, "updated_at"))
 }
 
 func validateBinding(diffs *[]difference, side string, run *observation, goSide bool) {
-	if run.UpdatedAtChanged && run.Document != nil && !timestampInWindow(run) {
-		addDifference(diffs, side+"/conversation/updated_at", "invalid_clock")
+	if run == nil {
+		return
+	}
+	if !goSide || !provedJobdDeparture(run) {
+		validateAdmissionBinding(diffs, side, run, goSide)
 	}
 	if run.Admitted == nil {
+		return
+	}
+	ids := run.Admitted
+	for i, value := range run.Webhooks {
+		if objectField(value, "app") != "developer-created" && objectField(value, "idempotency_key") != ids.Fanout {
+			addDifference(diffs, fmt.Sprintf("%s/webhooks/%d/idempotency_key", side, i), "invalid_binding")
+		}
+	}
+}
+
+func validateAdmissionBinding(diffs *[]difference, side string, run *observation, goSide bool) {
+	if goSide {
+		validateGoFenceBinding(diffs, side, run)
+		validateGoMinimumBinding(diffs, side, run)
+	}
+	if run.Admitted == nil {
+		if run.QueueFanout != "" {
+			addDifference(diffs, side+"/admitted", "invalid_binding")
+		}
 		return
 	}
 	ids := run.Admitted
@@ -128,30 +221,6 @@ func validateBinding(diffs *[]difference, side string, run *observation, goSide 
 	if actual := documentField(run, "fanout_key"); (actual != nil || goSide && len(run.Webhooks) > 0) && actual != ids.Fanout {
 		addDifference(diffs, side+"/conversation/fanout_key", "invalid_binding")
 	}
-	for i, value := range run.Webhooks {
-		if objectField(value, "app") != "developer-created" && objectField(value, "idempotency_key") != ids.Fanout {
-			addDifference(diffs, fmt.Sprintf("%s/webhooks/%d/idempotency_key", side, i), "invalid_binding")
-		}
-	}
-}
-
-func allowedDifference(path string, python, goRun *observation) string {
-	switch path {
-	case "/conversation/updated_at/$timestamp":
-		if timestampInWindow(python) && timestampInWindow(goRun) {
-			return "both writes occurred within their observed replay windows"
-		}
-	case "/conversation/finalization_job_id":
-		if python.Admitted != nil && goRun.Admitted != nil && python.Admitted.Job != "" && goRun.Admitted.Job != "" &&
-			documentField(python, "finalization_job_id") == python.Admitted.Job &&
-			documentField(goRun, "finalization_job_id") == goRun.Admitted.Job {
-			return "both stored identifiers bind to their own admitted queue job"
-		}
-	}
-	if webhookMatches(path, python) && webhookMatches(path, goRun) {
-		return "both webhook keys bind to their own admitted fanout"
-	}
-	return ""
 }
 
 func webhookGroups(run *observation) map[string]any {

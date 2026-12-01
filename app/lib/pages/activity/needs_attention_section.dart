@@ -61,7 +61,12 @@ class NeedsAttentionSection extends StatelessWidget {
       failed.isNotEmpty ||
       store.attention.isNotEmpty ||
       _recordingCount(sync) > 0 ||
+      _failingRecordings(sync) > 0 ||
       monitor?.hasCaptureAttention == true;
+
+  /// Recordings kept on the phone while uploads fail with a server or account error; 0 otherwise.
+  static int _failingRecordings(SyncProvider? sync) =>
+      sync == null || !sync.uploadsFailing ? 0 : sync.pipelineStatus(online: true).phoneRecordings;
 
   static int _recordingCount(SyncProvider? sync) =>
       sync == null ? 0 : groupRecordingBlocks(SyncPendingWork.attention(sync)).length;
@@ -79,6 +84,7 @@ class NeedsAttentionSection extends StatelessWidget {
         final recordings = _recordingCount(sync);
         final storage = monitor.storageAtRisk;
         final upload = monitor.uploadStall;
+        final failingRecordings = _failingRecordings(sync);
         final syncSilence = monitor.syncSilence;
         final acute = monitor.acuteEpisode;
         final ingressFailure = acute?.trigger == CaptureWedgeMonitor.triggerIngressRecoveryFailed;
@@ -88,33 +94,35 @@ class NeedsAttentionSection extends StatelessWidget {
         final retentionPlausible =
             acute != null && !ingressFailure && acute.trigger != CaptureWedgeMonitor.triggerConnectedNoBytes;
         final retryable = store.attention.where((i) => i.canRetry);
+        final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+        final header = Semantics(
+          header: true,
+          child: Text(
+            l.activityNeedsAttention.toUpperCase(),
+            // The same header as Activity's day groups: the row icons carry the warning.
+            style: OmiType.footnote
+                .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
+          ),
+        );
+        final retryAll = retryable.length > 1
+            ? OmiButton.tertiary(
+                key: const Key('activity_retry_all'),
+                label: l.activityRetryAll,
+                onPressed: store.retryAll,
+              )
+            : null;
         return Column(
           key: const Key('activity_needs_attention'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.md, 0, OmiSpacing.xxs),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        l.activityNeedsAttention.toUpperCase(),
-                        // The same header as Activity's day groups: the row icons carry the warning.
-                        style: OmiType.footnote
-                            .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
-                      ),
-                    ),
-                  ),
-                  if (retryable.length > 1)
-                    OmiButton.tertiary(
-                      key: const Key('activity_retry_all'),
-                      label: l.activityRetryAll,
-                      onPressed: store.retryAll,
-                    ),
-                ],
-              ),
+              child: largeText
+                  // At the accessibility text sizes Retry all moves under the header, as the rows'
+                  // Try Again does, so the header keeps whole words.
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start, children: [header, if (retryAll != null) retryAll])
+                  : Row(children: [Expanded(child: header), if (retryAll != null) retryAll]),
             ),
             Material(
               color: OmiColors.surface1,
@@ -209,7 +217,7 @@ class NeedsAttentionSection extends StatelessWidget {
                       onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync, phoneLocal: true),
                     ),
                   ],
-                  if (upload != null) ...[
+                  if (upload != null || failingRecordings > 0) ...[
                     if (store.attention.isNotEmpty ||
                         failedConversations.isNotEmpty ||
                         recordings > 0 ||
@@ -219,12 +227,15 @@ class NeedsAttentionSection extends StatelessWidget {
                     _CaptureAttentionRow(
                       key: const Key('activity_attention_upload_stalled'),
                       icon: Icons.cloud_upload_outlined,
-                      title: l.activityAttentionUploadStalledTitle,
-                      subtitle: [
-                        l.activityAttentionUploadRecordings(upload.pendingCount),
-                        // The kept-audio length, compact: "5 recordings waiting · 47m".
-                        if (upload.pendingSeconds > 0) OmiDuration.compact(upload.pendingSeconds, l),
-                      ].join(' · '),
+                      // A server or account error is named as one, before the two-hour stall.
+                      title: failingRecordings > 0 ? l.uploadsNotGoingThrough : l.activityAttentionUploadStalledTitle,
+                      subtitle: failingRecordings > 0
+                          ? l.uploadsSafeOnPhone(failingRecordings)
+                          : [
+                              l.activityAttentionUploadRecordings(upload!.pendingCount),
+                              // The kept-audio length, compact: "5 recordings waiting · 47m".
+                              if (upload.pendingSeconds > 0) OmiDuration.compact(upload.pendingSeconds, l),
+                            ].join(' · '),
                       onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync, phoneLocal: true),
                     ),
                   ],
@@ -233,7 +244,8 @@ class NeedsAttentionSection extends StatelessWidget {
                         recordings > 0 ||
                         acute != null ||
                         storage != null ||
-                        upload != null)
+                        upload != null ||
+                        failingRecordings > 0)
                       Divider(height: 1, thickness: 1, indent: 64, color: OmiColors.surface2),
                     // The watchdog's sustained stall: nothing has flowed for a full day, so the
                     // row points at Offline Sync like its slow-burn neighbors; the local

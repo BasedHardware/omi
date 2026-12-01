@@ -123,7 +123,9 @@ def test_old_generation_hold_never_authorizes_text_but_new_generation_speech_adv
     head = lane.seed(('old-generation',))
     lane.finish(head)
     original = head.ledger.get().to_dict()
-    lane.client.collection('batch_pipeline_privacy').document(privacy_owner_key(lane.uid)).set({'generation': 1})
+    lane.client.collection('batch_pipeline_privacy').document(privacy_owner_key(lane.uid)).set(
+        {'generation': 1}, merge=True
+    )
     lane.projector.project_owner(lane.uid, limit=8, budget_seconds=60)
     assert head.ledger.get().to_dict() == original
     binding = replace(

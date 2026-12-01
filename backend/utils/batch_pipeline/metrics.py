@@ -152,7 +152,7 @@ VENDOR_HELD_REFRESH_SECONDS = 300.0
 
 LABELS = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep'}
 AGE_TARGETS = {Priority.FRESH: 30, Priority.RECENT: 300, Priority.DEEP: 3600}
-PARK_REASONS = frozenset({'privacy', 'pool_duration', 'pool_unit_kind', 'shared_live_policy'})
+PARK_REASONS = frozenset({'privacy', 'pool_duration'})
 
 
 def age_seconds(started: float | None, now: float) -> float:
@@ -224,6 +224,20 @@ class QueueMetrics:
         self.record_dead_letter = Counter(
             'omi_batch_record_dead_letter_total',
             'Committed record barrier aged dead letters; custody retained',
+            registry=registry,
+        )
+        # Cause counters (RECORD_BARRIER_CAUSE_METRICS). Attempts repeat per
+        # row; aged counts committed record_barrier_aged transitions once.
+        self.record_barrier_refusals = Counter(
+            'omi_batch_record_barrier_refusals_total',
+            'Record admission barrier refusal attempts by first failing clause',
+            ['blocker', 'token_kind'],
+            registry=registry,
+        )
+        self.record_barrier_aged = Counter(
+            'omi_batch_record_barrier_aged_total',
+            'Committed record_barrier_aged transitions by first failing clause',
+            ['blocker', 'token_kind'],
             registry=registry,
         )
         self.record_dead_letter_stock = Gauge(

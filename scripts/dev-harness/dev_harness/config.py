@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
 from dotenv import dotenv_values
 
-from . import providers, safety
+from . import local_stt, local_voice, providers, safety
 
 FIRESTORE_PORT = 8085
 AUTH_PORT = 9099
 BACKEND_PORT = 8000
 LLM_GATEWAY_PORT = 9080
 DESKTOP_BACKEND_PORT = 10201
+# Realtime pusher. Only the prod-parity profile starts one (dev_harness.parity_stack).
+PUSHER_PORT = 8090
 REDIS_PORT = 6380
 TYPESENSE_PORT = 8108
 # The official container listens on its internal default unless an explicit
@@ -50,15 +53,22 @@ PORT_OVERRIDE_ENVS = {
     "redis": "OMI_HARNESS_REDIS_PORT",
     "typesense": "OMI_HARNESS_TYPESENSE_PORT",
     "llm_gateway": "OMI_HARNESS_LLM_GATEWAY_PORT",
+    "pusher": "OMI_HARNESS_PUSHER_PORT",
 }
 PROVIDER_MODES = providers.PROVIDER_MODES
 CORE_PROVIDER_ENV = (
     "OPENAI_API_KEY",
-    "DEEPGRAM_API_KEY",
+    # Optional: features that stay off without them are named in providers.py.
     "GEMINI_API_KEY",
     "ANTHROPIC_API_KEY",
+    # Production's speech-to-text vendors and second LLM route (prod-parity profile).
+    "MODULATE_API_KEY",
+    "SONIOX_API_KEY",
+    "OPENROUTER_API_KEY",
 )
-SECRETS_FILE_ALLOWED_KEYS = frozenset({"PROVIDER_MODE", *CORE_PROVIDER_ENV})
+# The batch speech worker's model access token (prod-parity profile); never forwarded to other services.
+MODEL_ACCESS_TOKEN_ENV = "HUGGINGFACE_TOKEN"
+SECRETS_FILE_ALLOWED_KEYS = frozenset({"PROVIDER_MODE", MODEL_ACCESS_TOKEN_ENV, *CORE_PROVIDER_ENV})
 
 
 @dataclass(frozen=True)
@@ -88,6 +98,7 @@ class HarnessConfig:
     # used for URLs the backend hands out, such as local-storage file links.
     dev_advertise_host: str = "127.0.0.1"
     llm_gateway_port: int = LLM_GATEWAY_PORT
+    pusher_port: int = PUSHER_PORT
 
     @property
     def firestore_host(self) -> str:
@@ -125,6 +136,10 @@ class HarnessConfig:
     @property
     def llm_gateway_url(self) -> str:
         return f"http://127.0.0.1:{self.llm_gateway_port}"
+
+    @property
+    def pusher_url(self) -> str:
+        return f"http://127.0.0.1:{self.pusher_port}"
 
     @property
     def llm_gateway_service_token(self) -> str:
@@ -221,6 +236,7 @@ def harness_ports_from_env(env: Mapping[str, str] | None = None) -> dict[str, in
         "redis": REDIS_PORT,
         "typesense": TYPESENSE_PORT,
         "llm_gateway": LLM_GATEWAY_PORT,
+        "pusher": PUSHER_PORT,
     }
     ports = {name: _port_from_env(source, name, default, offset) for name, default in defaults.items()}
     duplicates = sorted(port for port in set(ports.values()) if list(ports.values()).count(port) > 1)
@@ -325,6 +341,7 @@ def load_config(repo_root: Path, env: Mapping[str, str] | None = None, *, create
         redis_port=ports["redis"],
         typesense_port=ports["typesense"],
         llm_gateway_port=ports["llm_gateway"],
+        pusher_port=ports["pusher"],
         dev_bind_host=dev_bind_host,
         dev_advertise_host=dev_advertise_host,
     )
@@ -343,6 +360,7 @@ def load_config(repo_root: Path, env: Mapping[str, str] | None = None, *, create
             redis_port=cfg.redis_port,
             typesense_port=cfg.typesense_port,
             llm_gateway_port=cfg.llm_gateway_port,
+            pusher_port=cfg.pusher_port,
             dev_bind_host=cfg.dev_bind_host,
             dev_advertise_host=cfg.dev_advertise_host,
         )
@@ -352,6 +370,30 @@ def load_config(repo_root: Path, env: Mapping[str, str] | None = None, *, create
         emulator_hosts={"Firestore emulator": cfg.firestore_host, "Firebase Auth emulator": cfg.auth_host},
     )
     return cfg
+
+
+# Harness-only impersonation prefix: "Bearer <LOCAL_ADMIN_KEY><uid>" signs in as uid on the local backend.
+LOCAL_ADMIN_KEY = "local-dev-admin-key-"
+
+
+# Homebrew keeps libopus outside dyld's default search path, and the allowlisted
+# child environment drops any path the developer's shell exported. Without it
+# opuslib cannot load, and every Opus listen session (the pendant's codec) ends
+# at "Codec decoder initialization failed".
+_HOMEBREW_LIBRARY_DIRS = (Path("/opt/homebrew/lib"), Path("/usr/local/lib"))
+
+
+def native_library_env(env: Mapping[str, str] | None = None, *, platform: str | None = None) -> dict[str, str]:
+    source = os.environ if env is None else env
+    if (platform or sys.platform) != "darwin":
+        return {}
+    inherited = source.get("DYLD_FALLBACK_LIBRARY_PATH", "").strip()
+    if inherited:
+        return {"DYLD_FALLBACK_LIBRARY_PATH": inherited}
+    for directory in _HOMEBREW_LIBRARY_DIRS:
+        if any(directory.glob("libopus.*")):
+            return {"DYLD_FALLBACK_LIBRARY_PATH": str(directory)}
+    return {}
 
 
 def _harness_service_extra(cfg: HarnessConfig) -> dict[str, str]:
@@ -377,7 +419,7 @@ def _harness_service_extra(cfg: HarnessConfig) -> dict[str, str]:
         "REDIS_DB_PASSWORD": "",
         "ENVIRONMENT": "local-dev-harness",
         "ENCRYPTION_SECRET": "omi_local_dev_harness_32_byte_test_secret_not_prod",
-        "ADMIN_KEY": "local-dev-admin-key-",
+        "ADMIN_KEY": LOCAL_ADMIN_KEY,
         "TYPESENSE_HOST": "127.0.0.1",
         "TYPESENSE_HOST_PORT": str(cfg.typesense_port),
         "TYPESENSE_API_KEY": LOCAL_TYPESENSE_API_KEY,
@@ -400,6 +442,8 @@ def child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         "PORT": str(cfg.backend_port),
         "PYTHONUNBUFFERED": "1",
         "OMI_ENV_STAGE": "offline" if cfg.provider_mode == "offline" else "local",
+        # The pendant streams Opus to /v4/listen.
+        **native_library_env(),
     }
     if cfg.provider_mode != "offline":
         extra.update(provider_secrets_from_file(cfg))
@@ -415,6 +459,8 @@ def child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         # conversations never finalize. Stub output is self-declaring synthetic
         # text and is double-gated to offline stages (utils.stt.prerecorded_stub).
         env["OMI_STT_STUB"] = "1"
+    local_stt.apply_to_backend_env(cfg, env)
+    local_voice.apply_to_backend_env(cfg, env)
     return env
 
 
@@ -432,4 +478,6 @@ def desktop_backend_child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         env.update(safety.offline_provider_placeholders())
         env["OMI_LLM_STUB"] = "1"
         env["STT_SERVICE_MODELS"] = "parakeet"
+    local_stt.apply_to_backend_env(cfg, env)
+    local_voice.apply_to_backend_env(cfg, env)
     return env

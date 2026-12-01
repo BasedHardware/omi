@@ -8,6 +8,8 @@ so deployed code must not assume real bucket semantics
 """
 
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
+from config.refactor_modes import default_on
+from utils.other.gcs_read_reuse import ReadMemo
 from utils.observability.sync_phases import sync_phase
 import datetime
 import base64
@@ -27,7 +29,7 @@ from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
 from utils.other.playback_identity import playback_manifest_recovery_enabled
 from config.repeat_work import playback_on_demand
-from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES, PCM_WRITES_AVOIDED
+from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
 from utils.other.audio_raw_read_metrics import log_failure
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
@@ -36,7 +38,6 @@ from utils.other.audio_frame_playback import group_frame_jobs, read_frame_fragme
 from utils.other.raw_audio_read import (
     list_packs,
     read_pack,
-    verified_pcm_paths,
     pcm_for_span,
     pcm_for_projection,
     invalidate_pack_index,
@@ -995,21 +996,6 @@ def upload_audio_chunks_batch(
             ),
         )
 
-    if audio_archive.admitted(uid, 'STOP_PCM') and audio_archive.admitted(uid, 'READ'):
-        try:
-            raw_paths = verified_pcm_paths(private_bucket, uid, conversation_id, sorted_chunks, sample_rate)
-            if raw_paths:
-                PCM_WRITES_AVOIDED.inc()
-                return raw_paths
-        except Exception:
-            record_fallback(
-                component='pusher',
-                from_mode='raw_audio',
-                to_mode='private_cloud_sync',
-                reason='decode_failed',
-                outcome='recovered',
-            )
-
     span = chunk_span(sorted_chunks[0])
     if span is not None and len(sorted_chunks) > 1:
         # A batch of v2 chunks is one contiguous run; the aggregate span is
@@ -1188,6 +1174,7 @@ def list_audio_chunks(
     include_archive: bool = True,
     client: Any = None,
     source_metadata: bool = False,
+    raw_memo: ReadMemo | None = None,
 ) -> List[Dict[str, Any]]:
     """
     List conversation chunks; ``include_archive=False`` selects encoded inventory only.
@@ -1216,6 +1203,7 @@ def list_audio_chunks(
         blobs = chain(blobs, derived_blobs)
 
     chunks: List[Dict[str, Any]] = []
+    memo = None if include_raw or require_archive or deadline is not None else raw_memo
     for index, blob in enumerate(blobs):
         if max_count is not None and index >= max_count:
             raise TimeoutError('speaker audio listing budget exhausted')
@@ -1226,7 +1214,7 @@ def list_audio_chunks(
             if source_metadata and hasattr(blob, 'metadata'):
                 entry['metadata'] = blob.metadata or {}
                 entry['metageneration'] = getattr(blob, 'metageneration', None)
-            append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, include_raw)
+            append_projection_entries(chunks, bucket, blob, uid, entry, deadline, max_count, include_raw, memo=memo)
 
     if regional and regional != private_cloud_sync_bucket:
         chunks = list({(item['path'], item.get('raw_offset_samples')): item for item in chunks}.values())
@@ -1243,6 +1231,8 @@ def list_audio_chunks(
         max_count=max_count,
         require_archive=require_archive,
         list_raw=list_packs,
+        source_metadata=source_metadata and default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED'),
+        memo=raw_memo,
     )
     return finish_audio_listing(chunks, raw_chunks, source_identity)
 
@@ -1312,13 +1302,14 @@ def download_and_decode_chunk_blob(
     *,
     download_kwargs: Optional[Dict[str, Any]] = None,
     on_failure: Optional[Callable[[str], None]] = None,
+    raw_memo: ReadMemo | None = None,
 ) -> bytes | None:
     """Download one stored chunk blob (single or batch) and decode/decrypt it by extension to PCM16."""
     if path.startswith(f'raw-live/{uid}/'):
         if not audio_archive.admitted(uid, 'READ'):
             return None
         try:
-            return read_pack(bucket, path, uid, download_kwargs, sample_rate)
+            return read_pack(bucket, path, uid, download_kwargs, sample_rate, memo=raw_memo)
         except Exception:
             if on_failure:
                 on_failure('decode_failed')
@@ -1334,6 +1325,7 @@ def download_and_decode_chunk_blob(
                     uid,
                     blob.metadata,
                     sample_rate,
+                    memo=raw_memo,
                 )
                 if has_frame_receipt(blob)
                 else pcm_for_span(
@@ -1342,6 +1334,7 @@ def download_and_decode_chunk_blob(
                     path.split('/')[2],
                     span,
                     expected_sha256=(blob.metadata or {}).get('pcm_sha256'),
+                    memo=raw_memo,
                 )
             )
             if raw_pcm is not None:
@@ -1411,6 +1404,7 @@ def download_audio_chunks_and_merge(
     listed_chunks: Optional[List[Dict[str, Any]]] = None,
     chunk_loader: Optional[Callable[[str], bytes | None]] = None,
     strict_sources: bool = False,
+    raw_memo: ReadMemo | None = None,
 ) -> bytes:
     """Merge selected timestamps with main's format priority and gap semantics.
 
@@ -1420,7 +1414,10 @@ def download_audio_chunks_and_merge(
 
     bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
 
-    actual_chunks = list_audio_chunks(uid, conversation_id) if listed_chunks is None else listed_chunks
+    raw_memo = ReadMemo() if raw_memo is None and chunk_loader is None else raw_memo
+    actual_chunks = (
+        list_audio_chunks(uid, conversation_id, raw_memo=raw_memo) if listed_chunks is None else listed_chunks
+    )
     if strict_sources and (
         listed_chunks is None or chunk_loader is not None or any(not c.get('generation') for c in actual_chunks)
     ):
@@ -1475,6 +1472,7 @@ def download_audio_chunks_and_merge(
             uid,
             sample_rate,
             download_kwargs={'if_generation_match': entry['generation']} if strict_sources else None,
+            raw_memo=raw_memo,
         )
 
     def download_single_chunk(timestamp: float) -> tuple[float, bytes | None]:
@@ -2792,57 +2790,12 @@ def get_canonical_audio_bucket() -> Any:
 
 
 def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_ids: List[str] | None = None) -> None:
-    """Only the explicit privacy endpoint may erase canonical conversation bytes."""
-    if os.getenv('BUCKET_CANONICAL_AUDIO'):
-        with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
+    """Erase conversation audio under one legal-hold gate for packs and prefixes."""
+    with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
+        if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
             conversation_ids: List[str] = [conversation_id]
             conversation_ids.extend(source_ids or [])
             for cid in set(conversation_ids):
                 audio_packs.delete_conversation(canonical, uid, cid)
-    # Merge donors' prefixes hold audio that now belongs to this conversation.
-    # Sync staging is keyed by upload, so every prefix is attempted before a block is raised.
-    owned: List[str] = []
-    for cid in [conversation_id, *(source_ids or [])]:
-        if cid not in owned:
-            owned.append(cid)
-    blocked: dict[tuple[str, str, int], str] = {}
-    unverified = 0
-    steps: List[Tuple[Callable[..., Any], Any]] = [(delete_conversation_audio_files, cid) for cid in owned]
-    steps.append((delete_conversation_sync_staging, owned))
-    for purge, target in steps:
-        try:
-            purge(uid, target)
-        except StoragePrefixPurgeBlocked as error:
-            blocked.update(error.objects)
-            unverified += error.unverified
-    if blocked:
-        raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
-
-
-def delete_conversation_sync_staging(uid: str, conversation_ids: List[str]) -> int:
-    """Purge the raw sync uploads (``syncing/{uid}/{job_id}/``) that fed these conversations.
-
-    Staging is keyed by upload job and its bucket has no lifecycle delete, so
-    without this the raw audio of a deleted conversation is kept forever. The
-    sync content ledger maps conversations to jobs; held objects stay and raise.
-    """
-    from database.sync_ledger_sources import staging_job_ids
-
-    job_ids = staging_job_ids(uid, conversation_ids)
-    if not job_ids:
-        return 0
-    deleted = 0
-    blocked: dict[tuple[str, str, int], str] = {}
-    unverified = 0
-    for name in dict.fromkeys(filter(None, (syncing_local_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()))):
-        bucket = _get_storage_client().bucket(name)
-        for job_id in job_ids:
-            try:
-                deleted += _delete_owner_bucket_prefix(bucket, f'syncing/{uid}/{job_id}/')
-            except StoragePrefixPurgeBlocked as error:
-                blocked.update(error.objects)
-                unverified += error.unverified
-    if blocked:
-        raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
-    return deleted
+        delete_conversation_audio_files(uid, conversation_id)

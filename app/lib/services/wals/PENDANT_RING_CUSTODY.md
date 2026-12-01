@@ -294,3 +294,22 @@ config key alone. A bounded server freshness contract is required before using i
 for data release; see the Q12-AA R16 handoff. No remote configuration was changed.
 
 Window validation reuses index rows only, with index-revision and account fences. Positive file checks are never retained between notifications: each duplicate suppression and ADVANCE hashes the overlapping current bytes again.
+
+## Source positions for duplicate upload receipts
+
+New capability-scoped downloads seal a frame count for each record alongside
+the physical device, ring incarnation, exclusive sequence range and file
+digest. A zero count preserves that sequence position. Empty-only markers
+remain local. A live WAL can start inside a record and carries that frame
+offset. Two validated live marks bind complete frames on the same grant.
+The matching INFO must show that the opening sequence was still retained when
+the closing sequence committed. For multi-record marks the observed lengths
+must force each record boundary.
+Uncertain intervals retain the existing upload path.
+
+The next eligible live frame carries the retrospective mark to the immutable
+server manifest. Losing that carrier leaves the server without a witness.
+The upload header uses a hash of the physical device identifier. A whole-file
+match against admitted live bytes can settle the upload through the server
+duplicate receipt. Pendant ADVANCE continues to require verified phone-disk
+custody. Rollback uses `mobile-wal-source-positions-off=true`.

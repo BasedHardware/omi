@@ -83,6 +83,14 @@ def _input_privacy_ids(binding, job, *, detach_source_alias=False):
 
 def ready_followup_privacy_ids(segment, binding, job, entry):
     """Limit read-only coalescing to ordinary ready receipts with bound hints."""
+    try:
+        return _ready_followup_privacy_ids(segment, binding, job, entry)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        # Malformed or partially migrated rows still take the authoritative path.
+        return None
+
+
+def _ready_followup_privacy_ids(segment, binding, job, entry):
     receipt = entry.get('projection') or {}
     if (
         entry.get('protocol_version') != 1
@@ -118,6 +126,7 @@ def ready_followup_privacy_ids(segment, binding, job, entry):
 
 class ProjectionSession:
     capture_followup_privacy = False
+    capture_followup_privacy_from_snapshot = False
 
     def __init__(
         self,
@@ -383,6 +392,7 @@ class ProjectionSession:
         privacy_refusal=None,
         privacy_replay=False,
         speculative=False,
+        lazy_owner=False,
     ):
         if privacy_deleted and privacy_refusal is not None:
             raise ProjectionBlocked('privacy dispositions must be distinct')
@@ -398,7 +408,7 @@ class ProjectionSession:
         self.job = job_snapshot.to_dict() or {}
         self.entry = self.result_ref.get(transaction=transaction).to_dict() or {}
         assert_delivery_claim(self.segment_id, self.entry)
-        owner = self.owner_ref.get(transaction=transaction).to_dict() or {}
+        owner = None if lazy_owner else (self.owner_ref.get(transaction=transaction).to_dict() or {})
         self.ledger = self.ledger_ref.get(transaction=transaction).to_dict() or {}
         if (
             not self.job.get('projection_binding')
@@ -430,6 +440,10 @@ class ProjectionSession:
             or 'previous_segment_id' not in self.entry
         ):
             raise ProjectionBlocked('immutable result binding mismatch')
+        if self.capture_followup_privacy_from_snapshot:
+            self.capture_followup_privacy = (
+                ready_followup_privacy_ids(self.segment_id, self.binding, self.job, self.entry) is not None
+            )
         try:
             # An observed receipt can trigger replay effects. Only the initial
             # unassigned precheck can speculate, never a replay or proof export.
@@ -507,6 +521,8 @@ class ProjectionSession:
             return
         from database.batch_pipeline_privacy import erased_predecessors
 
+        if owner is None:
+            owner = self.owner_ref.get(transaction=transaction).to_dict() or {}
         erased = erased_predecessors(
             self.client,
             transaction,
