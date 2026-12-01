@@ -272,3 +272,41 @@ reads on SCA-2173 and retain count-only output. These reserves cover the new
 parking/release state transactions; the existing funded-allowance usage-ledger
 read once per changed generation and subsequent normal admission/projection
 work remain separate measured workloads, not zero-cost operations.
+
+## One-time re-park of released stock (SCA-6157, December 2026)
+
+The 2026-12-01 month rollover changed every owner's generation at once and
+released about 1.9M held units in about 13 hours. They kept their intake class,
+queued ahead of owners' new audio, and spent December's allowance on November
+audio. David's policy (2026-12-01): over-allowance audio stays parked until the
+owner chooses to process it. `scripts/batch_pipeline_allowance_repark.py`
+returns released units that no admission decision has authorized
+(`compute_decision.outcome=unattempted`, `allowance_held_at` set, `ready` or
+`retry`, no token/lease/result, not provider-routed) to `allowance_held` through
+`park`. Owners whose current allowance is unlimited are skipped whole.
+
+Dry-run (default; counts only; ro-prod or prod-operator):
+
+```sh
+python backend/scripts/batch_pipeline_allowance_repark.py --stage prod --dry-run --max-owner-pages 1000
+```
+
+Apply (prod-operator, release owner, after David's approval is on SCA-6157):
+
+```sh
+python backend/scripts/batch_pipeline_allowance_repark.py --stage prod --apply --confirm-approved-repark \
+  --max-owner-pages 1000 --concurrency 8 --max-rows-per-second 50
+```
+
+It walks `allowance_holds` owners in document order (pages of 20), and each
+owner's `ready` then `retry` rows by `(capture_at, segment_id)` on the existing
+`{stage}_batch_allowance_owner` index, reading a field projection only. Every
+candidate is re-read and fenced in its own transaction: queue splice through
+`unlink_ready_in_transaction`, then `park`; the owner's `held_count` increases in
+the same transaction. Re-parked rows get `allowance_held_at=now`, which is after
+the acknowledged generation's cutoff, so the controller does not re-release them
+until the owner's entitlement changes. The checkpoint
+(`<namespace>_migrations/allowance_repark_v1`) advances only after a whole owner
+page succeeds; replay is a no-op. Stop on any error line, or when a pass re-parks
+more than the dry-run candidate count plus 10%. Run a second pass to catch rows
+recovered back to `retry` mid-run; done when a pass re-parks 0 rows.
