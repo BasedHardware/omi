@@ -32,6 +32,11 @@ class _Capture implements ActivationCapture, VoiceSampleProgress {
   bool get usesDevice => false;
   @override
   ValueListenable<String> get liveText => live;
+
+  /// The server's words; the shown words unless a test separates them (the phone's lead).
+  ValueNotifier<String>? server;
+  @override
+  ValueListenable<String> get heardText => server ?? live;
   @override
   ValueListenable<double> get level => ValueNotifier(0);
   @override
@@ -239,6 +244,22 @@ void main() {
       final capture = _Capture();
       await _open(tester, capture);
       capture.live.value = List.filled(TeachVoiceView.voiceFallbackWords, 'word').join(' ');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pumpAndSettle();
+      expect(capture.finished, 1);
+    });
+
+    testWidgets("the phone's own words alone do not count toward Continue; the server's do", (tester) async {
+      final capture = _Capture()..server = ValueNotifier('');
+      await _open(tester, capture);
+      final plenty = List.filled(TeachVoiceView.voiceFallbackWords, 'word').join(' ');
+      capture.live.value = plenty;
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump();
+      expect(capture.finished, 0, reason: 'no server words yet');
+      capture.server!.value = plenty;
       await tester.pump();
       await tester.tap(find.byKey(const Key('first_memory_continue')));
       await tester.pumpAndSettle();

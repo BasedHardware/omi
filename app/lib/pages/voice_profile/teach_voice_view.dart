@@ -192,7 +192,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     _autoAdvance?.cancel();
     if (!auto) OmiHaptics.selection();
     _track(widget.events.completed, {
-      'words': _wordCount(_capture.liveText.value),
+      'words': _wordCount(_capture.heardText.value),
       'source': _capture.usesDevice ? 'device' : 'phone',
       'auto': auto,
     });
@@ -275,12 +275,13 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         // Another recording blocks the page: nothing to continue to, only Skip (and back).
         else if (_phase != _Phase.busy)
           ListenableBuilder(
-            listenable: Listenable.merge([_capture.liveText, if (_voiceGoal != null) _voiceGoal!]),
+            // The server's words count, not the phone's own (display only): they are the sample's words.
+            listenable: Listenable.merge([_capture.heardText, if (_voiceGoal != null) _voiceGoal!]),
             builder: (context, _) => OmiButton(
               key: const Key('first_memory_continue'),
               label: l10n.continueButton,
               expand: true,
-              onPressed: _canContinue(_capture.liveText.value) ? _continue : null,
+              onPressed: _canContinue(_capture.heardText.value) ? _continue : null,
             ),
           ),
         const SizedBox(height: OmiSpacing.xxs),

@@ -337,6 +337,8 @@ class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress {
   @override
   ValueListenable<String> get liveText => _live;
   @override
+  ValueListenable<String> get heardText => _live;
+  @override
   ValueListenable<double> get level => ValueNotifier(0.4);
   @override
   ValueListenable<double> get voiceProgress => _voice;
