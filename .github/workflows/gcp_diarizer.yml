@@ -60,13 +60,28 @@ on:
         default: false
         type: boolean
       mode:
-        description: 'Production batch worker: publish an image without deploying, or run a depth CAS'
+        description: 'Production batch worker: publish/depth modes; T4 diarizer: HPA-only floor change'
         type: choice
         default: standard
         options:
           - standard
           - worker-depth-only
           - publish-only
+          - batch-hpa-only
+      batch_hpa_operation:
+        description: 'T4 diarizer HPA-only mode: read-only plan or apply'
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+      batch_hpa_target_min:
+        description: 'T4 diarizer HPA-only mode: target minReplicas (3 activate, 1 rollback)'
+        type: choice
+        default: '3'
+        options:
+          - '3'
+          - '1'
       depth_operation:
         description: 'Worker depth mode only: server rehearsal (plan), or rehearse and roll (apply)'
         type: choice
@@ -108,7 +123,96 @@ env:
   REGION: us-central1
 
 jobs:
+  batch-hpa-only:
+    if: inputs.mode == 'batch-hpa-only' && inputs.worker_dry_run != true
+    environment: prod
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Validate HPA-only request
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_SERVICE: ${{ inputs.service }}
+          SOURCE_BRANCH: ${{ inputs.branch }}
+          BREAK_GLASS_LOCK: ${{ inputs.break_glass_lock }}
+          OPERATION: ${{ inputs.batch_hpa_operation }}
+          TARGET_MIN: ${{ inputs.batch_hpa_target_min }}
+          IMAGE_DIGEST: ${{ inputs.image_digest }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
+          WORKER_DRY_RUN: ${{ inputs.worker_dry_run }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          TARGET_DEPTH: ${{ inputs.target_depth }}
+          EXPECTED_CURRENT_DEPTH: ${{ inputs.expected_current_depth }}
+          EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
+          EXPECTED_WORKER_UID: ${{ inputs.expected_worker_uid }}
+          EXPECTED_WORKER_RESOURCE_VERSION: ${{ inputs.expected_worker_resource_version }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_ENVIRONMENT" == prod && "$DEPLOY_SERVICE" == diarizer-batch \
+             && "$SOURCE_BRANCH" == main && "$GITHUB_REF" == refs/heads/main \
+             && "$BREAK_GLASS_LOCK" != true ]] || {
+            echo "HPA-only mode requires prod, diarizer-batch, main and the shared prod-train lock" >&2
+            exit 1
+          }
+          [[ "$OPERATION" =~ ^(plan|apply)$ && "$TARGET_MIN" =~ ^(1|3)$ ]] || {
+            echo "HPA-only mode requires plan/apply and a target floor of 1 or 3" >&2
+            exit 1
+          }
+          [[ "$PRESERVE_LIVE" != true && "$WORKER_DRY_RUN" != true \
+             && -z "$IMAGE_DIGEST$LIVE_BASELINE$ROLLBACK_RECEIPT$RELEASE_VERSION$TARGET_DEPTH$EXPECTED_CURRENT_DEPTH$EXPECTED_WORKER_DIGEST$EXPECTED_WORKER_UID$EXPECTED_WORKER_RESOURCE_VERSION" ]] || {
+            echo "HPA-only mode cannot be combined with image, worker, or release inputs" >&2
+            exit 1
+          }
+
+      - name: Delete huge unnecessary tools folder
+        run: rm -rf /opt/hostedtoolcache
+
+      - name: Checkout the dispatched main revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Verify the HPA-only controls are the dispatched controls
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          git diff --exit-code --quiet "$GITHUB_WORKFLOW_SHA" "$SOURCE_SHA" -- \
+            .github/workflows/gcp_diarizer.yml .github/scripts/diarizer_batch_hpa_only.py
+
+      - name: Authenticate to production GKE
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: us-central1
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Plan or apply the T4 batch HPA floor
+        timeout-minutes: 20
+        env:
+          OPERATION: ${{ inputs.batch_hpa_operation }}
+          TARGET_MIN: ${{ inputs.batch_hpa_target_min }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/diarizer_batch_hpa_only.py "$OPERATION" --target-min "$TARGET_MIN" --source "$SOURCE_SHA"
+
   deploy:
+    if: inputs.mode != 'batch-hpa-only'
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: 'read'

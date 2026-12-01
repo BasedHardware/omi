@@ -113,6 +113,32 @@ and responds from both GKE pusher and the actual Cloud Run VPC route. Use health
 public synthetic audio only for pre-cohort probes, never production user APIs/data.
 No metric visibility or network reachability is claimed before installation.
 
+## SCA-6057 production HPA-only activation
+
+For the three-replica floor in SCA-6057, use the `gcp_diarizer.yml` workflow's
+`batch-hpa-only` mode after the PR is merged. Do not use its standard
+`diarizer-batch` mode for this activation: that path builds an image and applies
+the full Helm overlay, while the live production release has runtime placement
+and Gateway settings that must stay intact.
+
+Dispatch with environment `prod`, service `diarizer-batch`, branch `main`, mode
+`batch-hpa-only`, operation `plan`, and target minimum `3`. Review the job summary
+for the live HPA UID and bounds, queue-depth metric, Deployment images, and ready
+Gateway endpoints. Then dispatch the same request with operation `apply`. The
+workflow shares the `prod-train` lock and `prod` environment approval with other
+production deploys. Its HPA-only helper uses a compare-and-set patch on
+`spec.minReplicas`; it does not build an image or run Helm. It waits up to 15
+minutes for the Deployment to have at least three Ready replicas and the batch
+Gateway Service to expose at least three Ready endpoints, and verifies the
+Deployment pod template, images, HPA fields other than the floor, and Gateway
+Service selector stayed unchanged.
+
+For an immediate capacity rollback, run the same plan/apply sequence with target
+minimum `1`. Then revert the chart's SCA-6057 `minReplicas` change before a later
+full Helm upgrade, so the desired values match the live HPA again. After
+activation, record the issue's `SERVING:` receipt and the 24-hour `READBACK:`
+with request and 429 counts/rate, audio-hours, and available replica range.
+
 ## Separate David-only commit
 
 The prerequisite chart changes alone do not enable backend/pusher admission.

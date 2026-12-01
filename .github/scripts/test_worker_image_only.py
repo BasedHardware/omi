@@ -1089,7 +1089,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(writer["name"]))
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
-        self.assertEqual(list(self.workflow["jobs"]), ["deploy"])
+        self.assertEqual(list(self.workflow["jobs"]), ["batch-hpa-only", "deploy"])
+        hpa_job = self.workflow["jobs"]["batch-hpa-only"]
+        self.assertTrue(self.excludes_dry_run(hpa_job["if"]))
+        self.assertEqual(hpa_job["environment"], "prod")
         immutable = self.step("Checkout immutable worker image-only control")
         self.assertEqual(immutable["with"]["ref"], "${{ github.workflow_sha }}")
         self.assertEqual(immutable["with"]["sparse-checkout"], "/.github/scripts/worker_image_only.py")
@@ -1345,7 +1348,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "8882f0924ea82e37d94e3cb2b7e9f68a6bb37272f3d393b13b91b89a32f7f591"
+    DRY_RUN_CONTEXT_DIGEST = "0bc4c6fea333076c8a4d2986f0daae9d6123a493b12d5ed3721c3634bd21beaf"
 
     def context_digest(self):
         context = {
@@ -1484,7 +1487,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "f4ae4f27c67bcaf440dac1d518c3e9942cfdd05f5f7c177a532b676b850e054a"
+    INPUTS_DIGEST = "b11bd8842fe9488a3f711d571dd3a2a15396d3440c67c353be7203b4d48f31f7"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.
