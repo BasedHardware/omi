@@ -45,6 +45,12 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 )
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
+# An older stretch held while its speech settles (``outline._settle_older``) also waits for an admitted file of the
+# same device's talk that has not landed yet (``outline.PENDING_UNIT``), looked at again every
+# SETTLE_PENDING_UNIT_RECHECK, and never past SETTLE_PENDING_UNIT_CAP after its first landing, so a lost upload
+# cannot hold it.
+SETTLE_PENDING_UNIT_CAP = timedelta(minutes=15)
+SETTLE_PENDING_UNIT_RECHECK = timedelta(minutes=1)
 # Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
 # after its last speech. A seal sooner after the last line cut live speech, such as a socket reconnect, and the
 # next capture from the same device opening that soon may carry the rest. 30 s of margin for the clocks.

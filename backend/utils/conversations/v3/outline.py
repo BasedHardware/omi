@@ -185,6 +185,9 @@ HOLD_UNTIL = '_v3_hold_until'
 SETTLE_UNTIL = '_v3_settle_until'
 # Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass.
 UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
+# Set by the loader on a held device-sync source when an admitted batch unit of that device, next to it in capture
+# time, has not landed yet: the next file of the same talk is still being transcribed.
+PENDING_UNIT = '_v3_pending_unit'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
@@ -787,8 +790,10 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
     decision when the newer speech leaves the loaded page. A stretch with a pending sibling the loader could not
     load (UNLOADED_PENDING_SIBLING) also waits, bounded by ``policy.TRANSCRIPT_WAIT``, so a saturated page boundary
-    cannot split it. Any other stretch (a live or batch capture, another device's newer speech, a placed, shared,
-    manually ended or capped one) is planned as before.
+    cannot split it. Past its deadline, a stretch whose next file the device already uploaded but which has not landed
+    (PENDING_UNIT) waits for it too, up to ``policy.SETTLE_PENDING_UNIT_CAP`` after its first landing. Any other
+    stretch (a live or batch capture, another device's newer speech, a placed, shared, manually ended or capped one) is
+    planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -846,6 +851,24 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         if now < deadline and not _audio_covers(members, end, cover_until):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
+            continue
+        # Past its deadline, a file of the same talk the device already uploaded may still be in transcription (it
+        # can take minutes longer than the lock delay): wait for it, looked at again each recheck, never past the cap
+        # after the stretch's first landing. Once it lands, its landing moves the deadline as any landing does.
+        pending_cap = (
+            shifted(min(landings, default=end), policy.SETTLE_PENDING_UNIT_CAP)
+            if any(by_id[rid].get(PENDING_UNIT) for rid in rids)
+            else None
+        )
+        recheck = shifted(now, policy.SETTLE_PENDING_UNIT_RECHECK)
+        if (
+            pending_cap is not None
+            and recheck is not None
+            and now < pending_cap
+            and not _audio_covers(members, end, cover_until)
+        ):
+            for rid in rids:
+                by_id[rid][SETTLE_UNTIL] = min(recheck, pending_cap)
             continue
         kept.append(group)
     return kept

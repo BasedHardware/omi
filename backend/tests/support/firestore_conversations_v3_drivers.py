@@ -151,6 +151,11 @@ def _transaction_without_rpc(client):
     return patch.object(target.firestore, 'transactional', side_effect=lambda fn: fn)
 
 
+def _prod_stage(client):
+    # The jobs collection is named by the sync stage; the shape is the same for prod and dev.
+    return patch('utils.sync.stage.current_stage', return_value='prod')
+
+
 def entries():
     return (
         DriverEntry(
@@ -208,6 +213,32 @@ def entries():
                 'skip_terminal': False,
             },
             patchers=(_decode,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._hold_for_pending_units',
+            base={
+                'uid': SHAPE_UID,
+                'recordings': {
+                    'held': {
+                        'id': 'held',
+                        'started_at': FROZEN_NOW,
+                        'finished_at': FROZEN_NOW + timedelta(seconds=120),
+                        'v3_settle_until': FROZEN_LATER,
+                        'sync_content_revision': 1,
+                        'client_device_id': 'ios_0123abcd',
+                        'claims': [],
+                    }
+                },
+                'now': FROZEN_NOW,
+                'silence_gap': timedelta(seconds=300),
+                'lock_delay': timedelta(seconds=300),
+            },
+            patchers=(_prod_stage,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._admitted_units',
+            base={'uid': SHAPE_UID, 'since': FROZEN_NOW.timestamp()},
+            patchers=(_prod_stage,),
         ),
         DriverEntry(
             'database.conversations_v3._pending_sibling',

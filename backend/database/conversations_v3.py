@@ -84,6 +84,8 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    AUDIO_FILE_MAX,
+    PENDING_UNIT,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
     UNLOADED_PENDING_SIBLING,
@@ -992,6 +994,72 @@ def _pending_sibling(
     return None
 
 
+# A batch unit in one of these states was admitted and has not landed its transcript yet.
+PENDING_UNIT_STATES = frozenset(
+    ('ready', 'retry', 'leased', 'provider_pending', 'provider_running', 'result_ready', 'vendor_held')
+)
+# The pending-unit lookup reads at most PENDING_UNIT_READS of the owner's units admitted since twice the cap, on the
+# existing (owner_id, enqueued_at) index, in one query of at most PENDING_UNIT_SECONDS.
+PENDING_UNIT_READS = 32
+PENDING_UNIT_SECONDS = 3.0
+
+
+def _admitted_units(client, uid, since):
+    """The owner's batch units admitted at or after ``since`` (epoch seconds), oldest first: metadata only."""
+    from utils.sync.stage import current_stage
+
+    stage = current_stage()
+    if stage not in ('prod', 'dev'):
+        return None
+    query = (
+        client.collection(f'batch_pipeline_{stage}_jobs')
+        .where(filter=FieldFilter('owner_id', '==', uid))
+        .where(filter=FieldFilter('enqueued_at', '>=', since))
+        .order_by('enqueued_at')
+        .select(['state', 'capture_at', 'duration_seconds', 'projection_binding.client_device_id'])
+        .limit(PENDING_UNIT_READS)
+    )
+    return [doc.to_dict() or {} for doc in query.stream(retry=FIRESTORE_NO_RETRY, timeout=PENDING_UNIT_SECONDS)]
+
+
+def _hold_for_pending_units(client, uid, recordings, *, now, silence_gap, lock_delay):
+    """Mark a held device-sync stretch whose device has an admitted unit next to it in capture time (a gap strictly
+    below the silence gap, as grouping joins speech) that has not landed yet (``PENDING_UNIT``): the device already
+    uploaded the next file of the talk and it is still being transcribed. Reads only when the page holds such a
+    stretch; a lookup that fails or cannot finish marks nothing, so the stretch keeps its landing deadline."""
+    clusters = _held_sync_clusters(recordings, now, silence_gap, lock_delay)
+    if not clusters:
+        return
+    try:
+        units = _admitted_units(client, uid, (now - 2 * policy.SETTLE_PENDING_UNIT_CAP).timestamp())
+        if not units:
+            return
+        for unit in units:
+            device = (unit.get('projection_binding') or {}).get('client_device_id')
+            capture_at, seconds = unit.get('capture_at'), unit.get('duration_seconds')
+            if (
+                unit.get('state') not in PENDING_UNIT_STATES
+                or not isinstance(device, str)
+                or isinstance(capture_at, bool)
+                or not isinstance(capture_at, (int, float))
+                or isinstance(seconds, bool)
+                or not isinstance(seconds, (int, float))
+                or not 0 <= seconds <= AUDIO_FILE_MAX
+            ):
+                continue
+            start = instant(datetime.fromtimestamp(capture_at, timezone.utc)) if 0 < capture_at < 4e9 else None
+            end = shifted(start, timedelta(seconds=seconds))
+            if start is None or end is None:
+                continue
+            for cluster_device, left, right, rows in clusters:
+                if cluster_device == device and max(start - right, left - end) < silence_gap:
+                    for row in rows:
+                        row[PENDING_UNIT] = True
+    except Exception as error:  # an optional lookup: the stretch keeps its landing deadline
+        logger.warning('event=v3_settle_pending_units outcome=unread exception_type=%s', type(error).__name__)
+        record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
+
+
 @transcript_multipart.bounded_read_attempt
 def load(
     uid,
@@ -1067,6 +1135,15 @@ def load(
             lock_delay=lock_delay,
             margin=margin,
             skip_terminal=skip_terminal,
+        )
+    if recordings and not conversation_id and settle_older_enabled(uid):
+        _hold_for_pending_units(
+            client,
+            uid,
+            recordings,
+            now=datetime.now(timezone.utc),
+            silence_gap=silence_gap,
+            lock_delay=lock_delay,
         )
     if recordings and not conversation_id:
         # Pending obligation order is not capture order (late sync can be older).
