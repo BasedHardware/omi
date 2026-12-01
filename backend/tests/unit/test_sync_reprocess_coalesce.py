@@ -440,6 +440,29 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
         assert calls == ['process', 'process']
 
 
+def test_sweep_releases_and_repairs_ownership_in_one_write(state, sweep_query, monkeypatch):
+    rows, _ = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    rows[key] = reprocess.park_for_ownership(rows[key], now=600)
+    old_token = rows[key]['task_token']
+    monkeypatch.setattr(
+        sweep_query, 'stream', lambda: [SimpleNamespace(id=key, to_dict=lambda: deepcopy(rows[key]))]
+    )
+    monkeypatch.setattr(reprocess, '_ownership_released', lambda *_: True)
+    mutate = Mock(wraps=reprocess._mutate)
+    monkeypatch.setattr(reprocess, '_mutate', mutate)
+    wake = Mock()
+
+    assert reprocess.sweep(now=rows[key]['due_at'], wake=wake, cursor=False)['repaired'] == 1
+    mutate.assert_called_once()
+    wake.assert_called_once()
+    assert wake.call_args.args[0] == rows[key]
+    assert rows[key]['task_token'] != old_token
+    assert rows[key]['wake_check_after'] > rows[key]['due_at']
+    assert not reprocess.ownership_parked(rows[key])
+
+
 @pytest.mark.parametrize('field', ['queue', 'handler', 'audience', 'invoker_sa'])
 def test_sweep_repairs_each_missing_binding_field(state, sweep_query, field):
     rows, _ = state

@@ -1175,7 +1175,7 @@ def sweep(
     ``sync_reprocess_scan`` checkpoint. An expired lease is fenced and re-woken under a new token, and
     ``wake_check_after`` throttles a row only once its wake was created.
     """
-    from utils.enrichment import scan as enrichment_scan
+    from utils.enrichment import age_gate, scan as enrichment_scan
 
     current = time.time() if now is None else now
     counts = {'repaired': 0, 'error': 0}
@@ -1245,10 +1245,8 @@ def sweep(
                 'wake_check_after': 0,
             }, True
 
-        def repair(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+        def repair(old: Row) -> tuple[Row, tuple[str, Row | None]]:
             nonlocal recent
-            if old is None or old.get('dormant') or old.get('lease_until', 0) > current:
-                return old, ('skipped', None)
             if _skip_ancient_fresh(old, now=current):
                 return old, ('skipped', None)
             row = dict(old)
@@ -1329,6 +1327,23 @@ def sweep(
                 row.update(task_token=uuid.uuid4().hex, task_due_at=current)
             return row, ('expired' if expired else 'ready', row)
 
+        def prepare_repair(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+            if ownership_parked(candidate):
+                old, released_now = released(old)
+                if not released_now:
+                    return old, ('skipped', None)
+            if old is None or old.get('dormant') or old.get('lease_until', 0) > current:
+                return old, ('skipped', None)
+            if not injected:
+                if age_gate.parked(old):
+                    return old, ('parked', None)
+                expired = age_gate.expiration_patch(old, client, now=current)
+                if expired:
+                    return expired, ('parked', None)
+            if _skip_ancient_fresh(candidate, now=current):
+                return old, ('skipped', None)
+            return repair(old)
+
         def unthrottle(token: str, checked_after: float) -> Callable[[Row | None], tuple[Row | None, None]]:
             def update(old: Row | None) -> tuple[Row | None, None]:
                 if old is None or old.get('task_token') != token or old.get('wake_check_after') != checked_after:
@@ -1342,19 +1357,13 @@ def sweep(
             if discard is not None and discard(snapshot.id):
                 counts['discarded'] += 1
                 continue
-            if ownership_parked(candidate):
-                # The existing selector can look ahead during rollback. Never probe early.
-                if candidate['due_at'] > current or not mutate(snapshot.id, released):
-                    continue
-            if not injected:
-                from utils.enrichment.age_gate import park_if_expired
-
-                if park_if_expired(snapshot.id, None, now=current, client=bound):
-                    continue
-            # The existing privacy/parking policies take precedence; gate only remaining open debt.
-            if _skip_ancient_fresh(candidate, now=current):
+            # The existing selector can look ahead during rollback. Never probe early.
+            if ownership_parked(candidate) and candidate['due_at'] > current:
                 continue
-            status, row = mutate(snapshot.id, repair)
+            # Commit release/age parking and wake repair against the same row revision.
+            status, row = mutate(snapshot.id, prepare_repair)
+            if status == 'parked':
+                age_gate.record_parked()
             if status == 'expired' and 'expired' in counts:
                 counts['expired'] += 1
             if status == 'check' and row is not None:
