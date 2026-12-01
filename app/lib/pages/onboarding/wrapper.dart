@@ -35,10 +35,9 @@ import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/services/experiments/onboarding_variant_gate.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/pages/onboarding/setup_page.dart';
-import 'package:omi/pages/onboarding/speech_profile_widget.dart';
-import 'package:omi/pages/onboarding/guided_voice_controller.dart';
-import 'package:omi/pages/onboarding/guided_voice_io.dart';
+import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth_service.dart';
@@ -99,7 +98,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
   static const int kPrimaryLanguagePage = 3;
   static const int kFoundOmiPage = 4;
   static const int kPermissionsPage = 5;
-  static const int kSpeechProfilePage = 6; // Guided voice introduction
+  static const int kSpeechProfilePage = 6; // Teach Omi your voice (FirstMemoryStep)
   static const int kKnowledgeGraphPage = 7; // Memory graph preview
   static const int kSetupPage = 8; // "Setting up your Omi" + rating pre-prompt; flag-gated, else skipped
   static const int kCompletePage = 9; // Capture choice; keep persisted index stable.
@@ -146,15 +145,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
       _ => OnboardingStepCompletedPlatform.other,
     },
   );
-  GuidedVoiceController? _voiceController;
-
-  GuidedVoiceController _getVoiceController() {
-    return _voiceController ??= GuidedVoiceController(
-      DeviceGuidedVoiceIO(),
-      flowSource: 'first_run',
-      accountUid: SharedPreferencesUtil().uid,
-    );
-  }
 
   @override
   void initState() {
@@ -232,7 +222,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
   @override
   void dispose() {
     _onboardingAttempt?.complete(ProductOutcome.unobserved, failure: ProductFailure.incomplete);
-    _voiceController?.dispose();
     _controller?.dispose();
     _backgroundAnimationController.dispose();
     super.dispose();
@@ -413,6 +402,12 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
     _controller!.animateTo(stepAfterKnowledgeGraph(setupPageEnabled: enabled));
   }
 
+  /// An Omi is connected and streaming, so the voice step listens through it.
+  bool _deviceConnected() {
+    final devices = context.read<DeviceProvider>();
+    return devices.isConnected && devices.connectedDevice != null;
+  }
+
   void _leaveSpeechProfile() {
     if (kKnowledgeGraphStepEnabled) {
       _controller!.animateTo(kKnowledgeGraphPage);
@@ -499,14 +494,10 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
     return steps[position - 1];
   }
 
-  bool _speechStepBusy = false;
-
   /// Back — the on-screen control, Android system back and the iOS swipe all land here.
   void _goBack() {
     final previous = _previousStep;
     if (previous == null) return;
-    // Never leave while the introduction is saving; its own PopScope blocks too.
-    if (_controller!.index == kSpeechProfilePage && _speechStepBusy) return;
     OmiHaptics.selection();
     _stepTelemetry.skipped = false;
     _stepTelemetry.exitReason = OnboardingStepCompletedExitReason.back;
@@ -515,8 +506,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
 
   /// "Use a Different Account" on the consent step: sign out and start again from the beginning.
   Future<void> _useDifferentAccount() async {
-    _voiceController?.dispose();
-    _voiceController = null;
     final navigator = Navigator.of(context, rootNavigator: true);
     final rootContext = globalNavigatorKey.currentContext;
     if (rootContext != null && rootContext.mounted) clearAllUserState(rootContext);
@@ -667,30 +656,29 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
       ),
       PermissionsWidget(
         goNext: () {
-          // Straight to the voice introduction (phone mic; no device step). The review step was
+          // Straight to the voice step (no device step in this arm). The review step was
           // removed from onboarding to comply with App Store Guideline 5.6.3 (no rating prompts
           // during onboarding).
           _goNext();
           PlatformManager.instance.analytics.onboardingStepCompleted('Permissions');
         },
       ),
-      widget.forceAuthPage
+      // Built only while it is the current page: it reads the connected device and starts listening.
+      widget.forceAuthPage || index != kSpeechProfilePage
           ? const SizedBox.shrink()
-          // The guided introduction owns its transcription-only session and
-          // reviews statements before explicitly saving them as memories.
-          : SpeechProfileWidget(
-              flowSource: 'first_run',
-              controller: _getVoiceController(),
-              onBusyChanged: (busy) => _speechStepBusy = busy,
-              goNext: () {
-                // All Done is not enroll success (#12765). Upload/embedding
-                // events fire only from the guided I/O upload receipt.
-                PlatformManager.instance.analytics.speechProfileContinued();
-                _leaveSpeechProfile();
-              },
-              onSkip: () {
-                PlatformManager.instance.analytics.speechProfileSkipped();
-                _stepTelemetry.skipped = true;
+          // The same voice step as every other arm: the reader's talk becomes their first
+          // conversation and their voice profile.
+          : FirstMemoryStep(
+              deviceConnected: _deviceConnected(),
+              onDone: ({required bool made}) {
+                // Continue is not enroll success (#12765). Upload/embedding events fire only from
+                // the capture's upload receipt.
+                if (made) {
+                  PlatformManager.instance.analytics.speechProfileContinued();
+                } else {
+                  PlatformManager.instance.analytics.speechProfileSkipped();
+                  _stepTelemetry.skipped = true;
+                }
                 _leaveSpeechProfile();
               },
             ),
@@ -708,9 +696,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
       ),
     ];
 
-    // The speech step draws the Omi device with a mic-level glow instead of a background image,
-    // matching the Settings redo page; the setup and completion screens draw their own.
-    final showBackground = index != kCompletePage && index != kSetupPage && index != kSpeechProfilePage;
+    // The setup and completion screens draw their own background.
+    final showBackground = index != kCompletePage && index != kSetupPage;
     final previous = _previousStep;
 
     return PopScope(
@@ -728,7 +715,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
             children: [
               if (index == kAuthPage || showBackground) _background(),
               OnboardingStepLayout(
-                reserveHeader: index == kSpeechProfilePage,
+                reserveHeader: false,
                 onBack: previous == null ? null : _goBack,
                 progress: kProgressSteps.contains(index)
                     ? OnboardingProgressDots(current: kProgressSteps.indexOf(index), total: kProgressSteps.length)

@@ -155,6 +155,48 @@ def test_network_flags_still_required(monkeypatch):
         _MODULE['_render_flags']({'--network': {'env_var': 'CLOUD_RUN_VPC_NETWORK'}})
 
 
+def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
+    mode = 'RECORD_TOKEN_LEASE_MODE'
+    epoch = 'RECORD_TOKEN_LEASE_DEPLOYED_AT'
+    percent = 'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'
+    duration = 'RECORD_TOKEN_LEASE_SECONDS'
+    for name in (mode, epoch, percent, duration):
+        monkeypatch.delenv(name, raising=False)
+    overrides = {'BACKEND_SYNC_' + mode: 'shadow', 'BACKEND_SYNC_' + epoch: '1795662310'}
+    original = _MANIFEST['environments']['prod']
+    bind = _MODULE['bind_backend_sync_lease']
+
+    with pytest.raises(ValueError, match='requires both'):
+        bind(original, 'prod', {'BACKEND_SYNC_' + mode: 'shadow'})
+
+    def render(config):
+        return {
+            name: dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](service['env'])))
+            for name, service in config['cloud_run']['services'].items()
+        }
+
+    for service in original['cloud_run']['services'].values():
+        for entry in service['env'].values():
+            if 'env_var' in entry and 'default' not in entry:
+                monkeypatch.setenv(entry['env_var'], 'fixture-value')
+
+    before = render(original)
+    after = render(bind(original, 'prod', overrides))
+    expected = deepcopy(before)
+    for service in ('backend', 'backend-sync'):
+        assert {name: before[service][name] for name in (mode, epoch, percent, duration)} == {
+            mode: 'off',
+            epoch: '0',
+            percent: '0',
+            duration: '3600',
+        }
+        expected[service].update({mode: 'shadow', epoch: '1795662310'})
+    assert after == expected
+    assert render(bind(original, 'prod', {})) == before
+    development = _MANIFEST['environments']['dev']
+    assert bind(development, 'dev', overrides) is development
+
+
 def test_selected_job_renders_only_shared_network_and_named_job_outputs(monkeypatch):
     monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-dev-vpc-1')
     monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-dev-subnet-1')
@@ -1520,7 +1562,6 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 )
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
-        assert lever_percent('episode_members_cache') == 0, name
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
         # gate (allowance watch), so they share its epoch while their levers stay 0.
         epoch_aligned = enabled or (environment == 'prod' and name in {'gke/backend-listen', 'gke/pusher'})
@@ -1542,7 +1583,6 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
         assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
-        assert lever_percent('episode_members_cache') == 0, chart
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 
 
@@ -1550,17 +1590,10 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
 def test_episode_switches_render_on_every_composition_host(environment):
     keys = (
         'EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_DETAIL_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED',
-        'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-        'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
-        'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
         'HOME_SETTLED_EMPTY_WIRE_ENABLED',
         'CONVERSATION_NOTES_SCALED_DETAIL_ENABLED',
     )
-    expected = {key: 'false' if key == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else 'true' for key in keys}
+    expected = {key: 'true' for key in keys}
     config = _MANIFEST['environments'][environment]
     for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         env = config['cloud_run']['services'][name]['env']

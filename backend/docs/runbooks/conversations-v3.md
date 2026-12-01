@@ -37,6 +37,62 @@ worktree. Leave `CONVERSATIONS_V3_FIRST_APP_BUILD` unset in source. At rollout,
 lead2 sets it through the shared runtime source from the first TestFlight build
 containing this PR; unset/invalid yields unknown and cannot qualify deletion evidence.
 
+## Stage queues
+
+Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
+`utils/conversations/v3/handoff.py`). It only chooses where the next stage of an owner's work runs. Design and
+evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+
+| Queue | Carries | Handler |
+|---|---|---|
+| `conversations-v3` | builder wakes: grouping, outline, title | `POST /v1/conversations-v3/reconcile` |
+| `conversations-v3-summary` | one conversation's first summary and derived effects | same route, payload `stage: summary`, `cid` |
+| `conversations-v3-memory` | the lowest priority, work nobody waits for: one conversation's memory extraction, and the rewrite of an automatic conversation's summary (`v3_rewrites` > 0, not user-ended) | `POST /v1/conversations-v3/memory`; a rewrite is a reconcile-route task with `stage: summary` |
+| `conversations-v3-user` | wakes that carry a user's End (grouping and that conversation's summary in one task), and the summary task, first or rewrite, of a user-ended conversation a background pass found owed | reconcile route, payload `lane: user` or `stage: summary` |
+
+Size the memory queue for both of its loads: one extraction per summarised conversation plus the rewrites
+(`omi_conversations_v3_summary_writes_total{kind="rewrite"}` against `kind="first"`).
+
+Order of a rollout:
+
+1. **Create the queues.** They are declared with `enabled: false` in `backend/deploy/ops/prod.yaml` (and
+   `staging.yaml`); set `enabled: true` and let the config-train create them. Until they exist every hand-off
+   to them fails and the stage runs in the task that tried, so an admitted account behaves as with the switch
+   off, and `omi_fallback_total{component="conversations_v3",from_mode="stage_queue"}` rises.
+2. **Deploy before admitting.** `backend-sync` (the task handlers) must run a commit with the memory route
+   before any account is admitted: an older revision answers 404 to memory tasks (the queue retries them) and
+   runs a whole builder pass for a summary task, which is correct but is the old cost. Services that create
+   user-End wakes (`backend`, `backend-listen`, `pusher`, `backend-integration`) read the switch to choose
+   the queue; one that cannot read it sends the wake on the shared queue, which is correct and slower.
+3. **Admit accounts** with `scripts/omi_flags.py set stage_queues --active --allow <uid>`, then by percent.
+
+Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
+(`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
+(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`);
+`omi_conversations_v3_end_to_summary_seconds` by `end`.
+
+Rollback: deactivate the rule. Nothing is stranded: handlers serve whatever a conversation owes whatever the
+switch says. A summary task in flight still writes its summary; a memory marker (`v3_memory_pending`) armed
+before the flip is served by its task, or by the next task of the owner that leaves one owed. Known limit: a
+memory task that used all its deliveries on 503 answers (the owner extracting other conversations the whole
+time) leaves its marker until the owner's next summary that defers memory; with the switch off for that owner
+that does not happen again, so re-admit the owner or run `memory.extract(uid, conversation_id)` by hand.
+
+Rolling the code back is not the same as deactivating the rule. A revision from before the split has no
+memory route: it answers 404 to memory tasks until the queue drops them, and nothing on that revision serves a
+marker. Before moving `backend-sync` to such a revision, deactivate the rule, wait for
+`conversations-v3-memory` to drain (depth zero, no task retrying), then roll back. Summary tasks need no wait:
+the older revision runs a whole builder pass for them. Conversations left with `v3_memory_pending` after an
+unplanned rollback get their memories when a revision with the route serves again and the owner's next
+summary defers memory, or by running `memory.extract(uid, conversation_id)` for them.
+
+Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
+`backend/deploy/cloud_run_gmp_sync.yaml`).
+
+Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
+dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
+conversation's summary.
+
 ## Per-owner holdout
 
 An owner in the `conversations-v3-holdout` rollout cohort keeps legacy intake for NEW captures at
@@ -167,11 +223,11 @@ recording's language and writes the result with `update_conversation_segments`. 
 recording pending and wakes reconcile, and the stored manual end cuts the window, so notes start
 without waiting for the batch merge and delivery. The batch record projection later replaces the
 provisional segments; once `record_projection_revision` is set the fast write is refused. Recordings
-of more than nine chunks (about 44 minutes) or eight units, partial records, custom STT, locked rows and
+of more than 36 chunks (about 2 h 58 min) or eight units, partial records, custom STT, locked rows and
 private rows are skipped. `CONVERSATIONS_V3_FAST_FINISH_CHUNKED` (default `on`) splits each unit into
 chunks of at most five minutes, cut at retained-audio silences where possible and otherwise at even
-offsets with a 3 s overlap, and sends them to the provider concurrently on the six-worker
-`fast_finish_chunk` pool: four in flight, three for a recording over 20 minutes. Only audio over 20
+offsets with a 3 s overlap, and sends them to the provider concurrently on the sixteen-worker
+`fast_finish_chunk` pool: four in flight, twelve for a recording over 20 minutes. Only audio over 20
 minutes makes a pass long, never its chunk count; a long pass takes its own pass slot, so it never holds
 a short Finish's slot, and a short Finish waits up to 10 s for a slot instead of answering `busy`. Length,
 canary and cap refusals are counted before any slot is taken. Each chunk asks the batch privacy fence
@@ -224,8 +280,16 @@ the `v3-recording-rotation` rollout cohort (`scripts/rollout_cohort.py --add`, n
 rotates every v3 owner. Changing the env rolls backend-listen. The successor opens
 first and the archive retargets late frames to it, so the sealed recording's custody
 is final before it seals. A rotation-sealed recording carries
-`v3_rotation_cap_seconds`; only then does a later recording still capturing (under
-the cap) or sealed and untranscribed (up to 15 minutes) hold its stretch open. The
+`v3_rotation_cap_seconds`; then a later recording still capturing (under
+the cap) or sealed and untranscribed (up to 15 minutes) holds its stretch open.
+Under `CONVERSATIONS_V3_CAPTURE_CONTINUITY`, a recording whose server seal came
+within 90 s of its last line (a reconnect cut the speech; quiet seals come later)
+holds the last stretch holding it, whichever device spoke last, for the next batch
+recording from the same device opened within 90 s of that line. The hold lasts up to
+15 minutes while that recording captures, then, if it closed in that window, up to
+15 minutes after its first close (5 after the Finish request on it). It ends once it is
+proven silent or batch projection stamps its latest seal landed
+(`record_units_landed_seal_at`, written with the sibling completion). The
 two-hour cap still bounds each resulting window. Missing transcript is not
 proof of acoustic silence; qualify transcript completeness separately.
 
@@ -255,10 +319,26 @@ outline and the loaded source claims cover the complete merge.
 before its estimated encoded `transcript_segments` (enhanced encryption included) passes
 900 KiB, below Firestore's 1,048,487-byte per-field limit. Splits use the duration cap's
 continuation path; only unpublished windows split, and locked rows keep their boundaries.
+The estimate over-counts ordinary speech several times, so its budget is 2 x 900 KiB, and a part also ends
+before its speaker evidence, counted exactly as the speaker storage's timing fallback writes it, passes 95% of
+that fallback's hard caps (or a segment id it already holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
+written; a stretch with a row over 768 KiB field or 900 KiB document is planned with main's 900 KiB budget
+(`event=v3_transcript_size_check`), never shrinking a published row unless that row would then pass Firestore's hard
+limits: an open card then loses its stored extent and outline protection and is cut by main's 900 KiB budget and its topics,
+as main would (`outcome=recut`). A locked row appends late speech as
+on main unless the grown row would pass Firestore's hard limits or lose speaker evidence; then it keeps the new turns
+inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`), shown on Home
+as their owner is, whatever their classification (`v3_home_owner`); when only evidence overflows, speech Home would
+hide as its own row stays on the visible row, each turn with its own placement where the storage's capacity rules
+keep it at no cost to the row's (one real-codec check of the committed bytes; bytes past a hard limit send those
+turns to visible continuations instead, never a park). A continuation never takes its owner's End; its owner is read
+by id on narrow loads, and the link clears once the owner is deleted. If even that
+passes a hard limit the row grows as on main and the commit parks.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder
-and backfill runners.
+and backfill runners: planning, late appends and the writer are then main's, with only the commit's staged hard-limit
+guard.
 
 The cap budgets `transcript_segments` only. A finished row that predates it, a source recording
 already at 1 MiB, or recording aliases can still fill a document. `CONVERSATIONS_V3_SIZE_QUARANTINE`

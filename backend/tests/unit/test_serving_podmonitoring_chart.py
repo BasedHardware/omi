@@ -104,9 +104,6 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                 'omi_fallback_total',
                 'omi_stt_cost_routing_ignored_deaths_total',
                 'omi_firestore_billed_reads_by_origin_total',
-                'omi_episode_compose_seconds_bucket',
-                'omi_episode_compose_seconds_sum',
-                'omi_episode_compose_seconds_count',
             }
         )
         for name in names:

@@ -6,6 +6,7 @@
 // cooldown and UI intents must all reach the same request owner or concurrent
 // passes double-upload (app/lib/services/capture/OWNERSHIP.md,
 // app/lib/services/wals/CUSTODY.md).
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
 import 'package:omi/services/wals/wal_derived_views.dart';
@@ -36,6 +37,8 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/utils/audio_player_utils.dart';
 import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/sync/offline_processing_display.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
 enum WalStatusFilter { pending, synced, corrupted }
@@ -343,8 +346,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   // Computed properties for backward compatibility
   List<Wal> get missingWals => derivedWals.missing;
-  int get missingWalsInSeconds =>
-      missingWals.isEmpty ? 0 : missingWals.map((val) => val.seconds).reduce((a, b) => a + b);
+
+  /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
+  int get missingWalsInSeconds => missingWals.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
   /// These are files that need to be downloaded from the hardware device
@@ -423,6 +427,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _audioPlayerUtils.addListener(_onAudioPlayerStateChanged);
     _rateLimitWasActive = SyncRateLimiter.instance.isLimited;
     SyncRateLimiter.instance.addListener(_onRateLimiterChanged);
+    UploadHealth.instance.addListener(_onUploadHealthChanged);
     initialized = _initializeProvider();
   }
 
@@ -516,6 +521,18 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       onDurableChunk: coordinator.wakeForRingChunk,
     );
   }
+
+  void _onUploadHealthChanged() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  /// Uploads keep failing with a server or account error ([UploadHealth]); display only.
+  bool get uploadsFailing => UploadHealth.instance.failing();
+
+  /// Audio is moving from the pendant to this phone right now: the only time the app says
+  /// "Catching up" (ruling David 2026-11-29).
+  bool get isPendantTransferActive =>
+      _syncState.phase == SyncPhase.downloadingFromDevice || isRingDownloading || isSdCardSyncing || isFlashPageSyncing;
 
   void _onRateLimiterChanged() {
     if (_isDisposed) return;
@@ -1703,8 +1720,26 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     unawaited(_keepAlive.releaseAll());
     _audioPlayerUtils.removeListener(_onAudioPlayerStateChanged);
     SyncRateLimiter.instance.removeListener(_onRateLimiterChanged);
+    UploadHealth.instance.removeListener(_onUploadHealthChanged);
     WaveformUtils.clearCache();
     _walService.unsubscribe(this);
     super.dispose();
+  }
+}
+
+/// The one status every sync surface reads; see [AudioPipelineStatus]. An extension so test and
+/// audit fakes only provide the three inputs it reads.
+extension SyncPipelineStatusView on SyncProvider {
+  /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
+  AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {
+    final transfer = isPendantTransferActive;
+    return AudioPipelineStatus.of(
+      rows ?? derivedWals.pendingWork,
+      transferActive: transfer,
+      uploadsFailing: uploadsFailing,
+      online: online,
+      ringSeconds: transfer ? readyRingSeconds : 0,
+      nowSeconds: nowSeconds,
+    );
   }
 }

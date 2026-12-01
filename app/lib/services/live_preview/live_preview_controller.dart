@@ -260,6 +260,11 @@ class LivePreviewController extends ChangeNotifier {
   /// A conversation was ended at [endedAt] (the instant the End request carries): from now on [lines]
   /// holds only words spoken at or after it, split per word.
   void cutAtEnd(DateTime endedAt) {
+    if (_cutHolds > 0) {
+      final held = _heldCut;
+      if (held == null || endedAt.isAfter(held)) _heldCut = endedAt;
+      return;
+    }
     final cut = _cutAt;
     if (cut != null && !endedAt.isAfter(cut)) return;
     _cutAt = endedAt;
@@ -267,6 +272,25 @@ class LivePreviewController extends ChangeNotifier {
     if (_endCuts.length > _maxEndCuts) _endCuts.removeRange(0, _endCuts.length - _maxEndCuts);
     _merged = null;
     notifyListeners();
+  }
+
+  // Experimental design: a page that is ending its conversation keeps its words until it has closed.
+  int _cutHolds = 0;
+  DateTime? _heldCut;
+
+  /// The page whose End was tapped keeps showing the words it shows: a cut that arrives while it holds
+  /// waits for the returned release (the page closing, or its End failing). Releasing twice is safe.
+  VoidCallback holdEndCut() {
+    _cutHolds++;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      if (--_cutHolds > 0) return;
+      final held = _heldCut;
+      _heldCut = null;
+      if (held != null) cutAtEnd(held);
+    };
   }
 
   // Vendor stream lines (display only, never stored), kept apart from the phone's own.
@@ -333,11 +357,13 @@ class LivePreviewController extends ChangeNotifier {
   /// Whether this client may declare `local_preview=enabled` (kill switch).
   Future<bool> requestAllowed() => _requestAllowed();
 
-  // Why the recogniser runs: the server's grant ([admit]), or, under reliability experiment
-  // `vendor_recognizer_on_opened_app`, capture being active with the app in front ([setFrontCapture]).
-  // It stops when neither holds. Without the experiment only the grant is ever set.
+  // Why the recogniser runs: the server's grant ([admit]); under reliability experiment
+  // `vendor_recognizer_on_opened_app`, capture being active with the app in front ([setFrontCapture]);
+  // or a screen showing live words of its own ([setScreenCapture], onboarding's first conversation).
+  // It stops when none holds. Without the experiment or such a screen only the grant is ever set.
   bool _grantAdmitted = false;
   bool _frontAdmitted = false;
+  bool _screenAdmitted = false;
 
   /// The recogniser runs (also) because capture is active and the app is in front.
   bool get frontAdmitted => _frontAdmitted;
@@ -351,7 +377,20 @@ class LivePreviewController extends ChangeNotifier {
     liveWordsLog?.call('own_recogniser_front', {'active': active, 'granted': _grantAdmitted, 'phase': _phase.name});
     if (active) {
       if (_phase == LivePreviewPhase.inactive) _begin(language);
-    } else if (!_grantAdmitted) {
+    } else if (!_grantAdmitted && !_screenAdmitted) {
+      _end();
+    }
+  }
+
+  /// A screen that shows live words of its own (onboarding's first conversation) is listening, or no
+  /// longer. Starts the recogniser without the server's grant, display only: audio routing and the
+  /// `local_preview` declaration are not touched, and the server's transcript stays the record.
+  void setScreenCapture(bool active, {required String language}) {
+    if (_screenAdmitted == active) return;
+    _screenAdmitted = active;
+    if (active) {
+      if (_phase == LivePreviewPhase.inactive) _begin(language);
+    } else if (!_grantAdmitted && !_frontAdmitted) {
       _end();
     }
   }
@@ -431,7 +470,7 @@ class LivePreviewController extends ChangeNotifier {
   void revoke() {
     _grantAdmitted = false;
     // Capture in front keeps the recogniser (reliability experiment vendor_recognizer_on_opened_app).
-    if (_frontAdmitted) return;
+    if (_frontAdmitted || _screenAdmitted) return;
     _end();
   }
 
@@ -449,6 +488,7 @@ class LivePreviewController extends ChangeNotifier {
     final hadState = _phase != LivePreviewPhase.inactive || _lines.isNotEmpty || _vendorLines.isNotEmpty;
     _grantAdmitted = false;
     _frontAdmitted = false;
+    _screenAdmitted = false;
     _generation++;
     _phase = LivePreviewPhase.inactive;
     _stopEngine();
@@ -459,6 +499,7 @@ class LivePreviewController extends ChangeNotifier {
     _unansweredSince = null;
     _unansweredWords = 0;
     _cutAt = null;
+    _heldCut = null;
     _endCuts.clear();
     _heard.clear();
     _lastSettleAt = null;

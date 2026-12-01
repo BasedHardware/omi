@@ -42,6 +42,7 @@ DUE_FIELDS = frozenset(
         'projection_finish_due_at',
         'projection_followup_due_at',
         'record_dead_letter_deadline_at',
+        'overflow_due_at',
     }
 )
 
@@ -255,7 +256,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         200,
         'projection sweep or bounded continuation',
         'Migrate to durable projection wake and qualified due readers',
-        '316ffc0964dd270cd73c7e019125723cbeb88f64819d217463e68535975269c0',
+        'e811d9226d9c81815460dc77a77ea86e876fb8434c5e274db74faffdb08003e4',
     ),
     'database.batch_pipeline_store.protected_capture_page': _legacy(
         'Capture window enforces service cohort while availability is checked locally',

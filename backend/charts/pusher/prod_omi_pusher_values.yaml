@@ -127,23 +127,6 @@ env:
     value: "true"
   - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
     value: "true"
-  - name: EPISODE_COMPOSER_CONTEXT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSER_DETAIL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
-    value: "false"
-  # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set "on".
-  - name: EPISODES_ENABLED
-    value: "off"
   - name: HOME_SETTLED_EMPTY_WIRE_ENABLED
     value: "true"
   - name: CONVERSATION_NOTES_SCALED_DETAIL_ENABLED
@@ -198,8 +181,6 @@ env:
     value: "true"
   - name: HOME_TRANSCRIPTION_MAX_AGE_SECONDS
     value: "86400"
-  - name: HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED
-    value: "true"
   - name: HOME_PROCESSING_MAX_AGE_SECONDS
     value: "21600"
   # lead2 88ba4d: pusher train, canary one pod before fleet expansion.
@@ -254,16 +235,12 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_STOP_PCM_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_SYNC_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
-  - name: AUDIO_ARCHIVE_STOP_PCM_PERCENT
-    value: "0"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
     value: "0"
   - name: AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT
@@ -353,6 +330,10 @@ env:
     value: "true"
   - name: CAPTURE_GROUP_CONTAINMENT_MODE
     value: "off"
+  - name: NOTES_PACKET_V2_MODE
+    value: "off"
+  - name: CALLS_RECAP_MODE
+    value: "off"
   - name: LIFECYCLE_V2_MODE
     value: "shadow"
   - name: LIFECYCLE_V2_MODE_SERVE_PERCENT
@@ -421,7 +402,7 @@ env:
   - name: SPEAKER_GROUPING_SHADOW_PERCENT
     value: "0"
   - name: SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: ""
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: BUCKET_OBJECT_LAKE
@@ -465,9 +446,9 @@ env:
   - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
     value: "true"
   - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: ""
   - name: TRANSCRIPTION_SHADOW_PERCENT
-    value: "5"
+    value: "0"
   - name: TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS
     value: "1200"
   - name: CONVERSATION_RELEVANCE_JEV_PERCENT

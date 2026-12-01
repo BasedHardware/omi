@@ -63,6 +63,7 @@ identity (`prod-operator` tier for prod).
 ```bash
 python scripts/omi_flags.py --project <flag-project> list
 python scripts/omi_flags.py --project <flag-project> preview mobile-batch-upload-hold --active --rollout 5 --platforms ios
+python scripts/omi_flags.py --project <flag-project> --database <flag-database> set mobile-batch-upload-hold --rollout 0 --reason "rollback" --dry-run
 python scripts/omi_flags.py --project <flag-project> import-posthog            # dry run
 python scripts/omi_flags.py --project <flag-project> import-posthog --apply --keys screen_task_jev_gate
 python scripts/omi_flags.py --project <flag-project> set screen_activity_lossless_sync --rollout 25 --reason "ramp" --mirror-posthog
@@ -72,6 +73,13 @@ python scripts/omi_flags.py --project <flag-project> delete screen_task_jev_gate
 ```
 
 - Only registry `kind: posthog` keys can be written; `experiment` keys stay on PostHog.
+- `set --dry-run` prints one JSON receipt for the current snapshot. It includes
+  the full flag, metadata, and audit document paths and fields, plus the global
+  version before and after the proposed write. `writes_sha256` hashes the UTF-8
+  JSON `writes` array with sorted keys, compact separators, and ASCII escapes.
+  Each invocation generates its own timestamp and audit ID. Dry-run skips the
+  prompt and leaves Firestore, Redis, and PostHog unchanged. Applicable live
+  preflight checks still run and send their diagnostics to stderr.
 - `import-posthog` converts active rows with one unconditioned group (percentage and
   `true` payload). Inactive rows, targeting conditions and multivariate rows need a
   hand-written rule.

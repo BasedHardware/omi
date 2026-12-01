@@ -70,7 +70,7 @@ Future<void> _launchMidOnboarding(WidgetTester tester, Map<String, Object> store
   SharedPreferencesUtil().uid = _uid;
   SharedPreferencesUtil().aiConsentGiven = true;
   SharedPreferencesUtil().onboardingCompleted = false;
-  await SharedPreferencesUtil().saveInt('onboarding/pocket/resumeStep/$_uid', 1); // Pocket's pairing step
+  await SharedPreferencesUtil().saveInt('onboarding/pocket/v3/resumeStep/$_uid', 4); // Pocket's pairing step
   for (final entry in stored.entries) {
     final value = entry.value;
     if (value is bool) await SharedPreferencesUtil().saveBool(entry.key, value);

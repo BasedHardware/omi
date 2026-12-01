@@ -202,6 +202,21 @@ def entries():
             body_digest='293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
         ),
         DriverEntry(
+            'database.batch_pipeline_store.aged_ready',
+            domains={'namespace': namespaces},
+            neutrals={
+                'now': (1.0, 'due-clock bound operand only'),
+                'limit': (100, 'bounded page size only'),
+            },
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.aged_ready',
+            covered_by=('database.batch_pipeline_store.aged_ready',),
+            reason='thin adapter forwards the client, namespace, cutoff and page bound',
+            expect_observed=False,
+            body_digest='62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
+        ),
+        DriverEntry(
             'utils.batch_pipeline.redrive_scope.owner_jobs',
             base={'collection': ref_collection('batch_pipeline_prod_jobs'), 'uid': 'synthetic-owner'},
             neutrals={
@@ -361,6 +376,7 @@ def entries():
             neutrals={
                 'limit': (100, 'bounded page size only'),
                 'include_outbox': (False, 'reports a subset of the existing page without changing query shape'),
+                'snapshots': ({}, 'collects already returned snapshots without changing query shape'),
             },
         ),
         DriverEntry(
@@ -383,19 +399,19 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.projection_pending',
             covered_by=('database.batch_pipeline_store.projection_page',),
-            reason='legacy first-page adapter discards the cursor only',
+            reason='legacy first-page adapter discards the cursor and forwards the snapshot output',
             expect_observed=False,
-            body_digest='52cc913cca9086557133a8f7118b9980ce5f13649897207fafcfa221513a5629',
+            body_digest='f29f4cb63365f045480c42e81c86a59f7f4aef335442835039d801b6e58fe7de',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_page',
             covered_by=('database.batch_pipeline_store.projection_page',),
-            reason='store adapter forwards namespace, limit, cursor, drain states and clocks',
+            reason='store adapter forwards namespace, limit, cursor, drain states, clocks and snapshot output',
             expect_observed=False,
             # Re-reviewed for the scoped dual-clock composition: both clock cutoffs and
             # async exclusion are forwarded unchanged to the recorded projection_page driver.
             # Clock-order exclusivity and finish-only exclusion stay in the query builder.
-            body_digest='4284286d5c06295eaea7b2bd915d0bdc5028bd24534e0426f08fd384b055e628',
+            body_digest='8d8e799134cfbd6471a820d0a4eb6fdf76162f6c8b93457756a1496aeec45e7d',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_page_with_outbox',
@@ -414,9 +430,9 @@ def entries():
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.projection_pending',
             covered_by=('database.batch_pipeline_store.projection_page',),
-            reason='thin store adapter forwards namespace and bounded page size unchanged',
+            reason='thin store adapter forwards namespace, bounded page size and snapshot output',
             expect_observed=False,
-            body_digest='351a3ea949d6033cf3f2003805681af4af223cd0db4a12dc2869e70fb2a74d59',
+            body_digest='4f0082bd3a8c3ca62b45d3695d6459a60a9ebe22f076ac95d42867d22ad9f761',
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreTransaction.first_pending',

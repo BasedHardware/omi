@@ -21,7 +21,6 @@ from utils.conversations import phase_shadow as _phase_shadow  # pyright: ignore
 from utils.conversations import (
     processing_metrics as _retry_metrics,  # pyright: ignore[reportUnusedImport]  # noqa: F401
 )
-from utils.episodes import metrics as _episode_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
 from utils.observability import (
     speaker_evidence_erasure as _evidence_erasure,  # pyright: ignore[reportUnusedImport]  # noqa: F401
 )
@@ -579,8 +578,6 @@ JEV_DECISION_LABELS = {
             'capture_same_scene',
             'capture_resummary',
             'conversation_smart_merge',
-            'episode_boundary',
-            'episode_boundary_f',
         }
     ),
     'outcome': frozenset(

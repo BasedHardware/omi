@@ -115,6 +115,15 @@ Future<ProviderLinkResult> resolveProviderCredentialCollision({
   return ProviderLinkResult(destinationUid: destinationUid, anonymousSourceMigration: anonymousSourceMigration);
 }
 
+/// A session minted by the local-dev harness: the principal and its fresh, unforced ID token.
+typedef LocalDevMintedToken = ({String uid, String token, DateTime? expirationTime});
+
+/// Fetches a harness custom token for a uid (local_dev only).
+typedef LocalDevCustomTokenFetcher = Future<String> Function(String uid);
+
+/// Signs in with a harness custom token and reads the resulting ID token.
+typedef LocalDevTokenSignIn = Future<LocalDevMintedToken?> Function(String customToken);
+
 class AuthService {
   static final AuthService _instance = AuthService._internal();
   static AuthService get instance => _instance;
@@ -128,7 +137,11 @@ class AuthService {
         _prepareSiriSignOut = SiriIntegration.current.prepareForSignOut,
         _siriPreparationTimeout = const Duration(seconds: 2),
         _firebaseAuthOverride = null,
-        _authorizeProviderLinkOverride = null;
+        _authorizeProviderLinkOverride = null,
+        _localDevProfileBuild = kLocalDevProfileBuild,
+        _localDevCustomTokenOverride = null,
+        _localDevTokenSignInOverride = null,
+        _clock = DateTime.now;
 
   @visibleForTesting
   AuthService.forTesting({
@@ -141,6 +154,10 @@ class AuthService {
     Duration siriPreparationTimeout = const Duration(seconds: 2),
     FirebaseAuth? firebaseAuth,
     Future<AuthCredential> Function(String provider)? authorizeProviderLink,
+    bool localDevProfileBuild = false,
+    LocalDevCustomTokenFetcher? localDevCustomToken,
+    LocalDevTokenSignIn? localDevTokenSignIn,
+    DateTime Function()? clock,
   })  : _tokenGateway = tokenGateway,
         _refreshAttemptTimeout = refreshAttemptTimeout ?? _defaultRefreshAttemptTimeout,
         _refreshDelay = refreshDelay ?? _defaultRefreshDelay,
@@ -149,7 +166,11 @@ class AuthService {
         _prepareSiriSignOut = prepareSiriSignOut ?? (() async {}),
         _siriPreparationTimeout = siriPreparationTimeout,
         _firebaseAuthOverride = firebaseAuth,
-        _authorizeProviderLinkOverride = authorizeProviderLink;
+        _authorizeProviderLinkOverride = authorizeProviderLink,
+        _localDevProfileBuild = localDevProfileBuild,
+        _localDevCustomTokenOverride = localDevCustomToken,
+        _localDevTokenSignInOverride = localDevTokenSignIn,
+        _clock = clock ?? DateTime.now;
 
   /// Replaces the production Firebase token gateway on the **singleton** for
   /// the local hermetic journey lane (SCA-488).
@@ -201,6 +222,15 @@ class AuthService {
   final Duration _siriPreparationTimeout;
   final FirebaseAuth? _firebaseAuthOverride;
   final Future<AuthCredential> Function(String provider)? _authorizeProviderLinkOverride;
+
+  /// A `--dart-define=OMI_APP_PROFILE=local_dev` build ([kLocalDevProfileBuild]).
+  final bool _localDevProfileBuild;
+
+  /// Test stand-ins for the two I/O steps of [_recoverLocalDevSession]: the harness HTTP round trip
+  /// and the Firebase custom-token sign-in.
+  final LocalDevCustomTokenFetcher? _localDevCustomTokenOverride;
+  final LocalDevTokenSignIn? _localDevTokenSignInOverride;
+  final DateTime Function() _clock;
   FirebaseAuth get _firebaseAuth => _firebaseAuthOverride ?? FirebaseAuth.instance;
 
   Future<void> _prepareSiriBestEffort() async {
@@ -465,30 +495,73 @@ class AuthService {
   void _scheduleLocalDevRecovery() {
     if (Env.profile != AppEnvironmentProfile.localDev) return;
     if (_localDevRecoveryInFlight) return;
+    final notBefore = _localDevRecoveryNotBefore;
+    // A stack that is down fails every request; one attempt per interval, not one per failure.
+    if (notBefore != null && _clock().isBefore(notBefore)) return;
+    // Re-mint the principal that is signed in now, and only while it still is: a sign-out or an
+    // account switch that lands during the HTTP round trip must win.
+    final uid = _tokenGateway.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final generation = _sessionGeneration;
     _localDevRecoveryInFlight = true;
 
     unawaited(
       Future<void>.delayed(Duration.zero, () async {
         try {
           Logger.debug('local-dev: refresh failed, re-minting a session out of band');
-          final credential = await signInWithLocalDevToken();
-          final user = credential?.user;
-          if (user == null) return;
-          // Unforced: sign-in just populated a fresh token, so read the cached one
-          // rather than re-entering the forced-refresh path that just failed.
-          final token = await user.getIdToken();
-          if (token == null || token.isEmpty) return;
-          SharedPreferencesUtil().authToken = token;
-          _sessionExpired = false;
-          markAuthenticatedUser(user.uid);
-          Logger.debug('local-dev: session re-minted; the next request will use it');
+          if (await _recoverLocalDevSession(uid, generation)) {
+            Logger.debug('local-dev: session re-minted; the next request will use it');
+          }
         } catch (e) {
           Logger.debug('local-dev: re-mint failed: $e');
         } finally {
           _localDevRecoveryInFlight = false;
+          _localDevRecoveryNotBefore = _clock().add(localDevRecoveryInterval);
         }
       }),
     );
+  }
+
+  /// Minimum gap between two local-dev re-mint attempts.
+  @visibleForTesting
+  static const Duration localDevRecoveryInterval = Duration(seconds: 10);
+  DateTime? _localDevRecoveryNotBefore;
+
+  /// True when [uid] was re-minted. False when the session moved on first (sign-out, another
+  /// account, an expired session) or the sign-in produced another principal.
+  Future<bool> _recoverLocalDevSession(String uid, int generation) async {
+    bool stillCurrent() =>
+        !_sessionExpired && _tokenGateway.currentUser?.uid == uid && _sessionGeneration == generation;
+
+    final customToken = await (_localDevCustomTokenOverride ?? _fetchLocalDevCustomToken)(uid);
+    if (!stillCurrent()) return false;
+    final minted = await runAccountMutation(() async {
+      // Checked again inside the mutation queue, right before the side effect: a sign-out queued
+      // ahead of this has completed by now, and must not be undone.
+      if (!stillCurrent()) return null;
+      return (_localDevTokenSignInOverride ?? _signInWithLocalDevCustomToken)(customToken);
+    });
+    if (minted == null || minted.uid != uid || _tokenGateway.currentUser?.uid != uid) return false;
+    if (minted.token.isEmpty) return false;
+    SharedPreferencesUtil().authToken = minted.token;
+    // Without the expiry, the cached token reads as expired and the next check refreshes (and
+    // fails, and re-mints) again.
+    SharedPreferencesUtil().tokenExpirationTime = minted.expirationTime?.millisecondsSinceEpoch ?? 0;
+    _sessionExpired = false;
+    markAuthenticatedUser(uid);
+    return true;
+  }
+
+  /// The Firebase side of a re-mint. Reads the token sign-in just populated, unforced, rather than
+  /// re-entering the forced-refresh path that just failed.
+  Future<LocalDevMintedToken?> _signInWithLocalDevCustomToken(String customToken) async {
+    final credential = await _firebaseAuth.signInWithCustomToken(customToken);
+    final user = credential.user;
+    if (user == null) return null;
+    final result = await user.getIdTokenResult();
+    final token = result.token;
+    if (token == null || token.isEmpty) return null;
+    return (uid: user.uid, token: token, expirationTime: result.expirationTime);
   }
 
   Future<AuthTokenResult> refreshIdToken() {
@@ -544,6 +617,11 @@ class AuthService {
     }
     if (lastRetryableFailure is AuthTokenTransientFailure) {
       _recordRefreshFailure(failureClass: lastRetryableFailure.failureClass, code: lastRetryableFailure.code);
+      // local_dev build only: authenticated requests refresh through here, not through
+      // [getIdToken], so without this the only re-mint attempt is the one startup makes. If that
+      // one ran while iOS was still blocking the local network, every later request (and every
+      // Try Again) kept failing on the same dead refresh.
+      if (_localDevProfileBuild) _scheduleLocalDevRecovery();
     } else if (lastRetryableFailure is AuthTokenMissingToken) {
       _recordRefreshFailure(failureClass: 'missing_token');
     }
@@ -786,6 +864,16 @@ class AuthService {
       throw StateError('Local development sign-in is only available in the local_dev profile.');
     }
 
+    final customToken = await _fetchLocalDevCustomToken(uid);
+    final credential = await runAccountMutation(() => _firebaseAuth.signInWithCustomToken(customToken));
+    await _updateUserPreferences(credential, 'local_dev');
+    Logger.debug('Local development sign-in successful');
+    return credential;
+  }
+
+  /// The harness half of a local-dev sign-in: a custom token for [uid], fetched only once the Auth
+  /// emulator is reachable too.
+  Future<String> _fetchLocalDevCustomToken(String uid) async {
     final response = await http.post(
       Uri.parse('${Env.authApiBaseUrl}v1/auth/local-dev/custom-token'),
       headers: {'Content-Type': 'application/x-www-form-urlencoded'},
@@ -825,11 +913,7 @@ class AuthService {
         'Cannot reach the local Firebase Auth emulator. Connect the iPhone to the same Wi-Fi as the Mac and build with OMI_DEV_HOST set to the Mac address.',
       );
     }
-
-    final credential = await runAccountMutation(() => _firebaseAuth.signInWithCustomToken(customToken));
-    await _updateUserPreferences(credential, 'local_dev');
-    Logger.debug('Local development sign-in successful');
-    return credential;
+    return customToken;
   }
 
   Future<UserCredential> _signInWithOAuthCredentials(Map<String, dynamic> oauthCredentials) async {
