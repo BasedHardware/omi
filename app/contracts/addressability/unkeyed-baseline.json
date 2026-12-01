@@ -110,7 +110,6 @@
   "app/lib/pages/onboarding/permissions/permissions_checker.dart": 3,
   "app/lib/pages/onboarding/permissions/permissions_widget.dart": 3,
   "app/lib/pages/onboarding/primary_language/primary_language_widget.dart": 6,
-  "app/lib/pages/onboarding/speech_profile_widget.dart": 8,
   "app/lib/pages/onboarding/wrapper.dart": 3,
   "app/lib/pages/payments/payments_page.dart": 1,
   "app/lib/pages/payments/stripe_connect_setup.dart": 6,

@@ -143,7 +143,7 @@ def added_read_keys(root: Path, base: str, reads: list[Read], known: set[str]) -
             ).get_matching_blocks()
             for offset in range(count)
         }
-        existing = Counter((read.key, read.line) for read in extract_file_reads(old_path, previous, known))
+        existing = Counter((read.key, read.line) for read in extract_file_reads(old_path, previous, known, scan_all=True))
         for read in current_reads:
             identity = (read.key, matching_lines.get(read.line))
             if existing[identity]:

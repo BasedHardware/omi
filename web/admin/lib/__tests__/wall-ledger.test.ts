@@ -9,6 +9,7 @@ import {
   parseLedgerLines,
   parseMarginDaily,
 } from "../services/finops-ledger";
+import { settledLedgerPlans } from "../wall-ledger-plans";
 import {
   LEDGER_REFRESH_MS,
   ledgerAllInByDay,
@@ -173,7 +174,12 @@ describe("ledger reads", () => {
       currentBasis: true,
       mrrUsd: null,
     });
-    expect(parseLedger("")).toEqual({ lines: [], margin: [] });
+    expect(parseLedger("")).toEqual({
+      lines: [],
+      margin: [],
+      plans: [],
+      planSegments: [],
+    });
   });
 
   it("parses rows, keeping missing numbers null (never 0)", () => {
@@ -835,5 +841,68 @@ describe("ledger freshness and refresh", () => {
     expect(read).toHaveBeenCalledTimes(6);
     await at(t3 + 61_000 + 121_000 + LEDGER_REFRESH_MS + min);
     expect(read).toHaveBeenCalledTimes(7);
+  });
+});
+
+describe("settled plan allocation", () => {
+  it("uses both matching costs and gaps an incomplete, duplicate or mixed run", () => {
+    const day = "2026-11-26";
+    const ledger: LedgerHistory = {
+      lines: dayLines(day),
+      margin: [marginDay(day, { variableCents: 30_000, allInCents: 50_000 })],
+      plans: [
+        {
+          day,
+          segment: "plus",
+          runId: "run",
+          component: "ledger_variable_total",
+          usd: 250,
+        },
+        {
+          day,
+          segment: "plus",
+          runId: "run",
+          component: "ledger_all_in_total",
+          usd: 400,
+        },
+        {
+          day,
+          segment: "unattributed",
+          runId: "run",
+          component: "ledger_variable_total",
+          usd: 50,
+        },
+        {
+          day,
+          segment: "unattributed",
+          runId: "run",
+          component: "ledger_all_in_total",
+          usd: 100,
+        },
+      ],
+      planSegments: [
+        { day, segment: "plus", mrrUsd: 30440 },
+        { day, segment: "unattributed", mrrUsd: 0 },
+      ],
+    };
+    const settled = ledgerAllInByDay(ledger);
+    expect(settledLedgerPlans(ledger, settled).get(day)?.get("plus")).toEqual({
+      variable: 25_000,
+      allIn: 40_000,
+      mrr: 30440,
+    });
+
+    const plans = ledger.plans!;
+    for (const bad of [
+      plans.slice(1),
+      [plans[1], ...plans.slice(1)],
+      [{ ...plans[0], runId: "other" }, ...plans.slice(1)],
+      [{ ...plans[0], usd: 250.01 }, ...plans.slice(1)],
+      [],
+    ]) {
+      expect(
+        settledLedgerPlans({ ...ledger, plans: bad }, settled).has(day)
+      ).toBe(false);
+    }
   });
 });

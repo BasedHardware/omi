@@ -3267,9 +3267,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recordAudioConversations => '录制音频对话';
 
   @override
-  String get microphoneAccessDescription => 'Omi 需要麦克风访问权限来录制您的对话并提供转录。';
-
-  @override
   String get screenRecording => '屏幕录制';
 
   @override
@@ -3514,9 +3511,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get reconnecting => '重新连接中…';
-
-  @override
-  String get recordingPaused => '录音已暂停';
 
   @override
   String get recordingActive => '录音活跃';
@@ -4609,16 +4603,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enable => '启用';
 
   @override
-  String get storeAudioOnPhone => '将音频存储在手机上';
+  String get storeAudioOnPhone => '在手机上保留音频';
 
   @override
   String get on => '开启';
 
   @override
-  String get storeAudioDescription => '将所有音频录音存储在手机本地。禁用时，仅保留上传失败的文件以节省存储空间。';
-
-  @override
-  String get enableLocalStorage => '启用本地存储';
+  String get storeAudioDescription => '近期对话可直接从手机即时播放。Omi 会保留最近 7 天的音频，最多 2 GB，并始终保留尚未上传的音频。选择“始终”即可保留所有音频。';
 
   @override
   String get cloudStorageEnabled => '云存储已启用';
@@ -6855,9 +6846,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get searchTranscriptOrSummary => '搜索转录或摘要';
 
   @override
-  String get myGoal => '我的目标';
-
-  @override
   String get appNotAvailable => '糟糕！您正在寻找的应用似乎不可用。';
 
   @override
@@ -7591,7 +7579,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingTitleOmi => '开启Omi';
 
   @override
-  String get pairingDescOmi => '按住设备直到振动以开机。';
+  String get pairingDescOmi => '按住按钮，直到 Omi 振动。红灯表示设备已开启并准备好配对。';
 
   @override
   String get pairingTitleOmiDevkit => '将Omi DevKit设置为配对模式';
@@ -9196,7 +9184,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingEndConversation => '结束对话';
 
   @override
-  String get deviceOnboardingEndConversationDesc => '保存并结束当前对话';
+  String get deviceOnboardingEndConversationDesc => '保存此对话并开始新对话';
 
   @override
   String get deviceOnboardingMuteUnmute => '静音 / 取消静音';
@@ -9226,10 +9214,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingIntroTitle => '了解你的 Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle => '试试实时转录、提问和双击快捷方式。';
+  String get deviceOnboardingIntroSubtitle => '快速上手指南。';
 
   @override
-  String get deviceOnboardingIntroDuration => '大约 1 分钟';
+  String get deviceOnboardingIntroDuration => '约 2 分钟';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -9742,91 +9730,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memoryGraph => '记忆图谱';
-
-  @override
-  String guidedVoiceExperience(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'unavailable': 'Voice transcription is unavailable right now. Type your answer instead.',
-        'type': 'Type Your Answer Instead',
-        'typing': 'Your answer',
-        'heard': 'Here\'s what I heard',
-        'transcribing': 'Got it, transcribing…',
-        'confirm': 'Use This Answer',
-        'answer': 'Save Answer',
-        'retry': 'Try Speaking Again',
-        'title': 'Here\'s what I\'ll remember',
-        'question': 'What should I focus on this week?',
-        'fallback': 'I’ll use these to help you.',
-        'thinking': 'Thinking about your answers…',
-        'failed': 'We couldn\'t transcribe that answer. You can type it instead or try speaking again.',
-        'engine': 'The microphone couldn\'t start. Try again or type your answer instead.',
-        'retryTranscription': 'Retry transcription',
-        'namePrompt': 'My name is ___, and I usually ___.',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String voiceIntroduction(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'title': 'Let Omi get to know you',
-        'intro':
-            'Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.',
-        'hint': 'Say the whole sentence and finish it in your own words.',
-        'name': 'My name is ___, and I spend most of my time ___.',
-        'work': 'Right now, I am working on ___.',
-        'enjoy': 'Outside of that, I really enjoy ___.',
-        'food': 'My favorite food is ___.',
-        'remember': 'Something I would like help remembering is ___.',
-        'day': 'A good day for me includes ___.',
-        'another': 'Try Another Prompt',
-        'start': 'Start Speaking',
-        'skipPrompt': 'Skip Question',
-        'captured': 'Voice sample captured',
-        'silence': 'Take your time. Speak toward your phone microphone.',
-        'audio': 'Audio detected',
-        'review': 'Here is what I heard',
-        'reviewHint': 'Uncheck anything you don\'t want saved.',
-        'saveVoice': 'Save Voice Profile',
-        'savingVoice': 'Saving your voice profile…',
-        'savedVoice': 'Voice profile saved',
-        'voiceLater': 'Set Up My Voice Later',
-        'keep': 'Save Selected Answers',
-        'without': 'Continue Without Saving Answers',
-        'savedMemories': 'Your memories are saved',
-        'short': 'We need a little more audio. Add one more sentence; your earlier answers are safe.',
-        'addSample': 'Add Another Sentence',
-        'uploadError': 'Your voice profile could not be saved. Retry with the same recording, or set it up later.',
-        'memoryError': 'Some answers could not be saved. Saved items are safe; retry to save the rest.',
-        'transcriptionError': 'We could not transcribe that answer. Try again, keep speaking, or skip this question.',
-        'noMemories': 'You can tell Omi more about yourself whenever you like.',
-        'voiceOnlyHint': 'You can skip any personal prompt and talk about something else.',
-        'goalPrompt': 'Right now my number one goal is to ___.',
-        'savedGoal': 'Your goal is saved',
-        'goalError':
-            'Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.',
-        'goalLong': 'Shorten your goal to 500 characters or fewer, then try again.',
-        'voiceUnavailable':
-            'Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.',
-        'saveFinish': 'Save and Finish',
-        'retryRemaining': 'Retry Remaining',
-        'saveHint': 'Saves your voice profile and checked answers.',
-        'savedAll': 'Your introduction is saved.',
-        'continueSaved': 'Continue With What Is Saved',
-        'reviewAnswers': 'Review Answers',
-        'originalGoal': 'Use Original Wording',
-        'savingAnswers': 'Saving your answers…',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
 
   @override
   String voiceRecognitionStatus(String status) {
@@ -10843,11 +10746,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get speakerTagPromptPlayClip => '播放片段';
-
-  @override
-  String speakerTagPromptProgress(int current, int total) {
-    return '$current/$total';
-  }
 
   @override
   String get speakerTagPromptSaveVoicesTitle => '记住你命名的人的声音';
@@ -13184,11 +13082,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialBilledYearly => '按年计费';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return '节省 $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return '以 $price 开始';
   }
@@ -13266,7 +13159,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => '等待此手机上传';
 
   @override
-  String get syncDetailsTranscribing => '已上传，等待服务器';
+  String get syncDetailsTranscribing => '正在转写';
 
   @override
   String get syncDetailsAudioFiles => '音频文件';
@@ -13391,12 +13284,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => '点按以修复';
-
-  @override
-  String get homePendingTitle => '对话正在生成';
-
-  @override
-  String get homePendingCatchingUp => '正在处理之前的音频';
 
   @override
   String get onTheWayTitle => '处理中';
@@ -14353,11 +14240,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncRejectionTooLarge => '过大';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '手机上还有$duration';
-  }
-
-  @override
   String get syncCardUploadsPaused => '上传已暂停片刻 — 将自动恢复';
 
   @override
@@ -14389,12 +14271,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => '打开实况文本';
-
-  @override
-  String get deviceCatchUpOnItsWay => '在路上';
-
-  @override
-  String get deviceCatchUpWhenOnline => '联网后';
 
   @override
   String get onTheWayUploadsByItself => '自动上传。录音到达后，对话会自动补全。';
@@ -14727,11 +14603,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => '正在安全录制';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '还有 $duration 的录音待处理';
-  }
 
   @override
   String get onTheWayDetailsForSupport => '支持详情';
@@ -15649,24 +15520,230 @@ class AppLocalizationsZh extends AppLocalizations {
   String get storageClearFailed => '删除失败，请重试。';
 
   @override
-  String get syncDetailsBeingChecked => '来自已录制的对话，正在检查';
+  String get syncDetailsBeingChecked => '已保存对话的备份副本';
 
   @override
-  String get deviceCheckingCopies => '检查中';
+  String get consentPromisesTitle => '您的对话始终属于您';
 
   @override
-  String get deviceCheckingCopiesCaption => '已录制的对话';
+  String get consentPromiseEncrypted => '传输和存储时均已加密。';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration 检查中';
+  String get consentPromiseOpenSource => 'Omi 是开源的，任何人都可以查看它的功能。';
+
+  @override
+  String get consentPromiseDeleteAnytime => '您可以随时删除任意对话或全部数据。';
+
+  @override
+  String get consentPromiseNoTraining => '我们的 AI 合作伙伴不会使用您的对话训练模型。';
+
+  @override
+  String get permissionPrimingBlocked => '此功能已在“设置”中关闭。请前往“设置”开启后使用。';
+
+  @override
+  String get permissionPrimingNotificationsTitle => '后续事项准备好后立即通知您';
+
+  @override
+  String get permissionPrimingNotificationsBody => 'Omi 会发送对话摘要、任务提醒和来自您应用的回复。您可以随时在“设置”中更改此项。';
+
+  @override
+  String get permissionPrimingNotificationsCta => '允许通知';
+
+  @override
+  String get permissionPrimingNotificationsSample => '您与 Sam 的聊天：有 3 条后续消息待发送';
+
+  @override
+  String get permissionPrimingLocationTitle => '记住事情发生的地点';
+
+  @override
+  String get permissionPrimingLocationBody => 'Omi 会记录每段对话发生的地点，方便您之后按地点查找。您可以随时在“设置”中更改此项。';
+
+  @override
+  String get permissionPrimingLocationCta => '允许访问位置信息';
+
+  @override
+  String get permissionPrimingLocationSample => '与 Sam 喝咖啡 · 市中心';
+
+  @override
+  String get permissionPrimingBackgroundTitle => '让 Omi 在后台持续运行';
+
+  @override
+  String get pairingHavingTrouble => '遇到问题？';
+
+  @override
+  String get pairingHoldCloseTitle => '将 Omi 靠近手机';
+
+  @override
+  String get pairingLookingForOmi => '正在查找您的 Omi…';
+
+  @override
+  String get pairingConnecting => '正在连接…';
+
+  @override
+  String get pairingConnected => '已连接';
+
+  @override
+  String get pairingPickerClosed => '配对窗口已关闭。';
+
+  @override
+  String get pairingReadyTitle => '您的 Omi 已准备就绪';
+
+  @override
+  String get firstMemoryListeningDevice => '正在通过 Omi 收听';
+
+  @override
+  String get firstMemoryListeningPhone => '正在通过手机收听';
+
+  @override
+  String get firstMemoryMicrophoneNeeded => 'Omi 需要使用麦克风才能听到您的声音。';
+
+  @override
+  String get firstMemoryAllowMicrophone => '允许使用麦克风';
+
+  @override
+  String get firstMemoryCouldNotStart => 'Omi 无法开始收听。您可以暂时跳过此步骤。';
+
+  @override
+  String get firstMemoryFreeTalkTitle => '告诉 Omi 您这一周的情况';
+
+  @override
+  String get firstMemoryFreeTalkDevice => '直接说就好。您的 Omi 已在收听，无需按任何按钮。';
+
+  @override
+  String get firstMemoryFreeTalkPhone => '直接说就好。目前 Omi 正通过手机收听。';
+
+  @override
+  String get firstMemoryFreeTalkHints => '例如：您在忙什么、平时喜欢做什么，或这周要见谁。';
+
+  @override
+  String get firstMemoryTranscriptPlaceholder => '您说的话会显示在这里。';
+
+  @override
+  String get pairingAddDevice => '添加设备';
+
+  @override
+  String get pairingAddDeviceHint => '打开设备并将其靠近手机，然后轻点“添加设备”。';
+
+  @override
+  String get pairingLookingForDevice => '正在查找您的设备…';
+
+  @override
+  String get pairingConnectFailed => '无法连接。检查指示灯是否为红色、设备是否在手机旁边，或选择其他设备。';
+
+  @override
+  String get pairingPickerUnavailable => '无法打开配对窗口。请稍后重试。';
+
+  @override
+  String get pairingSetupFailed => '设置未完成。请将设备靠近手机，然后重试。';
+
+  @override
+  String get deviceOnboardingSkipStep => '跳过此步骤';
+
+  @override
+  String get voiceProfileNotesOnTheWay => '您的笔记即将显示在首页';
+
+  @override
+  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请先结束录制，然后再回来教 Omi 认识您的声音。';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return '后退 $seconds 秒';
   }
 
   @override
-  String get onTheWayCheckingTitle => '检查中';
+  String playbackSkipForward(String seconds) {
+    return '前进 $seconds 秒';
+  }
 
   @override
-  String get onTheWayCheckingFootnote => '您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。';
+  String speakerTalkTime(String duration) {
+    return '发言时长 $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return '播放 $time 处的片段';
+  }
+
+  @override
+  String get speakerClipStop => '停止播放片段';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return '将速度调至 $speed';
+  }
+
+  @override
+  String get deviceCatchUpFromOmi => '来自您的 Omi';
+
+  @override
+  String get deviceNotUploading => '未在上传';
+
+  @override
+  String get deviceSafeOnPhone => '安全保存在此手机上';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '正在上传 $duration';
+  }
+
+  @override
+  String get onTheWayMovingFromOmi => '正在将音频从您的 Omi 传输到这部手机。音频到达后，对话会陆续显示。';
+
+  @override
+  String get uploadsNotGoingThrough => '上传未成功';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音安全保存在此手机上。Omi 会自动重试。',
+      one: '1 条录音安全保存在此手机上。Omi 会自动重试。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => '无法上传';
+
+  @override
+  String get localAudioKeepRecent => '最近 7 天';
+
+  @override
+  String get localAudioKeepAlways => '始终';
+
+  @override
+  String get localAudioKeepRecentSubtitle => '近期对话可即时播放。最多 2 GB。';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => '所有录音都会保留在这部手机上。';
+
+  @override
+  String get syncCardNoNewRecordings => '没有需要同步的新录音';
+
+  @override
+  String get deviceAlsoCatchingUp => '也在从您的 Omi 传输';
+
+  @override
+  String localAudioKeepDays(int days) {
+    return '$days 天';
+  }
+
+  @override
+  String get localAudioKeepUntilDeleted => '直到您删除';
+
+  @override
+  String get localAudioKeepCurrentSubtitle => '当前设置。选择下方选项即可更改。';
+
+  @override
+  String get localAudioKeepRecentConfirmTitle => '只保留最近 7 天的音频？';
+
+  @override
+  String get localAudioKeepRecentConfirmMessage => '这部手机上超过 7 天的音频将被移除。您的对话仍会保留，Omi 保存在云端的音频也会保留。';
+
+  @override
+  String get localAudioKeepRecentConfirmAction => '移除较早的音频';
 
   @override
   String homeLockedTitle(int count) {
@@ -15721,4 +15798,96 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => '检查我的 Omi';
+
+  @override
+  String get firstMemoryKeepTalking => '继续说…';
+
+  @override
+  String get firstMemoryGotYourVoice => '已识别你的声音';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/月';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return '按年计费，$price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return '节省 $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '免费 $days 天，之后 $perMonth/月，按年收取 $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => '已保存。已开始新对话。';
+
+  @override
+  String get deviceOnboardingDoubleTapMute => '静音 / 取消静音';
+
+  @override
+  String get pairingWakeStepPress => '按住按钮，直到 Omi 振动。';
+
+  @override
+  String get pairingWakeStepLight => '查看红灯是否常亮或闪烁。红灯表示设备已开启并准备好配对。已经亮红灯了？那就可以了。';
+
+  @override
+  String get pairingWakeStepClose => '将设备放在手机旁边，然后点按“继续”。';
+
+  @override
+  String get pairingChooseDifferentDevice => '选择其他设备';
+
+  @override
+  String get pairingStillConnecting => '仍在连接…检查指示灯是否为红色，并确认设备就在手机旁边。';
+
+  @override
+  String get pairingSwitchingDevice => '正在停止此设备…';
+
+  @override
+  String get pairingHelpTitle => '配对帮助';
+
+  @override
+  String get pairingHelpLightTitle => '指示灯含义';
+
+  @override
+  String get pairingHelpLightRed => '红色：已开启，准备配对';
+
+  @override
+  String get pairingHelpLightBlinking => '红灯闪烁：已开启，正在等待手机设置时钟';
+
+  @override
+  String get pairingHelpLightBlue => '蓝色：已连接到手机';
+
+  @override
+  String get pairingHelpLightOff => '没有灯光：设备已关闭或电量耗尽。请充电几分钟。';
+
+  @override
+  String get pairingHelpPowerTitle => '开启和关闭设备';
+
+  @override
+  String get pairingHelpTurnOn => '开启：按住按钮，直到 Omi 振动。';
+
+  @override
+  String get pairingHelpTurnOff => '关闭：按住按钮 3 秒。';
+
+  @override
+  String get pairingHelpWaitAfterOff => '刚关闭设备？请等待几秒后再重新开启。';
+
+  @override
+  String get pairingHelpStillTitle => '还是无法连接？';
+
+  @override
+  String get pairingHelpKeepClose => '将 Omi 放在手机旁边，并开启蓝牙。';
+
+  @override
+  String get pairingHelpRestart => '关闭 Omi 后再重新开启，然后重试。';
+
+  @override
+  String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
 }

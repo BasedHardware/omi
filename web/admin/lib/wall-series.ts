@@ -86,6 +86,7 @@ import {
   ledgerVariableMargin,
   tvCostSource,
 } from "./wall-ledger";
+import { settledLedgerPlans, planRevenue } from "./wall-ledger-plans";
 import { readLiveDoc } from "./wall-live-store";
 import {
   liveCostDays,
@@ -1362,7 +1363,7 @@ function ledgerHealthFrames(
     days: VARIABLE_MARGIN_SERIES_DAYS,
     targetPct: VARIABLE_MARGIN_TARGET * 100,
   });
-  const marginByPlan = marginFramesFromTotals(legs, allInByDay, now);
+  const marginByPlan = ledgerMarginFrames(legs.ledger, allInByDay);
   const through = marginByPlan.length
     ? String(marginByPlan.at(-1)!.date).slice(0, 10)
     : null;
@@ -1486,6 +1487,37 @@ function marginFramesFromTotals(
     rows.push(row);
   }
   return rows;
+}
+
+/** Same warehouse snapshot as the headline. A missing or revised plan run gaps the day. */
+function ledgerMarginFrames(
+  ledger: LedgerHistory | undefined,
+  allInByDay: ReadonlyMap<string, number>
+): Row[] {
+  const known = new Set<string>(MARGIN_PLANS);
+  const settled = settledLedgerPlans(ledger, allInByDay);
+  return Array.from(settled.entries()).map(([day, plans]) => {
+    const row: Row = { date: ts(day), allInTotal: round(allInByDay.get(day)!) };
+    for (const plan of MARGIN_PLANS) {
+      const allocation = plans.get(plan);
+      const cost = (allocation?.allIn ?? 0) / 100;
+      const revenue = planRevenue(allocation?.mrr ?? 0);
+      row[`${plan}Revenue`] = round(revenue);
+      row[`${plan}Cost`] = cost;
+      row[`${plan}VariableCost`] = (allocation?.variable ?? 0) / 100;
+      row[`${plan}Margin`] = round(revenue - cost);
+      row[`${plan}Pct`] =
+        revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
+    }
+    const other = Array.from(plans).filter(([plan]) => !known.has(plan));
+    row.unattributedCost = other.reduce((sum, [, p]) => sum + p.allIn, 0) / 100;
+    row.unattributedVariableCost =
+      other.reduce((sum, [, p]) => sum + p.variable, 0) / 100;
+    row.unattributedRevenue = round(
+      planRevenue(other.reduce((sum, [, p]) => sum + p.mrr, 0))
+    );
+    return row;
+  });
 }
 
 const shortDay = (day: string) =>
