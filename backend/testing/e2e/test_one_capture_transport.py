@@ -76,8 +76,9 @@ def test_silent_phone_session_start_and_renewal(client, test_uid, monkeypatch, r
         user.update({'private_cloud_sync_enabled': True, 'data_protection_level': 'standard'})
         sockets = install_streaming_stt_fake(monkeypatch)
 
+        # No audio is sent, so the codec is not under test: pcm8 needs no native decoder on the runner.
         with client.websocket_connect(
-            '/v4/listen?language=en&sample_rate=16000&codec=opus&source=omi&local_preview=enabled',
+            '/v4/listen?language=en&sample_rate=8000&codec=pcm8&source=omi&local_preview=enabled',
             headers={'Authorization': 'Bearer dev-token', 'X-App-Platform': 'ios'},
         ) as websocket:
             session = receive_until(websocket, is_conversation_session_event)
