@@ -73,6 +73,16 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
         batch.commit()
 
 
+def purge_enrichment_outbox(uid: str, client: Any) -> None:
+    """Erase this account's durable enrichment obligations, including parked Go work."""
+    query = client.collection('sync_reprocess_outbox').where(filter=FieldFilter('uid', '==', uid)).select([]).limit(450)
+    while page := list(query.stream()):
+        batch = client.batch()
+        for row in page:
+            batch.delete(row.reference)
+        batch.commit()
+
+
 @invalidate_around_write
 @suppress_during_account_erasure
 def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> dict:
@@ -149,6 +159,7 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
         user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
     purge_finalization_jobs(uid, client)
+    purge_enrichment_outbox(uid, client)
     purge_keyed_notes_attempts(uid, data_plane)
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 
