@@ -19,13 +19,12 @@ const _channel = MethodChannel('com.omi/live_preview_setup');
 const _settings = Key('live_preview_turn_on_live_text');
 
 class _IOSSetup extends LivePreviewSetup {
-  _IOSSetup({this.available = true, this.killed = false});
+  _IOSSetup({this.killed = false});
 
-  final bool available;
   final bool killed;
 
   @override
-  bool get supported => available;
+  bool get supported => true;
 
   @override
   Future<bool> enabled() async => supported && !killed;

@@ -90,7 +90,7 @@ class _FixtureState extends State<_Fixture> {
                   icon: const Icon(Icons.refresh),
                   onPressed: () {
                     _h.capture.cancelActiveVoiceSession();
-                    _h.tutorial..startOnboarding();
+                    _h.tutorial.startOnboarding();
                     setState(() => _continued = false);
                   }),
             ]),
