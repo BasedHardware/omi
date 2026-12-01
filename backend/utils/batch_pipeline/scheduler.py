@@ -107,6 +107,43 @@ def _append(tx: Transaction, control: dict, job: dict) -> None:
         tx.put('control', control_key, control)
 
 
+def unlink_ready_in_transaction(tx: Transaction, job: dict) -> bool:
+    """Take a ready ``job`` out of its owner's GPU FIFO; False (nothing written) if it is not linked.
+
+    A head leaves as a lease takes it in ``_pull_shard`` (the next unit becomes the head; an emptied
+    queue leaves its shard's ring), without DRR service: nothing ran on a GPU. A unit further back is
+    spliced out after its one ready predecessor, as ``_prefer_merge_head`` splices a promoted head.
+    For a caller that moves the unit to another stage in the same transaction (vendor overflow).
+    """
+    priority = int(job['priority'])
+    queue_key = f"{priority}_{job['owner_key']}"
+    queue = tx.get('queues', queue_key)
+    if not queue or not queue.get('head'):
+        return False
+    if queue['head'] != job['segment_id']:
+        previous = tx.ready_predecessor(job['owner_key'], priority, job['segment_id'])
+        if not previous or previous.get('state') != 'ready' or previous.get('next') != job['segment_id']:
+            return False
+        previous['next'] = job.get('next', '')
+        tx.put('jobs', previous['segment_id'], previous)
+        if queue.get('tail') == job['segment_id']:
+            queue['tail'] = previous['segment_id']
+        tx.put('queues', queue_key, queue)
+        return True
+    control_key = scheduler_control_key(job['owner_key'])
+    control = read_control(tx, control_key)
+    ring = control['rings'][str(priority)]
+    queue['head'] = job.get('next', '')
+    if not queue['head']:
+        queue.update(tail='', deficit=0.0, continuing=False)
+        while queue_key in ring:
+            ring.remove(queue_key)
+        control[field(priority, 'active')] = bool(ring)
+        tx.put('control', control_key, control)
+    tx.put('queues', queue_key, queue)
+    return True
+
+
 def _pool_allows(job: dict, max_seconds: float, shared_gpu: bool) -> bool:
     return within_unit_ceiling(job['duration_seconds'], max_seconds) and not (
         shared_gpu and job.get('unit_kind', 'conversation') != 'capture_span'

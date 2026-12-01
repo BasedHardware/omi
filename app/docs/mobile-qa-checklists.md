@@ -6,18 +6,19 @@ before relying on it; the owning tests are the source of truth.
 
 ## Testing mobile voice enrollment
 
-First-run speech-profile enrollment asks for a short sample about any topic.
-Its progress uses approximately five seconds of user transcript spans; the
-server still validates the uploaded WAV. Settings redo uses its existing
-sentence target. Run the provider and onboarding widget regressions from `app/`:
+Onboarding, Home's "Teach Omi your voice" card and Settings > Voice Profile
+share one screen (`TeachVoiceView`): free talk with a live transcript; the talk
+becomes a conversation and its audio the voice sample. Run the regressions from
+`app/`:
 
 ```bash
-flutter test test/providers/speech_profile_provider_test.dart test/widgets/speech_profile_onboarding_test.dart
+flutter test test/widgets/teach_voice_view_test.dart
 ```
 
-For device verification, use the dev flavor and dev backend. Check speaking,
-Skip, and upload failure on the actual onboarding step. Advancing through All
-Done is a navigation event; verify the upload result separately.
+For device verification, use the dev flavor and dev backend. Check talking,
+Skip, and the phone-microphone ask on the onboarding step and from Settings.
+Continue is a navigation event: verify the conversation on Home and the upload
+result (`GET /v3/speech-profile`) separately.
 
 ## Fleet telemetry for app contributors
 

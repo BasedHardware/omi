@@ -92,9 +92,12 @@ def test_walk_1200_segments_once_with_one_existing_read_per_page(stored, output_
     assert [s['segment_index'] for s in segments] == list(range(1200))
     assert len({s['speaker_key'] for s in segments if s['segment_index'] % 3 == 1}) == 1
     assert fetch.call_count == len(pages)
-    for call in fetch.call_args_list:
+    for index, call in enumerate(fetch.call_args_list):
         assert call.args == (OWNER, [CID])
-        assert call.kwargs == {'include_transcript': True, 'include_discarded': False, 'extra_field_paths': None}
+        expected = {'include_transcript': True, 'include_discarded': False, 'extra_field_paths': None}
+        if index:
+            expected['expected_transcript_revision'] = ''
+        assert call.kwargs == expected
 
 
 def test_char_budget_keeps_whole_segments_when_possible(stored):

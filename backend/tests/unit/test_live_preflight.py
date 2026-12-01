@@ -401,6 +401,87 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(result[2]['serving'], self.a[:7])
         self.assertEqual(result[2]['requires'], self.b[:7])
 
+    def test_pl523_pl870_role_image_cutover_proves_each_serving_arm(self):
+        self.write('backend/utils/rollout/runtime_percent.py', 'def write_ramp(): pass')
+        self.write('backend/config/reader.py', '"utils.rollout.runtime_percent"')
+        reader = self.commit('add the runtime reader')
+        self.write('backend/database/rollout_cohorts.py', 'RAMP_NAMES = ("batch-pipeline",)')
+        schema = self.commit('add the ramp name schema')
+        self.evidence['service']['status']['traffic'] = [
+            {'percent': 90, 'revisionName': 'backend-serving'},
+            {'percent': 10, 'revisionName': 'backend-canary'},
+        ]
+        digest = 'sha256:' + 'f' * 64
+        image = f'us-docker.pkg.dev/fixture/runtime/backend-api@{digest}'
+        canary = {'spec': {'containers': [{'image': image, 'env': []}]}}
+        run_fixture = self.runner
+        fetch_fixture = self.fetch
+
+        def runner(argv, **kwargs):
+            if argv[:5] == ['gcloud', 'run', 'revisions', 'describe', 'backend-canary']:
+                return subprocess.CompletedProcess(argv, 0, json.dumps(canary), '')
+            return run_fixture(argv, **kwargs)
+
+        def fetch(request, **kwargs):
+            path = urlparse(request.full_url).path
+            if '/manifests/' in path:
+                self.assertEqual(path, f'/v2/fixture/runtime/backend-api/manifests/{digest}')
+                self.assertIn('application/vnd.oci.image.manifest.v1+json', request.get_header('Accept'))
+            if '/blobs/' in path:
+                config_digest = self.evidence['manifest']['config']['digest']
+                self.assertEqual(path, f'/v2/fixture/runtime/backend-api/blobs/{config_digest}')
+            return fetch_fixture(request, **kwargs)
+
+        with patch.object(self, 'runner', runner), patch.object(self, 'fetch', fetch):
+            for current_image in ('backend', 'backend-api'):
+                with self.subTest(current_image=current_image):
+                    self.update(
+                        'backend/runtime_images.json',
+                        {
+                            'services': {
+                                'backend': {
+                                    'platform': 'cloud-run',
+                                    'image': 'backend-api',
+                                    'current_image': current_image,
+                                }
+                            }
+                        },
+                    )
+                    self.serving = schema
+                    serving = self.evidence['revision']['spec']['containers'][0]
+                    serving['image'] = f'gcr.io/based-hardware/{current_image}:unbound'
+                    config = self.evidence['config']['config']
+                    config['Labels'] = {'org.opencontainers.image.revision': schema}
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertTrue(ok, (token, detail))
+                    self.assertEqual(detail['oldest_serving'], schema[:7])
+                    scrape_query = 'up{job="cloud-run-application-metrics"}'
+                    self.assertEqual(
+                        self.queries,
+                        [scrape_query, f'timestamp({scrape_query})', 'omi_runtime_percent{name="batch-pipeline"}'],
+                    )
+
+                    self.queries.clear()
+                    self.refresh_scrape_timestamps(age=1200)
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertEqual((ok, token), (False, 'scrape_targets_missing'))
+                    self.assertEqual((detail['expected'], detail['missing'], detail['stale']), (1, 1, 1))
+                    self.assertEqual(self.queries, [scrape_query, f'timestamp({scrape_query})'])
+
+                    self.refresh_scrape_timestamps()
+                    self.queries.clear()
+                    config['Labels'] = {'org.opencontainers.image.revision': reader}
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertEqual((ok, token), (False, 'not_live'))
+                    self.assertEqual((detail['serving'], detail['requires']), (reader[:7], schema[:7]))
+                    self.assertFalse(self.queries)
+
+                    config['Labels'] = {}
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertEqual((ok, token), (False, 'commit_unbound'))
+                    self.assertEqual(detail['image'], digest.removeprefix('sha256:')[:12])
+                    self.assertFalse(self.queries)
+
     def test_traffic_arm_without_a_revision_is_unreadable(self):
         self.evidence['service']['status']['traffic'].append({'percent': 10})
         result = self.check()
@@ -518,6 +599,112 @@ class LivePreflightTest(unittest.TestCase):
         result = self.check()
         self.assertTrue(result[0], result[1])
         self.assertEqual(result[2]['series'], 1)
+
+    def pending_pod(self, name, node=None):
+        """A pod the deployment created; no node means the scheduler skipped it."""
+        spec = {'containers': [{'name': 'batch-pipeline-worker', 'image': 'batch-pipeline-worker'}]}
+        if node:
+            spec['nodeName'] = node
+        return {'metadata': {'name': name}, 'spec': spec, 'status': {'phase': 'Pending'}}
+
+    def test_unscheduled_pods_report_capacity_instead_of_missing_targets(self):
+        # The deployment's replica count includes pods the scheduler cannot place;
+        # they have no address and can never appear in a scrape, so counting them
+        # as expected refuses the job while every running pod is covered (SCA-5183).
+        pods = self.evidence['pods']['items']
+        pods.extend(self.pending_pod(f'batch-pipeline-worker-pending-{index}') for index in range(5))
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]},
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = self.check()
+        self.assertTrue(result[0], result[1])
+        self.assertIn(
+            'RAMP_PREFLIGHT NOTE scrape_capacity job=batch-pipeline-worker-metrics running=1'
+            ' unscheduled=5 starting=0',
+            output.getvalue(),
+        )
+
+    def test_scheduled_starting_pod_reports_capacity_without_refusing(self):
+        # A bound pod is not a target until it runs, but it is also not evidence
+        # that a covered target vanished.
+        pods = self.evidence['pods']['items']
+        pods.append(self.pending_pod('batch-pipeline-worker-starting-0', node='gke-prod-node-1'))
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]},
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = self.check()
+        self.assertTrue(result[0], result[1])
+        self.assertIn('running=1 unscheduled=0 starting=1', output.getvalue())
+
+    def test_no_running_target_refuses_even_with_a_fresh_series(self):
+        # A job keeps answering from the last series of a pod that is gone. With
+        # every pod still waiting there is no running target, so no per-pod
+        # coverage exists to grant and a fresh sibling series cannot stand in.
+        self.evidence['pods']['items'] = [
+            self.pending_pod(f'batch-pipeline-worker-pending-{index}') for index in range(3)
+        ]
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-gone'}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_no_running_target')
+        self.assertEqual((result[2]['unscheduled'], result[2]['starting'], result[2]['series']), (3, 0, 1))
+
+    def test_only_terminating_pods_refuse_even_with_a_fresh_series(self):
+        # F1: a pod on its way out contributes no target, so a runtime whose every
+        # pod is terminating must not fall through to the empty-expected sample
+        # check, where a departed pod's leftover series would pass the write.
+        pod = self.pending_pod('batch-pipeline-worker-terminating-0')
+        self.evidence['pods']['items'] = [pod]
+        self.gke_with_up_series([])
+        # Set after the helper, which rewrites metadata to name each fixture pod.
+        pod['metadata']['deletionTimestamp'] = '2026-11-30T17:00:00Z'
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': pod['metadata']['name']}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_no_running_target')
+        self.assertEqual(result[2]['pods'], 1)
+
+    def test_unknown_phase_pod_must_prove_coverage(self):
+        # F2: Unknown is what Kubernetes reports when a node stops answering for a
+        # pod that was serving, so it must still carry a fresh series instead of
+        # being folded into capacity.
+        pod = self.pending_pod('batch-pipeline-worker-unknown-0')
+        pod['status']['phase'] = 'Unknown'
+        self.evidence['pods']['items'] = [pod]
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-other'}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing']), (1, 1))
+
+    def test_target_with_unreadable_phase_still_requires_coverage(self):
+        # Only an explicit Pending/Unknown phase is capacity; a malformed pod
+        # cannot excuse a vanished target.
+        self.evidence['pods']['items'][0]['status'] = {}
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-other'}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing']), (1, 1))
 
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):

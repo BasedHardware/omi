@@ -159,6 +159,9 @@ class PgSimStore(SimStore):
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return self.pg.oldest_admissible_ready(priority, now)
 
+    def aged_ready(self, now: float, limit: int) -> list[dict]:
+        return self.pg.aged_ready(now, limit)
+
     def oldest_retry(self, priority: int) -> float | None:
         return self.pg.oldest_retry(priority)
 

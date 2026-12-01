@@ -144,6 +144,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                 interval: price.interval,
                 source: widget.source,
                 trialDays: trialDays,
+                currency: price.currency,
               );
       final outcome = await start(context, price, offer.tierId);
       if (mounted &&
@@ -344,9 +345,11 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                   (usage.playBilledPurchaser && selected?.trialDays == null);
               final currency = selected?.currency ?? 'usd';
               final zero = formatBillingPrice(0, currency);
-              final yearlySaving = yearly != null && monthly != null && monthly.amountMinor * 12 > yearly.amountMinor
-                  ? monthly.amountMinor * 12 - yearly.amountMinor
-                  : null;
+              // Stripe prices lead with a per-month amount so the two plans compare like for like; the
+              // yearly charge itself stays on the yearly card and in the terms above the button. Google
+              // Play readers see Play's own strings only, so nothing is computed next to them.
+              final perMonth = !usage.playBilledPurchaser;
+              final yearlySavingPercent = perMonth ? offer?.yearlySavingPercent : null;
               return Column(
                 children: [
                   Padding(
@@ -457,7 +460,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                                                 child: _PlanCard(
                                                   key: const Key('trial_paywall_monthly'),
                                                   title: l10n.billingMonthly,
-                                                  price: monthly.formatted,
+                                                  price: perMonth
+                                                      ? l10n.paywallTrialPerMonth(monthly.formattedPerMonth)
+                                                      : monthly.formatted,
                                                   footnote: l10n.paywallTrialBilledMonthly,
                                                   selected: !_yearly || yearly == null,
                                                   onTap: () => setState(() => _yearly = false),
@@ -469,17 +474,20 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                                                 child: _PlanCard(
                                                   key: const Key('trial_paywall_yearly'),
                                                   title: l10n.billingYearly,
-                                                  price: yearly.formatted,
-                                                  // Play gives no "twelve months" or "saving" string; computed
+                                                  price: perMonth
+                                                      ? l10n.paywallTrialPerMonth(yearly.formattedPerMonth)
+                                                      : yearly.formatted,
+                                                  // Play gives no "per month" or "saving" string; computed
                                                   // amounts are never shown next to Play's own prices.
-                                                  wasPrice: monthly == null || usage.playBilledPurchaser
+                                                  wasPrice: monthly == null || !perMonth || yearlySavingPercent == null
                                                       ? null
-                                                      : formatBillingPrice(monthly.amountMinor * 12, monthly.currency),
-                                                  footnote: l10n.paywallTrialBilledYearly,
-                                                  saving: yearlySaving == null || usage.playBilledPurchaser
+                                                      : monthly.formattedPerMonth,
+                                                  footnote: perMonth
+                                                      ? l10n.paywallTrialBilledYearlyAt(yearly.formatted)
+                                                      : l10n.paywallTrialBilledYearly,
+                                                  saving: yearlySavingPercent == null
                                                       ? null
-                                                      : l10n.paywallTrialSaveAmount(
-                                                          formatBillingPrice(yearlySaving, yearly.currency)),
+                                                      : l10n.paywallTrialSavePercent(yearlySavingPercent),
                                                   selected: _yearly || monthly == null,
                                                   onTap: () => setState(() => _yearly = true),
                                                 ),
@@ -504,7 +512,10 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                       children: [
                         if (selected != null) ...[
                           Text(
-                            selected.trialLabel(context, trialDays),
+                            perMonth && selected.interval == 'year'
+                                ? l10n.paywallTrialYearlyTerms(
+                                    trialDays, selected.formattedPerMonth, selected.formatted)
+                                : selected.trialLabel(context, trialDays),
                             key: const Key('trial_paywall_price_terms'),
                             textAlign: TextAlign.center,
                             style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
