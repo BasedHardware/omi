@@ -273,6 +273,38 @@ FIELD_SITES = {
             ('status', 'v3_open_locked', 'v3_process_pending', 'v3_unlocked'),
         ),
     ],
+    # A validated empty manual Finish settles its own Home row without derived effects.
+    'utils/conversations/v3/silent_finish.py': [
+        (
+            'rows_for_sources',
+            'status',
+            "'completed'",
+            (
+                '_v3_claims',
+                'created_at',
+                'data_protection_level',
+                'discarded',
+                'finished_at',
+                'home_hidden',
+                'home_hidden_reason',
+                'id',
+                'kind',
+                'manual_end',
+                'private_cloud_sync_enabled',
+                'recording_pieces',
+                'source',
+                'started_at',
+                'status',
+                'structured',
+                'sync_content_revision',
+                'terminal_no_derived_effects',
+                'tile_state',
+                'transcript_segments',
+                'v3_derived',
+                'v3_recording_ids',
+            ),
+        ),
+    ],
     'utils/conversations/v3/planner.py': [
         (
             'build',
