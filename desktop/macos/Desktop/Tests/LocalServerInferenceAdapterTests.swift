@@ -452,6 +452,30 @@ final class LocalServerInferenceAdapterTests: XCTestCase {
     let urls = await runtimeClient.recordedURLs()
     XCTAssertEqual(urls.count, 1, "undecodable output must not be retried")
   }
+
+  func testHttpErrorAndOkLogLinesCarryNoResponseBodyOrUntrustedFinishReason() {
+    let errorLine = LocalServerInferenceAdapter.httpErrorLogLine(status: 500, elapsedMs: 42, requestBytes: 1234)
+    XCTAssertTrue(errorLine.contains("http_500"))
+    XCTAssertTrue(errorLine.contains("elapsed_ms=42"))
+    XCTAssertTrue(errorLine.contains("request_bytes=1234"))
+    XCTAssertFalse(errorLine.contains("detail="), "server error bodies may echo prompt or meeting text")
+
+    let okKnown = LocalServerInferenceAdapter.okLogLine(
+      elapsedMs: 19, requestBytes: 512, promptTokens: 80, completionTokens: 24, finishReason: "stop")
+    XCTAssertTrue(okKnown.contains("finish=stop"))
+    XCTAssertTrue(okKnown.contains("prompt_tokens=80"))
+    XCTAssertTrue(okKnown.contains("completion_tokens=24"))
+
+    let okUntrusted = LocalServerInferenceAdapter.okLogLine(
+      elapsedMs: 19, requestBytes: 512, promptTokens: nil, completionTokens: nil,
+      finishReason: "secret transcript echo\ninjected")
+    XCTAssertFalse(okUntrusted.contains("secret transcript echo"))
+    XCTAssertTrue(okUntrusted.contains("finish=other"))
+
+    let okNil = LocalServerInferenceAdapter.okLogLine(
+      elapsedMs: 5, requestBytes: 64, promptTokens: nil, completionTokens: nil, finishReason: nil)
+    XCTAssertTrue(okNil.contains("finish=unknown"))
+  }
 }
 
 private func openaiEnvelope(_ content: String) throws -> Data {

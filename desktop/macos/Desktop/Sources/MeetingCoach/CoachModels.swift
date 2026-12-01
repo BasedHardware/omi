@@ -108,7 +108,7 @@ struct CoachCandidate: Codable, FetchableRecord, PersistableRecord, Identifiable
   static let databaseTableName = "candidate"
 
   var id: String
-  /// Stable dedup scope: `meeting:<id>` or `chat:<app bundle id>`.
+  /// Stable dedup scope: `meeting:<id>` or `chat:<app bundle id>` / `chat:<app bundle id>:<normalized room>`.
   var sourceKey: String
   var sourceKind: CoachSourceKind
   var meetingId: String?
@@ -123,8 +123,61 @@ struct CoachCandidate: Codable, FetchableRecord, PersistableRecord, Identifiable
   var fingerprint: String
   var state: CoachCandidateState
   var taskId: String?
+  /// Validated existing candidate ID in the same scope that this candidate semantically duplicates.
+  var canonicalCandidateId: String?
   var capturedAt: Date
   var createdAt: Date
+
+  static func chatSourceKey(appBundleID: String, roomTitle: String = "") -> String {
+    let room = CoachText.normalized(roomTitle)
+    return room.isEmpty ? "chat:\(appBundleID)" : "chat:\(appBundleID):\(room)"
+  }
+}
+
+/// A prior candidate in the same room/meeting scope passed to the local model as deduplication context.
+struct CoachPriorCandidate: Equatable, Sendable {
+  var id: String
+  var state: CoachCandidateState
+  var title: String
+  var quote: String
+}
+
+/// Editable draft for a pending candidate in the Review tab, shared between single-row and bulk actions.
+struct CoachCandidateDraft: Equatable, Sendable {
+  var candidateId: String
+  var title: String
+  var owner: String
+  var dueDate: String?
+
+  init(candidate: CoachCandidate) {
+    self.candidateId = candidate.id
+    self.title = candidate.title
+    self.owner = candidate.owner
+    self.dueDate = candidate.dueDate
+  }
+
+  init(candidateId: String, title: String, owner: String, dueDate: String?) {
+    self.candidateId = candidateId
+    self.title = title
+    self.owner = owner
+    self.dueDate = dueDate
+  }
+}
+
+/// A provenance entry attached to an accepted or linked task.
+struct CoachTaskSource: Codable, FetchableRecord, PersistableRecord, Equatable, Sendable, Identifiable {
+  static let databaseTableName = "task_source"
+
+  var id: String
+  var taskId: String
+  var candidateId: String?
+  var sourceKind: CoachSourceKind
+  var meetingId: String?
+  var evidenceId: String?
+  var sourceLabel: String
+  var sourceQuote: String?
+  var sourceCapturedAt: Date
+  var sourceRemoved: Bool
 }
 
 struct CoachTask: Codable, FetchableRecord, PersistableRecord, Identifiable, Equatable, Sendable {
@@ -147,17 +200,170 @@ struct CoachTask: Codable, FetchableRecord, PersistableRecord, Identifiable, Equ
   var sourceRemoved: Bool
 }
 
+/// Resolvable citation reference stored on chat answers and meeting recaps.
+/// Session turns carry both `meetingId` (session ID) and `turnId` (persisted segment ID)
+/// so a deleted session's turn reads as removed and never resolves to another turn.
+struct CoachCitationReference: Codable, Equatable, Hashable, Sendable, Identifiable {
+  var meetingId: String?
+  var turnId: String
+
+  var id: String { rawValue }
+
+  init(meetingId: String? = nil, turnId: String) {
+    let cleanMeeting = meetingId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    self.meetingId = cleanMeeting.isEmpty ? nil : cleanMeeting
+    self.turnId = turnId
+  }
+
+  init(rawValue: String) {
+    let parts = rawValue.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+    if parts.count == 2, !parts[0].isEmpty {
+      self.init(meetingId: String(parts[0]), turnId: String(parts[1]))
+    } else {
+      self.init(meetingId: nil, turnId: rawValue)
+    }
+  }
+
+  var rawValue: String {
+    if let meetingId, !meetingId.isEmpty {
+      return "\(meetingId)\t\(turnId)"
+    }
+    return turnId
+  }
+}
+
+/// Exact session-and-turn target for a navigable transcript citation.
+struct CoachCitationTarget: Codable, Equatable, Hashable, Sendable {
+  var meetingId: String
+  var turnId: String
+}
+
+/// Resolution of a citation reference against current persisted records.
+enum CoachResolvedCitation: Equatable, Sendable {
+  case turn(target: CoachCitationTarget, sessionTitle: String, text: String)
+  case chatQuote(id: String, sourceLabel: String, text: String)
+  case task(id: String, title: String)
+  case removed
+
+  var label: String {
+    switch self {
+    case .turn(_, let sessionTitle, let text):
+      "\(sessionTitle): \(text)"
+    case .chatQuote(_, let sourceLabel, let text):
+      "\(sourceLabel): \(text)"
+    case .task(_, let title):
+      "Task: \(title)"
+    case .removed:
+      "Source removed"
+    }
+  }
+
+  var navigationTarget: CoachCitationTarget? {
+    if case .turn(let target, _, _) = self { return target }
+    return nil
+  }
+
+  var isRemoved: Bool {
+    if case .removed = self { return true }
+    return false
+  }
+}
+
 struct CoachChatMessage: Codable, FetchableRecord, PersistableRecord, Identifiable, Equatable, Sendable {
   static let databaseTableName = "chatMessage"
 
   var id: String
   var role: CoachChatRole
   var text: String
-  /// Evidence and task IDs cited by an answer, newline-separated.
+  /// Persisted citation references (or legacy IDs) cited by an answer, newline-separated.
   var citations: String
   var createdAt: Date
 
-  var citationIDs: [String] { citations.split(separator: "\n").map(String.init) }
+  var citationReferences: [CoachCitationReference] {
+    citations.split(separator: "\n").map { CoachCitationReference(rawValue: String($0)) }
+  }
+
+  var citationIDs: [String] { citationReferences.map(\.turnId) }
+}
+
+struct CoachRecapItem: Codable, Equatable, Hashable, Sendable {
+  var text: String
+  var citations: [String]
+}
+
+/// One saved recap per meeting. Summary, decisions, and open questions cite
+/// speech segment IDs from that meeting.
+struct CoachRecap: Codable, FetchableRecord, PersistableRecord, Identifiable, Equatable, Sendable {
+  static let databaseTableName = "recap"
+
+  var id: String
+  var meetingId: String
+  var summary: String
+  /// Speech segment IDs cited by `summary`, newline-separated.
+  var citations: String
+  var decisions: String
+  var openQuestions: String
+  var createdAt: Date
+
+  var summaryCitationReferences: [CoachCitationReference] {
+    citations.split(separator: "\n").map { raw in
+      let parsed = CoachCitationReference(rawValue: String(raw))
+      return CoachCitationReference(meetingId: parsed.meetingId ?? meetingId, turnId: parsed.turnId)
+    }
+  }
+
+  var citationIDs: [String] { summaryCitationReferences.map(\.turnId) }
+  var summaryCitations: [String] { citationIDs }
+  var decisionItems: [CoachRecapItem] { Self.decode(decisions) }
+  var openQuestionItems: [CoachRecapItem] { Self.decode(openQuestions) }
+
+  func citationReferences(for item: CoachRecapItem) -> [CoachCitationReference] {
+    item.citations.map { raw in
+      let parsed = CoachCitationReference(rawValue: raw)
+      return CoachCitationReference(meetingId: parsed.meetingId ?? meetingId, turnId: parsed.turnId)
+    }
+  }
+
+  var allCitedSegmentIDs: [String] {
+    var seen = Set<String>()
+    var ordered: [String] = []
+    let allTurnIds =
+      citationIDs
+      + decisionItems.flatMap { citationReferences(for: $0).map(\.turnId) }
+      + openQuestionItems.flatMap { citationReferences(for: $0).map(\.turnId) }
+    for id in allTurnIds where seen.insert(id).inserted {
+      ordered.append(id)
+    }
+    return ordered
+  }
+
+  static func encode(_ items: [CoachRecapItem]) -> String {
+    String(data: (try? JSONEncoder().encode(items)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+  }
+
+  private static func decode(_ raw: String) -> [CoachRecapItem] {
+    (try? JSONDecoder().decode([CoachRecapItem].self, from: Data(raw.utf8))) ?? []
+  }
+}
+
+extension CoachRecap {
+  init(
+    id: String = UUID().uuidString,
+    meetingId: String,
+    summary: String,
+    citations: [String],
+    decisions: [CoachRecapItem] = [],
+    openQuestions: [CoachRecapItem] = [],
+    createdAt: Date = Date()
+  ) {
+    self.id = id
+    self.meetingId = meetingId
+    self.summary = summary
+    self.citations = citations.joined(separator: "\n")
+    self.decisions = Self.encode(decisions)
+    self.openQuestions = Self.encode(openQuestions)
+    self.createdAt = createdAt
+  }
 }
 
 enum CoachText {
@@ -194,5 +400,12 @@ enum CoachDay {
     let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     guard let date, string(from: date, calendar: calendar) == day else { return nil }
     return date
+  }
+
+  static func timestampString(from date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .short
+    return formatter.string(from: date)
   }
 }

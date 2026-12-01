@@ -35,6 +35,7 @@ struct CoachTaskChangeProposal: Equatable, Sendable {
 struct CoachAgentReply: Equatable, Sendable {
   var text: String
   var citations: [String]
+  var citationReferences: [CoachCitationReference] = []
   var proposal: CoachTaskChangeProposal?
 }
 
@@ -54,6 +55,7 @@ struct CoachLocalAgent: Sendable {
   {
     var observations: [String] = []
     var seenIds = Set<String>()
+    var seenEvidence: [String: CoachEvidenceHit] = [:]
     var seenTasks: [String: CoachTask] = [:]
     var reads = 0
     for _ in 0...Self.maxReads {
@@ -65,7 +67,10 @@ struct CoachLocalAgent: Sendable {
       case "find_evidence" where reads < Self.maxReads:
         reads += 1
         let hits = try store.searchEvidence(terms: Array(step.terms.prefix(4)), meetingId: nil, limit: Self.maxResults)
-        seenIds.formUnion(hits.map(\.id))
+        for hit in hits {
+          seenIds.insert(hit.id)
+          seenEvidence[hit.id] = hit
+        }
         observations.append(
           hits.isEmpty
             ? "find_evidence \(step.terms): no results"
@@ -82,16 +87,33 @@ struct CoachLocalAgent: Sendable {
       case "propose_task_change":
         guard let task = seenTasks[step.taskId] else { continue }
         guard let proposal = Self.proposal(step, for: task) else { continue }
-        return CoachAgentReply(text: step.answer, citations: [task.id], proposal: proposal)
+        return CoachAgentReply(
+          text: step.answer,
+          citations: [task.id],
+          citationReferences: [CoachCitationReference(meetingId: nil, turnId: task.id)],
+          proposal: proposal
+        )
       case "answer":
-        let citations = step.citations.filter { seenIds.contains($0) }
-        return CoachAgentReply(text: step.answer, citations: citations, proposal: nil)
+        var seenCited = Set<String>()
+        let citations = step.citations.filter { seenIds.contains($0) && seenCited.insert($0).inserted }
+        let references = citations.map { id -> CoachCitationReference in
+          if let hit = seenEvidence[id], hit.kind == .meeting, let meetingId = hit.meetingId {
+            return CoachCitationReference(meetingId: meetingId, turnId: hit.id)
+          }
+          return CoachCitationReference(meetingId: nil, turnId: id)
+        }
+        return CoachAgentReply(
+          text: step.answer, citations: citations, citationReferences: references, proposal: nil)
       default:
         continue
       }
     }
     return CoachAgentReply(
-      text: "I could not finish within the local step limit. Try a narrower question.", citations: [], proposal: nil)
+      text: "I could not finish within the local step limit. Try a narrower question.",
+      citations: [],
+      citationReferences: [],
+      proposal: nil
+    )
   }
 
   private func listTasks(_ list: String, now: Date) throws -> [CoachTask] {

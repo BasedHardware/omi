@@ -16,15 +16,16 @@ struct CoachRootView: View {
       if workspace.undoTask != nil {
         CoachBanner(text: "Task deleted.", action: ("Undo", workspace.undoDelete))
       }
-      TabView {
-        CoachSessionTab(workspace: workspace).tabItem { Text("Session") }
+      TabView(selection: $workspace.selectedTab) {
+        CoachSessionTab(workspace: workspace).tabItem { Text("Session") }.tag(CoachTab.session)
         CoachReviewTab(workspace: workspace, observer: workspace.chatObserver).tabItem {
           Text(workspace.pending.isEmpty ? "Review" : "Review (\(workspace.pending.count))")
         }
-        CoachTasksTab(workspace: workspace).tabItem { Text("Tasks") }
-        CoachChatTab(workspace: workspace).tabItem { Text("Chat") }
-        CoachShareTab(workspace: workspace).tabItem { Text("Share") }
-        CoachSettingsTab(workspace: workspace).tabItem { Text("Settings") }
+        .tag(CoachTab.review)
+        CoachTasksTab(workspace: workspace).tabItem { Text("Tasks") }.tag(CoachTab.tasks)
+        CoachChatTab(workspace: workspace).tabItem { Text("Chat") }.tag(CoachTab.chat)
+        CoachShareTab(workspace: workspace).tabItem { Text("Share") }.tag(CoachTab.share)
+        CoachSettingsTab(workspace: workspace).tabItem { Text("Settings") }.tag(CoachTab.settings)
       }
       .padding(OmiSpacing.md)
     }
@@ -66,19 +67,55 @@ private func coachTime(_ seconds: Double) -> String {
 
 private struct CoachTurnRow: View {
   let segment: CoachSegment
+  var isHighlighted = false
 
   var body: some View {
-    switch segment.kind {
-    case .speech:
-      VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-        Text("\(segment.channel.title) · \(coachTime(segment.startOffset))").scaledFont(size: OmiType.caption)
-          .foregroundStyle(Ink.secondary)
-        Text(segment.text).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary).textSelection(.enabled)
+    Group {
+      switch segment.kind {
+      case .speech:
+        VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
+          Text(
+            "\(segment.channel.title) · \(coachTime(segment.startOffset))\(isHighlighted ? " · Cited turn" : "")"
+          )
+          .scaledFont(size: OmiType.caption)
+          .foregroundStyle(isHighlighted ? Ink.primary : Ink.secondary)
+          Text(segment.text).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary).textSelection(.enabled)
+        }
+      case .gap:
+        Text(
+          "Missing \(segment.channel.title.lowercased()) audio \(coachTime(segment.startOffset))–\(coachTime(segment.endOffset))"
+        ).scaledFont(size: OmiType.caption).foregroundStyle(Ink.errorRed)
       }
-    case .gap:
-      Text(
-        "Missing \(segment.channel.title.lowercased()) audio \(coachTime(segment.startOffset))–\(coachTime(segment.endOffset))"
-      ).scaledFont(size: OmiType.caption).foregroundStyle(Ink.errorRed)
+    }
+    .padding(isHighlighted ? OmiSpacing.xs : 0)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(isHighlighted ? Ink.surface : Color.clear)
+    .border(isHighlighted ? Ink.hairline : Color.clear)
+  }
+}
+
+private struct CoachCitationRow: View {
+  @ObservedObject var workspace: CoachWorkspace
+  let reference: CoachCitationReference
+
+  var body: some View {
+    let resolved = workspace.resolveCitation(reference)
+    if resolved.navigationTarget != nil {
+      Button {
+        workspace.navigateToCitation(reference)
+      } label: {
+        Text(resolved.label)
+          .scaledFont(size: OmiType.caption)
+          .foregroundStyle(Ink.secondary)
+          .lineLimit(2)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .buttonStyle(.plain)
+    } else {
+      Text(resolved.label)
+        .scaledFont(size: OmiType.caption)
+        .foregroundStyle(Ink.secondary)
+        .lineLimit(2)
     }
   }
 }
@@ -92,23 +129,28 @@ private struct CoachSessionTab: View {
   @State private var examples = ""
   @State private var microphone = true
   @State private var systemAudio = true
-  @State private var expanded: String?
   @State private var deleting: CoachMeeting?
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: OmiSpacing.xl) {
-        switch workspace.session {
-        case .idle, .starting:
-          setup
-        case .live(let phase):
-          live(phase)
-        case .finishing:
-          Text("Saving the last turns…").foregroundStyle(Ink.secondary)
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: OmiSpacing.xl) {
+          switch workspace.session {
+          case .idle, .starting:
+            setup
+          case .live(let phase):
+            live(phase)
+          case .finishing:
+            Text("Saving the last turns…").foregroundStyle(Ink.secondary)
+          }
+          history
         }
-        history
+        .padding(OmiSpacing.lg)
       }
-      .padding(OmiSpacing.lg)
+      .onAppear { scrollToHighlightedTurn(proxy) }
+      .onChange(of: workspace.citationNavigationGeneration) { _, _ in
+        scrollToHighlightedTurn(proxy)
+      }
     }
     .confirmationDialog(
       "Delete this session?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
@@ -187,7 +229,13 @@ private struct CoachSessionTab: View {
         Spacer()
         Button("Stop", action: workspace.stopSession).buttonStyle(OmiButtonStyle(.destructive, size: .compact))
       }
-      ForEach(workspace.liveTurns) { CoachTurnRow(segment: $0) }
+      ForEach(workspace.liveTurns) { segment in
+        CoachTurnRow(
+          segment: segment,
+          isHighlighted: workspace.isTurnHighlighted(meetingId: segment.meetingId, turnId: segment.id)
+        )
+        .id(CoachCitationTarget(meetingId: segment.meetingId, turnId: segment.id))
+      }
     }
   }
 
@@ -199,21 +247,42 @@ private struct CoachSessionTab: View {
       ForEach(workspace.meetings.filter { $0.id != workspace.activeMeetingId }) { meeting in
         VStack(alignment: .leading, spacing: OmiSpacing.xs) {
           HStack {
-            Button(meeting.title) { expanded = expanded == meeting.id ? nil : meeting.id }
-              .buttonStyle(.plain).scaledFont(size: OmiType.body, weight: .medium)
+            Button(meeting.title) {
+              workspace.expandedMeetingId = workspace.expandedMeetingId == meeting.id ? nil : meeting.id
+            }
+            .buttonStyle(.plain).scaledFont(size: OmiType.body, weight: .medium)
             if meeting.state == .interrupted {
               Text("Interrupted").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
             }
             Spacer()
             extraction(meeting)
+            recapControl(meeting)
             Button("Delete") { deleting = meeting }.buttonStyle(OmiButtonStyle(.secondary, size: .compact))
           }
-          if expanded == meeting.id {
-            ForEach(workspace.segments(for: meeting.id)) { CoachTurnRow(segment: $0) }
+          if workspace.expandedMeetingId == meeting.id {
+            if let recap = workspace.recap(for: meeting.id) {
+              CoachRecapView(workspace: workspace, recap: recap)
+            }
+            ForEach(workspace.segments(for: meeting.id)) { segment in
+              CoachTurnRow(
+                segment: segment,
+                isHighlighted: workspace.isTurnHighlighted(meetingId: meeting.id, turnId: segment.id)
+              )
+              .id(CoachCitationTarget(meetingId: meeting.id, turnId: segment.id))
+            }
           }
         }
         Divider()
       }
+    }
+  }
+
+  private func scrollToHighlightedTurn(_ proxy: ScrollViewProxy) {
+    guard let target = workspace.highlightedCitation else { return }
+    proxy.scrollTo(target, anchor: .center)
+    DispatchQueue.main.async {
+      guard workspace.highlightedCitation == target else { return }
+      proxy.scrollTo(target, anchor: .center)
     }
   }
 
@@ -232,6 +301,63 @@ private struct CoachSessionTab: View {
       }
     }
   }
+
+  @ViewBuilder private func recapControl(_ meeting: CoachMeeting) -> some View {
+    if workspace.recapping.contains(meeting.id) {
+      Text("Generating recap…").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+    } else {
+      Button("Regenerate") {
+        workspace.expandedMeetingId = meeting.id
+        workspace.generateRecap(meetingId: meeting.id)
+      }
+      .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+    }
+  }
+}
+
+private struct CoachRecapView: View {
+  @ObservedObject var workspace: CoachWorkspace
+  let recap: CoachRecap
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: OmiSpacing.xs) {
+      Text("Recap").scaledFont(size: OmiType.caption, weight: .semibold).foregroundStyle(Ink.secondary)
+      Text("Summary").scaledFont(size: OmiType.caption, weight: .semibold).foregroundStyle(Ink.secondary)
+      Text(recap.summary).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary).textSelection(.enabled)
+      ForEach(recap.summaryCitationReferences) { reference in
+        CoachCitationRow(workspace: workspace, reference: reference)
+      }
+      Text("Decisions").scaledFont(size: OmiType.caption, weight: .semibold).foregroundStyle(Ink.secondary)
+      if recap.decisionItems.isEmpty {
+        Text("None").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+      } else {
+        ForEach(Array(recap.decisionItems.enumerated()), id: \.offset) { _, item in
+          VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
+            Text(item.text).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary).textSelection(.enabled)
+            ForEach(recap.citationReferences(for: item)) { reference in
+              CoachCitationRow(workspace: workspace, reference: reference)
+            }
+          }
+        }
+      }
+      Text("Open questions").scaledFont(size: OmiType.caption, weight: .semibold).foregroundStyle(Ink.secondary)
+      if recap.openQuestionItems.isEmpty {
+        Text("None").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+      } else {
+        ForEach(Array(recap.openQuestionItems.enumerated()), id: \.offset) { _, item in
+          VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
+            Text(item.text).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary).textSelection(.enabled)
+            ForEach(recap.citationReferences(for: item)) { reference in
+              CoachCitationRow(workspace: workspace, reference: reference)
+            }
+          }
+        }
+      }
+    }
+    .padding(OmiSpacing.sm)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Ink.surface)
+  }
 }
 
 // MARK: - Review
@@ -249,13 +375,46 @@ private struct CoachReviewTab: View {
           if workspace.pending.isEmpty {
             Text("Nothing to review. Tasks are proposed after a session ends or from a watched chat window.")
               .foregroundStyle(Ink.secondary)
+          } else {
+            bulkBar
+            ForEach(workspace.reviewGroups) { group in
+              CoachReviewGroupView(workspace: workspace, group: group)
+            }
           }
-          ForEach(workspace.pending) { CoachCandidateRow(workspace: workspace, candidate: $0) }
         }
         chatWindow
       }
       .padding(OmiSpacing.lg)
     }
+  }
+
+  private var bulkBar: some View {
+    let selectedCount = workspace.selectedPendingIds.count
+    let canAcceptSelected =
+      selectedCount > 0
+      && workspace.pending
+        .filter { workspace.selectedPendingIds.contains($0.id) }
+        .allSatisfy { !workspace.draft(for: $0).title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    return HStack(spacing: OmiSpacing.sm) {
+      Toggle(
+        "Select all (\(workspace.pending.count))",
+        isOn: Binding(
+          get: { workspace.allPendingSelected },
+          set: { _ in workspace.toggleSelectAllPending() })
+      )
+      Spacer()
+      Button(selectedCount > 0 ? "Accept Selected (\(selectedCount))" : "Accept Selected") {
+        workspace.acceptSelected()
+      }
+      .buttonStyle(OmiButtonStyle(.primary, size: .compact))
+      .disabled(!canAcceptSelected)
+      Button(selectedCount > 0 ? "Dismiss Selected (\(selectedCount))" : "Dismiss Selected") {
+        workspace.dismissSelected()
+      }
+      .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+      .disabled(selectedCount == 0)
+    }
+    .padding(.bottom, OmiSpacing.xs)
   }
 
   private var chatWindow: some View {
@@ -285,7 +444,7 @@ private struct CoachReviewTab: View {
         }
         .task { await loadWindows() }
       }
-      if let message = observer.status.message ?? windowError {
+      if let message = observer.lastErrorMessage ?? observer.status.message ?? windowError {
         Text(message).scaledFont(size: OmiType.caption).foregroundStyle(Ink.errorRed)
       }
     }
@@ -301,39 +460,122 @@ private struct CoachReviewTab: View {
   }
 }
 
+private struct CoachReviewGroupView: View {
+  @ObservedObject var workspace: CoachWorkspace
+  let group: CoachWorkspace.ReviewGroup
+  @State private var showDuplicates = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: OmiSpacing.xs) {
+      CoachCandidateRow(
+        workspace: workspace, candidate: group.primary, priorMatch: group.priorMatch, isNestedDuplicate: false)
+      if !group.duplicates.isEmpty {
+        Button(
+          showDuplicates
+            ? "Hide \(group.duplicates.count) duplicate proposal(s)"
+            : "Show \(group.duplicates.count) duplicate proposal(s)"
+        ) {
+          showDuplicates.toggle()
+        }
+        .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+        if showDuplicates {
+          VStack(alignment: .leading, spacing: OmiSpacing.sm) {
+            ForEach(group.duplicates) { duplicate in
+              CoachCandidateRow(
+                workspace: workspace, candidate: duplicate, priorMatch: group.primary, isNestedDuplicate: true)
+            }
+          }
+          .padding(.leading, OmiSpacing.md)
+        }
+      }
+      Divider()
+    }
+  }
+}
+
 private struct CoachCandidateRow: View {
   @ObservedObject var workspace: CoachWorkspace
   let candidate: CoachCandidate
-  @State private var title: String
-  @State private var owner: String
-  @State private var hasDue: Bool
-  @State private var due: Date
+  let priorMatch: CoachCandidate?
+  let isNestedDuplicate: Bool
 
-  init(workspace: CoachWorkspace, candidate: CoachCandidate) {
-    self.workspace = workspace
-    self.candidate = candidate
-    _title = State(initialValue: candidate.title)
-    _owner = State(initialValue: candidate.owner)
-    _hasDue = State(initialValue: candidate.dueDate != nil)
-    _due = State(initialValue: candidate.dueDate.flatMap { CoachDay.date(from: $0) } ?? Date())
+  private var draft: CoachCandidateDraft { workspace.draft(for: candidate) }
+
+  private var titleBinding: Binding<String> {
+    Binding(
+      get: { draft.title },
+      set: {
+        var updated = draft
+        updated.title = $0
+        workspace.setDraft(updated)
+      })
+  }
+
+  private var ownerBinding: Binding<String> {
+    Binding(
+      get: { draft.owner },
+      set: {
+        var updated = draft
+        updated.owner = $0
+        workspace.setDraft(updated)
+      })
+  }
+
+  private var hasDueBinding: Binding<Bool> {
+    Binding(
+      get: { draft.dueDate != nil },
+      set: { enabled in
+        var updated = draft
+        updated.dueDate = enabled ? (draft.dueDate ?? CoachDay.string(from: Date())) : nil
+        workspace.setDraft(updated)
+      })
+  }
+
+  private var dueBinding: Binding<Date> {
+    Binding(
+      get: { draft.dueDate.flatMap { CoachDay.date(from: $0) } ?? Date() },
+      set: { newDate in
+        var updated = draft
+        updated.dueDate = CoachDay.string(from: newDate)
+        workspace.setDraft(updated)
+      })
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-      Text("“\(candidate.quote)”").scaledFont(size: OmiType.body).italic().foregroundStyle(Ink.secondary)
-      Text(candidate.sourceLabel).scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
-      TextField("Task", text: $title)
+      HStack(alignment: .top, spacing: OmiSpacing.xs) {
+        Toggle(
+          "",
+          isOn: Binding(
+            get: { workspace.selectedPendingIds.contains(candidate.id) },
+            set: { workspace.setSelected(candidate.id, $0) })
+        )
+        .labelsHidden()
+        VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
+          Text("“\(candidate.quote)”").scaledFont(size: OmiType.body).italic().foregroundStyle(Ink.secondary)
+          Text("\(candidate.sourceLabel) · \(CoachDay.timestampString(from: candidate.capturedAt))")
+            .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+          if let priorMatch {
+            Text(duplicateDescription(priorMatch))
+              .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+          }
+        }
+      }
+      TextField("Task", text: titleBinding)
       HStack {
-        TextField("Owner", text: $owner).frame(maxWidth: 160)
-        Toggle("Due", isOn: $hasDue)
-        if hasDue { DatePicker("", selection: $due, displayedComponents: .date).labelsHidden() }
+        TextField("Owner", text: ownerBinding).frame(maxWidth: 160)
+        Toggle("Due", isOn: hasDueBinding)
+        if draft.dueDate != nil {
+          DatePicker("", selection: dueBinding, displayedComponents: .date).labelsHidden()
+        }
       }
       HStack {
         Button("Accept") {
-          workspace.accept(candidate, title: title, owner: owner, dueDate: hasDue ? CoachDay.string(from: due) : nil)
+          let current = draft
+          workspace.accept(candidate, title: current.title, owner: current.owner, dueDate: current.dueDate)
         }
         .buttonStyle(OmiButtonStyle(.primary, size: .compact))
-        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+        .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let similar = workspace.similarTasks(to: candidate)
         if !similar.isEmpty {
           Menu("Link to Existing Task") {
@@ -341,9 +583,23 @@ private struct CoachCandidateRow: View {
           }
           .frame(maxWidth: 200)
         }
+        if isNestedDuplicate || candidate.canonicalCandidateId != nil {
+          Button("Review Separately") { workspace.detachDuplicate(candidate) }
+            .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+        }
         Button("Dismiss") { workspace.dismiss(candidate) }.buttonStyle(OmiButtonStyle(.secondary, size: .compact))
       }
-      Divider()
+    }
+  }
+
+  private func duplicateDescription(_ match: CoachCandidate) -> String {
+    switch match.state {
+    case .pending:
+      return "Possible duplicate of “\(match.title)”"
+    case .accepted:
+      return "Matches accepted task from \(match.sourceLabel)"
+    case .dismissed:
+      return "Similar to a previously dismissed proposal in \(match.sourceLabel)"
     }
   }
 }
@@ -388,6 +644,7 @@ private struct CoachTaskRow: View {
   let task: CoachTask
 
   var body: some View {
+    let sources = workspace.sources(for: task)
     HStack(alignment: .top) {
       Toggle("", isOn: Binding(get: { task.completedAt != nil }, set: { workspace.setCompleted(task, $0) }))
         .labelsHidden()
@@ -396,12 +653,25 @@ private struct CoachTaskRow: View {
         HStack(spacing: OmiSpacing.sm) {
           if let due = task.dueDate { Text("Due \(due)") }
           if task.owner != "me" { Text(task.owner) }
-          if task.sourceRemoved {
+          if task.sourceRemoved && sources.allSatisfy(\.sourceRemoved) {
             Text("Source Removed")
-          } else if let label = task.sourceLabel {
-            Text(label).help(task.sourceQuote ?? "")
           }
         }.scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+        ForEach(sources) { source in
+          if source.sourceRemoved {
+            Text("\(source.sourceLabel) · Source Removed")
+              .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+          } else {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("\(source.sourceLabel) · \(CoachDay.timestampString(from: source.sourceCapturedAt))")
+                .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+              if let quote = source.sourceQuote, !quote.isEmpty {
+                Text("“\(quote)”")
+                  .scaledFont(size: OmiType.caption).italic().foregroundStyle(Ink.secondary)
+              }
+            }
+          }
+        }
       }
       Spacer()
       Button("Delete") { workspace.delete(task) }.buttonStyle(OmiButtonStyle(.secondary, size: .compact))
@@ -417,8 +687,12 @@ private struct CoachChatTab: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      Text("Answers come from Apple Intelligence on this Mac, using only your sessions, chat proposals, and tasks.")
-        .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+      Text(
+        workspace.modelSettings.provider == .appleFoundationModels
+          ? "Answers come from Apple Intelligence on this Mac, using only your sessions, chat proposals, and tasks."
+          : "Answers come from your configured loopback model server on this Mac, using only your sessions, chat proposals, and tasks."
+      )
+      .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       ScrollView {
         VStack(alignment: .leading, spacing: OmiSpacing.md) {
           ForEach(workspace.chat) { message in
@@ -426,9 +700,8 @@ private struct CoachChatTab: View {
               Text(message.role == .user ? "You" : "Coach").scaledFont(size: OmiType.caption, weight: .semibold)
                 .foregroundStyle(Ink.secondary)
               Text(message.text).textSelection(.enabled)
-              ForEach(message.citationIDs, id: \.self) { id in
-                Text(workspace.citationLabel(id)).scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
-                  .lineLimit(2)
+              ForEach(message.citationReferences) { reference in
+                CoachCitationRow(workspace: workspace, reference: reference)
               }
             }
           }
@@ -559,6 +832,53 @@ private struct CoachSettingsTab: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.lg) {
+      CoachSection(title: "Model") {
+        Picker(
+          "Provider",
+          selection: Binding(
+            get: { workspace.modelSettings.provider },
+            set: { workspace.setModelProvider($0) }
+          )
+        ) {
+          ForEach(CoachModelProvider.allCases, id: \.self) { provider in
+            Text(provider.title).tag(provider)
+          }
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 420)
+
+        if workspace.modelSettings.provider == .localServer {
+          TextField(
+            "Loopback base URL (for example http://127.0.0.1:11434/v1)",
+            text: Binding(
+              get: { workspace.modelSettings.baseURL },
+              set: { workspace.setLoopbackBaseURL($0) }
+            )
+          )
+          TextField(
+            "Model name (for example qwen2.5:7b or local)",
+            text: Binding(
+              get: { workspace.modelSettings.modelName },
+              set: { workspace.setLoopbackModelName($0) }
+            )
+          )
+          Text(
+            "Only loopback addresses on this Mac (127.0.0.1, localhost, [::1]) are allowed, and HTTP redirects are refused. Prompts include captured meeting and chat text; a loopback server you run may log or forward them under its own configuration."
+          )
+          .scaledFont(size: OmiType.caption)
+          .foregroundStyle(Ink.secondary)
+
+          if let validationError = workspace.modelSettings.validationError {
+            Text(validationError)
+              .scaledFont(size: OmiType.caption)
+              .foregroundStyle(Ink.errorRed)
+          }
+        } else {
+          Text("Uses Apple Foundation Models on this Mac. No prompts leave the device.")
+            .scaledFont(size: OmiType.caption)
+            .foregroundStyle(Ink.secondary)
+        }
+      }
       CoachSection(title: "Privacy") {
         Text(
           "Everything is stored only in this app's private folder on this Mac, excluded from backups and Spotlight. Omi Coach has no Omi account and sends nothing to Omi."
@@ -575,7 +895,7 @@ private struct CoachSettingsTab: View {
       Button("Erase and Quit", role: .destructive) { Task { await workspace.eraseEverything() } }
     } message: {
       Text(
-        "Sessions, transcripts, tasks, chat, the speech model, and the ChatGPT sign-in are deleted. This cannot be undone."
+        "Sessions, transcripts, tasks, chat, model settings, the speech model, and the ChatGPT sign-in are deleted. This cannot be undone."
       )
     }
   }

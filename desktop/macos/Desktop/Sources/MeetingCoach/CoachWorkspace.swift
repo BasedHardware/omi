@@ -17,6 +17,14 @@ enum CoachSessionStatus: Equatable {
   case live(CoachCapturePhase)
   case finishing
 }
+enum CoachTab: String, CaseIterable, Equatable, Sendable {
+  case session
+  case review
+  case tasks
+  case chat
+  case share
+  case settings
+}
 
 enum CoachShareState: Equatable {
   case idle
@@ -28,7 +36,6 @@ enum CoachShareState: Equatable {
   case answered(String)
   case failed(String)
 }
-
 /// Main-actor owner of the private workspace: one store, at most one live session, and
 /// the on-device model. Views read published snapshots; every write goes through here.
 @MainActor
@@ -39,46 +46,138 @@ final class CoachWorkspace: ObservableObject {
   let store: CoachStore
   @Published private(set) var meetings: [CoachMeeting] = []
   @Published private(set) var pending: [CoachCandidate] = []
+  @Published private(set) var allCandidatesById: [String: CoachCandidate] = [:]
   @Published private(set) var tasks: [CoachTask] = []
+  @Published private(set) var taskSourcesById: [String: [CoachTaskSource]] = [:]
+  @Published var selectedPendingIds: Set<String> = []
+  @Published var candidateDrafts: [String: CoachCandidateDraft] = [:]
   @Published private(set) var chat: [CoachChatMessage] = []
   @Published private(set) var speech: CoachSpeechStatus = .missing
   @Published private(set) var session: CoachSessionStatus = .idle
   @Published private(set) var activeMeetingId: String?
   @Published private(set) var liveTurns: [CoachSegment] = []
+  @Published private(set) var recapsByMeetingId: [String: CoachRecap] = [:]
   @Published private(set) var extracting: Set<String> = []
+  @Published private(set) var recapping: Set<String> = []
+  @Published var selectedTab: CoachTab = .session
+  @Published var expandedMeetingId: String?
+  @Published private(set) var highlightedCitation: CoachCitationTarget?
+  @Published private(set) var citationNavigationGeneration = 0
   @Published private(set) var agentBusy = false
   @Published var proposal: CoachTaskChangeProposal?
   @Published var notice: String?
   @Published var undoTask: CoachTask?
   @Published private(set) var share: CoachShareState = .idle
   @Published private(set) var interruptedCount = 0
-
+  @Published private(set) var modelSettings: CoachModelSettings
   let chatObserver: CoachChatWindowObserver
-  private let model: any CoachModel
+  private let onDeviceModel: any CoachModel
+  private let httpClient: any LocalInferenceHTTPClient
   private let speechModels: CoachSpeechModels
   private let cards = CoachCardPanel()
   private var capture: CoachCaptureSession?
   private var coach: CoachCardEngine?
+  private(set) var activeSessionModel: (any CoachModel)?
+  private(set) var activeSessionProvider: CoachModelProvider?
+  private var recapGeneration: [String: Int] = [:]
+  private var recapTasks: [String: Task<CoachRecap?, Never>] = [:]
   private let codex = CoachCodexClient()
   private var loginId: String?
 
-  init(store: CoachStore, model: any CoachModel = AFMCoachModel()) {
+  init(
+    store: CoachStore,
+    model: any CoachModel = AFMCoachModel(),
+    httpClient: any LocalInferenceHTTPClient = URLSessionLocalInferenceHTTPClient()
+  ) {
     self.store = store
-    self.model = model
+    self.onDeviceModel = model
+    self.httpClient = httpClient
+    let loadedSettings = CoachModelSettings.load(from: store.directory)
+    self.modelSettings = loadedSettings
     self.speechModels = CoachSpeechModels(root: store.directory.appendingPathComponent("SpeechModels"))
-    self.chatObserver = CoachChatWindowObserver(store: store, extractor: CoachCommitmentExtractor(model: model))
+    let initialModel: any CoachModel =
+      switch loadedSettings.provider {
+      case .appleFoundationModels: model
+      case .localServer:
+        LocalServerCoachModel(
+          baseURL: loadedSettings.baseURL, modelName: loadedSettings.modelName, httpClient: httpClient)
+      }
+    self.chatObserver = CoachChatWindowObserver(store: store, extractor: CoachCommitmentExtractor(model: initialModel))
+    chatObserver.makeExtractor = { [weak self] in
+      CoachCommitmentExtractor(model: self?.resolveModel() ?? initialModel)
+    }
     chatObserver.onProposals = { [weak self] in self?.reload() }
     interruptedCount = (try? store.markActiveMeetingsInterrupted()) ?? 0
     speech = speechModels.isPrepared(Self.language) ? .ready : .missing
     reload()
+    expandedMeetingId = meetings.first(where: { $0.id != activeMeetingId })?.id
+  }
+
+  // MARK: - Model selection
+
+  func resolveModel(for settings: CoachModelSettings? = nil) -> any CoachModel {
+    let active = settings ?? modelSettings
+    switch active.provider {
+    case .appleFoundationModels:
+      return onDeviceModel
+    case .localServer:
+      return LocalServerCoachModel(
+        baseURL: active.baseURL, modelName: active.modelName, httpClient: httpClient)
+    }
+  }
+
+  func setModelSettings(_ settings: CoachModelSettings) {
+    modelSettings = settings
+    do {
+      try settings.save(to: store.directory)
+    } catch {
+      notice = "Could not save model settings."
+    }
+  }
+
+  func setModelProvider(_ provider: CoachModelProvider) {
+    var updated = modelSettings
+    updated.provider = provider
+    setModelSettings(updated)
+  }
+
+  func setLoopbackBaseURL(_ baseURL: String) {
+    var updated = modelSettings
+    updated.baseURL = baseURL
+    setModelSettings(updated)
+  }
+
+  func setLoopbackModelName(_ modelName: String) {
+    var updated = modelSettings
+    updated.modelName = modelName
+    setModelSettings(updated)
   }
 
   func reload() {
     do {
       meetings = try store.meetings()
-      pending = try store.candidates(state: .pending)
+      let allRecaps = try store.recaps()
+      recapsByMeetingId = Dictionary(lastWriteWins: allRecaps.map { ($0.meetingId, $0) })
+      let nextPending = try store.candidates(state: .pending)
+      pending = nextPending
+      let allCandidates = try store.allCandidates()
+      allCandidatesById = Dictionary(lastWriteWins: allCandidates.map { ($0.id, $0) })
       tasks = try store.tasks()
+      taskSourcesById = try store.allTaskSources()
       chat = try store.chatMessages()
+      let pendingIds = Set(nextPending.map(\.id))
+      selectedPendingIds = selectedPendingIds.intersection(pendingIds)
+      candidateDrafts = candidateDrafts.filter { pendingIds.contains($0.key) }
+      if let current = expandedMeetingId,
+        !meetings.contains(where: { $0.id == current && $0.id != activeMeetingId })
+      {
+        expandedMeetingId = meetings.first(where: { $0.id != activeMeetingId })?.id
+      }
+      if let highlighted = highlightedCitation,
+        (try? store.evidence(id: highlighted.turnId, meetingId: highlighted.meetingId)) == nil
+      {
+        highlightedCitation = nil
+      }
     } catch {
       notice = "Could not read the private workspace."
     }
@@ -117,6 +216,10 @@ final class CoachWorkspace: ObservableObject {
       notice = "Prepare the speech model first."
       return
     }
+    let pinnedModel = resolveModel()
+    let pinnedProvider = modelSettings.provider
+    activeSessionModel = pinnedModel
+    activeSessionProvider = pinnedProvider
     session = .starting
     Task { [weak self] in
       guard let self else { return }
@@ -124,7 +227,9 @@ final class CoachWorkspace: ObservableObject {
         let transcriber = try await speechModels.transcriber(for: Self.language)
         let meeting = try store.createMeeting(
           style: style, goal: goal, examples: examples, microphone: microphone, systemAudio: systemAudio)
-        let coach = CoachCardEngine(model: model, style: style, goal: goal, examples: examples) { [weak self] card in
+        let coach = makeCardEngine(
+          style: style, goal: goal, examples: examples, model: pinnedModel, provider: pinnedProvider
+        ) { [weak self] card in
           self?.cards.show(card)
         }
         let capture = CoachCaptureSession(
@@ -168,6 +273,29 @@ final class CoachWorkspace: ObservableObject {
     }
   }
 
+  @discardableResult
+  func makeCardEngine(
+    style: CoachSessionStyle,
+    goal: String,
+    examples: String,
+    model: (any CoachModel)? = nil,
+    provider: CoachModelProvider? = nil,
+    now: @escaping () -> Date = Date.init,
+    onCard: @escaping @MainActor (CoachCard) -> Void
+  ) -> CoachCardEngine {
+    let sessionModel = model ?? activeSessionModel ?? resolveModel()
+    let sessionProvider = provider ?? activeSessionProvider ?? modelSettings.provider
+    activeSessionModel = sessionModel
+    activeSessionProvider = sessionProvider
+    let engine = CoachCardEngine(
+      model: sessionModel, style: style, goal: goal, examples: examples, now: now, onCard: onCard)
+    engine.onFailure = { [weak self] error in
+      self?.notice = CoachModelError.failureMessage(for: error, provider: sessionProvider, operation: .cards)
+    }
+    self.coach = engine
+    return engine
+  }
+
   func stopSession() {
     guard let capture, session != .finishing else { return }
     session = .finishing
@@ -178,37 +306,253 @@ final class CoachWorkspace: ObservableObject {
       if let failure = capture.recorder.failure {
         notice = "Some turns could not be saved: \(failure.localizedDescription)"
       }
-      let meetingId = capture.meeting.id
-      try? store.endMeeting(id: meetingId)
-      clearSession()
-      reload()
-      extract(meetingId: meetingId)
+      _ = finishActiveSessionForExtraction(meetingId: capture.meeting.id)
+    }
+  }
+
+  @discardableResult
+  func finishActiveSessionForExtraction(meetingId: String) -> Task<CoachExtractionState, Never>? {
+    let pinnedModel = activeSessionModel
+    let pinnedProvider = activeSessionProvider
+    try? store.endMeeting(id: meetingId)
+    clearSession()
+    expandedMeetingId = meetingId
+    reload()
+    guard !extracting.contains(meetingId) else { return nil }
+    extracting.insert(meetingId)
+    let selectedProvider = pinnedProvider ?? modelSettings.provider
+    let selectedModel = pinnedModel ?? resolveModel()
+    let shouldRecap = !recapping.contains(meetingId)
+    let recapGen: Int
+    if shouldRecap {
+      recapping.insert(meetingId)
+      recapGen = (recapGeneration[meetingId] ?? 0) + 1
+      recapGeneration[meetingId] = recapGen
+    } else {
+      recapGen = 0
+    }
+    let run = CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: selectedModel))
+    let generator = CoachRecapGenerator(model: selectedModel)
+    let store = store
+    return Task { @MainActor [weak self] in
+      let outcome = await run.runWithError(meetingId: meetingId)
+      if outcome.state == .failed {
+        self?.notice = CoachModelError.failureMessage(
+          for: outcome.error, provider: selectedProvider, operation: .extraction)
+      }
+      self?.extracting.remove(meetingId)
+      self?.reload()
+
+      if shouldRecap {
+        await self?.runRecapGeneration(
+          meetingId: meetingId,
+          generation: recapGen,
+          generator: generator,
+          provider: selectedProvider,
+          store: store
+        )
+      }
+      return outcome.state
     }
   }
 
   private func clearSession() {
     capture = nil
     coach = nil
+    activeSessionModel = nil
+    activeSessionProvider = nil
     activeMeetingId = nil
     session = .idle
   }
 
   // MARK: - Review
 
-  func extract(meetingId: String) {
-    guard !extracting.contains(meetingId) else { return }
+  @discardableResult
+  func extract(
+    meetingId: String,
+    using pinnedModel: (any CoachModel)? = nil,
+    provider pinnedProvider: CoachModelProvider? = nil
+  ) -> Task<CoachExtractionState, Never>? {
+    guard !extracting.contains(meetingId) else { return nil }
     extracting.insert(meetingId)
-    let run = CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: model))
-    Task {
-      _ = await run.run(meetingId: meetingId)
+    let selectedProvider = pinnedProvider ?? modelSettings.provider
+    let selectedModel = pinnedModel ?? resolveModel()
+    let run = CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: selectedModel))
+    return Task {
+      let outcome = await run.runWithError(meetingId: meetingId)
+      if outcome.state == .failed {
+        notice = CoachModelError.failureMessage(
+          for: outcome.error, provider: selectedProvider, operation: .extraction)
+      }
       extracting.remove(meetingId)
       reload()
+      return outcome.state
     }
+  }
+
+  func recap(for meetingId: String) -> CoachRecap? {
+    recapsByMeetingId[meetingId]
+  }
+
+  @discardableResult
+  func regenerateRecap(meetingId: String) -> Task<CoachRecap?, Never>? {
+    generateRecap(meetingId: meetingId)
+  }
+
+  @discardableResult
+  func generateRecap(
+    meetingId: String,
+    using pinnedModel: (any CoachModel)? = nil,
+    provider pinnedProvider: CoachModelProvider? = nil
+  ) -> Task<CoachRecap?, Never>? {
+    guard !recapping.contains(meetingId) else { return nil }
+    recapping.insert(meetingId)
+    let generation = (recapGeneration[meetingId] ?? 0) + 1
+    recapGeneration[meetingId] = generation
+    let selectedProvider = pinnedProvider ?? modelSettings.provider
+    let selectedModel = pinnedModel ?? resolveModel()
+    let generator = CoachRecapGenerator(model: selectedModel)
+    let store = store
+    let task = Task { @MainActor [weak self] () -> CoachRecap? in
+      await self?.runRecapGeneration(
+        meetingId: meetingId,
+        generation: generation,
+        generator: generator,
+        provider: selectedProvider,
+        store: store
+      )
+    }
+    recapTasks[meetingId] = task
+    return task
+  }
+
+  @discardableResult
+  private func runRecapGeneration(
+    meetingId: String,
+    generation: Int,
+    generator: CoachRecapGenerator,
+    provider: CoachModelProvider,
+    store: CoachStore
+  ) async -> CoachRecap? {
+    defer {
+      if recapGeneration[meetingId] == generation {
+        recapping.remove(meetingId)
+        recapTasks[meetingId] = nil
+        reload()
+      }
+    }
+    do {
+      guard recapGeneration[meetingId] == generation,
+        let meeting = try store.meeting(id: meetingId)
+      else {
+        return nil
+      }
+      let segments = try store.segments(meetingId: meetingId)
+      let recap = try await generator.generate(for: meeting, segments: segments)
+      try Task.checkCancellation()
+      guard recapGeneration[meetingId] == generation else { return nil }
+      return try store.saveRecap(
+        recap,
+        isCurrent: { self.recapGeneration[meetingId] == generation }
+      )
+    } catch is CancellationError {
+      return nil
+    } catch {
+      if recapGeneration[meetingId] == generation, (try? store.meeting(id: meetingId)) != nil {
+        notice = CoachModelError.failureMessage(for: error, provider: provider, operation: .recap)
+      }
+      return nil
+    }
+  }
+
+  struct ReviewGroup: Identifiable, Equatable {
+    let primary: CoachCandidate
+    let duplicates: [CoachCandidate]
+    let priorMatch: CoachCandidate?
+    var id: String { primary.id }
+  }
+
+  var reviewGroups: [ReviewGroup] {
+    let pendingById = Dictionary(lastWriteWins: pending.map { ($0.id, $0) })
+    var childrenByPrimary: [String: [CoachCandidate]] = [:]
+    var primaries: [CoachCandidate] = []
+    for candidate in pending {
+      if let canonicalId = candidate.canonicalCandidateId, canonicalId != candidate.id,
+        pendingById[canonicalId] != nil
+      {
+        childrenByPrimary[canonicalId, default: []].append(candidate)
+      } else {
+        primaries.append(candidate)
+      }
+    }
+    return primaries.map { primary in
+      let prior: CoachCandidate?
+      if let canonicalId = primary.canonicalCandidateId, canonicalId != primary.id,
+        let target = allCandidatesById[canonicalId], target.state != .pending
+      {
+        prior = target
+      } else {
+        prior = nil
+      }
+      return ReviewGroup(
+        primary: primary, duplicates: childrenByPrimary[primary.id] ?? [], priorMatch: prior)
+    }
+  }
+
+  var allPendingSelected: Bool {
+    !pending.isEmpty && selectedPendingIds.count == pending.count
+  }
+
+  func toggleSelectAllPending() {
+    if allPendingSelected {
+      selectedPendingIds.removeAll()
+    } else {
+      selectedPendingIds = Set(pending.map(\.id))
+    }
+  }
+
+  func setSelected(_ candidateId: String, _ isSelected: Bool) {
+    if isSelected {
+      selectedPendingIds.insert(candidateId)
+    } else {
+      selectedPendingIds.remove(candidateId)
+    }
+  }
+
+  func draft(for candidate: CoachCandidate) -> CoachCandidateDraft {
+    candidateDrafts[candidate.id] ?? CoachCandidateDraft(candidate: candidate)
+  }
+
+  func setDraft(_ draft: CoachCandidateDraft) {
+    candidateDrafts[draft.candidateId] = draft
   }
 
   func accept(_ candidate: CoachCandidate, title: String, owner: String, dueDate: String?) {
     attempt("Could not add the task.") {
       try store.accept(candidateId: candidate.id, title: title, owner: owner, dueDate: dueDate)
+    }
+  }
+
+  func acceptSelected() {
+    let selected = pending.filter { selectedPendingIds.contains($0.id) }
+    guard !selected.isEmpty else { return }
+    let drafts = selected.map { draft(for: $0) }
+    attempt("Could not accept the selected proposals.") {
+      _ = try store.acceptCandidates(drafts)
+    }
+  }
+
+  func dismissSelected() {
+    let ids = pending.map(\.id).filter { selectedPendingIds.contains($0) }
+    guard !ids.isEmpty else { return }
+    attempt("Could not dismiss the selected proposals.") {
+      try store.dismissCandidates(ids: ids)
+    }
+  }
+
+  func detachDuplicate(_ candidate: CoachCandidate) {
+    attempt("Could not separate the proposal.") {
+      try store.detachDuplicate(candidateId: candidate.id)
     }
   }
 
@@ -221,7 +565,34 @@ final class CoachWorkspace: ObservableObject {
   }
 
   func similarTasks(to candidate: CoachCandidate) -> [CoachTask] {
-    tasks.filter { $0.completedAt == nil && CoachText.similarity($0.title, candidate.title) >= 0.5 }
+    var matched: [CoachTask] = []
+    var seen = Set<String>()
+    if let canonicalId = candidate.canonicalCandidateId,
+      let canonical = allCandidatesById[canonicalId],
+      let taskId = canonical.taskId,
+      let task = tasks.first(where: { $0.id == taskId })
+    {
+      matched.append(task)
+      seen.insert(task.id)
+    }
+    for task in tasks where task.completedAt == nil && CoachText.similarity(task.title, candidate.title) >= 0.5 {
+      if seen.insert(task.id).inserted { matched.append(task) }
+    }
+    return matched
+  }
+
+  func sources(for task: CoachTask) -> [CoachTaskSource] {
+    if let recorded = taskSourcesById[task.id], !recorded.isEmpty {
+      return recorded
+    }
+    guard let label = task.sourceLabel else { return [] }
+    return [
+      CoachTaskSource(
+        id: task.id, taskId: task.id, candidateId: nil, sourceKind: task.sourceKind ?? .chat,
+        meetingId: task.meetingId, evidenceId: task.evidenceId, sourceLabel: label,
+        sourceQuote: task.sourceQuote, sourceCapturedAt: task.sourceCapturedAt ?? task.createdAt,
+        sourceRemoved: task.sourceRemoved)
+    ]
   }
 
   // MARK: - Tasks
@@ -260,6 +631,10 @@ final class CoachWorkspace: ObservableObject {
 
   func deleteMeeting(_ meeting: CoachMeeting) {
     guard meeting.id != activeMeetingId else { return }
+    recapGeneration[meeting.id, default: 0] += 1
+    recapTasks[meeting.id]?.cancel()
+    recapTasks[meeting.id] = nil
+    recapping.remove(meeting.id)
     attempt("Could not delete the session.") { try store.deleteMeeting(id: meeting.id) }
   }
 
@@ -268,6 +643,12 @@ final class CoachWorkspace: ObservableObject {
   func eraseEverything() async {
     if capture != nil { await capture?.stop() }
     clearSession()
+    for id in Array(recapGeneration.keys) {
+      recapGeneration[id, default: 0] += 1
+      recapTasks[id]?.cancel()
+    }
+    recapTasks.removeAll()
+    recapping.removeAll()
     chatObserver.stop()
     // The ChatGPT login lives in the helper's sandbox container; logging out deletes it.
     if (try? await codex.start()) != nil { try? await codex.logout() }
@@ -276,6 +657,7 @@ final class CoachWorkspace: ObservableObject {
     do {
       try store.close()
       try CoachStore.erase(directory: store.directory)
+      modelSettings = CoachModelSettings()
       NSApp.terminate(nil)
     } catch {
       notice = "Erase did not finish. Quit and erase again."
@@ -284,22 +666,26 @@ final class CoachWorkspace: ObservableObject {
 
   // MARK: - Local chat
 
-  func ask(_ question: String) {
+  @discardableResult
+  func ask(_ question: String) -> Task<Void, Never>? {
     let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !agentBusy else { return }
+    guard !trimmed.isEmpty, !agentBusy else { return nil }
     agentBusy = true
     let history = chat
     attempt("Could not save the message.") { try store.appendChatMessage(role: .user, text: trimmed) }
-    let agent = CoachLocalAgent(model: model, store: store)
-    Task {
+    let pinnedProvider = modelSettings.provider
+    let agent = CoachLocalAgent(model: resolveModel(), store: store)
+    return Task {
       do {
         let reply = try await agent.respond(to: trimmed, history: history)
         proposal = reply.proposal
+        let storedCitations =
+          reply.citationReferences.isEmpty ? reply.citations : reply.citationReferences.map(\.rawValue)
         attempt("Could not save the answer.") {
-          try store.appendChatMessage(role: .assistant, text: reply.text, citations: reply.citations)
+          try store.appendChatMessage(role: .assistant, text: reply.text, citations: storedCitations)
         }
       } catch {
-        notice = "Apple Intelligence could not answer on this Mac."
+        notice = CoachModelError.failureMessage(for: error, provider: pinnedProvider, operation: .chat)
       }
       agentBusy = false
     }
@@ -324,10 +710,67 @@ final class CoachWorkspace: ObservableObject {
     attempt("Could not clear the chat.") { try store.clearChat() }
   }
 
-  func citationLabel(_ id: String) -> String {
-    if let task = tasks.first(where: { $0.id == id }) { return "Task: \(task.title)" }
-    if let hit = try? store.evidence(id: id) { return "\(hit.label): \(hit.text)" }
-    return "Source removed"
+  func resolveCitation(_ reference: CoachCitationReference) -> CoachResolvedCitation {
+    if let meetingId = reference.meetingId, !meetingId.isEmpty {
+      if let hit = try? store.evidence(id: reference.turnId, meetingId: meetingId),
+        hit.kind == .meeting,
+        let resolvedMeetingId = hit.meetingId
+      {
+        return .turn(
+          target: CoachCitationTarget(meetingId: resolvedMeetingId, turnId: hit.id),
+          sessionTitle: hit.label,
+          text: hit.text
+        )
+      }
+      return .removed
+    }
+    if let task = tasks.first(where: { $0.id == reference.turnId }) {
+      return .task(id: task.id, title: task.title)
+    }
+    // Legacy bare IDs cannot establish which meeting originally owned a turn.
+    if let hit = try? store.evidence(id: reference.turnId), hit.kind != .meeting {
+      return .chatQuote(id: hit.id, sourceLabel: hit.label, text: hit.text)
+    }
+    return .removed
+  }
+
+  func resolveCitation(_ raw: String, meetingId: String? = nil) -> CoachResolvedCitation {
+    let parsed = CoachCitationReference(rawValue: raw)
+    let effective = CoachCitationReference(meetingId: meetingId ?? parsed.meetingId, turnId: parsed.turnId)
+    return resolveCitation(effective)
+  }
+
+  func citationLabel(_ reference: CoachCitationReference) -> String {
+    resolveCitation(reference).label
+  }
+
+  func citationLabel(_ raw: String) -> String {
+    resolveCitation(raw).label
+  }
+
+  @discardableResult
+  func navigateToCitation(_ reference: CoachCitationReference) -> Bool {
+    guard let target = resolveCitation(reference).navigationTarget else {
+      return false
+    }
+    selectedTab = .session
+    if target.meetingId != activeMeetingId {
+      expandedMeetingId = target.meetingId
+    }
+    highlightedCitation = target
+    citationNavigationGeneration += 1
+    return true
+  }
+
+  @discardableResult
+  func navigateToCitation(_ raw: String, meetingId: String? = nil) -> Bool {
+    let parsed = CoachCitationReference(rawValue: raw)
+    let effective = CoachCitationReference(meetingId: meetingId ?? parsed.meetingId, turnId: parsed.turnId)
+    return navigateToCitation(effective)
+  }
+
+  func isTurnHighlighted(meetingId: String, turnId: String) -> Bool {
+    highlightedCitation == CoachCitationTarget(meetingId: meetingId, turnId: turnId)
   }
 
   // MARK: - Cloud sharing

@@ -10,14 +10,19 @@ struct CoachWindowSource: Identifiable, Equatable, Sendable {
   let pid: pid_t
   let appBundleID: String
   let appName: String
-  let title: String
+  var title: String
 
   var id: CGWindowID { windowID }
   var label: String { title.isEmpty ? appName : "\(appName): \(title)" }
+
+  func withTitle(_ newTitle: String) -> CoachWindowSource {
+    CoachWindowSource(windowID: windowID, pid: pid, appBundleID: appBundleID, appName: appName, title: newTitle)
+  }
 }
 
 enum CoachWindowCapture: Equatable, Sendable {
-  case text(String)
+  case text(String, windowTitle: String? = "")
+  case skipped
   case windowGone
   case permissionDeclined
   case failed
@@ -37,7 +42,7 @@ enum CoachWindowStatus: Equatable, Sendable {
     case .windowGone: "The chat window closed. Choose it again to keep watching."
     case .permissionDeclined: "macOS asked to confirm screen access. Approve it, then choose the window again."
     case .captureFailed: "Could not read the chat window. Watching stopped."
-    case .modelFailed: "Apple Intelligence could not read the chat. Watching stopped."
+    case .modelFailed: "The local model could not read the chat. Watching stopped."
     }
   }
 }
@@ -68,9 +73,11 @@ final class CoachChatWindowObserver: ObservableObject {
   @Published private(set) var source: CoachWindowSource?
   @Published private(set) var status: CoachWindowStatus = .off
   @Published private(set) var lastFoundCount = 0
+  @Published private(set) var lastErrorMessage: String?
 
   private let store: CoachStore
-  private let extractor: CoachCommitmentExtractor
+  var makeExtractor: @MainActor () -> CoachCommitmentExtractor
+  private var activeExtractor: CoachCommitmentExtractor
   private let capture: @Sendable (CoachWindowSource) async -> CoachWindowCapture
   private let fence = CoachGenerationFence()
   private var loop: Task<Void, Never>?
@@ -82,7 +89,8 @@ final class CoachChatWindowObserver: ObservableObject {
     capture: @escaping @Sendable (CoachWindowSource) async -> CoachWindowCapture = CoachChatWindowObserver.ocr
   ) {
     self.store = store
-    self.extractor = extractor
+    self.makeExtractor = { extractor }
+    self.activeExtractor = extractor
     self.capture = capture
   }
 
@@ -102,8 +110,10 @@ final class CoachChatWindowObserver: ObservableObject {
     let generation = fence.advance()
     loop?.cancel()
     loop = nil
+    activeExtractor = makeExtractor()
     self.source = source
     status = .watching
+    lastErrorMessage = nil
     lastFrame = nil
     lastFoundCount = 0
     return generation
@@ -115,37 +125,73 @@ final class CoachChatWindowObserver: ObservableObject {
     loop = nil
     source = nil
     status = .off
+    lastErrorMessage = nil
     lastFrame = nil
   }
 
   /// One capture, OCR, and extraction. Returns whether watching continues.
   func pass(generation: Int, now: Date = Date()) async -> Bool {
-    guard fence.isCurrent(generation), let source else { return false }
-    let result = await capture(source)
+    guard fence.isCurrent(generation), let currentSource = source else { return false }
+    let extractor = activeExtractor
+    let result = await capture(currentSource)
     guard fence.isCurrent(generation) else { return false }
     let text: String
+    let observedTitle: String?
     switch result {
-    case .text(let captured): text = captured
+    case .text(let captured, let windowTitle):
+      text = captured
+      observedTitle = windowTitle
+    case .skipped: return true
     case .windowGone: return halt(.windowGone)
     case .permissionDeclined: return halt(.permissionDeclined)
     case .failed: return halt(.captureFailed)
     }
-    guard text != lastFrame else { return true }
-    lastFrame = text
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return true }
+    let activeSource: CoachWindowSource
+    if self.source?.windowID == currentSource.windowID, self.source?.pid == currentSource.pid {
+      let resolvedTitle: String
+      if let observedTitle {
+        resolvedTitle = observedTitle.isEmpty ? currentSource.title : observedTitle
+      } else {
+        // Live title could not be verified for this window; fail closed to app-only scope so text is never attributed to a stale room.
+        resolvedTitle = ""
+      }
+      if resolvedTitle != currentSource.title {
+        let updated = currentSource.withTitle(resolvedTitle)
+        self.source = updated
+        activeSource = updated
+      } else {
+        activeSource = currentSource
+      }
+    } else {
+      activeSource = currentSource
+    }
+    let frameKey = "\(activeSource.label)\n\(text)"
+    guard frameKey != lastFrame else { return true }
+    lastFrame = frameKey
     let evidence = CoachEvidence(
-      id: UUID().uuidString, label: source.label, text: String(text.suffix(Self.maxTextCharacters)))
+      id: UUID().uuidString, label: activeSource.label, text: String(text.suffix(Self.maxTextCharacters)))
+    let roomKey = CoachCandidate.chatSourceKey(appBundleID: activeSource.appBundleID, roomTitle: activeSource.title)
+    let priors =
+      (try? store.priorCandidates(
+        sourceKey: roomKey, legacyAppKey: "chat:\(activeSource.appBundleID)", sourceLabel: activeSource.label)) ?? []
     let proposals: [CoachProposal]
     do {
-      proposals = try await extractor.extract(from: [evidence], now: now)
+      proposals = try await extractor.extract(from: [evidence], priorCandidates: priors, now: now)
     } catch {
       guard fence.isCurrent(generation) else { return false }
+      let provider: CoachModelProvider =
+        extractor.model is LocalServerCoachModel ? .localServer : .appleFoundationModels
+      lastErrorMessage = CoachModelError.failureMessage(for: error, provider: provider, operation: .watcher)
       return halt(.modelFailed)
     }
     let fence = fence
     let inserted =
       (try? store.insertChatProposals(
-        appKey: source.appBundleID, sourceLabel: source.label, captureId: evidence.id, capturedAt: now,
-        proposals: proposals, isCurrent: { fence.isCurrent(generation) })) ?? 0
+        appKey: activeSource.appBundleID, roomTitle: activeSource.title, sourceLabel: activeSource.label,
+        captureId: evidence.id, capturedAt: now, proposals: proposals, isCurrent: { fence.isCurrent(generation) }))
+      ?? 0
     guard fence.isCurrent(generation) else { return false }
     if inserted > 0 {
       lastFoundCount += inserted
@@ -182,14 +228,32 @@ final class CoachChatWindowObserver: ObservableObject {
   }
 
   @Sendable static func ocr(_ source: CoachWindowSource) async -> CoachWindowCapture {
+    let preTitle = Self.liveWindowTitle(windowID: source.windowID, pid: source.pid)
     switch await ScreenCaptureService().captureWindowCGImage(windowID: source.windowID, expectedOwnerPID: source.pid)
     {
     case .success(let image):
+      let postTitle = Self.liveWindowTitle(windowID: source.windowID, pid: source.pid)
+      // If the user switched rooms mid-screenshot, drop the ambiguous frame and wait for the next pass.
+      guard postTitle == preTitle else { return .skipped }
       guard let result = try? await RewindOCRService.shared.extractTextWithBounds(from: image) else { return .failed }
-      return .text(result.fullText)
+      // When liveWindowTitle is nil, pass windowTitle: nil so pass() fails closed to app-level provenance rather than trusting a stale room title.
+      return .text(result.fullText, windowTitle: postTitle)
     case .windowGone: return .windowGone
     case .permissionDeclined: return .permissionDeclined
     case .failed: return .failed
     }
+  }
+
+  private static func liveWindowTitle(windowID: CGWindowID, pid: pid_t) -> String? {
+    guard
+      let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+      let info = list.first,
+      let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
+      ownerPID == pid
+    else { return nil }
+    if let name = info[kCGWindowName as String] as? String, !name.isEmpty {
+      return name
+    }
+    return nil
   }
 }

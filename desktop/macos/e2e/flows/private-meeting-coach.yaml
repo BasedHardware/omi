@@ -23,6 +23,7 @@ covers:
   - desktop/macos/Desktop/Sources/MeetingCoach/CoachLocalAgent.swift
   - desktop/macos/Desktop/Sources/MeetingCoach/CoachSharing.swift
   - desktop/macos/Desktop/Sources/MeetingCoach/CoachCodexClient.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachRecapGenerator.swift
 
 steps:
   - id: S1

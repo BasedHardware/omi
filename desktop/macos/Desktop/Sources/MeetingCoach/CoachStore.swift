@@ -34,6 +34,7 @@ struct CoachProposal: Equatable, Sendable {
   var title: String
   var owner: String
   var dueDate: String?
+  var canonicalCandidateId: String? = nil
 }
 
 enum CoachTaskList: String, CaseIterable, Sendable {
@@ -187,6 +188,58 @@ final class CoachStore: Sendable {
         t.column("createdAt", .datetime).notNull()
       }
     }
+    migrator.registerMigration("v2") { db in
+      try db.alter(table: "candidate") { t in
+        t.add(column: "canonicalCandidateId", .text).indexed().references("candidate", onDelete: .setNull)
+      }
+      try db.create(table: "task_source") { t in
+        t.primaryKey("id", .text)
+        t.column("taskId", .text).notNull().indexed().references("task", onDelete: .cascade)
+        t.column("candidateId", .text).indexed().references("candidate", onDelete: .setNull)
+        t.column("sourceKind", .text).notNull()
+        t.column("meetingId", .text).indexed()
+        t.column("evidenceId", .text)
+        t.column("sourceLabel", .text).notNull()
+        t.column("sourceQuote", .text)
+        t.column("sourceCapturedAt", .datetime).notNull()
+        t.column("sourceRemoved", .boolean).notNull().defaults(to: false)
+        t.uniqueKey(["taskId", "candidateId"])
+      }
+      try db.execute(
+        sql: """
+          INSERT OR IGNORE INTO task_source (
+            id, taskId, candidateId, sourceKind, meetingId, evidenceId,
+            sourceLabel, sourceQuote, sourceCapturedAt, sourceRemoved
+          )
+          SELECT
+            COALESCE(
+              'cand:' || (SELECT candidate.id FROM candidate WHERE candidate.taskId = task.id ORDER BY candidate.createdAt LIMIT 1),
+              'task:' || task.id
+            ),
+            task.id,
+            (SELECT candidate.id FROM candidate WHERE candidate.taskId = task.id ORDER BY candidate.createdAt LIMIT 1),
+            COALESCE(task.sourceKind, 'chat'),
+            task.meetingId,
+            task.evidenceId,
+            COALESCE(task.sourceLabel, ''),
+            task.sourceQuote,
+            COALESCE(task.sourceCapturedAt, task.createdAt),
+            task.sourceRemoved
+          FROM task
+          WHERE task.sourceLabel IS NOT NULL OR task.sourceQuote IS NOT NULL OR task.sourceRemoved = 1
+          """)
+    }
+    migrator.registerMigration("v3") { db in
+      try db.create(table: "recap") { t in
+        t.primaryKey("id", .text)
+        t.column("meetingId", .text).notNull().unique().references("meeting", onDelete: .cascade)
+        t.column("summary", .text).notNull()
+        t.column("citations", .text).notNull().defaults(to: "")
+        t.column("decisions", .text).notNull()
+        t.column("openQuestions", .text).notNull()
+        t.column("createdAt", .datetime).notNull()
+      }
+    }
     return migrator
   }
 
@@ -284,14 +337,17 @@ final class CoachStore: Sendable {
   {
     try dbQueue.write { db in
       guard let meeting = try CoachMeeting.fetchOne(db, key: meetingId) else { throw CoachStoreError.notFound }
+      let sourceKey = "meeting:\(meetingId)"
       var inserted = 0
       for proposal in proposals {
+        let canonical = try Self.resolveCanonicalId(
+          proposal.canonicalCandidateId, sourceKey: sourceKey, legacyAppKey: nil, sourceLabel: meeting.title, db: db)
         let candidate = CoachCandidate(
-          id: UUID().uuidString, sourceKey: "meeting:\(meetingId)", sourceKind: .meeting, meetingId: meetingId,
+          id: UUID().uuidString, sourceKey: sourceKey, sourceKind: .meeting, meetingId: meetingId,
           evidenceId: proposal.evidenceId, sourceLabel: meeting.title, quote: proposal.quote, title: proposal.title,
           owner: proposal.owner, dueDate: proposal.dueDate, fingerprint: CoachText.normalized(proposal.quote),
-          state: .pending, taskId: nil, capturedAt: now, createdAt: now)
-        inserted += try Self.insertIgnoringDuplicate(candidate, db: db) ? 1 : 0
+          state: .pending, taskId: nil, canonicalCandidateId: canonical, capturedAt: now, createdAt: now)
+        inserted += try Self.insertIgnoringDuplicate(candidate, legacyAppKey: nil, db: db) ? 1 : 0
       }
       try db.execute(
         sql: "UPDATE meeting SET extractionCursor = MAX(extractionCursor, ?) WHERE id = ?",
@@ -300,43 +356,149 @@ final class CoachStore: Sendable {
     }
   }
 
-  /// Chat-window proposals dedup per chat app, so the same bubble seen again in a later
-  /// frame, selection, or launch never resurfaces, including after dismissal.
+  /// Chat-window proposals dedup per chat room (with legacy app-level fallback only when the
+  /// stored sourceLabel matches the same room or is roomless), so the same bubble in the same
+  /// room never resurfaces, while an identical line in another room is still proposed.
   func insertChatProposals(
-    appKey: String, sourceLabel: String, captureId: String, capturedAt: Date, proposals: [CoachProposal],
-    isCurrent: () -> Bool = { true }
+    appKey: String, roomTitle: String = "", sourceLabel: String, captureId: String, capturedAt: Date,
+    proposals: [CoachProposal], isCurrent: () -> Bool = { true }
   ) throws -> Int {
     try dbQueue.write { db in
       // A revoked source must not insert a late quote: re-check inside the write.
       guard isCurrent() else { return 0 }
+      let sourceKey = CoachCandidate.chatSourceKey(appBundleID: appKey, roomTitle: roomTitle)
+      let legacyKey = "chat:\(appKey)"
       var inserted = 0
       for proposal in proposals {
+        let canonical = try Self.resolveCanonicalId(
+          proposal.canonicalCandidateId, sourceKey: sourceKey, legacyAppKey: legacyKey, sourceLabel: sourceLabel, db: db
+        )
         let candidate = CoachCandidate(
-          id: UUID().uuidString, sourceKey: "chat:\(appKey)", sourceKind: .chat, meetingId: nil,
+          id: UUID().uuidString, sourceKey: sourceKey, sourceKind: .chat, meetingId: nil,
           evidenceId: captureId, sourceLabel: sourceLabel, quote: proposal.quote, title: proposal.title,
           owner: proposal.owner, dueDate: proposal.dueDate, fingerprint: CoachText.normalized(proposal.quote),
-          state: .pending, taskId: nil, capturedAt: capturedAt, createdAt: Date())
-        inserted += try Self.insertIgnoringDuplicate(candidate, db: db) ? 1 : 0
+          state: .pending, taskId: nil, canonicalCandidateId: canonical, capturedAt: capturedAt, createdAt: Date())
+        inserted += try Self.insertIgnoringDuplicate(candidate, legacyAppKey: legacyKey, db: db) ? 1 : 0
       }
       return inserted
     }
   }
 
-  func knownChatFingerprints(appKey: String) throws -> Set<String> {
-    try dbQueue.read { db in
-      Set(
-        try String.fetchAll(
-          db, sql: "SELECT fingerprint FROM candidate WHERE sourceKey = ?", arguments: ["chat:\(appKey)"]))
+  func knownChatFingerprints(appKey: String, roomTitle: String = "", sourceLabel: String? = nil) throws -> Set<String> {
+    let sourceKey = CoachCandidate.chatSourceKey(appBundleID: appKey, roomTitle: roomTitle)
+    let legacyKey = "chat:\(appKey)"
+    return try dbQueue.read { db in
+      let rows = try Row.fetchAll(
+        db,
+        sql: "SELECT fingerprint, sourceKey, sourceLabel FROM candidate WHERE sourceKey IN (?, ?)",
+        arguments: [sourceKey, legacyKey])
+      var result = Set<String>()
+      for row in rows {
+        let fp: String = row[0]
+        let rowKey: String = row[1]
+        let rowLabel: String = row[2]
+        if Self.matchesScope(
+          candidateSourceKey: rowKey, candidateSourceLabel: rowLabel,
+          sourceKey: sourceKey, legacyAppKey: legacyKey, sourceLabel: sourceLabel)
+        {
+          result.insert(fp)
+        }
+      }
+      return result
     }
   }
 
-  private static func insertIgnoringDuplicate(_ candidate: CoachCandidate, db: Database) throws -> Bool {
+  /// Prior candidates in the same room/meeting scope for local-model semantic deduplication.
+  func priorCandidates(
+    sourceKey: String, legacyAppKey: String? = nil, sourceLabel: String? = nil, limit: Int = 20
+  ) throws -> [CoachPriorCandidate] {
+    try dbQueue.read { db in
+      let keys = Array(Set(legacyAppKey.map { [$0, sourceKey] } ?? [sourceKey]))
+      let placeholders = Array(repeating: "?", count: keys.count).joined(separator: ", ")
+      let rows = try CoachCandidate.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM candidate
+          WHERE sourceKey IN (\(placeholders)) AND (title != '' OR quote != '' OR fingerprint != '')
+          ORDER BY createdAt DESC
+          """,
+        arguments: StatementArguments(keys))
+      return
+        rows
+        .filter {
+          Self.matchesScope(
+            candidateSourceKey: $0.sourceKey, candidateSourceLabel: $0.sourceLabel,
+            sourceKey: sourceKey, legacyAppKey: legacyAppKey, sourceLabel: sourceLabel)
+        }
+        .prefix(limit)
+        .map {
+          CoachPriorCandidate(
+            id: $0.id, state: $0.state, title: $0.title,
+            quote: $0.quote.isEmpty ? $0.fingerprint : $0.quote)
+        }
+    }
+  }
+
+  /// Returns whether an existing candidate belongs to the target scope.
+  /// Exact `sourceKey` matches when the candidate has a room-specific key, or when its `sourceLabel`
+  /// matches `sourceLabel` (or is roomless when `sourceLabel` is nil). A v1 legacy app-level
+  /// `chat:<app>` row matches a room-specific target only when its stored `sourceLabel` equals `sourceLabel`.
+  private static func matchesScope(
+    candidateSourceKey: String, candidateSourceLabel: String,
+    sourceKey: String, legacyAppKey: String?, sourceLabel: String?
+  ) -> Bool {
+    if candidateSourceKey == sourceKey {
+      guard candidateSourceKey == legacyAppKey else { return true }
+      guard let sourceLabel, !sourceLabel.isEmpty else {
+        return !candidateSourceLabel.contains(": ")
+      }
+      return candidateSourceLabel == sourceLabel
+    }
+    guard let legacyAppKey, candidateSourceKey == legacyAppKey else { return false }
+    guard let sourceLabel, !sourceLabel.isEmpty else {
+      return !candidateSourceLabel.contains(": ")
+    }
+    return candidateSourceLabel == sourceLabel
+  }
+
+  private static func resolveCanonicalId(
+    _ rawId: String?, sourceKey: String, legacyAppKey: String?, sourceLabel: String?, db: Database
+  ) throws -> String? {
+    guard let rawId, !rawId.isEmpty, let target = try CoachCandidate.fetchOne(db, key: rawId) else { return nil }
+    guard
+      Self.matchesScope(
+        candidateSourceKey: target.sourceKey, candidateSourceLabel: target.sourceLabel,
+        sourceKey: sourceKey, legacyAppKey: legacyAppKey, sourceLabel: sourceLabel)
+    else { return nil }
+    if let rootId = target.canonicalCandidateId,
+      let root = try CoachCandidate.fetchOne(db, key: rootId),
+      Self.matchesScope(
+        candidateSourceKey: root.sourceKey, candidateSourceLabel: root.sourceLabel,
+        sourceKey: sourceKey, legacyAppKey: legacyAppKey, sourceLabel: sourceLabel)
+    {
+      return root.id
+    }
+    return target.id
+  }
+
+  private static func insertIgnoringDuplicate(
+    _ candidate: CoachCandidate, legacyAppKey: String?, db: Database
+  ) throws -> Bool {
     guard !candidate.fingerprint.isEmpty else { return false }
-    let exists =
-      try Bool.fetchOne(
-        db, sql: "SELECT EXISTS(SELECT 1 FROM candidate WHERE sourceKey = ? AND fingerprint = ?)",
-        arguments: [candidate.sourceKey, candidate.fingerprint]) ?? false
-    guard !exists else { return false }
+    let keys = Array(Set(legacyAppKey.map { [candidate.sourceKey, $0] } ?? [candidate.sourceKey]))
+    let placeholders = Array(repeating: "?", count: keys.count).joined(separator: ", ")
+    let existing = try Row.fetchAll(
+      db,
+      sql: "SELECT sourceKey, sourceLabel FROM candidate WHERE sourceKey IN (\(placeholders)) AND fingerprint = ?",
+      arguments: StatementArguments(keys + [candidate.fingerprint]))
+    let isDuplicate = existing.contains { row in
+      let rowKey: String = row[0]
+      let rowLabel: String = row[1]
+      return Self.matchesScope(
+        candidateSourceKey: rowKey, candidateSourceLabel: rowLabel,
+        sourceKey: candidate.sourceKey, legacyAppKey: legacyAppKey, sourceLabel: candidate.sourceLabel)
+    }
+    guard !isDuplicate else { return false }
     _ = try candidate.inserted(db)
     return true
   }
@@ -351,52 +513,213 @@ final class CoachStore: Sendable {
     try dbQueue.read { db in try CoachCandidate.filter(Column("meetingId") == meetingId).fetchAll(db) }
   }
 
+  func allCandidates() throws -> [CoachCandidate] {
+    try dbQueue.read { db in
+      try CoachCandidate.order(Column("createdAt")).fetchAll(db)
+    }
+  }
+
   /// Inserts exactly one task and marks the proposal accepted in one transaction.
   /// Repeating the call (double-click, retry, crash recovery) returns the same task.
   @discardableResult
   func accept(candidateId: String, title: String, owner: String, dueDate: String?, now: Date = Date()) throws
     -> String
   {
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanTitle.isEmpty else { throw CoachStoreError.notPending }
     if let dueDate, CoachDay.date(from: dueDate) == nil { throw CoachStoreError.invalidDate }
     return try dbQueue.write { db in
-      guard var candidate = try CoachCandidate.fetchOne(db, key: candidateId) else { throw CoachStoreError.notFound }
-      if candidate.state == .accepted, let taskId = candidate.taskId { return taskId }
-      guard candidate.state == .pending else { throw CoachStoreError.notPending }
-      let task = CoachTask(
-        id: UUID().uuidString, title: title, owner: owner, dueDate: dueDate, completedAt: nil, createdAt: now,
-        updatedAt: now, revision: 1, sourceKind: candidate.sourceKind, meetingId: candidate.meetingId,
-        evidenceId: candidate.evidenceId, sourceLabel: candidate.sourceLabel, sourceQuote: candidate.quote,
-        sourceCapturedAt: candidate.capturedAt, sourceRemoved: false)
-      _ = try task.inserted(db)
-      candidate.state = .accepted
-      candidate.taskId = task.id
-      candidate.title = title
-      candidate.owner = owner
-      candidate.dueDate = dueDate
-      try candidate.update(db)
-      return task.id
+      try Self.acceptInTransaction(
+        candidateId: candidateId, title: cleanTitle, owner: owner, dueDate: dueDate, now: now, db: db)
     }
   }
 
-  /// Marks the proposal as covered by an existing task instead of creating a new row.
+  /// Accepts all selected candidate drafts atomically in one transaction.
+  /// If both a canonical candidate and its duplicate(s) are accepted (or the canonical candidate
+  /// was already accepted earlier), creates the canonical task once and links the duplicates as
+  /// additional provenance sources on that same task regardless of input order.
+  @discardableResult
+  func acceptCandidates(_ drafts: [CoachCandidateDraft], now: Date = Date()) throws -> [String] {
+    guard !drafts.isEmpty else { return [] }
+    for draft in drafts {
+      if draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        throw CoachStoreError.notPending
+      }
+      if let dueDate = draft.dueDate, CoachDay.date(from: dueDate) == nil {
+        throw CoachStoreError.invalidDate
+      }
+    }
+    return try dbQueue.write { db in
+      var seen = Set<String>()
+      var uniqueDrafts: [CoachCandidateDraft] = []
+      var draftsById: [String: CoachCandidateDraft] = [:]
+      var candidatesById: [String: CoachCandidate] = [:]
+      for draft in drafts where seen.insert(draft.candidateId).inserted {
+        guard let candidate = try CoachCandidate.fetchOne(db, key: draft.candidateId) else {
+          throw CoachStoreError.notFound
+        }
+        if candidate.state != .pending && !(candidate.state == .accepted && candidate.taskId != nil) {
+          throw CoachStoreError.notPending
+        }
+        uniqueDrafts.append(draft)
+        draftsById[draft.candidateId] = draft
+        candidatesById[draft.candidateId] = candidate
+      }
+
+      // First pass: accept every non-duplicate (or duplicate whose canonical is neither in the batch nor already accepted).
+      var taskIdByCandidateId: [String: String] = [:]
+      for draft in uniqueDrafts {
+        guard let candidate = candidatesById[draft.candidateId] else { continue }
+        if let canonicalId = candidate.canonicalCandidateId, canonicalId != candidate.id {
+          if draftsById[canonicalId] != nil { continue }
+          if let canonical = try CoachCandidate.fetchOne(db, key: canonicalId),
+            canonical.state == .accepted, canonical.taskId != nil
+          {
+            continue
+          }
+        }
+        let cleanTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let taskId = try Self.acceptInTransaction(
+          candidateId: draft.candidateId, title: cleanTitle, owner: draft.owner, dueDate: draft.dueDate,
+          now: now, db: db)
+        taskIdByCandidateId[draft.candidateId] = taskId
+      }
+
+      // Second pass: link duplicates whose canonical was accepted in pass 1 or earlier.
+      for draft in uniqueDrafts where taskIdByCandidateId[draft.candidateId] == nil {
+        guard let candidate = candidatesById[draft.candidateId],
+          let canonicalId = candidate.canonicalCandidateId
+        else { continue }
+        let targetTaskId: String?
+        if let batchTaskId = taskIdByCandidateId[canonicalId] {
+          targetTaskId = batchTaskId
+        } else if let canonical = try CoachCandidate.fetchOne(db, key: canonicalId),
+          canonical.state == .accepted
+        {
+          targetTaskId = canonical.taskId
+        } else {
+          targetTaskId = nil
+        }
+        if let targetTaskId {
+          try Self.linkInTransaction(
+            candidateId: draft.candidateId, taskId: targetTaskId, draft: draft, db: db)
+          taskIdByCandidateId[draft.candidateId] = targetTaskId
+        } else {
+          let cleanTitle = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+          let taskId = try Self.acceptInTransaction(
+            candidateId: draft.candidateId, title: cleanTitle, owner: draft.owner, dueDate: draft.dueDate,
+            now: now, db: db)
+          taskIdByCandidateId[draft.candidateId] = taskId
+        }
+      }
+
+      return uniqueDrafts.compactMap { taskIdByCandidateId[$0.candidateId] }
+    }
+  }
+
+  private static func acceptInTransaction(
+    candidateId: String, title: String, owner: String, dueDate: String?, now: Date, db: Database
+  ) throws -> String {
+    guard var candidate = try CoachCandidate.fetchOne(db, key: candidateId) else { throw CoachStoreError.notFound }
+    if candidate.state == .accepted, let taskId = candidate.taskId {
+      try Self.insertTaskSource(for: candidate, taskId: taskId, db: db)
+      return taskId
+    }
+    guard candidate.state == .pending else { throw CoachStoreError.notPending }
+    let task = CoachTask(
+      id: UUID().uuidString, title: title, owner: owner, dueDate: dueDate, completedAt: nil, createdAt: now,
+      updatedAt: now, revision: 1, sourceKind: candidate.sourceKind, meetingId: candidate.meetingId,
+      evidenceId: candidate.evidenceId, sourceLabel: candidate.sourceLabel, sourceQuote: candidate.quote,
+      sourceCapturedAt: candidate.capturedAt, sourceRemoved: false)
+    _ = try task.inserted(db)
+    candidate.state = .accepted
+    candidate.taskId = task.id
+    candidate.title = title
+    candidate.owner = owner
+    candidate.dueDate = dueDate
+    try candidate.update(db)
+    try Self.insertTaskSource(for: candidate, taskId: task.id, db: db)
+    return task.id
+  }
+
+  /// Marks the proposal as covered by an existing task instead of creating a new row,
+  /// and records its provenance on the target task so both sources remain visible.
   func link(candidateId: String, toTask taskId: String) throws {
     try dbQueue.write { db in
-      guard var candidate = try CoachCandidate.fetchOne(db, key: candidateId) else { throw CoachStoreError.notFound }
-      guard try CoachTask.exists(db, key: taskId) else { throw CoachStoreError.notFound }
-      guard candidate.state == .pending else { return }
-      candidate.state = .accepted
-      candidate.taskId = taskId
-      try candidate.update(db)
+      try Self.linkInTransaction(candidateId: candidateId, taskId: taskId, draft: nil, db: db)
     }
   }
 
-  /// Keeps only the fingerprint so rereading the same screen cannot raise it again;
-  /// the quote and title are cleared because the owner rejected them.
-  func dismiss(candidateId: String) throws {
+  private static func linkInTransaction(
+    candidateId: String, taskId: String, draft: CoachCandidateDraft?, db: Database
+  ) throws {
+    guard var candidate = try CoachCandidate.fetchOne(db, key: candidateId) else { throw CoachStoreError.notFound }
+    guard var task = try CoachTask.fetchOne(db, key: taskId) else { throw CoachStoreError.notFound }
+    if candidate.state == .accepted, candidate.taskId == taskId {
+      try Self.insertTaskSource(for: candidate, taskId: taskId, db: db)
+      return
+    }
+    guard candidate.state == .pending else { throw CoachStoreError.notPending }
+    candidate.state = .accepted
+    candidate.taskId = taskId
+    if let draft {
+      candidate.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      candidate.owner = draft.owner
+      candidate.dueDate = draft.dueDate
+    }
+    try candidate.update(db)
+    try Self.insertTaskSource(for: candidate, taskId: taskId, db: db)
+    if task.sourceLabel == nil && task.sourceQuote == nil {
+      task.sourceKind = candidate.sourceKind
+      task.meetingId = candidate.meetingId
+      task.evidenceId = candidate.evidenceId
+      task.sourceLabel = candidate.sourceLabel
+      task.sourceQuote = candidate.quote
+      task.sourceCapturedAt = candidate.capturedAt
+      task.sourceRemoved = false
+      try task.update(db)
+    }
+  }
+
+  private static func insertTaskSource(for candidate: CoachCandidate, taskId: String, db: Database) throws {
+    let source = CoachTaskSource(
+      id: "cand:\(candidate.id)", taskId: taskId, candidateId: candidate.id, sourceKind: candidate.sourceKind,
+      meetingId: candidate.meetingId, evidenceId: candidate.evidenceId, sourceLabel: candidate.sourceLabel,
+      sourceQuote: candidate.quote, sourceCapturedAt: candidate.capturedAt, sourceRemoved: false)
+    _ = try source.inserted(db, onConflict: .ignore)
+  }
+
+  /// Unlinks a model-suggested duplicate so it returns to a top-level pending card in Review.
+  func detachDuplicate(candidateId: String) throws {
     try dbQueue.write { db in
       try db.execute(
-        sql: "UPDATE candidate SET state = ?, quote = '', title = '', owner = '' WHERE id = ? AND state = ?",
-        arguments: [CoachCandidateState.dismissed.rawValue, candidateId, CoachCandidateState.pending.rawValue])
+        sql: "UPDATE candidate SET canonicalCandidateId = NULL WHERE id = ?",
+        arguments: [candidateId])
+    }
+  }
+
+  /// Marks the proposal dismissed while retaining its fingerprint, quote, and title in the
+  /// room's prior-candidate history so neither exact repeats nor reworded semantic repeats resurface.
+  func dismiss(candidateId: String) throws {
+    try dismissCandidates(ids: [candidateId])
+  }
+
+  /// Dismisses all selected pending candidate IDs in one transaction (idempotent on already-dismissed IDs).
+  func dismissCandidates(ids: [String]) throws {
+    guard !ids.isEmpty else { return }
+    try dbQueue.write { db in
+      for id in Set(ids) {
+        try db.execute(
+          sql: """
+            UPDATE candidate
+            SET state = ?, canonicalCandidateId = NULL
+            WHERE id = ? AND state = ?
+            """,
+          arguments: [CoachCandidateState.dismissed.rawValue, id, CoachCandidateState.pending.rawValue])
+        try db.execute(
+          sql: "UPDATE candidate SET canonicalCandidateId = NULL WHERE canonicalCandidateId = ? AND state = ?",
+          arguments: [id, CoachCandidateState.pending.rawValue])
+      }
     }
   }
 
@@ -448,9 +771,35 @@ final class CoachStore: Sendable {
   }
 
   func restoreTask(_ task: CoachTask) throws {
-    try dbQueue.write { db in _ = try task.inserted(db, onConflict: .ignore) }
+    try dbQueue.write { db in
+      _ = try task.inserted(db, onConflict: .ignore)
+      if let label = task.sourceLabel {
+        let candidateId = try String.fetchOne(
+          db,
+          sql: "SELECT id FROM candidate WHERE taskId = ? ORDER BY createdAt LIMIT 1",
+          arguments: [task.id])
+        let sourceId = candidateId.map { "cand:\($0)" } ?? "task:\(task.id)"
+        let source = CoachTaskSource(
+          id: sourceId, taskId: task.id, candidateId: candidateId, sourceKind: task.sourceKind ?? .chat,
+          meetingId: task.meetingId, evidenceId: task.evidenceId, sourceLabel: label, sourceQuote: task.sourceQuote,
+          sourceCapturedAt: task.sourceCapturedAt ?? task.createdAt, sourceRemoved: task.sourceRemoved)
+        _ = try source.inserted(db, onConflict: .ignore)
+      }
+    }
   }
 
+  func taskSources(taskId: String) throws -> [CoachTaskSource] {
+    try dbQueue.read { db in
+      try CoachTaskSource.filter(Column("taskId") == taskId).order(Column("sourceCapturedAt").asc).fetchAll(db)
+    }
+  }
+
+  func allTaskSources() throws -> [String: [CoachTaskSource]] {
+    try dbQueue.read { db in
+      let all = try CoachTaskSource.order(Column("sourceCapturedAt").asc).fetchAll(db)
+      return Dictionary(grouping: all, by: \.taskId)
+    }
+  }
   // MARK: - Evidence search
 
   /// Literal search over retained local text with bound parameters. Dismissed proposals
@@ -501,8 +850,24 @@ final class CoachStore: Sendable {
     }
   }
 
-  func evidence(id: String) throws -> CoachEvidenceHit? {
+  func evidence(id: String, meetingId: String? = nil) throws -> CoachEvidenceHit? {
     try dbQueue.read { db in
+      if let meetingId, !meetingId.isEmpty {
+        guard
+          let row = try Row.fetchOne(
+            db,
+            sql: """
+              SELECT segment.id, segment.meetingId, segment.text, segment.committedAt, meeting.title
+              FROM segment JOIN meeting ON meeting.id = segment.meetingId
+              WHERE segment.id = ? AND segment.meetingId = ?
+              """,
+            arguments: [id, meetingId])
+        else {
+          return nil
+        }
+        return CoachEvidenceHit(
+          id: row[0], kind: .meeting, meetingId: row[1], label: row[4], text: row[2], at: row[3])
+      }
       if let row = try Row.fetchOne(
         db,
         sql: """
@@ -537,13 +902,113 @@ final class CoachStore: Sendable {
   func appendChatMessage(role: CoachChatRole, text: String, citations: [String] = [], now: Date = Date()) throws
     -> CoachChatMessage
   {
-    let message = CoachChatMessage(
-      id: UUID().uuidString, role: role, text: text, citations: citations.joined(separator: "\n"), createdAt: now)
-    return try dbQueue.write { db in try message.inserted(db) }
+    try dbQueue.write { db in
+      var seen = Set<CoachCitationReference>()
+      var stored: [String] = []
+      for raw in citations {
+        let parsed = CoachCitationReference(rawValue: raw)
+        let resolved: CoachCitationReference
+        if parsed.meetingId == nil,
+          let meetingId = try String.fetchOne(
+            db, sql: "SELECT meetingId FROM segment WHERE id = ?", arguments: [parsed.turnId])
+        {
+          resolved = CoachCitationReference(meetingId: meetingId, turnId: parsed.turnId)
+        } else {
+          resolved = parsed
+        }
+        if seen.insert(resolved).inserted {
+          stored.append(resolved.rawValue)
+        }
+      }
+      let message = CoachChatMessage(
+        id: UUID().uuidString, role: role, text: text, citations: stored.joined(separator: "\n"), createdAt: now)
+      return try message.inserted(db)
+    }
   }
 
   func clearChat() throws {
     _ = try dbQueue.write { db in try CoachChatMessage.deleteAll(db) }
+  }
+
+  // MARK: - Recaps
+
+  func recap(meetingId: String) throws -> CoachRecap? {
+    try dbQueue.read { db in
+      try CoachRecap.filter(Column("meetingId") == meetingId).fetchOne(db)
+    }
+  }
+
+  func recaps() throws -> [CoachRecap] {
+    try dbQueue.read { db in
+      try CoachRecap.order(Column("createdAt").desc).fetchAll(db)
+    }
+  }
+
+  @discardableResult
+  func saveRecap(_ recap: CoachRecap, isCurrent: () -> Bool = { true }) throws -> CoachRecap? {
+    try saveRecap(
+      id: recap.id,
+      meetingId: recap.meetingId,
+      summary: recap.summary,
+      citations: recap.citationIDs,
+      decisions: recap.decisionItems,
+      openQuestions: recap.openQuestionItems,
+      now: recap.createdAt,
+      isCurrent: isCurrent
+    )
+  }
+
+  /// Persists the single recap for a meeting, replacing any prior recap in the same transaction.
+  @discardableResult
+  func saveRecap(
+    id: String = UUID().uuidString,
+    meetingId: String,
+    summary: String,
+    citations: [String],
+    decisions: [CoachRecapItem],
+    openQuestions: [CoachRecapItem],
+    now: Date = Date(),
+    isCurrent: () -> Bool = { true }
+  ) throws -> CoachRecap? {
+    let cleanSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanSummary.isEmpty,
+      !citations.isEmpty,
+      decisions.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.citations.isEmpty }
+      ),
+      openQuestions.allSatisfy({
+        !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.citations.isEmpty
+      })
+    else {
+      throw CoachStoreError.notFound
+    }
+    return try dbQueue.write { db in
+      guard isCurrent() else { return nil }
+      guard try CoachMeeting.fetchOne(db, key: meetingId) != nil else {
+        throw CoachStoreError.notFound
+      }
+      let speechIds = Set(
+        try String.fetchAll(
+          db,
+          sql: "SELECT id FROM segment WHERE meetingId = ? AND kind = ?",
+          arguments: [meetingId, CoachSegmentKind.speech.rawValue]
+        )
+      )
+      let allCited = citations + decisions.flatMap(\.citations) + openQuestions.flatMap(\.citations)
+      guard allCited.allSatisfy({ speechIds.contains($0) }) else {
+        throw CoachStoreError.notFound
+      }
+      try db.execute(sql: "DELETE FROM recap WHERE meetingId = ?", arguments: [meetingId])
+      let recap = CoachRecap(
+        id: id,
+        meetingId: meetingId,
+        summary: cleanSummary,
+        citations: citations,
+        decisions: decisions,
+        openQuestions: openQuestions,
+        createdAt: now
+      )
+      return try recap.inserted(db)
+    }
   }
 
   // MARK: - Deletion
@@ -555,6 +1020,10 @@ final class CoachStore: Sendable {
       try db.execute(
         sql: "UPDATE task SET sourceRemoved = 1, sourceQuote = NULL, evidenceId = NULL WHERE meetingId = ?",
         arguments: [id])
+      try db.execute(
+        sql: "UPDATE task_source SET sourceRemoved = 1, sourceQuote = NULL, evidenceId = NULL WHERE meetingId = ?",
+        arguments: [id])
+      try db.execute(sql: "DELETE FROM recap WHERE meetingId = ?", arguments: [id])
       try db.execute(sql: "DELETE FROM candidate WHERE meetingId = ?", arguments: [id])
       try db.execute(sql: "DELETE FROM meeting WHERE id = ?", arguments: [id])
     }

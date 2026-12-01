@@ -38,6 +38,7 @@ final class CoachCardEngine {
   private let now: () -> Date
   private let onCard: @MainActor (CoachCard) -> Void
 
+  var onFailure: (@MainActor (Error) -> Void)?
   private(set) var turns: [CoachSegment] = []
   private(set) var isRequesting = false
   private(set) var lastFailure: Error?
@@ -105,6 +106,7 @@ final class CoachCardEngine {
     switch result {
     case .failure(let error):
       lastFailure = error
+      onFailure?(error)
     case .success(let draft):
       lastFailure = nil
       if let card = Self.validate(draft, shown: shown, at: now()) {
