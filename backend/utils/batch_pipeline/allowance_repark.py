@@ -35,13 +35,14 @@ ROW_PAGE = 100
 OWNER_PAGE = 20
 
 
-def released(job: dict | None, now: float) -> bool:
+def released(job: dict | None, now: float, *, state: str | None = None) -> bool:
+    """``state`` overrides the row's own for a projection read from a state-filtered page."""
     if not job:
         return False
     decision = job.get('compute_decision') or {}
     held_at = job.get('allowance_held_at')
     return (
-        job.get('state') in STATES
+        (state or job.get('state')) in STATES
         and isinstance(held_at, (int, float))
         and not isinstance(held_at, bool)
         and decision.get('outcome') == 'unattempted'
@@ -144,7 +145,7 @@ class Reparker:
                 for segment_id, cursor, projection in page:
                     report.rows_scanned += 1
                     after = cursor
-                    if not released({**projection, 'state': state}, now):
+                    if not released(projection, now, state=state):
                         continue
                     report.candidates += 1
                     report.states[state] += 1
