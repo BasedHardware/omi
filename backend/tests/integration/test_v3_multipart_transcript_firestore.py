@@ -739,6 +739,29 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
         assert migrated.get('transcript_segments') == manifest
         assert not parts.document(transcript_part_retirement.MARKER_ID).get().exists
         expected = conversations.firestore_revision_datetime(migrated.update_time)
+        with monkeypatch.context() as slow:
+            now = [0.0]
+            original_get = firestore.DocumentReference.get
+
+            def slow_parent(reference, *args, **kwargs):
+                snapshot = original_get(reference, *args, **kwargs)
+                if reference.path == card.path and kwargs.get('transaction') is not None:
+                    now[0] += transcript_multipart.READ_ATTEMPT_SECONDS
+                return snapshot
+
+            def fail_child_read():
+                pytest.fail('a slow transaction parent must consume the multipart read deadline')
+
+            transcript_pointer.clear_memo()
+            slow.setattr(transcript_multipart, 'monotonic', lambda: now[0])
+            slow.setattr(transcript_multipart, 'get_data_plane_firestore_client', fail_child_read)
+            slow.setattr(firestore.DocumentReference, 'get', slow_parent)
+            with pytest.raises(transcript_pointer.MultipartPointerReadExpired):
+                conversations.promote_final_pass_if_current(
+                    uid, card.id, segments, expected_updated_at=expected, clock_offset=0, firestore_client=client
+                )
+        assert card.get().update_time == migrated.update_time
+
         full_rewrite = [
             segment.model_copy(update={'speaker_id': 7, 'speaker_label_source': 'auto'}) for segment in segments
         ]
@@ -1014,6 +1037,15 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
         updated = marker.get().to_dict()
         assert updated is not None
         assert set(updated['parts']) == {renewed}
+
+        exactly_full = inactive[: retirement.MAX_PARTS_PER_MARKER]
+        for key in exactly_full:
+            collection.document(key).set({'blob': b'synthetic'})
+        marker.set({'parts': dict.fromkeys(exactly_full, old), retirement.DUE_FIELD: old})
+        measure_operations(sweep, retirement.MAX_PARTS_PER_MARKER - 1, retirement.MAX_PARTS_PER_MARKER)
+        assert set(marker.get().get('parts')) == {exactly_full[-1]}
+        measure_operations(sweep, 1, 2)
+        assert not marker.get().exists
     finally:
         deletion.delete()
         client.recursive_delete(card)

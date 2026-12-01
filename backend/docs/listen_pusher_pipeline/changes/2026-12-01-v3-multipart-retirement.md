@@ -28,7 +28,8 @@ Reclamation requires a ready collection-group due index and separate Release app
 both new seals and reclaiming. Compact parts remain readable at the verified rollback floor.
 
 One successful supersession adds one marker read and write. The sweep scans one page of at most eight due markers
-in timestamp and document order, then attempts at most three transactional reads and 32 deletes per marker. It
+in timestamp and document order, then attempts at most three transactional reads and 32 deletes per marker, including
+the marker itself when the queue drains. It
 advances over a full page even if none can be deleted and wraps after a short page. A shared Firestore checkpoint
 keeps the position across scheduler instances and restarts. One transaction reads the checkpoint and scans the
 page with at most one cursor write. It stores the timestamp and an encrypted document key. A rejected or

@@ -218,6 +218,10 @@ def _sweep_marker(client, ref) -> int:
         if read_time is None:
             return 0
         due = sorted((stamp, key) for key, stamp in queued.items() if stamp <= read_time - GRACE)
+        # When every queued part would be deleted, reserve a delete for
+        # the marker itself. Leave one part queued for the next sweep.
+        if len(due) == len(queued) == MAX_PARTS_PER_MARKER and not live.intersection(queued):
+            due.pop()
         processed = {key for _, key in due[:MAX_PARTS_PER_MARKER]}
         if not processed:
             return 0
