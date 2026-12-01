@@ -637,11 +637,7 @@ def test_campaign_off_flag_off_writer_keeps_subscription_payload_unchanged(monke
 def test_conversation_codec_uses_stored_creation_time_for_the_window(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
-    monkeypatch.setattr(
-        conversations_db,
-        'first_week_open',
-        lambda row, now=None: guarantee.first_week_open(row, now=PAID + 2 * HOUR),
-    )
+    monkeypatch.setattr(conversations_db, 'time', lambda: PAID + 2 * HOUR)
     monkeypatch.setattr(
         users_db,
         'first_week_stamp_for',
@@ -697,20 +693,29 @@ def test_conversation_codec_uses_stored_creation_time_for_the_window(monkeypatch
 def test_conversation_codec_does_not_create_a_closed_window_stamp(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv(guarantee.FIRST_WEEK_ENABLED_ENV, 'true')
-    monkeypatch.setattr(
-        conversations_db,
-        'first_week_open',
-        lambda row, now=None: guarantee.first_week_open(row, now=PAID + 8 * 24 * HOUR),
-    )
-    monkeypatch.setattr(
-        users_db,
-        'first_week_stamp_for',
-        lambda _uid, created_at, **kwargs: guarantee.first_week_stamp(PAID, created_at, interval='monthly'),
-    )
+    monkeypatch.setattr(conversations_db, 'time', lambda: PAID + 7 * 24 * HOUR)
+    lookup = Mock(side_effect=lambda _uid, created_at: guarantee.first_week_stamp(PAID, created_at, interval='monthly'))
+    monkeypatch.setattr(users_db, 'first_week_stamp_for', lookup)
     write = conversations_db.encode_conversation_for_write(
-        'uid', {'id': 'closed-window', 'structured': {}, 'created_at': PAID + HOUR}
+        'uid', {'id': 'could-still-qualify', 'structured': {}, 'created_at': PAID + HOUR}
     )
     assert 'first_week_summary' not in write
+    lookup.assert_called_once_with('uid', PAID + HOUR)
+
+
+def test_conversation_codec_skips_subscription_read_when_latest_possible_window_is_closed(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv(guarantee.FIRST_WEEK_WINDOW_ENV, '48')
+    monkeypatch.setattr(conversations_db, 'time', lambda: PAID + 48 * HOUR)
+    lookup = Mock()
+    monkeypatch.setattr(users_db, 'first_week_stamp_for', lookup)
+    write = conversations_db.encode_conversation_for_write(
+        'uid',
+        {'id': 'closed-window', 'structured': {}, 'created_at': PAID + HOUR},
+        conversation_state={'created_at': PAID},
+    )
+    assert 'first_week_summary' not in write
+    lookup.assert_not_called()
 
 
 def test_processing_merge_preserves_closed_first_week_receipts():
