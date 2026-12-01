@@ -1314,6 +1314,16 @@
     "RECORD_WAL_HANDOFF_SETTLE_ENABLED": {
       "owner": "quality WAL custody",
       "review_by": "2026-12-15"
+    },
+    "BATCH_PIPELINE_MPS_ENABLED": {
+      "owner": "Goal: Pipeline / GPU efficiency",
+      "review_by": "2026-12-31",
+      "reason": "Default-on kill switch for running the pod pump processes as NVIDIA MPS clients (+6% at 2 processes, +32% at 3 on the dev L4); SCA-5987"
+    },
+    "BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT": {
+      "owner": "Goal: Pipeline / GPU efficiency",
+      "review_by": "2026-12-31",
+      "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

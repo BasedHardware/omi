@@ -22,9 +22,9 @@ class Runner:
 
 
 def which(name, path=None):
+    # The control binary is not on the container PATH; GKE mounts it under DRIVER_BIN.
     assert name == mps.CONTROL
-    assert mps.DRIVER_BIN in path.split(os.pathsep)
-    return '/usr/local/nvidia/bin/nvidia-cuda-mps-control'
+    return '/usr/local/nvidia/bin/nvidia-cuda-mps-control' if path == mps.DRIVER_BIN else None
 
 
 @pytest.fixture(autouse=True)

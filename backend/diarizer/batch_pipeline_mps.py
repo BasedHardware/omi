@@ -55,7 +55,7 @@ def mps_daemon(
     if processes < 2 or not mps_enabled():
         yield {}
         return
-    binary = which(CONTROL, path=os.pathsep.join(filter(None, [os.getenv('PATH'), DRIVER_BIN])))
+    binary = which(CONTROL) or which(CONTROL, path=DRIVER_BIN)
     if binary is None:
         logger.warning('event=batch_worker_mps outcome=unavailable reason=no_control_binary')
         yield {}
