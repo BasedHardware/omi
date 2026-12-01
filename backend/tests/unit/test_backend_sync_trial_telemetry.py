@@ -200,19 +200,60 @@ def _family(collector, name):
     return None
 
 
-def test_collector_caches_within_the_interval_and_reports_age(tree):
+def test_scrape_uses_only_the_cached_background_sample(tree):
     clock = _Clock()
     collector = staging_bytes.StagingBytesCollector(tree, interval_seconds=lambda: 60, clock=clock)
+    # An initial scrape exposes no byte totals while the first background walk is pending.
+    assert _family(collector, 'omi_sync_staging_local_bytes') is None
+    assert _family(collector, 'omi_sync_staging_scan_complete').samples[0].value == 0
+
+    collector.refresh()
     bytes_family = _family(collector, 'omi_sync_staging_local_bytes')
     assert bytes_family.samples[0].value == 18
     assert _family(collector, 'omi_sync_staging_scan_complete').samples[0].value == 1
-    # A write inside the interval is not re-read until the interval elapses.
+
+    # A slow walk is never started by collect(), even after the sample interval.
     (tree / 'uid-b' / 'late.bin').write_bytes(b'q' * 3)
-    clock.now += 30
+    clock.now += 61
     assert _family(collector, 'omi_sync_staging_local_bytes').samples[0].value == 18
-    assert _family(collector, 'omi_sync_staging_sample_age_seconds').samples[0].value == 30
-    clock.now += 31
+    assert _family(collector, 'omi_sync_staging_sample_age_seconds').samples[0].value == 61
+
+    # The background refresher updates the snapshot independently of scrapes.
+    collector.refresh()
     assert _family(collector, 'omi_sync_staging_local_bytes').samples[0].value == 21
+
+
+@pytest.mark.asyncio
+async def test_refresh_loop_offloads_walk_and_scrape_stays_available(monkeypatch, tree):
+    import asyncio
+
+    from utils import executors
+
+    collector = staging_bytes.StagingBytesCollector(tree)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def run_blocking(executor, fn, *args, **kwargs):
+        assert executor is executors.storage_executor
+        started.set()
+        await release.wait()
+        return fn(*args, **kwargs)
+
+    async def stop_after_refresh(_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(executors, 'run_blocking', run_blocking)
+    monkeypatch.setattr(staging_bytes.asyncio, 'sleep', stop_after_refresh)
+    task = asyncio.create_task(collector.refresh_forever())
+    await started.wait()
+
+    # The sample walk is still pending; a concurrent scrape returns immediately.
+    assert _family(collector, 'omi_sync_staging_scan_complete').samples[0].value == 0
+    assert _family(collector, 'omi_sync_staging_local_bytes') is None
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _family(collector, 'omi_sync_staging_local_bytes').samples[0].value == 18
 
 
 def _scraped_gauges(monkeypatch, tmp_path, worker_values):
@@ -253,14 +294,23 @@ def test_two_workers_sum_rss_but_count_the_shared_tree_once(monkeypatch, tmp_pat
     assert merged['omi_sync_staging_local_bytes'] == 500
 
 
-def test_sampler_registers_once_per_process(tree):
+def test_sampler_registers_once_per_process(monkeypatch, tree):
     from prometheus_client import CollectorRegistry
+    from utils import executors
 
     registry = CollectorRegistry()
-    staging_bytes._started = False
+    tasks = []
+
+    def capture_task(coro, *, name):
+        tasks.append((coro, name))
+
+    monkeypatch.setattr(staging_bytes, '_started', False)
+    monkeypatch.setattr(executors, 'start_background_task', capture_task)
     assert staging_bytes.start_staging_sampler(tree, registry=registry) is True
     assert staging_bytes.start_staging_sampler(tree, registry=registry) is False
-    staging_bytes._started = False
+    assert [name for _, name in tasks] == ['sync_staging_sample_refresh']
+    for coro, _ in tasks:
+        coro.close()
 
 
 class _Binding:
@@ -308,7 +358,7 @@ def test_acknowledge_returns_true_once_and_false_on_replay(monkeypatch):
     assert store.acknowledge('good', binding, 1001.0) is False
 
 
-def test_publish_completion_counts_one_unit_even_when_a_sibling_was_already_terminal(monkeypatch):
+def test_publish_completion_does_not_count_a_later_sibling_after_first_ack_is_terminal(monkeypatch):
     from types import SimpleNamespace
 
     from utils.batch_pipeline import projection as projection_module
@@ -338,9 +388,47 @@ def test_publish_completion_counts_one_unit_even_when_a_sibling_was_already_term
     projector.store = _Store([False, True])
     projector.publish_completion(binding, {'outcome': 'success'}, policy=None)
     assert projector.store.acks == ['first', 'second']
+    assert _completion(labels) - before == 0
+
+
+def test_publish_completion_retry_cannot_count_a_later_sibling_twice(monkeypatch):
+    from types import SimpleNamespace
+
+    from utils.batch_pipeline import projection as projection_module
+    import utils.batch_pipeline.retention as retention
+
+    monkeypatch.setattr(retention, 'expire_completed_segment', lambda *args, **kwargs: True)
+
+    class _Store:
+        def __init__(self, outcomes):
+            self.outcomes = list(outcomes)
+            self.store = SimpleNamespace()
+
+        def ref(self, _table, _key):
+            return SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: {'projection_state': 'ready'}))
+
+        def acknowledge(self, _sibling, _binding, _clock, policy=None):
+            outcome = self.outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+    projector = object.__new__(projection_module.Projector)
+    projector.publish = lambda binding, result: None
+    projector.clock = lambda: 1.0
+    binding = _Binding(('first', 'second'))
+    labels = {'unit': 'multipart', 'outcome': 'text'}
+    before = _completion(labels)
+
+    # First ack commits, then the attempt is interrupted before the second ack.
+    projector.store = _Store([True, projection_module.ProjectionBlocked('retention retry')])
+    with pytest.raises(projection_module.ProjectionBlocked):
+        projector.publish_completion(binding, {'outcome': 'success'}, policy=None)
     assert _completion(labels) - before == 1
-    # Every replay sees terminal parts and adds nothing.
-    projector.store = _Store([False, False])
+
+    # Retry replays the first part and applies the second. Only the first live
+    # sibling can represent this unit, so the second transition is not counted.
+    projector.store = _Store([False, True])
     projector.publish_completion(binding, {'outcome': 'success'}, policy=None)
     assert _completion(labels) - before == 1
 
@@ -359,7 +447,8 @@ def test_completion_is_recorded_once_at_the_first_terminal_acknowledgment():
     source = inspect.getsource(projection.Projector.publish_completion)
     assert 'acknowledged = self.store.acknowledge(' in source
     assert source.count('observe_full_completion(binding, result)') == 1
-    assert 'if acknowledged and not terminal_recorded:' in source
+    assert 'count_this_ack = sibling == binding.segment_ids[0]' in source
+    assert 'if acknowledged and count_this_ack:' in source
 
 
 @pytest.mark.asyncio

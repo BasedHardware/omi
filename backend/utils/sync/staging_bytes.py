@@ -19,6 +19,7 @@ all, which a reader must keep distinct from zero.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from collections.abc import Callable
@@ -130,7 +131,7 @@ def measure(
 
 
 class StagingBytesCollector(Collector):
-    """A cached, bounded tree walk exposed at scrape time. One instance, one tree."""
+    """Expose cached staging totals while a background task refreshes the tree."""
 
     def __init__(
         self,
@@ -143,24 +144,38 @@ class StagingBytesCollector(Collector):
         self._interval_seconds = interval_seconds
         self._clock = clock
         self._sample: StagingSample | None = None
+        self._refresh_failed = False
 
-    def _current(self) -> StagingSample:
-        now = self._clock()
-        if self._sample is None or now - self._sample.completed_at >= self._interval_seconds():
-            self._sample = measure(
-                self.root,
-                entry_limit=max_entries(),
-                time_limit=max_scan_seconds(),
-                wall_clock=self._clock,
-            )
-        return self._sample
+    def refresh(self) -> StagingSample:
+        """Refresh the cached tree totals; callers must keep this off the scrape path."""
+        sample = measure(
+            self.root,
+            entry_limit=max_entries(),
+            time_limit=max_scan_seconds(),
+            wall_clock=self._clock,
+        )
+        self._sample = sample
+        self._refresh_failed = False
+        return sample
+
+    async def refresh_forever(self) -> None:
+        """Refresh off the event loop and independently of Prometheus scrapes."""
+        from utils.executors import run_blocking, storage_executor
+
+        while True:
+            try:
+                await run_blocking(storage_executor, self.refresh)
+            except Exception:
+                # Preserve the last sample and age; a failed refresh must not
+                # make a scrape perform the walk synchronously as a fallback.
+                self._refresh_failed = True
+            await asyncio.sleep(self._interval_seconds())
 
     def collect(self):
-        try:
-            sample = self._current()
-        except Exception:
-            # A scrape must never fail because the stage is unreadable: report an
-            # incomplete walk and leave the byte series absent until one succeeds.
+        sample = self._sample
+        if sample is None:
+            # No completed background walk yet. Keep byte totals absent instead
+            # of blocking the scrape to produce the first sample.
             yield GaugeMetricFamily(PREFIX + 'scan_complete', '1 when the last staging walk covered the tree', value=0)
             return
         age = max(0.0, self._clock() - sample.completed_at)
@@ -177,7 +192,7 @@ class StagingBytesCollector(Collector):
         yield GaugeMetricFamily(
             PREFIX + 'scan_complete',
             '1 when the last staging walk covered the tree within its bounds',
-            value=1 if sample.complete else 0,
+            value=1 if sample.complete and not self._refresh_failed else 0,
         )
         yield GaugeMetricFamily(
             PREFIX + 'sample_age_seconds',
@@ -202,6 +217,10 @@ def start_staging_sampler(root: Path | str | None = None, *, registry: Collector
     global _started
     if _started:
         return False
-    (registry or REGISTRY).register(StagingBytesCollector(Path(root or 'syncing')))
+    collector = StagingBytesCollector(Path(root or 'syncing'))
+    (registry or REGISTRY).register(collector)
+    from utils.executors import start_background_task
+
+    start_background_task(collector.refresh_forever(), name='sync_staging_sample_refresh')
     _started = True
     return True

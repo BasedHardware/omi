@@ -837,21 +837,20 @@ class Projector:
                     self.publish(binding, result)
             from utils.batch_pipeline.retention import expire_completed_segment
 
-            terminal_recorded = False
             for sibling in binding.segment_ids:
                 retained = self.store.ref('results', sibling).get().to_dict() or {}
                 if retained.get('projection_state') == 'erased':
                     continue
+                count_this_ack = sibling == binding.segment_ids[0]
                 with projection_phase('retention', policy, unit_key=sibling):
                     if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
                         raise ProjectionBlocked('completion retention receipt unavailable')
                     acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
-                if acknowledged and not terminal_recorded:
-                    # Trial telemetry (SCA-6161): the first applied terminal projection acknowledgment
-                    # after a durable completion is the observable full-unit completion. Siblings of the
-                    # same unit and every replay return False, so one unit counts exactly once.
+                if acknowledged and count_this_ack:
+                    # The binding order is stable across attempts. Only its first sibling can claim the
+                    # unit sample, so a retry that applies a later sibling after this ack committed
+                    # cannot count the same multipart unit again.
                     observe_full_completion(binding, result)
-                    terminal_recorded = True
         return result
 
     def complete_held(self, binding):
