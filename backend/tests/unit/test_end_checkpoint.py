@@ -102,6 +102,24 @@ def test_only_new_pre_end_speech_forces_a_rewrite(monkeypatch):
     assert checkpoint.identifier(str(uuid4())) is None
 
 
+def test_a_safety_copy_re_transcription_is_not_a_late_tail():
+    # 2026-11-30 device run: after each End the phone's safety copies were transcribed again and merged
+    # with slightly different wording; that repeated speech flagged a rewrite the summary did not need.
+    at = datetime.fromtimestamp(100, timezone.utc)
+    row = dict(end_checkpoint_at=at, status='completed', sync_content_revision=5)
+    held = ['Okay, I just finished installing the new firmware update.', 'Anyways, here goes nothing.']
+    repeat = ['Okay, I just finished installing the', 'new firmware update. Anyways here goes nothing']
+    assert not checkpoint.late_tail_patch(row, [90.0, 95.0], 5, texts=repeat, existing_texts=held)
+    tail = ['Anyways, here goes nothing.', 'And one more thing before the end.']
+    assert checkpoint.late_tail_patch(row, [95.0, 99.0], 5, texts=tail, existing_texts=held) == {
+        'end_tail_revision': 5,
+        'end_tail_pending': False,
+    }
+    assert not checkpoint.late_tail_patch(
+        row, [101.0], 5, texts=['said after the End'], existing_texts=held
+    ), 'after the End is the next conversation, not a tail'
+
+
 def test_batch_requires_commit_to_the_target(monkeypatch):
     from database import redis_db
     from unittest.mock import Mock

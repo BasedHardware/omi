@@ -727,12 +727,19 @@ async def end_conversation_with_checkpoint(
     ended_at: Optional[str] = Header(None, alias=v3_manual_cuts.ENDED_AT_HEADER, include_in_schema=False),
     end_id: Optional[str] = Header(None, alias='X-Omi-End-Id', include_in_schema=False),
     lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
+    barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
 ):
     from starlette.concurrency import run_in_threadpool
 
     checkpoint = None
     checkpoint_id = end_checkpoint.identifier(end_id)
+    if checkpoint_id:
+        logger.info(
+            'event=end_checkpoint_request lane=%s barrier=%s',
+            lane if lane in ('live', 'batch', 'none') else 'unknown',
+            barrier if barrier in ('pendant_marker', 'estimate', 'immediate') else 'unknown',
+        )
     if checkpoint_id and lane in ('live', 'batch'):
         checkpoint = await end_checkpoint.wait(uid, checkpoint_id, lane)
     return await run_in_threadpool(process_in_progress_conversation, request, uid, ended_at, response, checkpoint)

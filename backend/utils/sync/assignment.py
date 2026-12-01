@@ -1150,8 +1150,16 @@ def assign_in_transaction(
                     donor_updates[cid].update(custody_updates.pop(cid))
         from utils.conversations.end_checkpoint_receipt import late_tail_patch
 
+        # Only words the row did not already hold count: a safety-copy re-transcription of speech the
+        # live socket delivered before the End is not a late tail.
         result.update(
-            late_tail_patch(current or {}, (seg['timestamp'] for seg in survivors), result['sync_content_revision'])
+            late_tail_patch(
+                current or {},
+                [seg['timestamp'] for seg in survivors],
+                result['sync_content_revision'],
+                texts=[seg.get('text') for seg in survivors],
+                existing_texts=[seg.get('text') for seg in existing],
+            )
         )
         payload = encode(result)
         payload.pop('photos', None)

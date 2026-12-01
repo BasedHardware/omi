@@ -6,6 +6,7 @@ part of the backend, can publish a receipt (utils.conversations.end_checkpoint r
 
 import json
 import logging
+from collections import Counter
 from datetime import datetime
 from uuid import UUID
 
@@ -55,14 +56,27 @@ def batch_completed(job, result, segments):
         logger.warning('event=end_checkpoint_store outcome=unavailable exception_type=%s', type(error).__name__)
 
 
-def late_tail_patch(row, starts, revision):
+def _words(text):
+    return [word for word in (w.strip('.,!?;:"\'()').lower() for w in (text or '').split()) if word]
+
+
+def late_tail_patch(row, starts, revision, *, texts=None, existing_texts=None):
+    """Mark a rewrite when speech from before the End lands after it was finalized.
+
+    With [texts] (one per start) and [existing_texts], only words the row did not already hold count:
+    a safety-copy re-transcription of speech the live socket already delivered is not a late tail.
+    """
     cut = row.get('end_checkpoint_at')
-    if (
-        isinstance(cut, datetime)
-        and row.get('status') in ('completed', 'processing')
-        and enabled()
-        and any(start < cut.timestamp() for start in starts)
-    ):
+    if not (isinstance(cut, datetime) and row.get('status') in ('completed', 'processing') and enabled()):
+        return {}
+    cut_s = cut.timestamp()
+    if texts is None:
+        early = any(start < cut_s for start in starts)
+    else:
+        incoming = Counter(word for start, text in zip(starts, texts) if start < cut_s for word in _words(text))
+        held = Counter(word for text in existing_texts or () for word in _words(text))
+        early = bool(incoming - held)
+    if early:
         return {'end_tail_revision': revision, 'end_tail_pending': False}
     return {}
 

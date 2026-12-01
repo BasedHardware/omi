@@ -13,6 +13,14 @@ from utils.stt.replay_delivery import raw_transport
 logger = logging.getLogger(__name__)
 
 
+_BARRIERS = ('pendant_marker', 'estimate', 'immediate')
+
+
+def _barrier(value):
+    """How the app chose the End's closing packet; a closed set so a log line never carries client text."""
+    return value if value in _BARRIERS else 'unknown'
+
+
 async def drain(receiver, payload, buffer):
     end_id = end_checkpoint.identifier(payload.get('end_id'))
     if not end_id:
@@ -78,9 +86,10 @@ async def drain(receiver, payload, buffer):
         except Exception:
             logger.warning('event=end_checkpoint_store outcome=unavailable')
     logger.info(
-        'event=end_checkpoint lane=live outcome=%s wait_ms=%d through_s=%s',
+        'event=end_checkpoint lane=live outcome=%s wait_ms=%d through_s=%s barrier=%s',
         status,
         (time.monotonic() - start) * 1000,
         through,
+        _barrier(payload.get('barrier')),
     )
     await host.request.websocket.send_json(dict(type='end_checkpoint_ack', end_id=end_id, status=status))

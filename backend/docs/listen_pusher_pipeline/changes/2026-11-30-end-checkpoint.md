@@ -43,7 +43,7 @@ firmware) means "no marker".
 
 ```json
 {"type": "end_checkpoint", "version": 1, "end_id": "<uuid>", "ended_at": 1796084377.123,
- "capture_root": "<root or null>", "source_frame": 12345}
+ "capture_root": "<root or null>", "source_frame": 12345, "barrier": "pendant_marker"}
 ```
 
 Sent immediately after the last audio frame before the End, in socket order. Frames sent after it
@@ -76,16 +76,23 @@ New headers, sent with every End when the app's `end_checkpoint` experiment is o
 
 - `X-Omi-End-Id: <uuid>`
 - `X-Omi-End-Lane: live | batch | none`
+- `X-Omi-End-Barrier: pendant_marker | estimate | immediate` (diagnostic: how the app chose the closing packet)
 - `X-Omi-Ended-At` (existing) is always sent with them.
 
 Server: `live` waits up to 5 s for the checkpoint, `batch` up to 30 s, then finalizes. `none` (no
 audio pending) or no header: today's behaviour. On timeout it finalizes anyway, logs it and marks
 the conversation `end_tail_pending: true`. The response shape is unchanged.
 
+`barrier` (socket frame and `X-Omi-End-Barrier`) is diagnostic only: `pendant_marker` (the firmware
+named the packet), `estimate` (last received + 300 ms), `immediate` (no pendant audio). The server logs
+it as a closed set (`event=end_checkpoint`, `event=end_checkpoint_request`) and never branches on it.
+
 ### 6. Late tail
 
 Audio that starts before the conversation's End and is merged after finalization (any lane) always
-re-runs the summary (v3 and legacy), regardless of the 100-word / 10 % threshold, debounced ~10 s.
+re-runs the summary (v3 and legacy), regardless of the 100-word / 10 % threshold, debounced ~10 s. Only words the conversation did not
+already hold count: the phone's safety copies of speech the live socket already delivered are
+re-transcribed and merged with slightly different wording, and that repeat is not a tail.
 
 ### 7. Observability
 
