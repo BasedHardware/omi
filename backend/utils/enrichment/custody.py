@@ -1,6 +1,6 @@
 """Atomic, content-free custody transfer for absorbed sync conversations."""
 
-from typing import Any
+from typing import Any, Callable, TypeVar
 import uuid
 
 from google.cloud import firestore
@@ -8,42 +8,69 @@ from google.cloud import firestore
 from config.record_latency import record_notes_eager_enabled
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.record_notes_hold import merge_producers
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
+from database.batch_pipeline_privacy import (
+    BatchPrivacyBlocked,
+    BatchPrivacyReason,
+    STRUCTURAL_REASONS,
+    assert_batch_write_allowed,
+)
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
+from utils.enrichment.row_cas import ResultT, Row
 from utils.sync import processing_hold
+
+GateResultT = TypeVar('GateResultT')
 
 
 def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool | None:
     """Retire privacy-fenced work. Return None for a superseded push."""
+    return mutate_with_privacy_fence(
+        document_id,
+        lambda row: (row, False),
+        wake_token=wake_token,
+        stale=None if wake_token is not None else False,
+        blocked=True,
+    )
+
+
+def mutate_with_privacy_fence(
+    document_id: str,
+    operation: Callable[[Row], tuple[Row | None, ResultT]],
+    *,
+    wake_token: str | None,
+    stale: GateResultT,
+    blocked: GateResultT,
+    client: Any = None,
+) -> ResultT | GateResultT:
+    """Apply the row update in the same transaction that authorizes it."""
     from utils.enrichment import outbox
 
-    client = outbox.get_firestore_client()
+    if client is None:
+        client = outbox.get_firestore_client()
     ref = client.collection(outbox.COLLECTION).document(document_id)
 
     @firestore.transactional
     def discard(transaction):
-        row = ref.get(transaction=transaction).to_dict() or {}
+        row = ref.get(transaction=transaction).to_dict()
         # A superseded push has no authority over the current obligation.
         # The active wake and sweeper still check privacy before acting.
-        if wake_token is not None and row.get('task_token') != wake_token:
-            return None
-        if not row or (row.get('dormant') and not outbox.ownership_parked(row)):
-            return False
-        try:
-            assert_batch_write_allowed(client, transaction, row['uid'], conversation_ids=[row['conversation_id']])
-        except BatchPrivacyBlocked as error:
-            if error.reason in {
-                BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
-                BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
-                BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
-            }:
+        if not row or (wake_token is not None and row.get('task_token') != wake_token):
+            return stale
+        if not row.get('dormant') or outbox.ownership_parked(row):
+            try:
+                assert_batch_write_allowed(client, transaction, row['uid'], conversation_ids=[row['conversation_id']])
+            except BatchPrivacyBlocked as error:
                 # Invalid topology is not evidence of user deletion. The real
                 # callback defers unresolved redirects without forgetting debt.
-                return False
+                if error.reason not in STRUCTURAL_REASONS:
+                    transaction.delete(ref)
+                    return blocked
+        updated, result = operation(row)
+        if updated is None:
             transaction.delete(ref)
-            return True
-        return False
+        elif updated != row:
+            transaction.update(ref, updated)
+        return result
 
     return run_with_transaction_contention_retry(
         lambda: client.transaction(max_attempts=1), discard, operation_name='enrichment_custody_discard', max_attempts=3

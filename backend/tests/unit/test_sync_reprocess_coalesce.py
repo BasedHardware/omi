@@ -16,7 +16,7 @@ _MUTATE = reprocess._mutate
 
 @pytest.fixture
 def state(monkeypatch):
-    from utils.enrichment import scan as enrichment_scan
+    from utils.enrichment import custody, scan as enrichment_scan
 
     rows, tasks = {}, []
     # Relative epoch clocks exercise coalescing independently of wall-clock
@@ -32,9 +32,20 @@ def state(monkeypatch):
             rows[key] = deepcopy(new)
         return result
 
+    def fenced_mutation(key, operation, *, wake_token, stale, blocked, client):
+        def apply(old):
+            if not old or old.get('task_token') != wake_token:
+                return old, stale
+            if custody.discard_blocked(key, wake_token=wake_token):
+                return None, blocked
+            return operation(old)
+
+        return mutate(key, apply)
+
     monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setattr(reprocess, '_mutate', mutate)
+    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', fenced_mutation)
     monkeypatch.setattr(reprocess, '_enqueue', lambda row: tasks.append(deepcopy(row)))
     monkeypatch.setattr(reprocess, '_wake_exists', lambda *_: False)
     monkeypatch.setattr(enrichment_scan, 'begin', lambda *_: (None, None))
@@ -446,9 +457,7 @@ def test_sweep_releases_and_repairs_ownership_in_one_write(state, sweep_query, m
     key = reprocess.key('u', 'c')
     rows[key] = reprocess.park_for_ownership(rows[key], now=600)
     old_token = rows[key]['task_token']
-    monkeypatch.setattr(
-        sweep_query, 'stream', lambda: [SimpleNamespace(id=key, to_dict=lambda: deepcopy(rows[key]))]
-    )
+    monkeypatch.setattr(sweep_query, 'stream', lambda: [SimpleNamespace(id=key, to_dict=lambda: deepcopy(rows[key]))])
     monkeypatch.setattr(reprocess, '_ownership_released', lambda *_: True)
     mutate = Mock(wraps=reprocess._mutate)
     monkeypatch.setattr(reprocess, '_mutate', mutate)

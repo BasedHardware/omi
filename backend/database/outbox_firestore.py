@@ -374,20 +374,28 @@ class FirestoreEnrichmentOutbox:
         from utils.conversations.demand_processing import admit
         from config.demand_processing import enabled
 
-        blocked = self._blocked(row_id, wake_token=wake_token)
-        if blocked is None:
-            return Outcome.STALE
-        if blocked:
-            return Outcome.DISCARDED
         from utils.enrichment import age_gate
 
+        outbox = _outbox()
         demand_enabled = enabled()
+        # Demand admission makes its own scheduling decisions before the claim.
+        # The direct path can authorize and claim the same row revision together.
+        direct_claim = (
+            not demand_enabled
+            and self._privacy_blocked is None
+            and (self._bound_client is not None or outbox.owns_runtime())
+        )
+        if not direct_claim:
+            blocked = self._blocked(row_id, wake_token=wake_token)
+            if blocked is None:
+                return Outcome.STALE
+            if blocked:
+                return Outcome.DISCARDED
         if demand_enabled:
             if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client):
                 return Outcome.STALE
             if not admit(row_id, now=now, token=wake_token):
                 return Outcome.DEFERRED  # Demand processing owns this row's next wake.
-        outbox = _outbox()
         owner = uuid.uuid4().hex
         cache: dict[str, Any] = {}
         stamps: list[tuple[str, str]] = []
@@ -427,7 +435,22 @@ class FirestoreEnrichmentOutbox:
             )
             return row, (None, row)
 
-        outcome, row = self._mutate(row_id, claim)
+        if direct_claim:
+            from utils.enrichment.custody import mutate_with_privacy_fence
+
+            result = mutate_with_privacy_fence(
+                row_id,
+                claim,
+                wake_token=wake_token,
+                stale=Outcome.STALE,
+                blocked=Outcome.DISCARDED,
+                client=self._bound_client,
+            )
+            if isinstance(result, Outcome):
+                return result
+            outcome, row = result
+        else:
+            outcome, row = self._mutate(row_id, claim)
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)

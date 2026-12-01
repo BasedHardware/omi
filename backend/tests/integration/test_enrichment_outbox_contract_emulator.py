@@ -464,3 +464,32 @@ def test_stale_wake_cannot_discard_the_current_obligation(outbox, monkeypatch):
     assert store.claim_key(key, current_token, 120, now=601) is Outcome.DISCARDED
     privacy_check.assert_called_once()
     assert row(client, uid, 'c') is None
+
+
+def test_claim_reads_the_outbox_row_only_in_its_privacy_transaction(outbox, monkeypatch):
+    from database.outbox import Claim
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    client, uid, _ = outbox
+    client.collection('users').document(uid).collection('conversations').document('c').set({'id': 'c'})
+    reprocess.mark(uid, 'c', 'en', now=0)
+    key = reprocess.key(uid, 'c')
+    token = row(client, uid, 'c')['task_token']
+    get = DocumentReference.get
+    outbox_reads = []
+
+    def count_get(ref, *args, **kwargs):
+        if ref.path == f'{reprocess.COLLECTION}/{key}':
+            outbox_reads.append(kwargs.get('transaction'))
+        return get(ref, *args, **kwargs)
+
+    privacy_check = Mock(wraps=batch_pipeline_privacy.assert_batch_write_allowed)
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
+    monkeypatch.setattr('utils.enrichment.custody.assert_batch_write_allowed', privacy_check)
+
+    claim = FirestoreEnrichmentOutbox(client).claim_key(key, token, 120, now=600)
+
+    assert isinstance(claim, Claim)
+    assert len(outbox_reads) == 1 and outbox_reads[0] is not None
+    privacy_check.assert_called_once_with(client, outbox_reads[0], uid, conversation_ids=['c'])
+    assert row(client, uid, 'c')['owner'] == claim.lease_token
