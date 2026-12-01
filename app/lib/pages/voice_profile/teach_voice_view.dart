@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -47,8 +48,9 @@ class TeachVoiceEvents {
 
 /// The one way the app teaches Omi the reader's voice: the reader talks freely for a few sentences
 /// while the live transcript comes in. The talk becomes a real conversation on Home (the recording
-/// is closed on Continue so it is summarized now) and its audio becomes the voice profile. With an
-/// Omi connected the words come from the Omi; without one, from the phone microphone.
+/// is closed on Continue so it is summarized now) and its audio becomes the voice profile. The words
+/// come from the reader's Omi; without one the page asks to connect it first (SCA-4440: the phone
+/// microphone no longer records conversations).
 ///
 /// Hosts give it a [frame]: first run puts it in the onboarding card (`FirstMemoryStep`), Home and
 /// Settings in a pushed page (`VoiceProfilePage`).
@@ -96,7 +98,7 @@ class TeachVoiceView extends StatefulWidget {
   State<TeachVoiceView> createState() => _TeachVoiceViewState();
 }
 
-enum _Phase { starting, listening, needsMicrophone, failed, busy }
+enum _Phase { starting, listening, needsMicrophone, needsDevice, failed, busy }
 
 class _TeachVoiceViewState extends State<TeachVoiceView> {
   late final ActivationCapture _capture = widget.capture ?? _defaultCapture();
@@ -107,7 +109,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     }
     return PipelineActivationCapture(
       context,
-      expectDevice: widget.deviceConnected,
+      expectDevice: true,
       standalone: widget.standalone,
     );
   }
@@ -128,12 +130,16 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   void initState() {
     super.initState();
     _voiceGoal?.addListener(_onVoiceProgress);
+    // A full bar waits for the server's words: their arrival can be the finish moment too.
+    if (_voiceGoal != null) _capture.heardText.addListener(_onVoiceProgress);
     unawaited(_start());
   }
 
-  /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own.
+  /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own,
+  /// once the server has heard words too (without them the sample would be dropped).
   void _onVoiceProgress() {
     if (_left || _autoAdvance != null || _phase != _Phase.listening || (_voiceGoal?.value ?? 0) < 1) return;
+    if (!_canContinue(_capture.heardText.value)) return;
     OmiHaptics.success();
     _autoAdvance = Timer(TeachVoiceView.autoAdvanceDelay, () {
       if (mounted) _continue(auto: true);
@@ -145,14 +151,36 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     final words = _wordCount(text);
     final goal = _voiceGoal;
     if (goal == null) return words >= TeachVoiceView.minWords;
-    return goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords;
+    // Both arms need the server's words: finishing on none drops the voice sample.
+    return words > 0 && (goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords);
   }
 
   void _track(String event, Map<String, Object> properties) {
     PlatformManager.instance.analytics.track(event, properties: {...properties, ...widget.events.properties});
   }
 
+  /// Connected from this page's own prompt.
+  bool _connectedHere = false;
+
+  /// No Omi to listen through. Tests and the demo bring their own capture.
+  bool get _needsDevice =>
+      !widget.deviceConnected && !_connectedHere && widget.capture == null && !DemoActivationCapture.enabled;
+
+  Future<void> _connectDevice() async {
+    OmiHaptics.selection();
+    final connected = await Navigator.of(context).push<bool>(omiPageRoute(
+      builder: (routeContext) => ConnectDevicePage(onConnected: () => Navigator.of(routeContext).pop(true)),
+    ));
+    if (connected != true || !mounted || _left) return;
+    _connectedHere = true;
+    await _start();
+  }
+
   Future<void> _start() async {
+    if (_needsDevice) {
+      setState(() => _phase = _Phase.needsDevice);
+      return;
+    }
     setState(() => _phase = _Phase.starting);
     final result = await _capture.start();
     if (!mounted || _left) return;
@@ -192,7 +220,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     _autoAdvance?.cancel();
     if (!auto) OmiHaptics.selection();
     _track(widget.events.completed, {
-      'words': _wordCount(_capture.liveText.value),
+      'words': _wordCount(_capture.heardText.value),
       'source': _capture.usesDevice ? 'device' : 'phone',
       'auto': auto,
     });
@@ -214,6 +242,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   @override
   void dispose() {
     _voiceGoal?.removeListener(_onVoiceProgress);
+    if (_voiceGoal != null) _capture.heardText.removeListener(_onVoiceProgress);
     _autoAdvance?.cancel();
     // System back or a relaunch mid-step: never leave a microphone recording behind.
     if (!_left) unawaited(_capture.cancel());
@@ -225,17 +254,16 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final device = _capture.usesDevice || (widget.deviceConnected && _phase == _Phase.starting);
     return widget.frame(
       context,
       [
         // One instruction and a few example topics, never questions to read out: the reader just talks.
         Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
         // While another recording runs, the talk instructions would contradict the notice below.
-        if (_phase != _Phase.busy) ...[
+        if (_phase != _Phase.busy && _phase != _Phase.needsDevice) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            device ? l10n.firstMemoryFreeTalkDevice : l10n.firstMemoryFreeTalkPhone,
+            l10n.firstMemoryFreeTalkDevice,
             style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
           ),
           const SizedBox(height: OmiSpacing.xs),
@@ -247,6 +275,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         const SizedBox(height: OmiSpacing.lg),
         if (_phase == _Phase.needsMicrophone)
           _Notice(text: l10n.firstMemoryMicrophoneNeeded)
+        else if (_phase == _Phase.needsDevice)
+          _Notice(key: const Key('voice_profile_needs_device'), text: l10n.firstCaptureConnectDescription)
         else if (_phase == _Phase.failed)
           _Notice(text: l10n.firstMemoryCouldNotStart)
         else if (_phase == _Phase.busy)
@@ -258,7 +288,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             text: _capture.liveText,
             level: _capture.level,
             listening: _phase == _Phase.listening,
-            source: device ? l10n.firstMemoryListeningDevice : l10n.firstMemoryListeningPhone,
+            source: l10n.firstMemoryListeningDevice,
           ),
       ],
       [
@@ -272,15 +302,23 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             expand: true,
             onPressed: _allowMicrophone,
           )
+        else if (_phase == _Phase.needsDevice)
+          OmiButton(
+            key: const Key('voice_profile_connect_device'),
+            label: l10n.connectDevice,
+            expand: true,
+            onPressed: _connectDevice,
+          )
         // Another recording blocks the page: nothing to continue to, only Skip (and back).
         else if (_phase != _Phase.busy)
           ListenableBuilder(
-            listenable: Listenable.merge([_capture.liveText, if (_voiceGoal != null) _voiceGoal!]),
+            // The server's words count, not the phone's own (display only): they are the sample's words.
+            listenable: Listenable.merge([_capture.heardText, if (_voiceGoal != null) _voiceGoal!]),
             builder: (context, _) => OmiButton(
               key: const Key('first_memory_continue'),
               label: l10n.continueButton,
               expand: true,
-              onPressed: _canContinue(_capture.liveText.value) ? _continue : null,
+              onPressed: _canContinue(_capture.heardText.value) ? _continue : null,
             ),
           ),
         const SizedBox(height: OmiSpacing.xxs),

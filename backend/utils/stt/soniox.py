@@ -405,7 +405,7 @@ class SafeSonioxSocket(STTSocket):
         return not (self._dead or self._closed or self._finishing)
 
     async def checkpoint_flush(self) -> None:
-        if self._checkpoint_ack is not None:
+        if self._checkpoint_ack is not None and not self._checkpoint_ack[1].cancelled():
             raise RuntimeError('Previous Soniox finalize is unresolved')
         ack = asyncio.get_running_loop().create_future()
         self._send_queue.put_nowait(json.dumps({'type': 'finalize'}))

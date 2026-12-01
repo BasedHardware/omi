@@ -125,11 +125,12 @@ class EndCheckpoint {
 abstract final class EndCheckpointUploads {
   static final Map<String, String> _endIdByFile = {};
 
-  static void tag(String filePath, String endId) {
-    if (filePath.isEmpty) return;
+  static bool tag(String filePath, String endId) {
+    if (filePath.isEmpty || _endIdByFile.containsKey(filePath)) return false;
     _endIdByFile[filePath] = endId;
     // A long-running session seals many files; keep only recent tags.
     if (_endIdByFile.length > 64) _endIdByFile.remove(_endIdByFile.keys.first);
+    return true;
   }
 
   /// The End an upload of [paths] closes, if one of them was sealed for it.

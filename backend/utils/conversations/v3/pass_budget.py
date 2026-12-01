@@ -1,0 +1,70 @@
+"""Cooperative deadline for a Cloud Tasks reconcile delivery."""
+
+import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from time import monotonic
+
+from utils.other.request_deadline import RequestDeadlineExceeded
+
+PASS_SECONDS = 120
+
+
+@dataclass
+class _Budget:
+    deadline: float
+    started_expensive_work: bool = False
+
+
+_budget: ContextVar[_Budget | None] = ContextVar('v3_pass_budget', default=None)
+
+
+class PassBudgetSpent(RequestDeadlineExceeded):
+    """Yield at a boundary where the remaining work is still durable."""
+
+
+@contextmanager
+def limit():
+    token = _budget.set(_Budget(monotonic() + PASS_SECONDS))
+    try:
+        yield
+    finally:
+        _budget.reset(token)
+
+
+def active() -> bool:
+    return _budget.get() is not None
+
+
+def checkpoint():
+    budget = _budget.get()
+    if budget is not None and monotonic() >= budget.deadline:
+        raise PassBudgetSpent
+
+
+def admit_expensive_work(reserve_seconds):
+    """Give the first unit a chance to make progress; pace subsequent units."""
+    budget = _budget.get()
+    if budget is None:
+        return
+    remaining = budget.deadline - monotonic()
+    if remaining <= 0 or (budget.started_expensive_work and remaining < reserve_seconds):
+        raise PassBudgetSpent
+    budget.started_expensive_work = True
+
+
+async def bound_provider(invoke):
+    """Limit cancellable model I/O while its caller still owns the lease."""
+    budget = _budget.get()
+    if budget is None:
+        return await invoke()
+    checkpoint()
+    timeout = asyncio.timeout(budget.deadline - monotonic())
+    try:
+        async with timeout:
+            return await invoke()
+    except TimeoutError as error:
+        if not timeout.expired():
+            raise
+        raise PassBudgetSpent from error

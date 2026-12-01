@@ -64,25 +64,19 @@ class _PocketWakeStepState extends State<PocketWakeStep> with SingleTickerProvid
             },
           ),
           const SizedBox(height: OmiSpacing.xxs),
-          Row(
-            children: [
-              Expanded(
-                child: OmiButton.tertiary(
-                  key: const Key('pairing_wake_trouble'),
-                  label: l10n.pairingHavingTrouble,
-                  expand: true,
-                  onPressed: () => OmiPairingHelpSheet.show(context),
-                ),
-              ),
-              Expanded(
-                child: OmiButton.tertiary(
-                  key: const Key('pairing_wake_not_now'),
-                  label: l10n.notNow,
-                  expand: true,
-                  onPressed: widget.onSkip,
-                ),
-              ),
-            ],
+          OmiButton.tertiary(
+            key: const Key('pairing_wake_trouble'),
+            label: l10n.pairingHavingTrouble,
+            expand: true,
+            maxLines: null,
+            onPressed: () => OmiPairingHelpSheet.show(context),
+          ),
+          OmiButton.tertiary(
+            key: const Key('pairing_wake_not_now'),
+            label: l10n.notNow,
+            expand: true,
+            maxLines: null,
+            onPressed: widget.onSkip,
           ),
         ],
       ),

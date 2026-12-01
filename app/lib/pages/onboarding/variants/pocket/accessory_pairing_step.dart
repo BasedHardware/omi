@@ -53,12 +53,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   late final AnimationController _loop = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
   late final AccessoryPairingFlow _flow = AccessoryPairingFlow(
     // Onboarding again, or a reinstall: a device already set up for this app is used directly.
-    pick: (skip) =>
-        widget.pick?.call() ??
-        AccessorySetup.instance.pick(
-          preferKnownExcluding: skip,
-          nearestName: context.l10n.accessoryPickerNearestName('{name}'),
-        ),
+    pick: (skip) => widget.pick?.call() ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // A wrong pick gives the device back: the connect stops and the picker can list it again.
@@ -192,27 +187,22 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             ),
             const SizedBox(height: OmiSpacing.xxs),
           ],
-          if (!connected)
-            Row(
-              children: [
-                Expanded(
-                  child: OmiButton.tertiary(
-                    key: const Key('pairing_accessory_trouble'),
-                    label: l10n.pairingHavingTrouble,
-                    expand: true,
-                    onPressed: () => OmiPairingHelpSheet.show(context),
-                  ),
-                ),
-                Expanded(
-                  child: OmiButton.tertiary(
-                    key: const Key('pairing_accessory_not_now'),
-                    label: l10n.notNow,
-                    expand: true,
-                    onPressed: () => _leave(widget.onSkip),
-                  ),
-                ),
-              ],
+          if (!connected) ...[
+            OmiButton.tertiary(
+              key: const Key('pairing_accessory_trouble'),
+              label: l10n.pairingHavingTrouble,
+              expand: true,
+              maxLines: null,
+              onPressed: () => OmiPairingHelpSheet.show(context),
             ),
+            OmiButton.tertiary(
+              key: const Key('pairing_accessory_not_now'),
+              label: l10n.notNow,
+              expand: true,
+              maxLines: null,
+              onPressed: () => _leave(widget.onSkip),
+            ),
+          ],
         ],
       ),
     );

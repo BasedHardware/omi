@@ -3,7 +3,8 @@
 import json
 import logging
 
-from database import transcript_multipart
+from database import transcript_multipart, transcript_part_retirement
+from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.conversations.v3 import Conflict
 
 logger = logging.getLogger(__name__)
@@ -58,8 +59,26 @@ def partition_rows(
     for raw, encoded in zip(rows, prepared):
         candidate = encoded.get(transcript_multipart.STAGED_FIELD)
         extra = 0 if candidate is None else len(candidate['writes'])
-        amount = encoded_bytes(encoded)
-        if candidate is not None and (fixed + amount > max_bytes or 1 + extra > max_rows):
+        if candidate is None:
+            amount = encoded_bytes(encoded)
+        else:
+            # The staged plan never reaches Firestore. Count the actual parent
+            # and children, without the replaced inline body or JSON byte escapes.
+            parent = {
+                **encoded,
+                'transcript_segments': candidate['manifest'],
+                'transcript_parts_present': True,
+            }
+            parent.pop(transcript_multipart.STAGED_FIELD)
+            parent.pop(transcript_part_retirement.PLANNED_FIELD, None)
+            amount = estimate_firestore_document_bytes(parent, None) + sum(
+                estimate_firestore_document_bytes({'blob': blob}, None) for blob in candidate['writes'].values()
+            )
+        has_retirement = bool(encoded.get(transcript_part_retirement.PLANNED_FIELD))
+        if has_retirement:
+            extra += 1
+            amount += transcript_part_retirement.MARKER_WRITE_BYTES
+        if (candidate is not None or has_retirement) and (fixed + amount > max_bytes or 1 + extra > max_rows):
             raise Conflict('v3_multipart_budget')
         # Privacy filtering resolves each prepared pointer before the first write.
         pointer = isinstance(encoded.get('transcript_segments'), dict)

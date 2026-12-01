@@ -8,6 +8,9 @@ from collections import Counter
 from datetime import datetime
 
 from config.end_checkpoint import enabled as enabled
+from database import conversations as conversations_db, redis_db
+from utils.executors import db_executor, run_blocking
+from utils.sync.legacy_dark import read_ledger_row
 
 # Re-exported: callers and tests reach these through this module; they live in the light receipt
 # module so the batch pipeline worker image can import them.
@@ -27,8 +30,6 @@ WAIT_SECONDS = {'live': 5, 'batch': 30}
 
 async def _holds_speech(uid, conversation_id):
     """The conversation exists and has transcript segments (not a speechless session placeholder)."""
-    from database import conversations as conversations_db
-    from utils.executors import db_executor, run_blocking
 
     try:
         conversation = await run_blocking(db_executor, conversations_db.get_conversation, uid, conversation_id)
@@ -40,9 +41,8 @@ async def _holds_speech(uid, conversation_id):
 
 
 async def bind_batch_owner(uid, end_id, candidate=None):
-    from database.redis_db import get_async_redis_client
 
-    client = await get_async_redis_client()
+    client = await redis_db.get_async_redis_client()
     owner_key = key(uid, end_id) + ':owner'
     owner = await client.get(owner_key)
     if owner:
@@ -64,14 +64,13 @@ async def bind_batch_owner(uid, end_id, candidate=None):
 
 
 async def wait(uid, end_id, lane):
-    from database.redis_db import get_async_redis_client
 
     next_ledger_read = 0.0
     start = time.monotonic()
     result = receipt('missing', None, None, 0)
     try:
         async with asyncio.timeout(WAIT_SECONDS[lane]):
-            client = await get_async_redis_client()
+            client = await redis_db.get_async_redis_client()
             if lane == 'batch':
                 result['conversation_id'] = await bind_batch_owner(uid, end_id)
             else:
@@ -86,7 +85,6 @@ async def wait(uid, end_id, lane):
                     # predates this End. Its existing content ledger is the commit proof.
                     prior = await client.get(key(uid, end_id) + ':upload')
                     if prior:
-                        from utils.executors import db_executor, run_blocking
 
                         await run_blocking(db_executor, check_existing_upload, uid, end_id, json.loads(prior))
                     next_ledger_read = time.monotonic() + 1
@@ -106,7 +104,6 @@ async def wait(uid, end_id, lane):
 
 
 def record_finalize(uid, owner, checkpoint, end_time):
-    from database import conversations as conversations_db
 
     pending = checkpoint['status'] != 'drained'
     conversations_db.update_conversation(uid, owner, {'end_checkpoint_at': end_time, 'end_tail_pending': pending})
@@ -118,12 +115,10 @@ def record_finalize(uid, owner, checkpoint, end_time):
 
 
 async def observe_existing_upload(uid, end_id, content_id, target, through):
-    from database.redis_db import get_async_redis_client
-    from utils.executors import db_executor, run_blocking
 
     upload = dict(content_id=content_id, target_conversation_id=target, end_through_s=through)
     try:
-        client = await get_async_redis_client()
+        client = await redis_db.get_async_redis_client()
         await client.set(key(uid, end_id) + ':upload', json.dumps(upload), ex=TTL)
         await run_blocking(db_executor, check_existing_upload, uid, end_id, upload)
     except Exception as error:
@@ -131,7 +126,6 @@ async def observe_existing_upload(uid, end_id, content_id, target, through):
 
 
 def check_existing_upload(uid, end_id, upload):
-    from utils.sync.legacy_dark import read_ledger_row
 
     ledger = read_ledger_row(uid, upload['content_id']) or {}
     if ledger.get('status') == 'completed':
@@ -144,10 +138,15 @@ def pre_end_words(row, cut):
     origin = row.get('started_at')
     if not isinstance(origin, datetime) or not isinstance(cut, datetime):
         return Counter()
-    through = cut.timestamp() - origin.timestamp()
-    return Counter(
-        word
-        for segment in row.get('transcript_segments') or ()
-        if segment.get('audio_alignment') != 'unplaced' and segment.get('start', 0) < through
-        for word in (segment.get('text') or '').split()
-    )
+    through = cut.timestamp()
+    origin_seconds = origin.timestamp()
+    words = Counter()
+    for segment in row.get('transcript_segments') or ():
+        capture_start = segment.get('audio_capture_start')
+        if not isinstance(capture_start, (int, float)):
+            if segment.get('audio_alignment') == 'unplaced':
+                continue
+            capture_start = origin_seconds + segment.get('start', 0)
+        if capture_start < through:
+            words.update((segment.get('text') or '').split())
+    return words

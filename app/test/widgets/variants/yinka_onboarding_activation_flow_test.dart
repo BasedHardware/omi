@@ -11,19 +11,20 @@ import 'package:omi/pages/onboarding/variants/yinka/activation/activation_captur
 import 'package:omi/pages/onboarding/variants/yinka/activation/activation_flow.dart';
 
 class _FakeCapture implements ActivationCapture {
-  _FakeCapture(this.result, {this.startsAs = ActivationStart.listening, this.device = false});
+  _FakeCapture(this.result, {this.startsAs = ActivationStart.listening});
 
   final ActivationResult result;
   final ActivationStart startsAs;
-  final bool device;
   final ValueNotifier<String> live = ValueNotifier('');
   bool cancelled = false;
 
   @override
-  bool get usesDevice => device;
-
-  @override
   ValueListenable<String> get liveText => live;
+
+  /// The server's words; the shown words unless a test separates them (the phone's lead).
+  ValueNotifier<String>? server;
+  @override
+  ValueListenable<String> get heardText => server ?? live;
 
   final ValueNotifier<double> levelNotifier = ValueNotifier(0);
 
@@ -38,6 +39,9 @@ class _FakeCapture implements ActivationCapture {
 
   @override
   Future<void> cancel() async => cancelled = true;
+
+  @override
+  bool get usesDevice => true;
 }
 
 /// Omi never finishes its notes (a slow network or a slow server).
@@ -65,11 +69,10 @@ void main() {
 
   Future<({_FakeCapture capture, List<String> events})> pump(
     WidgetTester tester, {
-    bool hasDevice = false,
+    bool hasDevice = true,
     ActivationResult result = notes,
     Completer<void>? paywall,
     _FakeCapture Function()? capture,
-    Future<bool> Function()? requestMicrophone,
     Future<bool> Function()? finish,
   }) async {
     final captures = <_FakeCapture>[];
@@ -96,8 +99,6 @@ void main() {
               }
               return next();
             },
-            microphoneGranted: () async => true,
-            requestMicrophone: requestMicrophone,
             requestReview: () async => events.add('review'),
             showPaywall: () {
               events.add('paywall');
@@ -197,26 +198,20 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('when the Omi is not streaming, the microphone is asked for before the dictation', (tester) async {
-    var asked = false;
-    await pump(
-      tester,
-      hasDevice: true,
-      capture: () => _FakeCapture(notes, startsAs: ActivationStart.needsMicrophone),
-      requestMicrophone: () async => asked = true,
-    );
+  testWidgets('without a wearable, explains how to record and lets onboarding continue', (tester) async {
+    await pump(tester, hasDevice: false);
     await tester.pump(const Duration(seconds: 4));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text("Your Omi isn't sending audio yet. Use your phone for now."), findsOneWidget);
-    await tapKey(tester, 'activation_continue_microphone');
-    expect(asked, isTrue);
-    expect(find.text('Tell Omi about your day'), findsOneWidget, reason: 'listening again, through the phone');
+    expect(find.text('Connect your Omi'), findsOneWidget);
+    expect(find.text('Connect Device').hitTestable(), findsOneWidget);
+    expect(find.text('Tell Omi about your day'), findsNothing);
+    await tapKey(tester, 'activation_continue_deviceRequired');
+    expect(SharedPreferencesUtil().getBool(ActivationFlow.welcomeCardKey), isTrue);
     await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 13));
+    await tester.pump(const Duration(seconds: 15));
   });
 
   testWidgets('after a quiet stretch the dictation says it cannot hear the Omi', (tester) async {
-    await pump(tester, hasDevice: true, capture: () => _FakeCapture(notes, device: true));
+    await pump(tester, hasDevice: true, capture: () => _FakeCapture(notes));
     await tester.pump(const Duration(seconds: 4));
     await tester.pump(const Duration(seconds: 13));
     expect(find.text("Can't hear your Omi. Make sure it's on and close by."), findsOneWidget);
@@ -266,6 +261,36 @@ void main() {
     expect(find.text("Omi remembers so you don't have to"), findsOneWidget);
     await tapKey(tester, 'activation_continue_summary');
     expect(find.byKey(const Key('activation_continue_congrats')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets("the phone's own words show but do not finish the dictation; the server's words do", (tester) async {
+    // #26833 review F1: a tap on phone words alone finished with no server words, so the voice
+    // sample was dropped and the conversation was matched on nothing.
+    final run = await pump(tester, capture: () => _SlowCapture()..server = ValueNotifier(''));
+    await tester.pump(const Duration(seconds: 4));
+    run.capture.live.value = 'Lunch with';
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('activation_dictation_done')));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Tell Omi about your day'), findsOneWidget, reason: 'no server words yet: ✓ stays off');
+    expect(find.text('Summarizing…'), findsNothing);
+    expect(find.text("Tap the check when you're done"), findsNothing);
+
+    // F3: the server's words arrive; the phone's lead words past them never become the transcript.
+    run.capture.server!.value = 'Lunch with Sam today';
+    run.capture.live.value = 'Lunch with Sam today zebra marmalade';
+    await tester.pump();
+    expect(find.text("Tap the check when you're done"), findsOneWidget);
+    await tester.tap(find.byKey(const Key('activation_dictation_done')));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Summarizing…'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 8)); // Past the 12 s notes deadline.
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text("Here's what you said"), findsOneWidget);
+    expect(find.text('Lunch with Sam today'), findsOneWidget);
+    expect(find.textContaining('zebra'), findsNothing, reason: "heard is the server's words alone");
+    await tapKey(tester, 'activation_continue_summary');
     await tester.pump(const Duration(seconds: 3));
   });
 

@@ -8,7 +8,6 @@ import 'package:flutter/widgets.dart';
 
 import 'package:opus_dart/opus_dart.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import 'package:provider/provider.dart';
 
@@ -16,10 +15,14 @@ import 'package:omi/backend/http/api/speech_profile.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/live_preview/live_preview_coverage.dart';
+import 'package:omi/services/live_preview/live_words_coordinator.dart' show LiveWordsCapturing;
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/logger.dart';
@@ -74,8 +77,13 @@ abstract class ActivationCapture {
   /// Whether the words come from the reader's Omi (true) or the phone microphone.
   bool get usesDevice;
 
-  /// What has been heard since [start], updated live.
+  /// What has been heard since [start], updated live, for display: the server's words and, where
+  /// the phone has its own recogniser, its words ahead of them.
   ValueListenable<String> get liveText;
+
+  /// The server's words alone since [start]. They decide whether the dictation can be finished and
+  /// what its transcript is; the phone's words in [liveText] are display only.
+  ValueListenable<String> get heardText;
 
   /// How loud the audio coming in is, 0–1, updated live: Omi visibly hears the person before any
   /// words come back.
@@ -116,16 +124,12 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     this.standalone = false,
   });
 
-  /// Whether the reader already has a recording running that the voice page must leave alone. Every
-  /// phone recording was started by the reader (it may be a meeting), live, paused, interrupted by a
-  /// call or recording for Transcribe Later. An Omi conversation counts once it has words or
-  /// photos: starting would close it early. The voice page cannot pause either and resume it
+  /// Whether the reader already has a recording running that the voice page must leave alone. An
+  /// Omi conversation counts once it has words or photos: starting would close it early. The voice page cannot pause either and resume it
   /// afterwards, because the dictation runs through the same capture session and would land in that
   /// recording's conversation, so it does not start at all.
   @visibleForTesting
   static bool recordingInProgress(CaptureProvider capture) {
-    if (capture.liveCaptureSource == ConversationSource.phone.name) return true;
-    if (capture.isPhoneMicPaused || capture.isPhoneMicBatchRecording || capture.pendantPausedForPhone) return true;
     switch (capture.recordingState) {
       case RecordingState.record:
       case RecordingState.pause:
@@ -159,9 +163,21 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   final ValueNotifier<String> _live = ValueNotifier('');
   final ValueNotifier<double> _level = ValueNotifier(0);
   final ValueNotifier<double> _voiceProgress = ValueNotifier(0);
+
+  /// The server's words alone: they decide which conversation is the dictation and whether its
+  /// audio is worth a voiceprint. [_live] adds the phone's own words on top, for display.
+  final ValueNotifier<String> _heardText = ValueNotifier('');
+  String get _heard => _heardText.value;
+
+  /// The phone's own speech recogniser, shown word by word while the server's words (which come a
+  /// sentence at a time) catch up. Null where the platform has none.
+  LivePreviewController? _preview;
+
+  /// Whether capture was running at the last capture change: the recogniser's screen reason
+  /// follows its edges only (see [_onCaptureChange]).
+  bool _screenCapturing = false;
   int _startIndex = 0;
   bool _device = false;
-  bool _phoneStarted = false;
   bool _listening = false;
 
   /// [start] got past the busy check and may have changed capture; until then [cancel] touches
@@ -247,6 +263,9 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   ValueListenable<String> get liveText => _live;
 
   @override
+  ValueListenable<String> get heardText => _heardText;
+
+  @override
   ValueListenable<double> get level => _level;
 
   /// Eases toward [target] so the meter moves with speech without flickering.
@@ -272,13 +291,51 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   /// The pendant's packets are compressed: louder speech makes bigger packets, silence small ones.
   static double _packetLevel(List<int> packet) => ((packet.length - 30) / 110).clamp(0.0, 1.0);
 
+  /// Capture changed: a capture start asks for the recogniser again (a capture end drops it), and a
+  /// capture stop lets it go. Only an edge counts. A capture end can reach the recogniser before
+  /// capture's own state moves (a session roll ends the preview first), so a state still reading
+  /// "recording" never re-admits it; a capture that rolls with no stop in between keeps the
+  /// server's words only until its next start.
+  void _onCaptureChange() {
+    if (!_listening) return;
+    final capturing = _capture.capturingForLiveWords;
+    if (capturing != _screenCapturing) {
+      _screenCapturing = capturing;
+      _preview?.setScreenCapture(capturing, language: _language);
+    }
+    _onCapture();
+  }
+
   void _onCapture() {
     if (!_listening) return;
     final segments = _capture.segments;
     // Fewer segments than when we started means the conversation was reset: all of them are new.
     if (segments.length < _startIndex) _startIndex = 0;
     final start = _startIndex;
-    _live.value = segments.skip(start).map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
+    _heardText.value = segments.skip(start).map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
+    _live.value = [_heard, _phoneWords(segments)].where((t) => t.isNotEmpty).join(' ');
+  }
+
+  /// The phone recogniser's words since the dictation began that the server's words do not cover
+  /// yet. Display only: this never starts or stops the recogniser.
+  String _phoneWords(List<TranscriptSegment> segments) {
+    final preview = _preview;
+    final since = _listeningSince;
+    if (preview == null || since == null) return '';
+    final lines = preview.lines.where((line) {
+      final at = line.startedAt ?? line.firstSeenAt;
+      return at == null || !at.isBefore(since);
+    }).toList();
+    if (lines.isEmpty) return '';
+    return LivePreviewCoverage.uncovered(lines, segments, _capture.liveTranscriptStartedAt)
+        .map((line) => line.text.trim())
+        .where((t) => t.isNotEmpty)
+        .join(' ');
+  }
+
+  static String get _language {
+    final preferences = SharedPreferencesUtil();
+    return preferences.hasSetPrimaryLanguage ? preferences.userPrimaryLanguage : 'multi';
   }
 
   @override
@@ -316,31 +373,20 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
         // page never closes a conversation here: one with words in it made [_busy] true above.
         if (!standalone && _capture.segments.isNotEmpty) await _capture.forceProcessingCurrentConversation();
       } else {
-        // Asking for the microphone keeps the page engaged: Allow starts again on this capture.
-        if (!await Permission.microphone.isGranted) return ActivationStart.needsMicrophone;
-        if (_cancelled) return ActivationStart.failed;
-        if (_busy) return _yield();
-        _phoneStarted = true;
-        final keepVoice = _learnsVoice;
-        _capture.phoneMicAudioTap = (pcm) {
-          _meter(_pcmLevel(pcm));
-          if (keepVoice) _keepVoice(pcm);
-        };
-        await _capture.streamRecording();
-        // Skipped while the microphone was starting: cancel()'s stop may have run before it was on,
-        // so stop it again now that it is.
-        if (_cancelled) {
-          _phoneStarted = true;
-          await _stopPhone();
-          return ActivationStart.failed;
-        }
+        // Conversations are captured only by a wearable (SCA-4440): with no Omi streaming there is
+        // nothing to listen through.
+        _handBack();
+        return ActivationStart.failed;
       }
       if (_cancelled) return ActivationStart.failed;
       _capture.suppressShortCaptureNotice = true;
       _startIndex = _capture.segments.length;
       _listeningSince = DateTime.now();
       _listening = true;
-      _capture.addListener(_onCapture);
+      _capture.addListener(_onCaptureChange);
+      _preview = _capture.livePreview?..addListener(_onCapture);
+      _screenCapturing = _capture.capturingForLiveWords;
+      _preview?.setScreenCapture(_screenCapturing, language: _language);
       return ActivationStart.listening;
     } catch (e) {
       Logger.debug('Activation capture could not start: $e');
@@ -399,8 +445,11 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
 
   void _stopListening() {
     _listening = false;
-    _capture.removeListener(_onCapture);
-    _capture.phoneMicAudioTap = null;
+    _capture.removeListener(_onCaptureChange);
+    _preview?.removeListener(_onCapture);
+    _screenCapturing = false;
+    _preview?.setScreenCapture(false, language: _language);
+    _preview = null;
     _capture.deviceAudioTap = null;
     _capture.suppressShortCaptureNotice = false;
     _level.value = 0;
@@ -441,7 +490,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
 
   @override
   Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async {
-    final transcript = _live.value;
+    final transcript = _heard;
     _stopListening();
     final known = _conversations.conversations.map((c) => c.id).toSet();
     final created = Completer<ServerConversation>();
@@ -460,10 +509,6 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
 
     _conversations.addListener(watch);
     try {
-      if (_phoneStarted) {
-        await _capture.stopStreamRecording(resumeHandedOffPendant: true);
-        _phoneStarted = false;
-      }
       if (_conversationPredatesPage) {
         // The words came into a conversation that began before the page (a meeting whose
         // transcript was still on its way): never close it early, and never learn the reader's
@@ -518,16 +563,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     if (!_engaged) return;
     _stopListening();
     _voice.clear();
-    await _stopPhone();
     _handBack();
-  }
-
-  Future<void> _stopPhone() async {
-    if (!_phoneStarted) return;
-    _phoneStarted = false;
-    try {
-      await _capture.stopStreamRecording(resumeHandedOffPendant: true);
-    } catch (_) {}
   }
 }
 
@@ -560,6 +596,9 @@ class DemoActivationCapture implements ActivationCapture, VoiceSampleProgress {
 
   @override
   ValueListenable<String> get liveText => _live;
+
+  @override
+  ValueListenable<String> get heardText => _live;
 
   @override
   ValueListenable<double> get level => _level;

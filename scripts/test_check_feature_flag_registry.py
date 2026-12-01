@@ -299,6 +299,20 @@ class RegistryFixture(unittest.TestCase):
         self.write(path, "// unrelated comment\n" + source)
         self.assertEqual("", self.delta_errors())
 
+    def test_existing_python_reader_is_not_added_when_the_file_gains_a_scan_token(self) -> None:
+        # python_reads skips a file with no getenv/_HEADER/... token. When an edit adds such a
+        # token, the file's untouched flag read must still align with the base, not count as added.
+        self.overdue_base()
+        path = "backend/routers/surface.py"
+        source = "def gate(policy):\n    return policy.enabled('EXAMPLE_ENABLED')\n"
+        self.write(path, source)
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.write(path, "REGION_HEADER = 'X-Omi-Region'\n\n\n" + source)
+        self.assertEqual("", self.delta_errors())
+        self.write(path, "REGION_HEADER = 'X-Omi-Region'\n\n\n" + source + "\n\ndef again(policy):\n    return policy.enabled('EXAMPLE_ENABLED')\n")
+        self.assertIn("overdue beyond the 7-day grace: EXAMPLE_ENABLED", self.delta_errors())
+
     def test_added_reader_can_resolve_from_an_edited_constant(self) -> None:
         self.overdue_base(decided=True)
         self.write("backend/consumer.py", "import os\nNAME = 'OLD_ENABLED'\nos.getenv(NAME)\n")

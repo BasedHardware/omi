@@ -17,6 +17,7 @@ from typing import Any
 from prometheus_client import Counter, Histogram, REGISTRY
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
+from utils.conversations.end_checkpoint_receipt import owes_tail
 from utils.observability.reasons import ReasonFamily, SyncProcessingHoldOutcome, reason_label
 
 QUIET_SECONDS = 600
@@ -195,10 +196,8 @@ def admission(
     outcome is ``end_proof``. The unchanged, immaterial and late-cap rules still
     apply. No answer, or a false one, leaves the quiet rule exactly as it was.
     """
-    from utils.conversations.end_checkpoint_receipt import owes_tail
-
     state = row.get(FIELD) or {}
-    if owes_tail(row):
+    if owes_tail(row) and not state.get('unprocessed_donor'):
         if (state.get('full_snapshot') or {}).get('digest') == content_snapshot(row)['digest']:
             return 'unchanged', None
         return 'ready', None

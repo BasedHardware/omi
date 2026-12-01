@@ -59,32 +59,35 @@ Order of a rollout:
    `staging.yaml`); set `enabled: true` and let the config-train create them. Until they exist every hand-off
    to them fails and the stage runs in the task that tried, so an admitted account behaves as with the switch
    off, and `omi_fallback_total{component="conversations_v3",from_mode="stage_queue"}` rises.
-2. **Deploy before admitting.** `backend-sync` (the task handlers) must run a commit with the memory route
-   before any account is admitted: an older revision answers 404 to memory tasks (the queue retries them) and
-   runs a whole builder pass for a summary task, which is correct but is the old cost. Services that create
-   user-End wakes (`backend`, `backend-listen`, `pusher`, `backend-integration`) read the switch to choose
-   the queue; one that cannot read it sends the wake on the shared queue, which is correct and slower.
-3. **Admit accounts** with `scripts/omi_flags.py set stage_queues --active --allow <uid>`, then by percent.
+2. **Confirm memory redrive readiness.** The production Firestore index for the `conversations` collection
+   group's `v3_memory_pending` field must be READY before deploying a revision with the memory sweep.
+3. **Deploy before admitting.** `backend-sync` must serve the memory route before any account is admitted.
+   An older revision answers 404 to memory tasks and runs a whole builder pass for a summary task. Deploy
+   the user-End producers (`backend`, `backend-listen`, `pusher`, `backend-integration`) with the stage
+   routing code so those wakes reach the user queue.
+4. **Admit accounts** with `scripts/omi_flags.py set stage_queues --active --allow <uid> --reason "<ticket>"`,
+   then use `--rollout` to increase the percentage.
 
 Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
 (`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
-(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`);
+(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
+`redrive_fallback`, `redrive_failed`);
 `omi_conversations_v3_end_to_summary_seconds` by `end`.
 
-Rollback: deactivate the rule. Nothing is stranded: handlers serve whatever a conversation owes whatever the
-switch says. A summary task in flight still writes its summary; a memory marker (`v3_memory_pending`) armed
-before the flip is served by its task, or by the next task of the owner that leaves one owed. Known limit: a
-memory task that used all its deliveries on 503 answers (the owner extracting other conversations the whole
-time) leaves its marker until the owner's next summary that defers memory; with the switch off for that owner
-that does not happen again, so re-admit the owner or run `memory.extract(uid, conversation_id)` by hand.
+Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
+The five-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
+regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
+the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
+name cannot block recovery.
+The sweep tries the memory queue first (`redriven`) and uses the builder
+queue when the memory queue returns NotFound (`redrive_fallback`). Any other enqueue failure, including
+failure to create the fallback task, increments `redrive_failed` and leaves the marker for a later sweep.
+Repeated `redrive_failed` across sweep intervals warrants checking queue availability and dispatch errors.
 
-Rolling the code back is not the same as deactivating the rule. A revision from before the split has no
-memory route: it answers 404 to memory tasks until the queue drops them, and nothing on that revision serves a
-marker. Before moving `backend-sync` to such a revision, deactivate the rule, wait for
-`conversations-v3-memory` to drain (depth zero, no task retrying), then roll back. Summary tasks need no wait:
-the older revision runs a whole builder pass for them. Conversations left with `v3_memory_pending` after an
-unplanned rollback get their memories when a revision with the route serves again and the owner's next
-summary defers memory, or by running `memory.extract(uid, conversation_id)` for them.
+Before rolling back to an image older than the memory route, deactivate the rule, confirm there are no pending
+or retrying memory deliveries on either queue, and confirm the sweep is no longer redriving work. A pre-split
+revision answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency
+rollback, return to a memory-capable image to resume recovery of outstanding markers.
 
 Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
 `backend/deploy/cloud_run_gmp_sync.yaml`).
@@ -92,6 +95,49 @@ Both stage counters are exported from `backend-sync` (its sidecar keeps an allow
 Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
 dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
 conversation's summary.
+
+## Reconcile pass budget
+
+Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
+summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
+additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
+original payload. Leases stay with admitted synchronous work until it settles, so an in-flight transaction
+or derived effect can extend the response past 120 seconds. Settled outline cache entries and durable
+processing markers let the next delivery resume. Watch
+`omi_conversations_v3_reconciles_total{outcome="budget_yield"}` alongside task wall time and retry rates.
+Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass budget.
+
+## Fewer database requests per pass
+
+Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
+less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
+reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
+asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
+absorbed, retired and settled rows as before; a planned row it leaves unwritten is no longer looked up).
+Design, the two declared differences in outcome and the evidence:
+`backend/docs/listen_pusher_pipeline/changes/2026-12-01-v3-builder-fewer-requests.md`.
+
+- Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: no account
+  is admitted to it, the internal cohort included, before the owner of conversation deletion has reviewed and
+  agreed it.
+- Watch shares and rates per committed pass, never raw counts. These counters grow with traffic and carry no
+  account label, so admitted accounts cannot be picked out: compare the whole fleet with the same hours before
+  the rule, and expect a change in proportion to the admitted share of passes. Per committed pass
+  (`omi_conversations_v3_reconciles_total{outcome="committed"}`): reads and writes by origin
+  `http:/v1/conversations-v3/reconcile` fall; `omi_conversations_v3_races_total{reason="lease_lost"}`,
+  `omi_conversations_v3_model_calls_total{kind="outline"}` and
+  `omi_conversations_v3_blocked_total{reason="target_deleted"}` are not higher. The outcome shares of
+  `omi_conversations_v3_builder_commit_total` stay as they were. For one account, old against new is measured
+  exactly by the emulator test below.
+- `outline_context_on_demand` saves the background read on a miss only once every stored outline of the
+  account carries `lines_key`; until its older rows are rewritten or leave the list, a miss reads the
+  background as before.
+- A lease lost mid-pass is found by the commit (or by the next lease-fenced write) instead of by the next
+  renewal: the pass is answered `raced` as before, a little later.
+- Rollback: deactivate the rule. Stored outlines keep an ignored `lines_key` field until their next rewrite.
+- Old against new on a database: `tests/integration/test_conversations_v3_fewer_requests_firestore.py`
+  (Firestore emulator), and `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` in the
+  pipeline lab.
 
 ## Per-owner holdout
 
@@ -422,9 +468,25 @@ from the later of the stretch's last speech and when that speech landed
 live transcript write and sync assignment, and only when the speech changed). A
 batch of old speech from
 offline sync then waits the lock delay after landing instead of locking on
-arrival. Custom timing (either setting differs from 300) always uses this clock.
+arrival. For owners on `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags or `*`; empty by
+default, so every pass is main's) that holds for an older stretch of device-sync files too: only the newest stretch
+may stay open, so when one device's synced old speech lands behind newer speech from that
+device, no transcribed audio covers the silence gap after it and nothing has placed it yet,
+live passes leave it out and keep its recordings pending until the lock delay after
+its last landing. Live, batch and rotation captures, and synced speech behind only another
+device's speech, keep their schedule. The deadline is stored on the recordings
+(`v3_settle_until`), so the wait holds after the newer conversation locks and leaves the
+loaded page; the pass chain does not count those held recordings as owed work. When the
+pending page is full, the loader also looks for a held file's off-page pending siblings of the
+same device by capture time (metadata only, at most 32 documents per pass); one it finds holds
+the stretch until both share a page, up to 15 minutes past the deadline, and a lookup that cannot
+finish or fails holds nothing. A `settlement_deadline` task wakes the builder at each held deadline (and each minute
+past one while a sibling is missing) and is retried while the builder lease is busy; a wake that
+cannot be created keeps the pass chain going until a later pass creates it. `omi_conversations_v3_settle_older_total` counts passes that hold an
+older stretch. Custom timing (either setting differs from 300) always uses this clock.
 At the default timing, `CONVERSATIONS_V3_SETTLE_ON_LANDING` (default on) selects it;
-set it to `off` to count from the last speech again. Backfill and re-derive keep the
+set it to `off` to count from the last speech again. At any timing, `off` also turns the
+older-stretch settlement off (no hold, no settlement wake, `has_pending` is main's). Backfill and re-derive keep the
 recorded clock.
 
 The recording-speaker picker for a derived conversation reads and edits only

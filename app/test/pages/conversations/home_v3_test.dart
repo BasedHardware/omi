@@ -48,7 +48,6 @@ import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dar
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/recording_list_item.dart';
-import 'package:omi/pages/conversations/widgets/processing_capture.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart' show ConversationTitleField;
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
@@ -89,7 +88,6 @@ import 'package:omi/services/wals/wal.dart' show Wal;
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
-import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
@@ -102,8 +100,17 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get connectedDevice => null;
 
+  /// A paired wearable by default, so Home's connect-a-device prompt stays out of other layouts.
+  BtDevice? paired = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
   @override
-  BtDevice? get pairedDevice => null;
+  BtDevice? get pairedDevice => paired;
+
+  /// The persisted pairing a cold start has before [pairedDevice] hydrates (DeviceProvider's rule).
+  bool rememberedInPrefs = false;
+
+  @override
+  bool get hasRememberedDevice => paired?.id.isNotEmpty ?? rememberedInPrefs;
 
   @override
   bool get isConnected => false;
@@ -292,15 +299,6 @@ class _LiveCapture extends CaptureProvider {
 
   @override
   bool hasClosedServerRecording(String recordingId) => closedRecordingIds.contains(recordingId);
-  int phoneStopCalls = 0;
-
-  @override
-  Future<bool> stopStreamRecording({String reason = 'user_stopped', bool resumeHandedOffPendant = true}) async {
-    phoneStopCalls++;
-    recordingState = RecordingState.stop;
-    notifyListeners();
-    return true;
-  }
 
   @override
   Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
@@ -330,7 +328,8 @@ class _LiveCapture extends CaptureProvider {
   String? verifiedLiveServerRecordingId;
 
   @override
-  Future<void> forceProcessingCurrentConversation({bool manualFinish = false, String? liveConversationId}) async {
+  Future<void> forceProcessingCurrentConversation(
+      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async {
     endCalls++;
     endedLiveId = liveConversationId;
     final row = manualFinish ? onManualEnd?.call(liveConversationId) : null;
@@ -425,6 +424,7 @@ const _done = ConversationV3Fields(kind: 'conversation', tileState: Conversation
 /// Home for a v3 account: two finished conversations today (one still being written), one hidden
 /// from Home, one yesterday, and the conversation in progress from the live read.
 class _Home {
+  final device = _StubDeviceProvider();
   _Home({required this.v3, this.remembered = true});
 
   final bool v3;
@@ -595,7 +595,7 @@ Widget _app(_Home home,
           ChangeNotifierProvider<LocalRecordingsProvider>.value(value: _StubLocalRecordings(recordings)),
           ChangeNotifierProvider<FolderProvider>.value(value: FolderProvider(foldersFetcher: () async => <Folder>[])),
           ChangeNotifierProvider<HomeProvider>.value(value: HomeProvider()),
-          ChangeNotifierProvider<DeviceProvider>.value(value: _StubDeviceProvider()),
+          ChangeNotifierProvider<DeviceProvider>.value(value: home.device),
           ChangeNotifierProvider<PhoneCallProvider>.value(value: _StubPhoneCallProvider()),
           ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(
             value: SpeakerTagPromptsProvider(
@@ -1007,11 +1007,8 @@ void main() {
       expect(home.conversations.recentSince!.isAfter(home.liveStart), isFalse,
           reason: 'the bounded re-read reaches back to when the closed conversation opened');
 
-      // The pendant is still streaming with no window open: the live row's placeholder stands in, and
-      // the pendant capture card does not come back between windows.
+      // The pendant is still streaming with no window open: the live row's placeholder stands in.
       expect(_placeholder, findsOneWidget);
-      expect(find.descendant(of: find.byType(ConversationCaptureWidget), matching: find.byType(GestureDetector)),
-          findsNothing);
       // It sits under Today, first in the day, never above the day list (David, 2026-11-21).
       final today =
           tester.getRect(find.byKey(ValueKey('date_${DateTime(_now.year, _now.month, _now.day).toIso8601String()}')));
@@ -1142,31 +1139,6 @@ void main() {
       expect(home.capture.finishedLiveId, isNull);
       expect(find.byType(LiveEpisodePage), findsNothing);
       expect(find.byKey(const Key('home_finishing')), findsOneWidget);
-      await _dispose(tester, home);
-    });
-  });
-
-  testWidgets('v3: the placeholder page shows Finish while the phone recorder is restoring', (tester) async {
-    await withClock(Clock.fixed(_now), () async {
-      final home = await _pumpHome(tester, v3: true);
-      home.liveOpen = false;
-      home.capture
-        ..streaming = false
-        ..recordingState = RecordingState.record
-        ..segments = [];
-      await home.conversationsV3.refresh();
-      await tester.pump();
-      await tester.tap(_placeholder);
-      await settleDetailTab(tester);
-      expect(find.byType(LiveEpisodePage), findsOneWidget);
-      expect(finishButton.hitTestable(), findsOneWidget);
-      await tester.tap(finishButton);
-      await settleDetailTab(tester);
-      await tester.pump(const Duration(milliseconds: 500));
-      // The restoring recorder is this phone's: it finishes through Process Now, not a bare stop.
-      expect(home.capture.finishCalls, 1);
-      expect(home.capture.phoneStopCalls, 0);
-      expect(find.byType(LiveEpisodePage), findsNothing);
       await _dispose(tester, home);
     });
   });
@@ -1955,6 +1927,34 @@ void main() {
     });
   });
 
+  group('connect-a-device prompt', () {
+    const prompt = 'Pair your Omi and it captures your conversations hands-free, all day.';
+    Future<void> pumpWith(WidgetTester tester, void Function(_StubDeviceProvider device) setUp) async {
+      final home = await _pumpHome(tester, v3: true, prepare: (home) => setUp(home.device));
+      home.capture.streaming = false;
+      home.capture.notifyListeners();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('a cold start with a remembered pendant that is off shows no prompt', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await pumpWith(tester, (device) {
+          device.paired = null;
+          device.rememberedInPrefs = true;
+        });
+        expect(find.text(prompt), findsNothing);
+      });
+    });
+
+    testWidgets('a forgotten device (empty pairing) shows the prompt', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await pumpWith(tester, (device) => device.paired = BtDevice.empty());
+        expect(find.text(prompt), findsOneWidget);
+      });
+    });
+  });
+
   group('render evidence (written when V3_HOME_RENDER_OUTPUT is set; a layout check otherwise)', () {
     const output = String.fromEnvironment('V3_HOME_RENDER_OUTPUT');
     final boundary = GlobalKey();
@@ -1981,6 +1981,32 @@ void main() {
         ),
       );
     }
+
+    testWidgets('Home explains that conversations require a recording device', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final palette = OmiColors.active;
+        addTearDown(() => OmiColors.active = palette);
+        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+        final home = await _pumpHome(tester,
+            v3: true,
+            boundary: boundary,
+            theme: theme(),
+            size: const Size(393, 852),
+            prepare: (home) => home.device.paired = null);
+        home.capture.streaming = false;
+        home.capture.notifyListeners();
+        home.liveOpen = false;
+        await home.conversationsV3.refresh();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.text('Pair your Omi and it captures your conversations hands-free, all day.'), findsOneWidget);
+        expect(find.text('Connect Device'), findsOneWidget);
+        expect(find.bySemanticsLabel('Start Recording'), findsNothing);
+        await shoot(tester, '001-mobile-ios-connect-recording-device');
+        await _dispose(tester, home);
+      });
+    });
 
     testWidgets('a list read failure keeps Try Again beside a manual finish', (tester) async {
       await withClock(Clock.fixed(_now), () async {

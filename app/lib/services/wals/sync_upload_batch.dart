@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -273,6 +274,8 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
     });
   if (indexed.isEmpty) return const [];
   final ordered = [for (final entry in indexed) entry.$1];
+  bool isEndFile(Wal wal) => EndCheckpointUploads.endIdFor([wal.filePath ?? '']) != null;
+  if (isEndFile(ordered.first)) return [ordered.first];
   final conversationId = ordered.first.conversationId;
   final recordingSessionId = ordered.first.recordingSessionId;
   final locationKey = _walLocationBatchKey(ordered.first);
@@ -281,6 +284,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   final group = ordered
       .where(
         (wal) =>
+            !isEndFile(wal) &&
             wal.conversationId == conversationId &&
             wal.recordingSessionId == recordingSessionId &&
             (walClockPriorityOff ||

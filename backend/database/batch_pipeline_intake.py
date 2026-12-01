@@ -6,7 +6,7 @@ from config.request_clock import context_fields
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Callable
+from typing import Any, Callable
 import time
 
 from config.policy import BatchUnitPolicy, resolve_batch_policy
@@ -54,6 +54,7 @@ def admit(
     packing_observations: dict | None = None,
     intake_refusal: allowance_hold.IntakeRefusal | None = None,
     overflow_language: str | None = None,
+    service_priority: int | None = None,
 ) -> dict:
     """Admit one content upload atomically.
 
@@ -65,8 +66,14 @@ def admit(
     A verified intake refusal can park new GPU units before they reach the ring.
     ``overflow_language`` stamps every new GPU-ring unit a vendor may take after it waits past the
     overflow threshold (``utils.batch_pipeline.overflow_pump``); it survives an allowance park.
+    ``service_priority`` (experiment fresh_class_for_new_audio) is the class the GPU ring serves every
+    new unit with when it is ahead of the item's own; the row keeps the item's class as ``admitted_priority``.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
+    # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
+    ring: dict[str, Any] = (
+        {'service_priority': service_priority} if enqueue is None and service_priority is not None else {}
+    )
     if not items or tuple(item.segment_id for item in items) != binding.segment_ids:
         raise ValueError('complete ordered sibling set must match immutable projection binding')
     if any(
@@ -221,9 +228,9 @@ def admit(
                 attach_alias_artifacts(tx, item, proposal)
             else:
                 created = (
-                    Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True)
+                    Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True, **ring)
                     if park_allowance
-                    else enqueue_item(tx, item, now, policy=admission)
+                    else enqueue_item(tx, item, now, policy=admission, **ring)
                 )
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)

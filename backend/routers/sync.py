@@ -72,6 +72,7 @@ from models.sync_job_status import (
 )
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
+from utils.conversations import end_checkpoint
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
@@ -944,9 +945,6 @@ async def sync_local_files_v2(
     legacy_mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
     legacy_allowed = legacy_dark.legacy_admission_allowed(legacy_mode)
     legacy_mode_read_at = time.monotonic()
-    from utils.conversations import end_checkpoint
-
-    checkpoint_id = None if recovery_hint else end_checkpoint.identifier(end_id)
     lane_decision = classify_sync_lane(
         filenames,
         client_device_id=client_device_context.client_device_id if has_server_capture_proof else None,
@@ -954,13 +952,6 @@ async def sync_local_files_v2(
         # the retired Redis budget. DARK/draining still pass False unchanged.
         allow_legacy_fresh=legacy_allowed,
     )
-    if checkpoint_id:
-        lane_decision = replace(lane_decision, lane=SyncLane.FRESH)
-        candidate = conversation_id if isinstance(conversation_id, str) else None
-        owner = await end_checkpoint.bind_batch_owner(uid, checkpoint_id, candidate)
-        if candidate and owner != candidate:
-            return JSONResponse(status_code=409, content={'code': 'end_checkpoint_owner_mismatch'})
-        conversation_id = owner
     # Fresh is optional for LEGACY uploads: a live-only refusal must preserve
     # their existing backfill acceptance. Resolve before recording the final lane.
     fresh_refused = False
@@ -975,10 +966,29 @@ async def sync_local_files_v2(
             refusal_reason = 'legacy_fresh_daily_ceiling'
             retry_after = retry_after_until_next_utc_day()
         if refusal_reason:
-            if lane_decision.trust == CaptureTimeTrust.LEGACY and not checkpoint_id:
+            if lane_decision.trust == CaptureTimeTrust.LEGACY:
                 lane_decision = replace(lane_decision, lane=SyncLane.BACKFILL, reason=refusal_reason)
             else:
                 fresh_refused = True
+
+    checkpoint_id = (
+        end_checkpoint.identifier(end_id)
+        if not recovery_hint and not fresh_refused and lane_decision.lane is SyncLane.FRESH
+        else None
+    )
+    if checkpoint_id:
+        candidate = conversation_id if isinstance(conversation_id, str) else None
+        try:
+            owner = await end_checkpoint.bind_batch_owner(uid, checkpoint_id, candidate)
+        except Exception as error:
+            logger.warning(
+                'event=end_checkpoint_owner_bind outcome=unavailable exception_type=%s', type(error).__name__
+            )
+            checkpoint_id = None
+        else:
+            if candidate and owner != candidate:
+                return JSONResponse(status_code=409, content={'code': 'end_checkpoint_owner_mismatch'})
+            conversation_id = owner
 
     try:
         OMI_SYNC_LANE_ADMISSIONS_TOTAL.labels(
@@ -1455,6 +1465,7 @@ async def sync_local_files_v2(
                 record_router=registered_record_response,
                 policy=batch_policy,
                 evidence=intake_evidence,
+                sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
             if batch_response is not None:
                 # Count only a fresh admission this request (a re-ACK of prior

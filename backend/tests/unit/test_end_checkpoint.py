@@ -10,6 +10,11 @@ import pytest
 from utils.conversations import end_checkpoint as checkpoint
 
 
+@pytest.fixture(autouse=True)
+def enable_checkpoints(monkeypatch):
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+
+
 class Receipts:
     def __init__(self):
         self.data = {}

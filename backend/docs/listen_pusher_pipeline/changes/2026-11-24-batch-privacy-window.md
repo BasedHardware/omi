@@ -35,8 +35,15 @@ artifact receipts in the affected scope. A completed account must still have its
 wipe marker and an absent user row. The runner waits for an outstanding upload
 reservation, deletes a pinned object generation, erases the Firestore receipt
 under its current revision, and durably redrives Postgres mirror reconciliation.
-Receipts issued after the event survive. Existing obligations continue when
-either authorization lever is off.
+For a recording-policy erasure, the same fence retires a queued or in-flight
+job that still names the exact staged audio before the storage delete. It
+unlinks ready work, revokes its lease and preserves the job's terminal privacy
+disposition across consent changes. It fences admission from the original
+reservation even if the job has yet to be created. Existing input repair
+cannot requeue terminal work.
+A replacement object or generation keeps its own disposition. Receipts issued
+after the event survive. Existing obligations continue when either
+authorization lever is off.
 
 Native recording and partial continuation uploads stamp recording provenance
 when they reserve an artifact before admission. Sync intake forwards the

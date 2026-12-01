@@ -31,8 +31,10 @@ from routers.listen.batch_preview import capture_batch_preview
 from routers.listen.local_preview import (
     admit_local_preview,
     batch_only_live_path,
+    learn_transport_rule,
     note_deferred_stream_closed,
     record_cloud_live_saved_seconds,
+    renewal_session_mode,
     rescind_local_preview,
     restore_non_preview_path,
 )
@@ -537,9 +539,7 @@ class ListenReceiver(ReplayFilterMixin):
             if start_owner is None or end_owner is None:
                 self._fallback_unplaced(segment, kept, 'late_owner_fallback')
                 continue
-            if start_owner != end_owner and any(
-                start_sample < cut < end_sample for cut in getattr(self, '_checkpoint_cuts', ())
-            ):
+            if start_owner != end_owner and sum(start_sample < cut < end_sample for cut in self._checkpoint_cuts) == 1:
                 # One provider segment ends on the far side of an explicit cut.
                 segment['_conversation_id'] = end_owner
                 kept.append(segment)
@@ -1318,6 +1318,7 @@ class ListenReceiver(ReplayFilterMixin):
             attach_watched_stream(self)
 
             return True
+        await learn_transport_rule(self.host)
         self.host.server_batch_only = server_batch_suppresses_live(self.host)
         self.host.server_batch_initialized = True
         if self.host.server_batch_only:
@@ -2469,6 +2470,7 @@ class ListenReceiver(ReplayFilterMixin):
                         status='mobile_batch_admission',
                         mobile_standard_batch=self.host.mobile_standard_batch,
                         local_preview=True if getattr(self.host, 'local_preview_batch', False) else None,
+                        server_batch_only=renewal_session_mode(self.host),
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )

@@ -101,11 +101,12 @@ class MobileStandardBatch {
   ///
   /// With [endId] (experiment `end_checkpoint`), the sealed file is tagged so its upload names the End
   /// it closes and the server can finalize that conversation once the file is transcribed.
-  void sealForEnd({String? endId}) {
-    if (_closed || !_bufferReady || buffer.failed) return;
-    final open = buffer.openFilePath;
-    if (endId != null && open != null) EndCheckpointUploads.tag(open, endId);
+  bool sealForEnd({String? endId, String? recordingId}) {
+    if (_closed || !_bufferReady || buffer.failed) return false;
+    final file = buffer.closingFilePath(recordingId);
+    final tagged = endId != null && file != null && EndCheckpointUploads.tag(file, endId);
     buffer.seal();
+    return tagged && !buffer.failed;
   }
 
   /// The client stopped honouring a local-preview grant (a per-session gate

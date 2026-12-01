@@ -255,8 +255,12 @@ class MobileBatchBuffer {
     });
   }
 
-  /// The file being written, relative to [directory]; null when none is open.
-  String? get openFilePath => _wal?.filePath;
+  Wal? _lastPendingSeal;
+
+  String? closingFilePath(String? recordingId) {
+    final candidate = _wal ?? _lastPendingSeal;
+    return candidate?.recordingSessionId == recordingId ? candidate?.filePath : null;
+  }
 
   void seal() {
     final writer = _writer, wal = _wal, journal = _journal;
@@ -279,6 +283,7 @@ class MobileBatchBuffer {
     _wal = null;
     _journal = null;
     wal.sealedAtMs = _now().millisecondsSinceEpoch;
+    _lastPendingSeal = wal;
     onSealed?.call(wal);
     var published = false;
     _pending = _pending.then((_) async {
@@ -301,6 +306,8 @@ class MobileBatchBuffer {
       // Keep journal + bytes for recovery, and return to the live path.
       failed = true;
       if (!published) onPublishFailed?.call(wal);
+    }).whenComplete(() {
+      if (identical(_lastPendingSeal, wal)) _lastPendingSeal = null;
     });
   }
 

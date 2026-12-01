@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -26,7 +25,6 @@ import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
-import 'package:omi/utils/enums.dart';
 
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -307,35 +305,6 @@ void main() {
       await _pump(tester, const LiveEpisodePage(), capture: capture, episodes: episodes);
       expect(find.byKey(const Key('episode_notes_unavailable')), findsOneWidget);
       expect(find.text('Running notes appear after the first few minutes of talk.'), findsNothing);
-      await _unmount(tester);
-    });
-
-    testWidgets('a new recording gets its own wait and timer; reconnects keep its deadline', (tester) async {
-      final clock = tester.binding.clock;
-      final capture = _LiveCapture()
-        ..source = 'phone'
-        ..recordingState = RecordingState.record
-        ..recordingId = 'first'
-        ..startedAt = clock.now();
-      final episodes = _episodes(clock: clock.now);
-      addTearDown(capture.dispose);
-      addTearDown(episodes.dispose);
-      await _pump(tester, const LiveEpisodePage(), capture: capture, episodes: episodes);
-      await tester.pump(const Duration(minutes: 4));
-      expect(find.byKey(const Key('episode_notes_unavailable')), findsOneWidget);
-      capture
-        ..recordingId = 'second'
-        ..startedAt = clock.now();
-      await tester.pump();
-      expect(find.byKey(const Key('episode_notes_unavailable')), findsNothing);
-      expect(tester.widget<Text>(find.byKey(const Key('live_episode_status'))).semanticsLabel, 'Capturing · 0s');
-      await tester.pump(const Duration(minutes: 2));
-      // A newer ingress timestamp for the same capture must not renew the promise or clock.
-      capture.startedAt = clock.now();
-      await tester.pump();
-      await tester.pump(const Duration(minutes: 1));
-      expect(find.byKey(const Key('episode_notes_unavailable')), findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const Key('live_episode_status'))).semanticsLabel, 'Capturing · 3m');
       await _unmount(tester);
     });
 

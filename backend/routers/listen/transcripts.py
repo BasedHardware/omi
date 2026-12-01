@@ -43,6 +43,7 @@ from models.transcript_segment import (
 )
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
+from utils.enrichment.outbox import mark as mark_enrichment
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.recorded_time import is_late, recorded_span
@@ -128,9 +129,10 @@ def _observe_embedding_admission(speaker, raw, enabled):
 
 def _queue_end_tail_rewrite(uid: str, conversation_id: str, language: str) -> None:
     """Pre-End speech landed after the conversation was finalized: queue its summary rewrite."""
-    from utils.enrichment.outbox import mark
-
-    mark(uid, conversation_id, language, end_tail=True)
+    try:
+        mark_enrichment(uid, conversation_id, language, end_tail=True)
+    except Exception:
+        logger.exception('End tail scheduling failed after transcript commit')
 
 
 class LateTranscriptReplyError(RuntimeError):
