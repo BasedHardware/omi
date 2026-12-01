@@ -1,6 +1,7 @@
 -- Substitute the production mobile namespace, receipt build, and UTC cohort
 -- bounds. Use an end at least 30 minutes in the past. The cohort is the
--- observed 2% stable distinct_id sample. Read observed counts as-is.
+-- observed 2% stable distinct_id sample of iOS Standard batch capture. Read
+-- observed counts as-is. See the consumer zero policy for window eviction.
 WITH scoped AS (
     SELECT
         distinct_id,
@@ -14,6 +15,8 @@ WITH scoped AS (
     FROM events
     WHERE properties['$app_namespace'] = '{app_namespace}'
         AND toString(properties.build_number) = '{build_number}'
+        AND toString(properties.app_platform) = 'ios'
+        AND toString(properties.journey) = 'capture'
         AND timestamp >= toDateTime('{start_utc}', 'UTC')
         AND timestamp < toDateTime('{end_utc}', 'UTC') + INTERVAL 30 MINUTE
         AND event IN ('home_row_clock_started', 'home_row_first_visible', 'home_row_completed_visible')

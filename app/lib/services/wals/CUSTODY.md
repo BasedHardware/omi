@@ -255,8 +255,23 @@ The body can defer that recording for up to 30 minutes. Local backoff and the
 legacy Retry-After header fallback stay bounded to five minutes. WALs without a session
 ID are paced by the submitted file names. The wait survives an app restart for
 the signed-in account. Automatic and single-file
-uploads both respect it. Subsequent sync passes can send the WAL when the
-deadline passes, and acceptance clears the backoff.
+uploads both respect it. A compatible server can include an exact-bundle
+coverage ticket. The phone checkpoints the first wait and next due time per
+account and sealed filename and digest. On the next due pass it sends a
+metadata-only PUT when the bundle still matches, and defers the multipart
+upload only if the server confirms the coverage memo. Ticket expiry, renewal,
+or rebundling does not change the first wait.
+
+After 24 hours of coverage waits or capture day 28, whichever comes first,
+the phone isolates the file and checkpoints one recovery attempt per day.
+The server issues a metadata grant only after it has observed a coverage wait
+for the same account, device, target and exact file and the earlier of those
+two deadlines has passed. A missing grant allows a normal daily upload so
+coverage can be observed again. A grant permits one exact-file upload through
+current custody admission. A merged donor may explicitly retain the file
+locally. A storage integrity refusal keeps the file eligible for daily retry. A queued receipt still leaves the local copy in place while the
+job is processing. Unresolved coverage waits stay out of both individual
+and bulk lookback retirement, including when Release disables new grants.
 
 HTTP 400/413 is feedback for Omi, not a per-recording user repair. The ledger
 stores only a closed reason token, HTTP status, first refusal time and last

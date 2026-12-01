@@ -41,7 +41,11 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
-from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    ConversationEffectSource,
+    require_active_account,
+)
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
 from utils.conversations.transcript_for_llm import (
@@ -1233,7 +1237,10 @@ def _sweep_owned_writer_mode(uid: str) -> Optional[str]:
 @spelling_context_run
 @conversation_scope
 def extract_memories(
-    uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource | None = None
+    uid: str,
+    conversation: Conversation,
+    *,
+    effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
@@ -1718,6 +1725,7 @@ def _extract_memories_canonical(
     l1_digest = None
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
+    before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
 
     language = users_db.get_user_language_preference(uid)
     if dedupe_enabled():
@@ -1779,6 +1787,7 @@ def _extract_memories_canonical(
                     content_date=content_date,
                     strict=True,
                     known_spellings=known_spellings,
+                    before_model_call=before_model_call,
                     **external_kwargs,
                 )
             except MemoryExtractionError as exc:
@@ -1845,6 +1854,7 @@ def _extract_memories_canonical(
                 strict=True,
                 prompt_prefix=prompt_prefix,
                 rejected_memory_examples=rejected_examples,
+                before_model_call=before_model_call,
             )
         except MemoryExtractionError as exc:
             return _canonical_extraction_unavailable(conversation, source, exc)
@@ -2143,6 +2153,18 @@ def _memory_extraction_client(effect_source: ConversationEffectSource | None) ->
     if effect_source is not None:
         return db_client_module.get_data_plane_firestore_client()
     return getattr(db_client_module, 'db', None)
+
+
+def _memory_model_dispatch_guard(uid, db_client, effect_source):
+    """Revalidate deletion and source authority at the last boundary before a memory model call."""
+    if effect_source is None:
+        return None
+
+    def check():
+        require_active_account(None, db_client, uid)
+        effect_source.validate(None, db_client, uid)
+
+    return check
 
 
 def _extract_memories_inner(

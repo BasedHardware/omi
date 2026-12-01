@@ -66,6 +66,8 @@ async def upload(
     record_origin=False,
     batch_percent=0.0,
     profile=None,
+    lane='fresh',
+    recording_age_seconds=0,
 ):
     """Run a new sync upload through intake; staging raises so admission stops at custody."""
     staged = []
@@ -122,8 +124,8 @@ async def upload(
         job_id='new',
         content_id='new',
         paths=list(paths),
-        lane='fresh',
-        recording_age_seconds=0,
+        lane=lane,
+        recording_age_seconds=recording_age_seconds,
         source='desktop' if record_origin else 'omi',
         should_lock=False,
         conversation_id=conversation_id,

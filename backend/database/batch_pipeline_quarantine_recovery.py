@@ -713,6 +713,33 @@ def recovery_candidates(client, namespace: str, owner_id: str | None, limit: int
     return [(doc.id, (doc.to_dict() or {})['owner_id']) for doc in query.limit(max(1, min(limit, 64))).stream()]
 
 
+@read_origin('job:batch_pipeline_quarantine_recovery:fresh_recovery_candidates')
+def fresh_recovery_candidates(client, namespace: str, since: float, limit: int = 64, *, after: dict | None = None):
+    """Recently admitted quarantined units no recovery intent was prepared for, oldest admission first.
+
+    ``recovery_candidates`` walks every quarantined unit in document order, so a new one
+    waits for the walk to reach its id. This page is bounded below by admission time and
+    leaves out prepared and running units, so it holds only what was refused lately and
+    not yet handed over. Served by the state / recovery_state / enqueued_at index that
+    ``input_expiring_candidates`` already uses. Returns ``(segment_id, owner_id, enqueued_at)``.
+    """
+    collection = client.collection(f'{namespace}_jobs')
+    query = (
+        collection.where('state', '==', 'quarantined')
+        .where('recovery_state', '==', 'held')
+        .where('enqueued_at', '>=', since)
+        .order_by('enqueued_at')
+        .order_by('__name__')
+    )
+    if after:
+        query = query.start_after({'enqueued_at': after['at'], '__name__': collection.document(after['id'])})
+    rows = []
+    for doc in query.select(('owner_id', 'enqueued_at')).limit(max(1, min(limit, 64))).stream():
+        job = doc.to_dict() or {}
+        rows.append((doc.id, job.get('owner_id'), job['enqueued_at']))
+    return rows
+
+
 @read_origin('job:batch_pipeline_quarantine_recovery:held_candidates')
 def held_candidates(client, namespace: str, limit: int = 32, *, after_id: str | None = None):
     """Held/failed_held units in document order for the partial scan; eligibility is rechecked per upload."""

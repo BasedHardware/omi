@@ -173,7 +173,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '9ae4803c418c72b7f295a8729b2ae77c41428ae4777976d680f3d980554bf56c',
+    'database.conversations_v3.commit_projection': '5510fbdc4259fad62d5b62efecc4cc53d5a7225f41f9ccd8c4e8bfa5c0dd41f6',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -1246,6 +1246,7 @@ _add(
     )
 )
 _add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
+_add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
 
 _add(
     DriverEntry(
@@ -3770,7 +3771,17 @@ for entry in (
         '(transcript_pointer.deferred_offloads); no new Firestore query. Re-reviewed 2026-11-29 (#26705): the row '
         'codec moved to encode_row, unchanged and shared with the v3 size check; a checked row commits its checked '
         'encoding, every staged row and source claim update is size-guarded before it is sent, and a checked row\'s '
-        'speaker-storage telemetry is reported after its write. No new Firestore query.',
+        'speaker-storage telemetry is reported after its write. Re-reviewed 2026-12-01: when published part IDs '
+        'leave the checked manifest, read exactly one reserved marker by document ID in the same transaction. '
+        'The due sweep is registered separately. No new Firestore query inside projection. '
+        'Re-reviewed 2026-11-30 (#26771): the stored settlement deadline uses the source snapshot '
+        'already read by the commit fence, only for owners config.settle_older_enabled admits; a past-deadline '
+        'settlement wake is rotated in preview_wakes before it meets the source\'s other wakes. No new query. '
+        'Re-reviewed 2026-12-01 (experiment tombstone_check_written_rows): the tombstone lookup is the same '
+        'transactional BatchGet of point documents, issued after the unchanged-row decision and only for the rows '
+        'the batch writes; no new query. The changes of those two days were re-read together when they met in one '
+        'body: the planned part-retirement field is dropped where the stored row is staged, before the '
+        'unchanged-row decision and the write.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

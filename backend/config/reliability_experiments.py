@@ -37,10 +37,18 @@ FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
 END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
+RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
+ONE_CAPTURE_TRANSPORT_FLAG_KEY = 'one_capture_transport'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
+FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
+DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
+OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
+LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
+OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
+TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -107,8 +115,20 @@ EXPERIMENTS = {
         'was (POST /v2/batch-pipeline/commit-wake, owner ids only, over the worker\'s existing OIDC channel), and '
         'the backend walks that owner\'s log and writes the result into the conversation without waiting for the '
         'next serving sweep (10 s tick). The wake is a hint held in memory: a lost one is found by the sweep as '
-        'before, and every fence of the projection is unchanged. Off, the worker sends nothing and the endpoint '
-        'accepts nothing.'
+        'before, and every fence of the projection is unchanged. A walk that meets a busy owner claim (another '
+        'walker has the owner) is retried after 0.5, 1, 2 and 4 s, then left to the sweep. A commit made by a '
+        'serving maintenance pass, for which no worker sends a wake, asks the in-process owner drain for that '
+        'owner. Off, the worker sends nothing, the endpoint accepts nothing and maintenance commits wait for '
+        'the sweep.'
+    ),
+    RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
+        'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
+        'paid recovery recognizer within seconds: with BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS set, a pass '
+        'of its own on the serving backend (every 5 s, beside the recovery sweep) reads the units admitted inside '
+        'that window that still wait for a recovery intent, oldest first, and dispatches those of admitted '
+        'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
+        'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
+        'the window unset, a refused unit waits until the document-order sweep reaches its id.'
     ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
@@ -146,6 +166,21 @@ EXPERIMENTS = {
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
     ),
+    ONE_CAPTURE_TRANSPORT_FLAG_KEY: (
+        'One transport per listen session. (1) The phone-file grant (mobile_standard_batch with the on-phone '
+        'preview) is given only to a session the server itself transcribes in batch (server_batch_only). A '
+        'session it recognises live (a language batch does not take, a profile mismatch, a capture it does not '
+        'own) is refused with outcome live_session, keeps its ordinary provider stream from the first frame and '
+        'gets no preview grant on renewal, so its audio does not also arrive as phone files through that grant. '
+        'The Standard grant an account holds through the mobile-standard-batch cohort or percent is unchanged: '
+        'a live session keeps it at start and on renewal. (2) mobile_batch_admission '
+        'carries server_batch_only, true or false, on every renewal, so a phone can keep pendant audio off a '
+        'batch-only socket and resume at once if the session turns live (the app half of this experiment). Off, '
+        'the grant ignores how the session is transcribed and the renewal carries no session mode. The app half '
+        'does nothing unless end_open_conversation is also on for the account: a batch session then has no '
+        'socket audio, so the baseline End, which finalizes the socket\'s recording row, would close nothing and '
+        'leave the conversation open until the silence rule. This half reads its own rule alone.'
+    ),
     STAGE_QUEUES_FLAG_KEY: (
         'A rollout switch, not a behaviour change: it only chooses where the next stage of an account\'s '
         'conversation work runs (utils/conversations/v3/handoff.py is its one reader). On, the grouping task '
@@ -159,6 +194,75 @@ EXPERIMENTS = {
         'yet included) runs the stage in the current task, counted as a fallback. Handlers never read the switch: '
         'they do whatever is owed, so switching an account either way strands nothing. Off, every stage runs '
         'inside the grouping task on the shared queue, as before.'
+    ),
+    FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY: (
+        'A phone upload that the sync lanes file as backfill (no server capture proof) and whose audio is at '
+        'most 10 minutes old (FRESH_CAPTURE_LAG_SECONDS, the age the upload route already computes) has its '
+        'new GPU units served with the fresh class instead of the recent one: the job row carries priority 0 '
+        'and admitted_priority 1 (utils/batch_pipeline/fresh_class.py is the one reader, called from batch '
+        'intake). Only the class the scheduler serves changes. The sync lane, compute admission, fair-use '
+        'metering, the enrichment queue binding and the upload hold all still read the admitted class or the '
+        'lane. The promotion covers the first wait: a unit that is held, deferred or retried rejoins as '
+        'recent. It pauses while the fresh ring holds 600 or more waiting units (one count per 30 s per '
+        'process) and resumes under 300. That bounds what the rule adds to the fresh ring; a unit that is '
+        'fresh without the rule shares the ring with the promoted ones and can wait behind them. An '
+        'unreadable count means no promotion. Vendor-route uploads, automatic releases, repair re-drives '
+        'and uploads held to be combined are never promoted. Off, every such upload is queued as recent, '
+        'as before.'
+    ),
+    DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
+        'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
+        'pin_untrusted: not in single-language mode, recent live speech in a language batch Parakeet cannot '
+        'transcribe). When the declared language of the upload (the conversation\'s, else the user\'s) is itself a '
+        'known language Parakeet cannot serve, it stays the declaration and the inherited language, so the '
+        'upload is admitted on the vendor route (policy.stt_route provider, provider_reason '
+        'unsupported_language) with no language probe and none of its units is leased to a GPU worker. A '
+        'supported or unknown declaration is still dropped and classified on audio. Serving intake and shadow '
+        'intake decide through one helper (unsupported_declaration_kept). Off, every declaration of such a user '
+        'is dropped: the upload is admitted as multi on the GPU route, each unit is probed, and a unit the probe '
+        'names unsupported is refused by the worker and waits for the recovery sweep.'
+    ),
+    OUTLINE_KEEP_STORED_FLAG_KEY: (
+        'A live builder or on-open pass keeps the stored outlines of stretches it did not visit, instead of '
+        'replacing the stored list with only the stretches it loaded. A later pass that loads such a stretch '
+        'again with the same lines and the same prompt reuses the stored outline instead of paying for the same '
+        'model call (and, on a third visit, instead of taking the fallback outline, since a cache key gets two '
+        'model attempts). Kept: successful model outlines only (no failed outline, no '
+        'timing preview), newest first, within 128 rows and 256 KiB. The cache key is unchanged, so a stretch '
+        'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
+        'writes only the outlines of the stretches it visited, as on main.'
+    ),
+    LEAN_BUILDER_PASS_FLAG_KEY: (
+        'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '
+        'writes its own bookkeeping less often. It stores the same conversations: every change is to how the pass '
+        'fetches documents or keeps its lease, never to what it plans or commits. (1) The back-off state is read '
+        'inside the transaction that takes the builder lease, and that copy of the lease document serves the load, '
+        'instead of two more reads of it. (2) The lease is renewed only once a third of its 240 s has passed, '
+        'instead of before every stretch and before the commit; the commit and every other lease-fenced write '
+        'still check the token and the expiry. (3) The pending recording rows the terminal-marker scan read seed '
+        'the load instead of the same query run again, and with no terminal marker on that page the fenced clear '
+        'transaction (a read of the lease and of the deletion marker) is not run. (4) Source recording rows of a '
+        'closure round and planned ids outside the closure are fetched in batched reads instead of one read each. '
+        'Off, the pass is unchanged.'
+    ),
+    OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY: (
+        'The outline step reads the account background for its prompt (profile, bound people, the day\'s earlier '
+        'titles: up to 53 documents) only when a stretch needs a model call. A stored outline also carries a key '
+        'of what was said alone (the stretch\'s lines and the conversation before it), and a stretch is first '
+        'looked up by that key; a stretch found that way keeps its outline and its stored fingerprint, and one '
+        'that is not ready for an outline is shown without one, both without the background read. Prompts, '
+        'fingerprints and the attempt budget of a stretch that does get a model call are unchanged. One '
+        'difference in outcome: an outline whose lines are unchanged is kept when only the background changed '
+        '(an earlier conversation renamed, the profile edited); off, that stretch is asked about again. Off, '
+        'the background is read on every pass that has a stretch and outlines match by fingerprint only.'
+    ),
+    TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY: (
+        'The live builder\'s commit looks up a deletion tombstone only for conversations it is about to write '
+        '(and for absorbed, retired and settled ones, as before), not for planned conversations it leaves '
+        'unwritten because they equal what is stored. No tombstoned conversation is ever written, as before. '
+        'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
+        'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
+        'conversation is looked up.'
     ),
 }
 

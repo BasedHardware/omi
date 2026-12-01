@@ -496,7 +496,7 @@ class DualStore:
         phase: list[str] | None = None,
         reader: Callable[[Any, list[tuple[str, str]]], dict] | None = None,
     ) -> None:
-        """Copy the primary's CURRENT state of ``keys`` into Postgres (upsert, or delete when gone).
+        """Copy the primary's CURRENT state of ``keys`` into Postgres and delete retired GPU rows.
 
         Commits reach the mirror out of order: two threads can queue in the reverse of Firestore's commit
         order, and every instance runs its own mirror thread. Applying a commit's captured snapshot could
@@ -522,8 +522,12 @@ class DualStore:
             )
         phase = phase if phase is not None else ['']
         phase[0] = 'primary_read'
-        docs = (reader or read_current)(self.primary, keys)
+        active_keys = [(table, key) for table, key in keys if table != 'gpus']
+        docs = (reader or read_current)(self.primary, active_keys) if active_keys else {}
         phase[0] = 'postgres_write'
+        for table, key in keys:
+            if table == 'gpus':
+                self.shadow.delete_doc(conn, table, key)
         for (table, key), doc in docs.items():
             projected = project_document(self.namespace, table, key, doc)
             if projected:
@@ -551,7 +555,7 @@ class DualStore:
         rows.update(('queues', f'{priority}_{key}') for priority in range(3))
         owner_match = sql().SQL("(doc->>'owner_key' = %s OR doc->>'owner_id' = %s)")
         jobs = conn.execute(
-            sql().SQL("SELECT key, doc->>'shared_gpu_key' FROM jobs WHERE namespace = %s AND {}").format(owner_match),
+            sql().SQL('SELECT key FROM jobs WHERE namespace = %s AND {}').format(owner_match),
             (namespace, key, owner_id),
         ).fetchall()
         rows.update(('jobs', row[0]) for row in jobs)
@@ -562,11 +566,10 @@ class DualStore:
         rows.update(('results', row[0]) for row in found)
         found = conn.execute(
             sql().SQL('SELECT tbl, key FROM docs WHERE namespace = %s AND tbl = ANY(%s) AND {}').format(owner_match),
-            (namespace, sorted(MIRRORED_TABLES - {'jobs', 'results', 'control'}), key, owner_id),
+            (namespace, sorted(MIRRORED_TABLES - {'jobs', 'results', 'control', 'gpus'}), key, owner_id),
         ).fetchall()
         rows.update((row[0], row[1]) for row in found)
-        # Shared GPU reservations are keyed by GPU and name the leased segment, not the owner, and the job that
-        # linked them may already be gone from Postgres. There is one row per physical GPU, so reconcile them all.
+        # Legacy reservations are keyed by GPU and can outlive their owner and job links.
         found = conn.execute("SELECT key FROM docs WHERE namespace = %s AND tbl = 'gpus'", (namespace,)).fetchall()
         rows.update(('gpus', row[0]) for row in found)
         return sorted(rows)

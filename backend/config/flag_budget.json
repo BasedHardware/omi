@@ -60,6 +60,15 @@
       "review_by": "2026-12-10",
       "reason": "ship-on kill switch for multilingual-profile routing; retire after the production readback"
     },
+    "BATCH_LANGUAGE_DECISION_REUSE_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2026-12-30",
+      "reason": "ship-on kill switch for per-conversation LID decision reuse; retire after the probe-hours production readback"
+    },
+    "BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED": {
+      "owner": "batch record lane",
+      "review_by": "2026-12-28"
+    },
     "BATCH_ADMISSION_PARALLEL_CALLS": {
       "owner": "planscost",
       "review_by": "2026-12-06",
@@ -409,8 +418,18 @@
     "BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-14",
+      "reason": "Paced drain of the held stock the fresh window does not cover; set only while the recovery queue and the builder have room, then removed"
+    },
     "BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-14",
+      "reason": "Worker refusals outran the document-order recovery walk on 2026-11-30 (three quarters of its candidates never handed over, median wait 14 h); a window bound cannot be a constant while it is ramped"
     },
     "BATCH_PIPELINE_RECOVERY_TASKS_QUEUE": {
       "seeded": "2026-10-25"
@@ -613,6 +632,11 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve the saturation backlog threshold pending a permanent budget slot on SCA-3850"
+    },
+    "BATCH_VENDOR_OVERFLOW_PRIORITIES": {
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve operator control over overflow eligibility by priority pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_ROUTE_TABLE": {
       "owner": "Pipeline / Omi Control Owners (Sol)",
@@ -1232,6 +1256,14 @@
     "SYNC_PROCESSING_QUIET_SECONDS": {
       "owner": "lifecycle-owner (SCA-1766)",
       "review_by": "2026-12-14"
+    },
+    "SYNC_RECORD_COVERAGE_PRECHECK_PERCENT": {
+      "owner": "Goal: Margin (SCA-6052)",
+      "review_by": "2027-01-15"
+    },
+    "SYNC_RECORD_COVERAGE_RECOVERY_PERCENT": {
+      "owner": "Goal: Margin (SCA-6052)",
+      "review_by": "2027-01-15"
     },
     "SYNC_RECORD_COVERAGE_WAIT_MEMO": {
       "owner": "cl2-fixnow",

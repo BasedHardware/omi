@@ -294,13 +294,11 @@ older than 60 seconds must be absent, including a pump blocked in a long flight.
 Prewarm replicas before admission ramps: the chart records cold GPU/model startup
 exceeding 600 seconds; queue-age HPA is overflow protection, not immediate capacity.
 
-Conversation units run only on dedicated batch GPUs. Shared-live stays off;
-future admission requires explicit capture spans ≤120 seconds, fresh slack,
-empty live queue, utilization/memory headroom and one durable reservation per
-physical GPU. Expired compute leases do not release GPU ownership: only the
-hardware owner acknowledges CUDA idle. Non-preemptible work never moves onto
-live Parakeet pods merely because it is 03:00Z. The approximately 25% listen
-trough is an opportunity to measure slack, not permission to run.
+Conversation units run only on dedicated batch GPUs. The shared-live pool kind
+is retired: the scheduler never leases work onto a live GPU and the worker
+rejects any pool kind other than `dedicated_batch`. Non-preemptible work never
+moves onto live Parakeet pods merely because it is 03:00Z. The approximately 25%
+listen trough is an opportunity to measure slack, not permission to run.
 
 Export oldest pending/ready/retry age per class, freshness, admission-to-lease owner
 wait, transition rates/jobs per second, and GPU utilization/headroom. No owner
@@ -366,7 +364,7 @@ the replacement had 3h fixture mean/max 4.34/5 with zero hot minutes and 24h
 mean/max 6.37/15 with zero starvation and backlog dominance. The historical
 current-volume step model had a worst wait of 3.35 minutes and caught up in
 10 minutes. The 3h fixture has mean/max 6.0/6 at the earlier 6/16 bounds and
-12.0/12 at the production 12/16 bounds, with zero hot minutes. These are fixture/model results, not production throughput or
+12.0/12 at the production 12/12 bounds, with zero hot minutes. These are fixture/model results, not production throughput or
 p95 qualification. The [search frontier](batch-pipeline-hpa-frontier.md) records
 the grid, rejected candidates, model limitations, and reproducible command.
 
@@ -377,11 +375,11 @@ volume, watch one shed cycle plus 24h, and decide capacity before streaming
 retirement raises batch volume. Keep the 1800s stabilization and one pod per
 600s stockout policy; the older replay does not faithfully enforce that period.
 The chain metric and adapter stay unchanged. Kill switch: restore targets
-32/0.5 with the same min 12/max 16 and downscale policy, or roll back the Helm
+32/0.5 with the same min 12/max 12 and downscale policy, or roll back the Helm
 release after checking its saved values/image. No new environment setting.
 
 For this HPA retune's regression, the lead restores targets 32/0.5 with the HPA
-on, min 12/max 16 and the existing downscale policy. For a separate whole-worker
+on, min 12/max 12 and the existing downscale policy. For a separate whole-worker
 qualification failure, the lead restores the privately captured known-good
 image/runtime bindings while preserving the production floor of twelve Ready
 on-demand workers. Capture release values/manifest before either operation;
@@ -458,7 +456,7 @@ stable SHA-256 percentage; defaults are false/empty/zero. Configuration of
 providers alone cannot select real uploads. `BATCH_PIPELINE_SERVING_ENABLED`
 and B's worker switch independently default off. Enable qualified drain/worker
 infrastructure before a cohort; keep them enabled during admission rollback.
-Shared-live and VAD compaction remain off.
+VAD compaction remains off.
 
 Lead's rollout: hermetic/emulator → isolated dev synthetic identity → David
 only → 1% → 5% → all, at least 12 hours between cohorts. Require production

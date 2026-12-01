@@ -32,8 +32,9 @@ Stand-ins (each is listed in the README's gap table with its follow-up):
   stamps ``record_projection_revision`` and, as the sibling completion does, the seal whose units all landed
   (``capture_end.UNITS_LANDED_FIELD``); the projection transaction (replace_record, its own manual-end
   promotion ``_v3_finish_update``, receipts) is not run;
-- ``STAND_IN_SYNC``: a device-sync fragment is written as a completed recording with its transcript and woken
-  as the projection would; ``/v2/sync-local-files`` intake and its batch job are not run.
+- ``STAND_IN_SYNC``: a device-sync fragment is written as a completed recording with its transcript and the content
+  revision sync intake stamps, and woken as the projection would; ``/v2/sync-local-files`` intake and its batch
+  job are not run.
 
 The fast-finish privacy check (``store.run(check_privacy)``) is part of ``STAND_IN_ADMISSION``: it reads the
 account's sync setting through the product reader ``users.get_user_private_cloud_sync_enabled`` and refuses
@@ -185,6 +186,7 @@ class ScenarioOps(ProductV3Ops):
         self.stand_ins: dict[str, int] = {}
         self.stand_in_sources: dict[str, dict[str, int]] = {}  # stand-in -> words source -> count
         self.stt_sources: dict[str, str] = {}  # label -> cassette source, for audio_file recordings
+        self.stt_routes: dict[str, dict[str, Any]] = {}  # label -> what STT routing decided, when routing is on
         self.finish_taps: list[dict[str, Any]] = []  # one row per Finish tap (checks.finish_tap_row)
         self.transcribe_calls = 0  # fast-finish STT provider calls (budget vendor_calls.stt)
         self.seeded: set[str] = set()  # handles of ``seed`` history rows: not the run's conversations
@@ -514,8 +516,10 @@ class ScenarioOps(ProductV3Ops):
         self._stand_in(STAND_IN_SYNC, rec)
         row = self._row(rec, created=rec.audio[1] if rec.arrives_at is None else rec.arrives_at, status='completed')
         recording = await asyncio.to_thread(self._seed, uid, row)
+        # Sync intake stamps the content revision on every recording it assigns (utils/sync/assignment.py).
         await asyncio.to_thread(
-            self._ref(uid, rec).update, {'record_projection_revision': PROJECTION_REVISION, 'has_content': True}
+            self._ref(uid, rec).update,
+            {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, 'sync_content_revision': 1},
         )
         await asyncio.to_thread(self._wake, uid, rec)
         return {'outcome': 'recording' if recording else 'legacy', 'words': rec.words(), **self._stt(rec)}
@@ -539,9 +543,10 @@ class ScenarioOps(ProductV3Ops):
             return self.home.write_home_snapshot(at)
 
     def facts(self) -> dict[str, Any]:
-        """What the non-snapshot checks read (``checks.evaluate``): fast-finish outcomes and Finish taps."""
+        """What the non-snapshot checks read (``checks.evaluate``): fast-finish outcomes, STT routes, Finish taps."""
         return {
             'fast_finish': dict(self.fast_finish_outcomes),
+            'stt_routes': dict(self.stt_routes),
             'finish_taps': list(self.finish_taps),
             'queues': self.tasks.stats() if self.tasks is not None else {},
         }

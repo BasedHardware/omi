@@ -187,27 +187,22 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             ),
             const SizedBox(height: OmiSpacing.xxs),
           ],
-          if (!connected)
-            Row(
-              children: [
-                Expanded(
-                  child: OmiButton.tertiary(
-                    key: const Key('pairing_accessory_trouble'),
-                    label: l10n.pairingHavingTrouble,
-                    expand: true,
-                    onPressed: () => OmiPairingHelpSheet.show(context),
-                  ),
-                ),
-                Expanded(
-                  child: OmiButton.tertiary(
-                    key: const Key('pairing_accessory_not_now'),
-                    label: l10n.notNow,
-                    expand: true,
-                    onPressed: () => _leave(widget.onSkip),
-                  ),
-                ),
-              ],
+          if (!connected) ...[
+            OmiButton.tertiary(
+              key: const Key('pairing_accessory_trouble'),
+              label: l10n.pairingHavingTrouble,
+              expand: true,
+              maxLines: null,
+              onPressed: () => OmiPairingHelpSheet.show(context),
             ),
+            OmiButton.tertiary(
+              key: const Key('pairing_accessory_not_now'),
+              label: l10n.notNow,
+              expand: true,
+              maxLines: null,
+              onPressed: () => _leave(widget.onSkip),
+            ),
+          ],
         ],
       ),
     );
