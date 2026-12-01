@@ -1,0 +1,291 @@
+// Reliability experiment one_capture_transport: pendant audio is not sent on a listening connection
+// the server only keeps for batch. Each case runs the production CaptureController, phone-file
+// journal and safety copy over a scripted pendant and socket.
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/message_event.dart';
+import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/live_preview/live_preview_telemetry.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
+import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/mobile_batch_vad.dart';
+import 'package:omi/services/wals/mobile_standard_batch.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/reliability_experiments.dart';
+
+import '../../support/capture/capture_replay_world.dart';
+import '../../support/capture/scripted_device_connection.dart';
+import '../../support/live_preview_fakes.dart';
+
+class _Vad implements MobileBatchVad {
+  static bool fail = false;
+  @override
+  Future<double> probability(List<int> opus) async {
+    if (fail) throw StateError('model failure');
+    return 0;
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
+const _experiment = 'one_capture_transport';
+
+String _status(String status, {bool grant = false, bool preview = false, bool? batchOnly}) =>
+    '{"type":"service_status",'
+    '"status":"$status","mobile_standard_batch":$grant'
+    '${preview ? ',"local_preview":true' : ''}${batchOnly == null ? '' : ',"server_batch_only":$batchOnly'}}';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final state = ListenClientState.instance;
+  late Directory directory;
+  late MobileBatchBuffer buffer;
+  late MobileStandardBatch lane;
+  late List<Wal> published;
+  late FakeLivePreviewEngine engine;
+  late CaptureReplayWorld world;
+
+  LivePreviewController preview() => LivePreviewController(
+        engine: engine,
+        telemetry: LivePreviewTelemetry(emit: (_) {}),
+        platform: LivePreviewPlatform.ios,
+        osMajor: 26,
+        decodeOpus: (opus) => Int16List(opus.length * 4),
+        requestAllowed: () async => true,
+        feedChunkBytes: 640,
+      );
+
+  /// [withPreview] false is a phone that never asks for the on-phone preview (Android today).
+  Future<void> boot({bool withPreview = true}) async {
+    world = await CaptureReplayWorld.boot(
+        tempDir: directory, pendantCodec: BleAudioCodec.opus, initialPrefs: {'uid': 'owner'});
+    world.deviceConnection = ScriptedDeviceConnection();
+    world.controller.installMobileStandardBatch(lane);
+    if (withPreview) world.controller.installLivePreview(preview());
+    await world.controller
+        .streamDeviceRecording(device: BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40));
+    await world.settle();
+  }
+
+  Future<void> server(String message) async {
+    world.socket!.emitServerMessage(message);
+    await lane.pendingInitialization;
+    await world.settle();
+  }
+
+  Future<void> packet(int value) async {
+    world.deviceConnection!.emitAudio(value: value);
+    await world.settle();
+    await lane.pendingInference;
+  }
+
+  List<int> onSocket() => [for (final frame in world.socket!.sentBinary) frame.first];
+  List<int> inSafetyCopy() => [for (final frame in world.wal.syncs.phone.testFrames) frame.payload.first];
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('one_capture_transport_');
+    published = [];
+    state.resetForTest();
+    buffer = MobileBatchBuffer(directory: directory, publish: (wal) async => published.add(wal));
+    lane = MobileStandardBatch(
+        buffer: buffer,
+        loadVad: () async => _Vad(),
+        freeDiskBytes: () async => 1 << 40,
+        visibility: state,
+        ownerUid: () => 'owner',
+        now: DateTime.now);
+    engine = FakeLivePreviewEngine();
+    _Vad.fail = false;
+    ReliabilityExperiments.overrideForTesting({_experiment});
+  });
+
+  tearDown(() async {
+    ReliabilityExperiments.overrideForTesting(null);
+    await world.dispose();
+    await lane.close();
+    state.resetForTest();
+    await directory.delete(recursive: true);
+  });
+
+  test('batch-only connection: a packet the journal takes is a phone file and nothing is sent', () async {
+    await boot();
+    await server(_status('ready', grant: true, preview: true, batchOnly: true));
+    expect(world.controller.withholdsSocketAudioForTesting, isTrue);
+    await packet(7);
+    await packet(8);
+    expect(onSocket(), isEmpty);
+    expect(inSafetyCopy(), isEmpty, reason: 'one copy per packet: the phone file');
+    buffer.seal();
+    await buffer.pending;
+    expect(published, hasLength(1));
+  });
+
+  test('batch-only connection: a packet the journal declines stays in the safety copy and is not sent', () async {
+    await boot();
+    await server(_status('ready', grant: true, preview: true, batchOnly: true));
+    _Vad.fail = true;
+    await packet(10); // The journal took this one; its model then failed and switched the route off.
+    await packet(9);
+    await packet(11);
+    expect(onSocket(), isEmpty);
+    expect(inSafetyCopy(), [9, 11]);
+  });
+
+  test('off: the same declined packets are also sent on the connection', () async {
+    ReliabilityExperiments.overrideForTesting(const {});
+    await boot();
+    await server(_status('ready', grant: true, preview: true, batchOnly: true));
+    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
+    _Vad.fail = true;
+    await packet(10);
+    await packet(9);
+    await packet(11);
+    expect(onSocket(), [9, 11]);
+    expect(inSafetyCopy(), [9, 11]);
+  });
+
+  test('a phone that never asks for the preview is held until the first answer, then sends nothing', () async {
+    await boot(withPreview: false);
+    expect(world.localPreviewRequests.last, false);
+    await packet(1);
+    await packet(2);
+    expect(onSocket(), isEmpty, reason: 'held: the mode of this connection is not known yet');
+    expect(inSafetyCopy(), [1, 2]);
+    // No grant at all: every packet falls to the safety copy.
+    await server(_status('ready', batchOnly: true));
+    await packet(3);
+    expect(onSocket(), isEmpty);
+    expect(inSafetyCopy(), [1, 2, 3]);
+  });
+
+  test('off: a phone that never asks for the preview streams from the first packet', () async {
+    ReliabilityExperiments.overrideForTesting(const {});
+    await boot(withPreview: false);
+    await packet(1);
+    expect(onSocket(), [1]);
+  });
+
+  test('live connection: held packets go out in order at the first answer, then every packet as today', () async {
+    await boot(withPreview: false);
+    await packet(1);
+    await packet(2);
+    expect(onSocket(), isEmpty);
+    await server(_status('ready'));
+    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
+    expect(onSocket(), [1, 2]);
+    await packet(3);
+    expect(onSocket(), [1, 2, 3]);
+    expect(inSafetyCopy(), [1, 2, 3], reason: 'a live connection keeps its safety copy');
+  });
+
+  test('live connection that asked for the preview and was refused streams as today', () async {
+    await boot();
+    await packet(1);
+    expect(onSocket(), isEmpty);
+    await server(_status('ready'));
+    expect(onSocket(), [1]);
+    await packet(2);
+    expect(onSocket(), [1, 2]);
+  });
+
+  test('no first answer within the hold: the held packets are sent, as for an unanswered preview request', () async {
+    await boot(withPreview: false);
+    await packet(1);
+    await world.elapse(const Duration(seconds: 11));
+    await packet(2);
+    expect(onSocket(), [1, 2]);
+  });
+
+  test('a renewal can turn sending back on and off', () async {
+    await boot(withPreview: false);
+    await server(_status('ready', batchOnly: true));
+    await packet(1);
+    expect(onSocket(), isEmpty);
+    await server(_status('mobile_batch_admission', batchOnly: false));
+    await packet(2);
+    expect(onSocket(), [2]);
+    // A renewal from a server without the experiment says nothing about the mode and changes nothing.
+    await server(_status('mobile_batch_admission'));
+    await packet(3);
+    expect(onSocket(), [2, 3]);
+    await server(_status('mobile_batch_admission', batchOnly: true));
+    await packet(4);
+    expect(onSocket(), [2, 3]);
+    expect(inSafetyCopy(), [1, 2, 3, 4]);
+  });
+
+  test('a new connection starts unknown: nothing carries over from the batch-only one before it', () async {
+    await boot(withPreview: false);
+    await server(_status('ready', batchOnly: true));
+    final first = world.socket!;
+    first.emitClose(1006);
+    await world.settle();
+    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
+    await world.elapse(const Duration(seconds: 16));
+    expect(world.socket, isNot(same(first)));
+    await packet(5);
+    expect(onSocket(), isEmpty, reason: 'held until this connection answers');
+    await server(_status('ready'));
+    expect(onSocket(), [5]);
+  });
+
+  group('safety copies of a batch-only stretch', () {
+    ServerConversation saved(String id, DateTime origin) => ServerConversation(
+          id: id,
+          createdAt: origin,
+          startedAt: origin,
+          structured: Structured('fixture', 'fixture'),
+          transcriptSegments: [
+            TranscriptSegment(
+                id: '$id-words',
+                text: 'synthetic words',
+                speaker: 'SPEAKER_00',
+                isUser: false,
+                personId: null,
+                start: 0,
+                end: 140,
+                translations: [])
+          ],
+        );
+
+    Future<List<Wal>> copiesAfterClose({required bool batchOnly}) async {
+      await boot(withPreview: false);
+      await server(_status('ready', batchOnly: batchOnly));
+      final origin = world.clock.now();
+      for (var s = 0; s < 140; s++) {
+        for (var i = 0; i < 100; i++) {
+          world.deviceConnection!.emitAudio();
+        }
+        await world.elapse(const Duration(seconds: 1));
+      }
+      world.controller.onMessageEventReceived(ConversationProcessingStartedEvent(memory: saved('row-1', origin)));
+      for (var i = 0; i < 60; i++) {
+        await world.settle();
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      final copies = await world.wal.syncs.phone.getAllWals();
+      expect(copies, isNotEmpty);
+      return copies;
+    }
+
+    test('are not tagged with the server recording row, so they upload as ordinary files', () async {
+      final copies = await copiesAfterClose(batchOnly: true);
+      expect(world.socket!.sentBinary, isEmpty);
+      expect(copies.where((wal) => wal.conversationId != null), isEmpty);
+    });
+
+    test('live connection: tagged as today', () async {
+      final copies = await copiesAfterClose(batchOnly: false);
+      expect(world.socket!.sentBinary, isNotEmpty);
+      expect(copies.where((wal) => wal.conversationId == 'row-1'), isNotEmpty);
+    });
+  });
+}
