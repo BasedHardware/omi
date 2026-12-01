@@ -537,6 +537,22 @@ class AppLocalizationsId extends AppLocalizations {
       'Perangkat diputuskan pemasangannya. Buka Pengaturan > Bluetooth dan lupakan perangkat untuk menyelesaikan pemutusan pemasangan.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi tidak dipasangkan dengan ponsel ini. Ketuk tombol Omi sekali hingga berkedip biru, lalu sambungkan lagi. Jika Omi dipasangkan dengan ponsel lain, ketuk tombolnya dua kali, lalu tahan selama 3 detik hingga bergetar dan berkedip biru, lalu sambungkan lagi.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Pemasangan ponsel ini dengan Omi sudah kedaluwarsa. Lupakan Omi di pengaturan Bluetooth, ketuk tombol Omi sekali hingga berkedip biru, lalu sambungkan lagi. Jika Omi dipasangkan dengan ponsel lain, ketuk tombolnya dua kali, lalu tahan selama 3 detik hingga bergetar dan berkedip biru.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Pemasangan tidak selesai. Sambungkan lagi dan ketuk Pasangkan saat ponsel meminta.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Untuk menyelesaikan penyambungan ulang, tekan tombol di Omi sekali hingga berkedip biru, lalu ketuk Pasangkan saat ponsel Anda meminta.';
+
+  @override
   String get unpairDialogTitle => 'Batalkan Pasangan Perangkat';
 
   @override

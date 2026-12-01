@@ -19,9 +19,15 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/ring_buffer.h>
+#if defined(CONFIG_BT_SETTINGS)
+/* The pinned host's key record layout (bt_keys_store()), for peer_bond_state(). */
+#include "host/keys.h"
+#endif
 
 #include "accel.h"
 #include "battery_guard.h"
+#include "ble_perm.h"
+#include "bond_store.h"
 #include "boot_identity.h"
 #include "button.h"
 #include "config.h"
@@ -31,7 +37,10 @@
 #include "haptic.h"
 #include "lib/battery/battery.h"
 #include "mic.h"
+#include "pairing_window.h"
 #include "recovery_diagnostics.h"
+#include "safe_mode.h"
+#include "settings_fallback.h"
 #ifdef CONFIG_OMI_ENABLE_MONITOR
 #include "monitor.h"
 #endif
@@ -157,7 +166,6 @@ static void update_conn_params(struct bt_conn *conn);
 static atomic_t conn_param_requests[CONFIG_BT_MAX_CONN];
 static void schedule_mtu_recheck(void);
 static void mtu_recheck_work_handler(struct k_work *work);
-static void adv_name_update_work_handler(struct k_work *work);
 static void exchange_func(struct bt_conn *conn, uint8_t att_err, struct bt_gatt_exchange_params *params);
 
 // --- GATT Exchange MTU Params ---
@@ -223,29 +231,48 @@ static struct bt_uuid_128 audio_characteristic_speaker_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x19B10003, 0xE8F2, 0x537E, 0x4F6C, 0xD104768A1214));
 #endif
 
+/* A bonded phone keeps its CCC values across reconnects (Core Spec Vol 3,
+ * Part G 3.3.3.3), so the host reports the audio characteristic as subscribed
+ * on a new link before the app has enabled notifications on it, and before the
+ * link is encrypted. Streaming then would hand frames to a phone that discards
+ * them instead of storing them on the pendant. The pusher therefore also
+ * requires that the client wrote this CCC on the current connection. */
+static atomic_t audio_notify_written;
+
+static ssize_t audio_ccc_cfg_write(struct bt_conn *conn, const struct bt_gatt_attr *attr, uint16_t value)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    atomic_set(&audio_notify_written, (value & BT_GATT_CCC_NOTIFY) ? 1 : 0);
+    return sizeof(value);
+}
+
+static struct _bt_gatt_ccc audio_data_ccc =
+    BT_GATT_CCC_INITIALIZER(audio_ccc_config_changed_handler, audio_ccc_cfg_write, NULL);
+
 static struct bt_gatt_attr audio_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&audio_service_uuid),
     BT_GATT_CHARACTERISTIC(&audio_characteristic_data_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            audio_data_read_characteristic,
                            NULL,
                            NULL),
-    BT_GATT_CCC(audio_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC_MANAGED(&audio_data_ccc, OMI_GATT_PERM_CCC),
     BT_GATT_CHARACTERISTIC(&audio_characteristic_format_uuid.uuid,
                            BT_GATT_CHRC_READ,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            audio_codec_read_characteristic,
                            NULL,
                            NULL),
 #ifdef CONFIG_OMI_ENABLE_SPEAKER
     BT_GATT_CHARACTERISTIC(&audio_characteristic_speaker_uuid.uuid,
                            BT_GATT_CHRC_WRITE | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_WRITE,
                            NULL,
                            audio_data_write_handler,
                            NULL),
-    BT_GATT_CCC(audio_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE), //
+    BT_GATT_CCC(audio_ccc_config_changed_handler, OMI_GATT_PERM_CCC), //
 #endif
 
 };
@@ -297,40 +324,40 @@ static struct bt_gatt_attr settings_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&settings_service_uuid),
     BT_GATT_CHARACTERISTIC(&settings_dim_ratio_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_dim_ratio_read_handler,
                            settings_dim_ratio_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&settings_mic_gain_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_mic_gain_read_handler,
                            settings_mic_gain_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&settings_charging_status_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            settings_charging_status_read_handler,
                            NULL,
                            NULL),
-    BT_GATT_CCC(charging_status_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC(charging_status_ccc_config_changed_handler, OMI_GATT_PERM_CCC),
     /* Appended so charging notify stays on attrs[6]. */
     BT_GATT_CHARACTERISTIC(&settings_mute_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_mute_read_handler,
                            settings_mute_write_handler,
                            NULL),
     /* Append to preserve the charging notification's attrs[6]. */
     BT_GATT_CHARACTERISTIC(&settings_power_control_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_power_control_read_handler,
                            settings_power_control_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&settings_device_name_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_device_name_read_handler,
                            settings_device_name_write_handler,
                            NULL),
@@ -411,13 +438,13 @@ static struct bt_gatt_attr time_sync_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&time_sync_service_uuid),
     BT_GATT_CHARACTERISTIC(&time_sync_write_characteristic_uuid.uuid,
                            BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_WRITE,
                            NULL,
                            time_sync_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&time_sync_read_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            time_sync_read_handler,
                            NULL,
                            NULL),
@@ -619,111 +646,125 @@ static const struct bt_data bt_ad[] = {
     BT_DATA(BT_DATA_UUID128_ALL, audio_service_uuid.val, sizeof(audio_service_uuid.val)),
 };
 
-/* BLE RX publishes only pending bytes. HCI calls consume a worker-local snapshot. */
-static char adv_device_name[MAX_DEVICE_NAME_LEN] = CONFIG_BT_DEVICE_NAME;
-static struct k_spinlock adv_name_lock;
-static struct k_work_delayable adv_name_update_work;
-static uint32_t adv_name_generation;
-static bool adv_name_pending;
-static uint8_t adv_name_retries;
-#define ADV_NAME_RETRY_LIMIT 5
-#define ADV_NAME_RETRY_MS 100
-
-static int apply_advertising_name(bool start)
+static void count_bond(const struct bt_bond_info *info, void *user_data)
 {
-    char snapshot[MAX_DEVICE_NAME_LEN];
-    k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
-    memcpy(snapshot, adv_device_name, sizeof(snapshot));
-    uint32_t generation = adv_name_generation;
-    k_spin_unlock(&adv_name_lock, key);
-
-    /* The name and length stay immutable for both synchronous Bluetooth calls. */
-    const struct bt_data scan_response[] = {
-        BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_DIS_VAL)),
-        BT_DATA(BT_DATA_NAME_COMPLETE, snapshot, strlen(snapshot)),
-    };
-#if defined(CONFIG_BT_DEVICE_NAME_DYNAMIC)
-    int err = bt_set_name(snapshot);
-    if (err) {
-        return err;
-    }
-#endif
-    int result;
-    if (start) {
-        result = bt_le_adv_start(BT_LE_ADV_CONN, bt_ad, ARRAY_SIZE(bt_ad), scan_response, ARRAY_SIZE(scan_response));
-    } else {
-        result = bt_le_adv_update_data(bt_ad, ARRAY_SIZE(bt_ad), scan_response, ARRAY_SIZE(scan_response));
-    }
-    if (!result) {
-        key = k_spin_lock(&adv_name_lock);
-        /* A write during HCI must retain its pending update and scheduled work. */
-        if (generation == adv_name_generation) {
-            adv_name_pending = false;
-        }
-        k_spin_unlock(&adv_name_lock, key);
-    }
-    return result;
+    ARG_UNUSED(info);
+    ++*(size_t *) user_data;
 }
 
-static void adv_name_update_work_handler(struct k_work *work)
+static bool transport_has_bond(void)
 {
-    ARG_UNUSED(work);
-    int err = apply_advertising_name(false);
-    bool retry = false;
-    k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
-    if (err == -EAGAIN && adv_name_pending && adv_name_retries < ADV_NAME_RETRY_LIMIT) {
-        ++adv_name_retries;
-        retry = true;
-    }
-    k_spin_unlock(&adv_name_lock, key);
-    if (retry) {
-        k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_NAME_RETRY_MS));
-        return;
-    }
-    if (err) {
-        /* Retain pending state for disconnect or next boot, but stop retrying. */
-        LOG_WRN("Failed to update advertising name (err %d)", err);
-    }
+    size_t bonds = 0;
+    bt_foreach_bond(BT_ID_DEFAULT, count_bond, &bonds);
+    return bonds > 0;
 }
 
-static void stage_advertising_name(const char *name)
+/* Phones that knew this pendant before it required bonding, and a phone
+ * onboarding it now, know only its identity address. Advertise that address
+ * until a phone has bonded; afterwards advertise a resolvable private address
+ * that only the bonded phone, which received the IRK while pairing, resolves. */
+static const struct bt_le_adv_param adv_param_identity =
+    BT_LE_ADV_PARAM_INIT(BT_LE_ADV_OPT_CONNECTABLE | BT_LE_ADV_OPT_USE_IDENTITY,
+                         BT_GAP_ADV_FAST_INT_MIN_2,
+                         BT_GAP_ADV_FAST_INT_MAX_2,
+                         NULL);
+static const struct bt_le_adv_param adv_param_private =
+    BT_LE_ADV_PARAM_INIT(BT_LE_ADV_OPT_CONNECTABLE, BT_GAP_ADV_FAST_INT_MIN_2, BT_GAP_ADV_FAST_INT_MAX_2, NULL);
+/* Address mode of the parameters last handed to bt_le_adv_start(). */
+static bool adv_identity_selected;
+
+static bool advertise_identity_address(void)
 {
-    const char *resolved = (name != NULL && name[0] != '\0') ? name : CONFIG_BT_DEVICE_NAME;
-    k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
-    strncpy(adv_device_name, resolved, sizeof(adv_device_name) - 1);
-    adv_device_name[sizeof(adv_device_name) - 1] = '\0';
-    ++adv_name_generation;
-    adv_name_pending = true;
-    adv_name_retries = 0;
-    k_spin_unlock(&adv_name_lock, key);
+    return !IS_ENABLED(CONFIG_BT_PRIVACY) || !transport_has_bond();
 }
 
-static void update_advertising_name(const char *name)
+static const struct bt_le_adv_param *advertising_param(void)
 {
-    stage_advertising_name(name);
-    /* HCI calls must run outside Bluetooth RX. A running work item may be
-     * resubmitted, so an update arriving during HCI is applied on the next run. */
-    k_work_reschedule(&adv_name_update_work, K_NO_WAIT);
+    adv_identity_selected = advertise_identity_address();
+    return adv_identity_selected ? &adv_param_identity : &adv_param_private;
 }
 
-static void advertising_name_disconnected(void)
+/* Every pendant advertises the same product name, and the GAP Device Name the
+ * host serves without pairing is that same constant (CONFIG_BT_DEVICE_NAME,
+ * not dynamic). A name the user saved is private: the app reads it from
+ * settings characteristic 14 over the encrypted link. */
+static const struct bt_data bt_sd[] = {
+    BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_DIS_VAL)),
+    BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+};
+
+static int start_advertising(void)
 {
-    k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
-    bool pending = adv_name_pending;
-    if (pending) {
-        adv_name_retries = 0;
-    }
-    k_spin_unlock(&adv_name_lock, key);
-    if (pending) {
-        /* RX callback precedes host advertising resume. Defer HCI and allow a
-         * bounded retry window if resume has not completed on the first run. */
-        k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_NAME_RETRY_MS));
-    }
+    return bt_le_adv_start(advertising_param(), bt_ad, ARRAY_SIZE(bt_ad), bt_sd, ARRAY_SIZE(bt_sd));
 }
 
 //
 // State and Characteristics
 //
+
+static bool link_admitted(struct bt_conn *conn);
+
+/* Encrypted, and this peer's bond verified in flash (see Pairing policy). */
+bool transport_link_secure(struct bt_conn *conn)
+{
+#if defined(CONFIG_OMI_REQUIRE_BLE_ENCRYPTION)
+    return link_admitted(conn);
+#else
+    return conn != NULL;
+#endif
+}
+
+/* The host's own notify check reads the permissions of the attribute it is
+ * handed; the pusher passes the characteristic declaration, which is always
+ * readable, so the link security is checked here. */
+static bool audio_stream_ready(struct bt_conn *conn)
+{
+    return atomic_get(&audio_notify_written) && transport_link_secure(conn) &&
+           bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+}
+
+/* Bonding and a bond clear change which address the pendant should advertise,
+ * and advertising resumes with its previous parameters when a link drops.
+ * Restart it when the mode it was started with is stale. */
+#define ADV_ADDRESS_RETRY_MS 1000
+static bool adv_address_restart_pending;
+static void adv_address_work_handler(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(adv_address_work, adv_address_work_handler);
+
+static void adv_address_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    if (!advertising_started ||
+        (!adv_address_restart_pending && adv_identity_selected == advertise_identity_address())) {
+        return;
+    }
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn != NULL) {
+        /* No advertising while connected; the disconnect reschedules this. */
+        bt_conn_unref(conn);
+        return;
+    }
+    adv_address_restart_pending = true;
+    int err = bt_le_adv_stop();
+    if (!err) {
+        err = start_advertising();
+    }
+    if (err) {
+        /* Never leave the pendant without advertising: retry until it starts. */
+        LOG_WRN("Advertising restart for the address mode failed (err %d), retrying", err);
+        k_work_reschedule(&adv_address_work, K_MSEC(ADV_ADDRESS_RETRY_MS));
+        return;
+    }
+    adv_address_restart_pending = false;
+    LOG_INF("Advertising with %s address", adv_identity_selected ? "identity" : "private");
+}
+
+static void schedule_advertising_address_check(void)
+{
+    /* After a disconnect the host resumes advertising once this callback
+     * returns; check shortly after that. */
+    k_work_reschedule(&adv_address_work, K_MSEC(100));
+}
 
 static void audio_ccc_config_changed_handler(const struct bt_gatt_attr *attr, uint16_t value)
 {
@@ -933,8 +974,7 @@ static ssize_t settings_device_name_write_handler(struct bt_conn *conn,
         return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
     }
 
-    update_advertising_name(new_name);
-
+    /* Saved only: advertising and GAP keep the generic product name. */
     return len;
 }
 
@@ -986,6 +1026,10 @@ features_read_handler(struct bt_conn *conn, const struct bt_gatt_attr *attr, voi
     // Persistent capture mute (NVS + BLE). Always present on this firmware.
     features |= OMI_FEATURE_CAPTURE_MUTE;
     features |= OMI_FEATURE_POWER_CONTROL;
+#if defined(CONFIG_OMI_REQUIRE_BLE_ENCRYPTION)
+    /* Protected characteristics need a bonded, encrypted link: pair first. */
+    features |= OMI_FEATURE_ENCRYPTED_LINK;
+#endif
 
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &features, sizeof(features));
 }
@@ -1022,7 +1066,7 @@ static int notify_charging_status(struct bt_conn *conn, bool force_notify)
         return -ENOTCONN;
     }
 
-    if (!bt_gatt_is_subscribed(conn, &settings_service.attrs[6], BT_GATT_CCC_NOTIFY)) {
+    if (!transport_link_secure(conn) || !bt_gatt_is_subscribed(conn, &settings_service.attrs[6], BT_GATT_CCC_NOTIFY)) {
         return 0;
     }
 
@@ -1098,10 +1142,44 @@ void broadcast_battery_level(struct k_work *work_item)
 // Connection Callbacks
 //
 
+/* Ask the phone to encrypt the link (BT_SECURITY_L2: LE Secure Connections,
+ * Just Works; Omi is NoInputNoOutput, so Level 3/4 is unreachable). A bonded
+ * phone re-encrypts with its stored key and a new phone pairs; the encrypted
+ * attribute permissions would also trigger pairing on the first rejected
+ * access, but asking up front does not depend on what the phone touches first.
+ * A phone that cannot pair (no pairing window is open) stays unencrypted and
+ * every protected attribute keeps rejecting it. */
+static void request_link_encryption(struct bt_conn *conn)
+{
+#if defined(CONFIG_OMI_REQUIRE_BLE_ENCRYPTION)
+    /* With no bond and no open window nobody can pair, so do not prompt. */
+    if (!transport_has_bond() && !transport_pairing_window_open()) {
+        return;
+    }
+    int err = bt_conn_set_security(conn, BT_SECURITY_L2);
+    if (err && err != -EBUSY) {
+        LOG_WRN("bt_conn_set_security(L2) failed (err %d)", err);
+    }
+#else
+    ARG_UNUSED(conn);
+#endif
+}
+
+static void _transport_security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
+{
+    ARG_UNUSED(conn);
+    if (err) {
+        LOG_WRN("BLE security failed (level %d, err %d)", (int) level, (int) err);
+    } else {
+        LOG_INF("BLE link security level %d", (int) level);
+    }
+}
+
 static void _transport_connected(struct bt_conn *conn, uint8_t err)
 {
     diagnostics_reset_read_cache(conn);
     atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
+    atomic_set(&audio_notify_written, 0);
 
     struct bt_conn_info info = {0};
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
@@ -1146,6 +1224,8 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     LOG_INF("Initial MTU: %u", mtu);
     mtu_recheck_attempts = 0;
 
+    request_link_encryption(current_connection);
+
     // Request aggressive connection params for higher BLE sync throughput.
     update_conn_params(current_connection);
 
@@ -1189,6 +1269,7 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
 {
     diagnostics_reset_read_cache(conn);
     atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
+    atomic_set(&audio_notify_written, 0);
 
     k_work_cancel_delayable(&mtu_recheck_work);
     mtu_recheck_attempts = 0;
@@ -1236,8 +1317,8 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
     k_sem_init(&audio_tx_sem,
                CONFIG_BT_CONN_TX_MAX - AUDIO_TX_RESERVED_SLOTS,
                CONFIG_BT_CONN_TX_MAX - AUDIO_TX_RESERVED_SLOTS);
-    /* Start the retry window after callback cleanup, just before host resume. */
-    advertising_name_disconnected();
+    /* A bond made or cleared on this link changes the advertised address. */
+    schedule_advertising_address_check();
 }
 
 static bool _le_param_req(struct bt_conn *conn, struct bt_le_conn_param *param)
@@ -1301,6 +1382,7 @@ static struct bt_conn_cb _callback_references = {
     .le_param_updated = _le_param_updated,
     .le_phy_updated = _le_phy_updated,
     .le_data_len_updated = _le_data_length_updated,
+    .security_changed = _transport_security_changed,
 };
 
 // --- Update Request Functions ---
@@ -1483,13 +1565,15 @@ static void log_local_ble_addresses(void)
 static int ensure_local_ble_identity(void)
 {
 #if defined(CONFIG_BT_SETTINGS)
-    /* Recovery uses unencrypted SMP; do not enter a broken settings/bond path. */
-    if (!safe_mode_active()) {
-        int err = settings_load();
-        if (err && err != -ENOENT) {
-            LOG_ERR("Failed to load BT settings (err %d)", err);
-            return err;
-        }
+    /* Load only the Bluetooth subtree: the identity, its IRK and the bond.
+     * The host cannot advertise until this load commits, and SAFE needs the
+     * same identity and bond as normal mode, because SMP requires an encrypted
+     * link. Application settings stay out: normal mode loaded them in
+     * app_settings_init(), and SAFE must not load them. */
+    int err = bond_store_load_subtree("bt");
+    if (err && err != -ENOENT) {
+        LOG_ERR("Failed to load BT settings (err %d)", err);
+        return err;
     }
 #endif
 
@@ -1777,7 +1861,7 @@ void test_pusher(void)
         } else if (!conn) {
             valid = false;
         } else if (runs_count % 100 == 0) {
-            valid = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY); // Check if subscribed
+            valid = audio_stream_ready(conn);
         }
         if (valid) {
             // Expected 100 packages per seconds
@@ -1816,7 +1900,7 @@ void pusher(void)
             struct bt_conn *conn = get_current_connection_ref();
             bool is_subscribed = false;
             if (conn && current_mtu >= MINIMAL_PACKET_SIZE) {
-                is_subscribed = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+                is_subscribed = audio_stream_ready(conn);
             }
 
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
@@ -1885,7 +1969,7 @@ void pusher(void)
         struct bt_conn *conn = get_current_connection_ref();
         bool drain_subscribed = false;
         if (conn && current_mtu >= MINIMAL_PACKET_SIZE) {
-            drain_subscribed = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+            drain_subscribed = audio_stream_ready(conn);
         }
         if (conn) {
             bt_conn_unref(conn);
@@ -1899,6 +1983,546 @@ void pusher(void)
         storage_pack_drain();
     }
 #endif
+}
+
+//
+// Pairing policy
+//
+// A phone may create a bond only inside a pairing window that a physical
+// action on the pendant opened (pairing_window.h). Protected attributes, CCCs,
+// notifications and MCUmgr SMP need an admitted link: encrypted, with this
+// peer's bond verified in flash by an error-reporting read (bond_store.h).
+// Physically authorized SAFE recovery on RAM settings admits a bond made in
+// that session; nothing else is admitted without a stored record.
+
+static pairing_window_t pairing_window;
+static struct k_spinlock pairing_lock;
+/* The link allowed to carry protected traffic; holds a reference. */
+static struct bt_conn *admitted_conn;
+/* The link a new pairing runs on: its encryption is not a stored bond yet. */
+static struct bt_conn *pairing_conn;
+
+bool transport_pairing_window_open(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool open = pairing_window_is_open(&pairing_window, k_uptime_get());
+    k_spin_unlock(&pairing_lock, key);
+    return open;
+}
+
+static bool enrollment_ready(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool ready = pairing_window.enrollment_ready;
+    k_spin_unlock(&pairing_lock, key);
+    return ready;
+}
+
+static void set_enrollment_ready(bool ready)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    pairing_window_set_ready(&pairing_window, ready);
+    k_spin_unlock(&pairing_lock, key);
+}
+
+static bool open_pairing_window(uint32_t duration_ms)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool opened = pairing_window_open(&pairing_window, k_uptime_get(), duration_ms);
+    k_spin_unlock(&pairing_lock, key);
+    if (opened) {
+        LOG_INF("Pairing window open for %u s", duration_ms / 1000U);
+    }
+    return opened;
+}
+
+static void close_pairing_window(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    pairing_window_close(&pairing_window);
+    k_spin_unlock(&pairing_lock, key);
+}
+
+static bool link_admitted(struct bt_conn *conn)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool admitted = conn != NULL && conn == admitted_conn;
+    k_spin_unlock(&pairing_lock, key);
+    return admitted && bt_conn_get_security(conn) >= BT_SECURITY_L2;
+}
+
+static void admit_link(struct bt_conn *conn)
+{
+    struct bt_conn *ref = bt_conn_ref(conn);
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    struct bt_conn *old = admitted_conn;
+    admitted_conn = ref;
+    k_spin_unlock(&pairing_lock, key);
+    if (old != NULL) {
+        bt_conn_unref(old);
+    }
+}
+
+/* conn NULL revokes whatever is admitted. */
+static void revoke_link(struct bt_conn *conn)
+{
+    struct bt_conn *old = NULL;
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    if (admitted_conn != NULL && (conn == NULL || conn == admitted_conn)) {
+        old = admitted_conn;
+        admitted_conn = NULL;
+    }
+    if (conn == NULL || pairing_conn == conn) {
+        pairing_conn = NULL;
+    }
+    k_spin_unlock(&pairing_lock, key);
+    if (old != NULL) {
+        bt_conn_unref(old);
+    }
+}
+
+#define PROTECTED_READ_PERMS (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_READ_AUTHEN | BT_GATT_PERM_READ_LESC)
+#define PROTECTED_WRITE_PERMS (BT_GATT_PERM_WRITE_ENCRYPT | BT_GATT_PERM_WRITE_AUTHEN | BT_GATT_PERM_WRITE_LESC)
+
+/* The host checks encryption first; these run after it, on every read and
+ * write, CCC writes and MCUmgr SMP included. Public attributes stay open. */
+static bool authorize_read(struct bt_conn *conn, const struct bt_gatt_attr *attr)
+{
+    return (attr->perm & PROTECTED_READ_PERMS) == 0 || link_admitted(conn);
+}
+
+static bool authorize_write(struct bt_conn *conn, const struct bt_gatt_attr *attr)
+{
+    return (attr->perm & PROTECTED_WRITE_PERMS) == 0 || link_admitted(conn);
+}
+
+static const struct bt_gatt_authorization_cb gatt_authorization = {
+    .read_authorize = authorize_read,
+    .write_authorize = authorize_write,
+};
+
+static enum bt_security_err pairing_accept(struct bt_conn *conn, const struct bt_conn_pairing_feat *const feat)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool admitted = pairing_window_admits(&pairing_window, k_uptime_get(), feat->auth_req);
+    if (admitted) {
+        pairing_conn = conn;
+    }
+    k_spin_unlock(&pairing_lock, key);
+    if (!admitted) {
+        LOG_INF("Pairing refused: no pairing window is open");
+        return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+    }
+    return BT_SECURITY_ERR_SUCCESS;
+}
+
+/* No interactive callbacks: IO capability stays NoInputNoOutput (Just Works). */
+static struct bt_conn_auth_cb pairing_auth_callbacks = {
+    .pairing_accept = pairing_accept,
+};
+
+#define STORED_KEY_NAMES 4
+#define STORED_KEY_PREFIX "bt/keys/"
+struct stored_keys {
+    int count;
+    char names[STORED_KEY_NAMES][BOND_STORE_KEY_NAME_LEN + 5];
+};
+
+static int stored_keys_visit(const char *name, size_t value_len, void *arg)
+{
+    ARG_UNUSED(value_len);
+    struct stored_keys *found = arg;
+    if (found->count < STORED_KEY_NAMES && strlen(name) < sizeof(found->names[0])) {
+        strcpy(found->names[found->count], name);
+    }
+    found->count++;
+    return 0;
+}
+
+/* Bonds in flash, not the host's RAM table: the host drops key-delete
+ * errors. A record that cannot be read is an error, never an absence. */
+static int stored_bond_count(struct stored_keys *found)
+{
+    struct stored_keys local = {0};
+    struct stored_keys *keys = found != NULL ? found : &local;
+    int err = bond_store_walk(STORED_KEY_PREFIX, stored_keys_visit, keys);
+    return err < 0 ? err : keys->count;
+}
+
+/* Remove every bond from the host and from flash, and prove both. */
+static int clear_bonds_durably(void)
+{
+    (void) bt_unpair(BT_ID_DEFAULT, NULL);
+    if (transport_has_bond()) {
+        return -EIO;
+    }
+    if (settings_fallback_active()) {
+        return 0; /* SAFE on RAM settings: nothing was ever stored. */
+    }
+    /* bt_unpair() drops delete errors and skips a key it never loaded (one
+     * whose record stopped reading): delete stored bonds by name, without
+     * reading their values, then prove that none is left. */
+    struct stored_keys found = {0};
+    int err = bond_store_names(STORED_KEY_PREFIX, stored_keys_visit, &found);
+    if (err < 0) {
+        return err;
+    }
+    for (int i = 0; i < found.count && i < STORED_KEY_NAMES; i++) {
+        err = settings_delete(found.names[i]);
+        if (err) {
+            LOG_WRN("Deleting stored bond %s failed (err %d)", found.names[i], err);
+        }
+    }
+    int count = stored_bond_count(NULL);
+    if (count != 0) {
+        LOG_ERR("A stored bond survived the clear, or the store is unreadable (%d)", count);
+        return count < 0 ? count : -EIO;
+    }
+    return 0;
+}
+
+struct peer_match {
+    const bt_addr_le_t *peer;
+    bool found;
+};
+
+static void match_bond(const struct bt_bond_info *info, void *user_data)
+{
+    struct peer_match *match = user_data;
+    if (bt_addr_le_eq(&info->addr, match->peer)) {
+        match->found = true;
+    }
+}
+
+/* The record bt_keys_store() wrote holds the key from its storage offset.
+ * Compare what secures the link and resolves the peer: the IRK's RPA field is
+ * a cache the host rewrites in RAM only. */
+static bool stored_key_matches(const struct bt_keys *ram, const uint8_t *stored, ssize_t len)
+{
+    if (len != (ssize_t) BT_KEYS_STORAGE_LEN) {
+        return false;
+    }
+    struct bt_keys copy;
+    memcpy((uint8_t *) &copy + offsetof(struct bt_keys, storage_start), stored, BT_KEYS_STORAGE_LEN);
+    bool same = copy.enc_size == ram->enc_size && copy.flags == ram->flags && copy.keys == ram->keys &&
+                memcmp(&copy.ltk, &ram->ltk, sizeof(copy.ltk)) == 0 &&
+                memcmp(copy.irk.val, ram->irk.val, sizeof(copy.irk.val)) == 0;
+#if !defined(CONFIG_BT_SMP_SC_PAIR_ONLY)
+    same = same && memcmp(&copy.periph_ltk, &ram->periph_ltk, sizeof(copy.periph_ltk)) == 0;
+#endif
+    volatile uint8_t *wipe = (volatile uint8_t *) &copy;
+    for (size_t i = 0; i < sizeof(copy); i++) {
+        wipe[i] = 0U;
+    }
+    return same;
+}
+
+/* 1 when this peer's bond is held by the host and its flash record holds the
+ * same key (what the next boot loads), 0 when either is absent, a negative
+ * errno when the record cannot be read or holds another key. On RAM settings
+ * (SAFE recovery) the host table is the only store. */
+static int peer_bond_state(struct bt_conn *conn)
+{
+    const bt_addr_le_t *peer = bt_conn_get_dst(conn);
+    struct peer_match match = {.peer = peer};
+    bt_foreach_bond(BT_ID_DEFAULT, match_bond, &match);
+    struct bt_keys *keys = match.found ? bt_keys_find_addr(BT_ID_DEFAULT, peer) : NULL;
+    if (keys == NULL) {
+        return 0;
+    }
+    if (settings_fallback_active()) {
+        return 1;
+    }
+    char name[BOND_STORE_KEY_NAME_LEN + 1];
+    bond_store_key_name(peer->a.val, peer->type, name, sizeof(name));
+    uint8_t stored[BT_KEYS_STORAGE_LEN + 1];
+    ssize_t len = bond_store_read(name, stored, sizeof(stored));
+    int state;
+    if (len == -ENOENT) {
+        state = 0;
+    } else if (len < 0) {
+        state = (int) len;
+    } else {
+        state = stored_key_matches(keys, stored, len) ? 1 : -EBADMSG;
+    }
+    volatile uint8_t *wipe = stored;
+    for (size_t i = 0; i < sizeof(stored); i++) {
+        wipe[i] = 0U;
+    }
+    return state;
+}
+
+static struct bt_conn *admission_conn;
+static bool admission_paired; /* pairing_complete asked: an unstored bond is dropped */
+static bool admission_bonded;
+
+/* Verifies the peer's bond outside the Bluetooth RX thread, then admits the
+ * link or drops it. A new bond that missed flash is deleted from the host, so
+ * the phone never keeps a key the pendant would forget at the next boot. A
+ * stored bond that cannot be proven keeps its record but carries nothing. */
+static void admission_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    struct bt_conn *conn = admission_conn;
+    bool paired = admission_paired;
+    bool bonded = admission_bonded;
+    admission_conn = NULL;
+    admission_paired = false;
+    admission_bonded = false;
+    k_spin_unlock(&pairing_lock, key);
+    if (conn == NULL) {
+        return;
+    }
+    int state = (paired && !bonded) ? 0 : peer_bond_state(conn);
+    if (state == 1 && bt_conn_get_security(conn) >= BT_SECURITY_L2) {
+        admit_link(conn);
+        if (paired) {
+            close_pairing_window();
+        }
+        LOG_INF("Link admitted (%s)", paired ? "new bond stored" : "stored bond");
+    } else {
+        LOG_ERR("Bond not verified (state %d, paired %d, bonded %d); dropping the link", state, paired, bonded);
+        if (paired) {
+            (void) bt_unpair(BT_ID_DEFAULT, bt_conn_get_dst(conn));
+        }
+        (void) bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
+    }
+    bt_conn_unref(conn);
+    schedule_advertising_address_check();
+}
+
+static K_WORK_DEFINE(admission_work, admission_work_handler);
+
+static void request_admission(struct bt_conn *conn, bool paired, bool bonded)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    if (admission_conn == NULL) {
+        admission_conn = bt_conn_ref(conn);
+    }
+    if (admission_conn == conn) {
+        admission_paired = admission_paired || paired;
+        admission_bonded = admission_bonded || bonded;
+    }
+    k_spin_unlock(&pairing_lock, key);
+    k_work_submit(&admission_work);
+}
+
+static void pairing_complete(struct bt_conn *conn, bool bonded)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    if (pairing_conn == conn) {
+        pairing_conn = NULL;
+    }
+    k_spin_unlock(&pairing_lock, key);
+    request_admission(conn, true, bonded);
+}
+
+static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    if (pairing_conn == conn) {
+        pairing_conn = NULL;
+    }
+    k_spin_unlock(&pairing_lock, key);
+    LOG_WRN("Pairing failed (reason %d)", (int) reason);
+}
+
+static struct bt_conn_auth_info_cb pairing_info_callbacks = {
+    .pairing_complete = pairing_complete,
+    .pairing_failed = pairing_failed,
+};
+
+/* Re-encryption with a stored key (no pairing on this link) is admitted only
+ * once that key's record is proven; a new pairing waits for pairing_complete. */
+static void policy_security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
+{
+    if (err || level < BT_SECURITY_L2) {
+        return;
+    }
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool pairing = pairing_conn == conn;
+    k_spin_unlock(&pairing_lock, key);
+    if (!pairing) {
+        request_admission(conn, false, false);
+    }
+}
+
+static void policy_disconnected(struct bt_conn *conn, uint8_t reason)
+{
+    ARG_UNUSED(reason);
+    revoke_link(conn);
+}
+
+static struct bt_conn_cb policy_conn_callbacks = {
+    .security_changed = policy_security_changed,
+    .disconnected = policy_disconnected,
+};
+
+static int register_pairing_policy(void)
+{
+    /* Replace whatever was registered before: tolerating -EALREADY would leave
+     * pairing_accept uninstalled and every pairing admitted. */
+    (void) bt_conn_auth_cb_register(NULL);
+    int err = bt_conn_auth_cb_register(&pairing_auth_callbacks);
+    if (err) {
+        return err;
+    }
+    err = bt_conn_auth_info_cb_register(&pairing_info_callbacks);
+    if (err && err != -EALREADY) {
+        return err;
+    }
+    (void) bt_gatt_authorization_cb_register(NULL);
+    err = bt_gatt_authorization_cb_register(&gatt_authorization);
+    if (err) {
+        return err;
+    }
+    err = bt_conn_cb_register(&policy_conn_callbacks);
+    return (err == -EEXIST) ? 0 : err;
+}
+
+/* Firmware before this policy never used a stored bond, but 3.0.18 persisted
+ * them, so NVS can hold a key for a phone that has long since forgotten it.
+ * This migration clears every bond once. It is restartable: PENDING is
+ * written before the deletion and DONE only after the deletion is verified in
+ * flash, and enrollment stays closed until DONE is durable, so a bond made
+ * later can never be removed by it. The marker and the bond records are read
+ * with error reporting: an unreadable or corrupt record is not an absence, so
+ * it keeps enrollment closed and clears nothing. */
+#define BOND_POLICY_KEY "omibond/policy"
+#define BOND_POLICY_PENDING 1U
+#define BOND_POLICY_DONE 2U
+
+enum bond_policy_state {
+    BOND_POLICY_ABSENT,
+    BOND_POLICY_IN_PROGRESS,
+    BOND_POLICY_COMPLETE,
+    BOND_POLICY_UNREADABLE,
+};
+
+static enum bond_policy_state read_bond_policy(void)
+{
+    uint8_t value = 0;
+    ssize_t len = bond_store_read(BOND_POLICY_KEY, &value, sizeof(value));
+    if (len == -ENOENT) {
+        return BOND_POLICY_ABSENT;
+    }
+    if (len != (ssize_t) sizeof(value)) {
+        return BOND_POLICY_UNREADABLE;
+    }
+    if (value == BOND_POLICY_DONE) {
+        return BOND_POLICY_COMPLETE;
+    }
+    return value == BOND_POLICY_PENDING ? BOND_POLICY_IN_PROGRESS : BOND_POLICY_UNREADABLE;
+}
+
+static bool write_bond_policy(uint8_t value, enum bond_policy_state expect)
+{
+    return settings_save_one(BOND_POLICY_KEY, &value, sizeof(value)) == 0 && read_bond_policy() == expect;
+}
+
+static bool complete_bond_migration(void)
+{
+    switch (read_bond_policy()) {
+    case BOND_POLICY_COMPLETE:
+        return true;
+    case BOND_POLICY_UNREADABLE:
+        LOG_ERR("Bond migration marker unreadable; enrollment stays closed");
+        return false;
+    case BOND_POLICY_ABSENT:
+        if (!write_bond_policy(BOND_POLICY_PENDING, BOND_POLICY_IN_PROGRESS)) {
+            LOG_ERR("Bond migration could not start; enrollment stays closed");
+            return false;
+        }
+        __fallthrough;
+    case BOND_POLICY_IN_PROGRESS:
+        if (clear_bonds_durably()) {
+            LOG_ERR("Bond migration could not clear stored bonds; retrying next boot");
+            return false;
+        }
+        return write_bond_policy(BOND_POLICY_DONE, BOND_POLICY_COMPLETE);
+    }
+    return false;
+}
+
+/* SAFE: the charger hold on this boot is the physical authorization, and SAFE
+ * then runs on RAM settings (settings_fallback.c). The stored bond is neither
+ * read nor changed; one phone may pair in a 300 s window and keeps a
+ * session-only key for the recovery update. Every other SAFE boot reuses the
+ * stored bond and opens no window. Durable enrollment happens in normal mode. */
+static void safe_recovery_enrollment(void)
+{
+    if (!safe_mode_manual_entry() || !settings_fallback_active()) {
+        set_enrollment_ready(false);
+        return;
+    }
+    set_enrollment_ready(true);
+    (void) open_pairing_window(PAIRING_WINDOW_RECOVERY_MS);
+}
+
+bool transport_tap_opens_pairing(void)
+{
+    if (transport_has_bond() || !open_pairing_window(PAIRING_WINDOW_NORMAL_MS)) {
+        return false;
+    }
+    /* A phone already connected for setup is asked to pair now. */
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn != NULL) {
+        request_link_encryption(conn);
+        bt_conn_unref(conn);
+    }
+    return true;
+}
+
+int transport_clear_bonds(void)
+{
+    if (!enrollment_ready()) {
+        bool ready = complete_bond_migration();
+        set_enrollment_ready(ready);
+        if (!ready) {
+            return -EIO;
+        }
+    }
+    close_pairing_window();
+
+    /* Retire the link first, bonded or not, so no session keeps using the old
+     * key and the next phone can connect. */
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn != NULL) {
+        revoke_link(conn);
+        int err = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+        if (err && err != -ENOTCONN) {
+            LOG_WRN("Disconnect before bond clear failed (err %d)", err);
+        }
+        bt_conn_unref(conn);
+        bool retired = false;
+        for (int i = 0; i < 40; i++) {
+            conn = get_current_connection_ref();
+            if (conn == NULL) {
+                retired = true;
+                break;
+            }
+            bt_conn_unref(conn);
+            k_sleep(K_MSEC(50));
+        }
+        if (!retired) {
+            LOG_ERR("Link did not retire; bond kept");
+            return -ETIMEDOUT;
+        }
+    }
+
+    /* Also disconnects a bonded phone that reconnected in the meantime. */
+    revoke_link(NULL);
+    int err = clear_bonds_durably();
+    if (err) {
+        LOG_ERR("Bond clear not durable (err %d)", err);
+        return err;
+    }
+
+    (void) open_pairing_window(PAIRING_WINDOW_NORMAL_MS);
+    schedule_advertising_address_check();
+    LOG_INF("BLE bonds cleared; pairing window open");
+    return 0;
 }
 
 int transport_off()
@@ -1979,21 +2603,42 @@ int transport_start_safe(void)
     if (err) {
         return err;
     }
+    /* Mount and Bluetooth load returned cleanly: a later SAFE boot may try them
+     * again. If automatic SAFE fell back to RAM keys after a mount error, or the
+     * host rejected a stored bond, identity or IRK record, keep the retained
+     * guard armed so warm reboots skip the partition too. */
+    int rejected = bond_store_rejected();
+    if (rejected > 0) {
+        LOG_ERR("Stored Bluetooth records rejected (%d); the SAFE settings guard stays armed", rejected);
+    } else if (!settings_fallback_active()) {
+        safe_mode_bt_settings_end();
+    }
+    err = register_pairing_policy();
+    if (err) {
+        return err;
+    }
     log_local_ble_addresses();
     err = bt_gatt_service_register(&safe_diagnostics_service);
     if (err) {
         return err;
     }
-    const struct bt_data bt_sd[] = {
+    const struct bt_data safe_sd[] = {
         BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(BT_UUID_DIS_VAL)),
         BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
     };
-    err = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONNECTABLE, 1600, 3200, NULL),
+    /* Identity address: a phone that has lost its bond, or never had one, can
+     * still find the pendant it knows; recovery is rare enough to forgo RPA. */
+    err = bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONNECTABLE | BT_LE_ADV_OPT_USE_IDENTITY, 1600, 3200, NULL),
                           bt_ad,
                           ARRAY_SIZE(bt_ad),
-                          bt_sd,
-                          ARRAY_SIZE(bt_sd));
+                          safe_sd,
+                          ARRAY_SIZE(safe_sd));
     advertising_started = !err;
+    if (!err) {
+        /* Only once the pendant is reachable: the window would otherwise
+         * expire before the owner's phone can see it. */
+        safe_recovery_enrollment();
+    }
     return err;
 }
 
@@ -2021,6 +2666,47 @@ int transport_start()
     // Configure callbacks
     bt_conn_cb_register(&_callback_references);
 
+    /* With CONFIG_BT_SETTINGS the host hashes the GATT database when the
+     * Bluetooth settings load commits, and tells bonded phones the database
+     * changed when that hash differs from the stored one. Register every
+     * dynamic service before bt_enable(), in the existing handle order, so the
+     * hash covers the whole database; registering after the load would report
+     * a change, and make bonded phones rediscover services, on every boot. */
+    //  Enable accelerometer
+#ifdef CONFIG_OMI_ENABLE_ACCELEROMETER
+    err = accel_start();
+    if (!err) {
+        LOG_INF("Accelerometer failed to activate\n");
+    } else {
+        LOG_INF("Accelerometer initialized");
+        register_accel_service(current_connection);
+    }
+#endif
+    //  Enable button
+#ifdef CONFIG_OMI_ENABLE_BUTTON
+    button_init();
+    register_button_service();
+#endif
+
+// Initialize and register Haptic service if enabled
+#ifdef CONFIG_OMI_ENABLE_HAPTIC
+    // Note: haptic_init() is called in main.c
+    register_haptic_service();
+    LOG_INF("Haptic service registered via transport");
+#endif
+
+    bt_gatt_service_register(&audio_service);
+    bt_gatt_service_register(&settings_service);
+    bt_gatt_service_register(&features_service);
+    bt_gatt_service_register(&time_sync_service);
+
+#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
+    // Register storage service for offline audio
+    memset(storage_temp_data, 0, OPUS_PADDED_LENGTH * 4);
+    bt_gatt_service_register(&storage_service);
+#endif
+    bt_gatt_service_register(&diagnostics_service);
+
     // Enable Bluetooth
     err = bt_enable(NULL);
     if (err) {
@@ -2030,9 +2716,19 @@ int transport_start()
 
     LOG_INF("Transport bluetooth initialized");
 
-    err = ensure_local_ble_identity();
+    int bt_load_err = ensure_local_ble_identity();
+    if (bt_load_err) {
+        LOG_WRN("Continuing without confirmed BLE identity (err %d)", bt_load_err);
+    }
+    err = register_pairing_policy();
     if (err) {
-        LOG_WRN("Continuing without confirmed BLE identity (err %d)", err);
+        LOG_ERR("Pairing policy registration failed (err %d)", err);
+        return err;
+    }
+    if (bt_load_err) {
+        set_enrollment_ready(false);
+    } else {
+        set_enrollment_ready(complete_bond_migration());
     }
 
     // Production-line helper: emit local BLE addresses on UART for fixture parsing.
@@ -2053,28 +2749,8 @@ int transport_start()
         LOG_INF("BT NUS shell initialized");
     }
 
-    //  Enable accelerometer
-#ifdef CONFIG_OMI_ENABLE_ACCELEROMETER
-    err = accel_start();
-    if (!err) {
-        LOG_INF("Accelerometer failed to activate\n");
-    } else {
-        LOG_INF("Accelerometer initialized");
-        register_accel_service(current_connection);
-    }
-#endif
-    //  Enable button
 #ifdef CONFIG_OMI_ENABLE_BUTTON
-    button_init();
-    register_button_service();
     activate_button_work();
-#endif
-
-// Initialize and register Haptic service if enabled
-#ifdef CONFIG_OMI_ENABLE_HAPTIC
-    // Note: haptic_init() is called in main.c
-    register_haptic_service();
-    LOG_INF("Haptic service registered via transport");
 #endif
 
 #ifdef CONFIG_OMI_ENABLE_SPEAKER
@@ -2089,20 +2765,7 @@ int transport_start()
 #endif
 
     // Start advertising
-    k_work_init_delayable(&adv_name_update_work, adv_name_update_work_handler);
-    bt_gatt_service_register(&audio_service);
-    bt_gatt_service_register(&settings_service);
-    bt_gatt_service_register(&features_service);
-    bt_gatt_service_register(&time_sync_service);
-
-#ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
-    // Register storage service for offline audio
-    memset(storage_temp_data, 0, OPUS_PADDED_LENGTH * 4);
-    bt_gatt_service_register(&storage_service);
-#endif
-    bt_gatt_service_register(&diagnostics_service);
-    stage_advertising_name(app_settings_get_device_name());
-    err = apply_advertising_name(true);
+    err = start_advertising();
     if (err) {
         LOG_ERR("Transport advertising failed to start (err %d), continuing without BLE", err);
         // Non-fatal: continue with pusher and ring buffer so offline recording works

@@ -538,6 +538,22 @@ class AppLocalizationsDa extends AppLocalizations {
       'Enhed afparret. Gå til Indstillinger > Bluetooth og glem enheden for at fuldføre afparringen.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi blev ikke parret med denne telefon. Tryk én gang på knappen på Omi, så den blinker blåt, og opret forbindelse igen. Hvis Omi er parret med en anden telefon, skal du dobbelttrykke på knappen og derefter holde den inde i 3 sekunder, indtil den vibrerer og blinker blåt, og oprette forbindelse igen.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Denne telefons parring med Omi er forældet. Glem Omi i Bluetooth-indstillingerne, tryk én gang på knappen på Omi, så den blinker blåt, og opret forbindelse igen. Hvis Omi er parret med en anden telefon, skal du dobbelttrykke på knappen og derefter holde den inde i 3 sekunder, indtil den vibrerer og blinker blåt.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Parringen blev ikke fuldført. Opret forbindelse igen, og tryk på Par, når telefonen spørger.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'For at fuldføre genoprettelsen af forbindelsen skal du trykke én gang på knappen på Omi, så den blinker blåt, og derefter trykke på Dan par, når din telefon spørger.';
+
+  @override
   String get unpairDialogTitle => 'Afpar enhed';
 
   @override

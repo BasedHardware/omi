@@ -538,6 +538,22 @@ class AppLocalizationsBs extends AppLocalizations {
       'Uređaj je rozparen. Otite na Postavke > Bluetooth i zaboravite uređaj da završite rasparovanje.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi se nije upario s ovim telefonom. Dodirnite dugme na Omi jednom da zatreperi plavo, pa se ponovo povežite. Ako je Omi uparen s drugim telefonom, dvaput dodirnite dugme, zatim ga držite 3 sekunde dok ne zavibrira i zatreperi plavo, pa se ponovo povežite.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Uparivanje ovog telefona s Omi je zastarjelo. Zaboravite Omi u Bluetooth postavkama, dodirnite dugme na Omi jednom da zatreperi plavo, pa se ponovo povežite. Ako je Omi uparen s drugim telefonom, dvaput dodirnite dugme, zatim ga držite 3 sekunde dok ne zavibrira i zatreperi plavo.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Uparivanje nije završeno. Ponovo se povežite i dodirnite „Upari“ kada telefon to zatraži.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Da dovršite ponovno povezivanje, jednom dodirnite dugme na Omi uređaju da zatreperi plavo, a zatim dodirnite Upari kada vas telefon pita.';
+
+  @override
   String get unpairDialogTitle => 'Rozpari uređaj';
 
   @override

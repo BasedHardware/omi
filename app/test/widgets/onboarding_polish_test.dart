@@ -31,6 +31,7 @@ import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/services/devices/secure_link.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
 import '../helpers/sfpro_font_fixtures.dart';
@@ -71,6 +72,8 @@ Widget survey() => Stack(children: [
 class PairingProvider extends BaseProvider with MessageNotifierMixin implements OnboardingProvider {
   @override
   Reason? pairingFailureReason;
+  @override
+  PairingLoss? pairingFailurePendantLoss;
   @override
   int pairingFailureVersion = 0;
   @override

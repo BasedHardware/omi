@@ -538,6 +538,22 @@ class AppLocalizationsSv extends AppLocalizations {
       'Enhet bortkopplad. Gå till Inställningar > Bluetooth och glöm enheten för att slutföra bortkopplingen.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi parkopplades inte med den här telefonen. Tryck en gång på knappen på Omi så att den blinkar blått och anslut igen. Om Omi är parkopplad med en annan telefon dubbeltrycker du på knappen och håller den sedan intryckt i 3 sekunder tills den vibrerar och blinkar blått, och ansluter igen.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Den här telefonens parkoppling med Omi är inaktuell. Glöm Omi i Bluetooth-inställningarna, tryck en gång på knappen på Omi så att den blinkar blått och anslut igen. Om Omi är parkopplad med en annan telefon dubbeltrycker du på knappen och håller den sedan intryckt i 3 sekunder tills den vibrerar och blinkar blått.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Parkopplingen slutfördes inte. Anslut igen och tryck på Parkoppla när telefonen frågar.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Slutför återanslutningen genom att trycka en gång på knappen på Omi så att den blinkar blått, och tryck sedan på Parkoppla när telefonen frågar.';
+
+  @override
   String get unpairDialogTitle => 'Koppla bort enhet';
 
   @override

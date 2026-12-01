@@ -1153,6 +1153,7 @@ def check_firmware_release_metadata() -> list[str]:
             "MIN_FW": "3.0.6",
             "MIN_APP": "1.0.74",
             "MIN_APP_CODE": "438",
+            "REQUIRED_BOOTLOADER": "a" * 64,
             "OTA_STEPS": "battery,internet",
             "IS_LEGACY_SECURE_DFU": "False",
             "OUT": bash_path(output, bash),
@@ -1182,6 +1183,8 @@ def check_firmware_release_metadata() -> list[str]:
         errors.append("firmware release body must include minimum_app_version")
     if kv.get("minimum_app_version_code") != "438":
         errors.append("firmware release body must include minimum_app_version_code")
+    if kv.get("required_bootloader_sha256") != "a" * 64:
+        errors.append("firmware release body must include required_bootloader_sha256 when provided")
     if kv.get("is_legacy_secure_dfu") != "False":
         errors.append("CV1 firmware release body must emit is_legacy_secure_dfu:False")
     if "ota_update_steps" not in kv:
@@ -1293,9 +1296,19 @@ def check_firmware_ota_assets(workflow: Path) -> list[str]:
             (root / "cv1-validated-run.json").write_text(json.dumps({"run": run, "workflow_id": 42}))
             tag_ref = json.dumps({"object": {"type": "commit", "sha": context["sha"]}})
             responses = ["", tag_ref, "", json.dumps({"isDraft": True, "tagName": "Omi_CV1_v9.8.7"}), tag_ref, ""]
+            # The workflow's generated body: publish checks it before any GitHub write.
+            body = root / "body.md"
+            body.write_text(
+                "## Omi CV1 Firmware v9.8.7\n\n<!-- KEY_VALUE_START\nchangelog:Fixes\n"
+                f"release_firmware_version:9.8.7\nrequired_bootloader_sha256:{boot_hash}\n"
+                "minimum_app_version:1.0.540\nminimum_app_version_code:710\nrollout_percent:0\nblocked:false\n"
+                "KEY_VALUE_END -->\n"
+            )
             env = {
                 "VERSION_INPUT": "9.8.7",
                 "PUBLISH": "publish",
+                # 3.0.25+ needs an encrypted, bonded link and publishes dark.
+                "ROLLOUT_PERCENT": "0",
                 "QA_RUN_ID": "123",
                 "QA_RUN_ATTEMPT": "1",
                 "TESTED_SIGNED_SHA256": hashlib.sha256(image).hexdigest(),
@@ -1303,7 +1316,7 @@ def check_firmware_ota_assets(workflow: Path) -> list[str]:
                 "GITHUB_SHA": context["sha"],
                 "GITHUB_REPOSITORY": context["repository"],
                 "OUT": str(out),
-                "BODY_FILE": "body.md",
+                "BODY_FILE": str(body),
             }
             with patch.dict(os.environ, env, clear=True), patch.object(
                 sys, "argv", [str(helper), "publish"]

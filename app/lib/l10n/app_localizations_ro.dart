@@ -540,6 +540,22 @@ class AppLocalizationsRo extends AppLocalizations {
       'Dispozitiv deconectat. Mergeți la Setări > Bluetooth și uitați dispozitivul pentru a finaliza deconectarea.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi nu s-a asociat cu acest telefon. Atinge o dată butonul Omi ca să clipească albastru, apoi conectează-te din nou. Dacă Omi este asociat cu alt telefon, atinge de două ori butonul, apoi ține-l apăsat 3 secunde până vibrează și clipește albastru, și conectează-te din nou.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Asocierea acestui telefon cu Omi este învechită. Uită Omi în setările Bluetooth, atinge o dată butonul Omi ca să clipească albastru, apoi conectează-te din nou. Dacă Omi este asociat cu alt telefon, atinge de două ori butonul, apoi ține-l apăsat 3 secunde până vibrează și clipește albastru.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Asocierea nu s-a finalizat. Conectează-te din nou și atinge Asociază când telefonul îți cere.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Pentru a finaliza reconectarea, apasă o dată butonul de pe Omi până clipește albastru, apoi atinge Asociază când îți cere telefonul.';
+
+  @override
   String get unpairDialogTitle => 'Deperechează dispozitivul';
 
   @override

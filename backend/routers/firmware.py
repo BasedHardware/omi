@@ -131,7 +131,41 @@ _BOOTLOADER_SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 
 AUDIENCE_UIDS_KEY = 'allow_uid_sha256'
 AUDIENCE_CHANNELS_KEY = 'channels'
+# Comma-separated device_id values (already the hex SHA-256 of the DIS serial).
+# An account can own several pendants, so this narrows an allowlist to units:
+# with allow_uid_sha256 or channels, both must match.
+AUDIENCE_DEVICES_KEY = 'allow_device_sha256'
+# Comma-separated peripheral_id values: the hex SHA-256 of the Bluetooth
+# identifier the app connects to (Android: the identity address; iOS: the
+# CoreBluetooth identifier for that phone), which firmware without a DIS serial
+# (3.0.21) still exposes. A unit matches on either list.
+AUDIENCE_PERIPHERALS_KEY = 'allow_peripheral_sha256'
 _UID_SHA256_PATTERN = re.compile(r'^[0-9a-f]{64}$')
+
+# CV1 firmware from 3.0.25 accepts only an encrypted, bonded link. It is safe to
+# offer only to an app build that can pair, on a qualified loader, inside the
+# release audience. Such a release must declare both app floors and a bootloader
+# guard, and every offer path enforces them, a named-version request included.
+# Its rollout_percent must be explicit. Until the body says rollout_stage:ramp
+# it reaches only its pilot, owner AND unit (the owner allowlist and a unit
+# allowlist must be declared and both must match), at rollout_percent 0.
+SECURE_LINK_FIRMWARE_FROM = {'Omi_CV1': (3, 0, 25)}
+
+# Bench-measured installed loaders for units whose firmware cannot report one
+# (3.0.21 has no loader identity characteristic): comma-separated
+# <unit>=<loader sha256> pairs, where <unit> is a device_id or a peripheral_id,
+# measured on the jig and bound to the unit. A unit listed twice, two
+# identities of one request with different loaders, or a reported digest that
+# disagrees all fail closed; an unmeasured unit stays out.
+MEASURED_LOADER_KEY = 'measured_bootloader_sha256'
+# The explicit transition out of the owner+unit pilot: only rollout_stage:ramp
+# opens percentage cohorts or a 100% rollout of a secure-link release.
+ROLLOUT_STAGE_KEY = 'rollout_stage'
+ROLLOUT_STAGE_PILOT = 'pilot'
+ROLLOUT_STAGE_RAMP = 'ramp'
+APP_VERSION_FLOOR_KEY = 'minimum_app_version'
+APP_BUILD_FLOOR_KEY = 'minimum_app_version_code'
+APP_PLATFORMS = ('ios', 'android')
 
 
 @dataclass(frozen=True)
@@ -142,6 +176,59 @@ class ReleaseAudience:
     channel: str = 'unknown'
 
 
+@dataclass(frozen=True)
+class AppClient:
+    """The calling app build, from X-App-Platform, X-App-Version and X-App-Build."""
+
+    platform: Optional[str] = None
+    version: Optional[Tuple[int, ...]] = None
+    build: Optional[int] = None
+
+
+def _request_app_client(request: Optional[Request]) -> AppClient:
+    if request is None:
+        return AppClient()
+    platform = (request.headers.get('x-app-platform') or '').strip().lower()
+    version = _parse_firmware_version((request.headers.get('x-app-version') or '').split('+', 1)[0])
+    raw_build = (request.headers.get('x-app-build') or '').strip()
+    build = int(raw_build) if re.fullmatch(r'[0-9]{1,9}', raw_build) else None
+    return AppClient(platform=platform if platform in APP_PLATFORMS else None, version=version, build=build)
+
+
+def _app_floor(kv: Dict, key: str, platform: Optional[str]):
+    """A platform override (key_ios, key_android) wins over the shared floor."""
+    if platform and f'{key}_{platform}' in kv:
+        return kv[f'{key}_{platform}']
+    return kv.get(key)
+
+
+def _is_secure_link_release(release_prefix: str, release_tuple: Tuple[int, ...]) -> bool:
+    floor = SECURE_LINK_FIRMWARE_FROM.get(release_prefix)
+    return floor is not None and release_tuple >= floor
+
+
+def _secure_link_offer_allowed(kv: Dict, client: Optional[AppClient]) -> bool:
+    """A secure-link release needs a declared loader guard and app floors the caller meets.
+
+    The guard's value is checked against the installed loader by _bootloader_is_eligible.
+    A missing floor, a missing or unparseable app header, or an unknown platform fails closed.
+    """
+    if REQUIRED_BOOTLOADER_KEY not in kv or client is None or client.platform is None:
+        return False
+    version_floor = _app_floor(kv, APP_VERSION_FLOOR_KEY, client.platform)
+    build_floor = _app_floor(kv, APP_BUILD_FLOOR_KEY, client.platform)
+    version_tuple = _parse_firmware_version(version_floor) if isinstance(version_floor, str) else None
+    if (
+        version_tuple is None
+        or not isinstance(build_floor, str)
+        or not re.fullmatch(r'[0-9]{1,9}', build_floor.strip())
+    ):
+        return False
+    if client.version is None or client.build is None:
+        return False
+    return client.version >= version_tuple and client.build >= int(build_floor.strip())
+
+
 def _parse_list(raw) -> Optional[List[str]]:
     values = [v.strip().lower() for v in str(raw).split(',')]
     if not values or any(not v for v in values):
@@ -149,7 +236,36 @@ def _parse_list(raw) -> Optional[List[str]]:
     return values
 
 
-def _audience_match(kv: Dict, audience: Optional[ReleaseAudience]) -> Optional[bool]:
+def _unit_hash(value: Optional[str]) -> Optional[str]:
+    """A unit identity hash from a request: 64 lowercase hex, or None."""
+    unit = (value or '').strip().lower()
+    return unit if _UID_SHA256_PATTERN.match(unit) else None
+
+
+def _unit_lists(kv: Dict) -> Optional[List[Tuple[str, List[str]]]]:
+    """The declared unit allowlists as (key, hashes); None when one is malformed."""
+    lists = []
+    for key in (AUDIENCE_DEVICES_KEY, AUDIENCE_PERIPHERALS_KEY):
+        if key in kv:
+            units = _parse_list(kv[key])
+            if units is None or not all(_UID_SHA256_PATTERN.match(u) for u in units):
+                return None
+            lists.append((key, units))
+    return lists
+
+
+def _on_unit(kv: Dict, device_id: Optional[str], peripheral_id: Optional[str]) -> bool:
+    """The request names a listed unit: its device_id or its peripheral_id."""
+    presented = {AUDIENCE_DEVICES_KEY: _unit_hash(device_id), AUDIENCE_PERIPHERALS_KEY: _unit_hash(peripheral_id)}
+    return any(presented[key] in units for key, units in _unit_lists(kv) or [])
+
+
+def _audience_match(
+    kv: Dict,
+    audience: Optional[ReleaseAudience],
+    device_id: Optional[str] = None,
+    peripheral_id: Optional[str] = None,
+) -> Optional[bool]:
     """True/False for a valid audience policy, None when it is malformed."""
     matched = False
     if AUDIENCE_UIDS_KEY in kv:
@@ -162,6 +278,12 @@ def _audience_match(kv: Dict, audience: Optional[ReleaseAudience]) -> Optional[b
         if channels is None or not set(channels) <= APP_CHANNELS:
             return None
         matched = matched or bool(audience and audience.channel in channels)
+    if AUDIENCE_DEVICES_KEY in kv or AUDIENCE_PERIPHERALS_KEY in kv:
+        if _unit_lists(kv) is None:
+            return None
+        on_unit = _on_unit(kv, device_id, peripheral_id)
+        narrows = AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv
+        matched = (matched and on_unit) if narrows else on_unit
     return matched
 
 
@@ -197,6 +319,95 @@ def _bootloader_declaration_is_valid(body: Optional[str]) -> bool:
     return kv.get(REQUIRED_BOOTLOADER_KEY) == guard_lines[0].split(':', 1)[1].strip()
 
 
+# Keys that decide who gets a release. In a secure-link release each may appear
+# once, in the one metadata block: the legacy parser keeps the last of repeated
+# keys, so a second line could quietly widen the offer.
+_POLICY_KEYS = frozenset(
+    {
+        'release_firmware_version',
+        'minimum_firmware_required',
+        'rollout_percent',
+        ROLLOUT_STAGE_KEY,
+        'blocked',
+        AUDIENCE_UIDS_KEY,
+        AUDIENCE_CHANNELS_KEY,
+        AUDIENCE_DEVICES_KEY,
+        AUDIENCE_PERIPHERALS_KEY,
+        MEASURED_LOADER_KEY,
+        REQUIRED_BOOTLOADER_KEY,
+        APP_VERSION_FLOOR_KEY,
+        APP_BUILD_FLOOR_KEY,
+        *(f'{APP_VERSION_FLOOR_KEY}_{p}' for p in APP_PLATFORMS),
+        *(f'{APP_BUILD_FLOOR_KEY}_{p}' for p in APP_PLATFORMS),
+    }
+)
+_LINE_SEPARATORS = re.compile('[\r\x0b\x0c\x85\u2028\u2029]')
+
+
+def _policy_block_is_unambiguous(body: Optional[str]) -> bool:
+    """One metadata block, one key:value per line, each policy key at most once."""
+    if not isinstance(body, str) or body.count('KEY_VALUE_START') != 1 or body.count('KEY_VALUE_END') != 1:
+        return False
+    blocks = re.findall(r'<!-- KEY_VALUE_START\s*(.*?)\s*KEY_VALUE_END -->', body, re.DOTALL)
+    if len(blocks) != 1 or _LINE_SEPARATORS.search(blocks[0]):
+        return False
+    seen = set()
+    for line in (line.strip() for line in blocks[0].split('\n')):
+        if not line:
+            continue
+        match = re.match(r'([A-Za-z_][A-Za-z0-9_]*)\s*:', line)
+        if not match:
+            return False
+        key = match.group(1)
+        if key.lower() in _POLICY_KEYS and (key not in _POLICY_KEYS or key in seen):
+            return False  # repeated, or a near-miss spelling of a policy key
+        seen.add(key)
+    return True
+
+
+def _tag_version(tag_name: str) -> Optional[Tuple[int, ...]]:
+    match = re.search(r'_v([0-9]+(?:\.[0-9]+){1,2})$', tag_name or '')
+    return _parse_firmware_version(match.group(1)) if match else None
+
+
+_NO_LOADER = ''  # matches no qualified digest
+
+
+def _effective_loader(
+    kv: Dict,
+    reported: Optional[str],
+    device_id: Optional[str],
+    peripheral_id: Optional[str] = None,
+    veto: Tuple[Optional[str], ...] = (),
+) -> Optional[str]:
+    """The installed loader for this request: reported by the unit, else bench-measured for it.
+
+    For a secure-link release the caller passes only the identities that matched
+    (_secure_link_offer), so a receipt counts only for the unit it was taken from.
+    A receipt for any identity in veto can only disqualify: evidence that disagrees
+    about one unit's loader fails closed.
+    """
+    raw = kv.get(MEASURED_LOADER_KEY)
+    if raw is None:
+        return reported
+    measurements: Dict[str, str] = {}
+    for pair in str(raw).split(','):
+        unit, separator, loader = pair.strip().partition('=')
+        unit, loader = unit.strip().lower(), loader.strip()
+        if not separator or not _UID_SHA256_PATTERN.match(unit) or not _BOOTLOADER_SHA256_PATTERN.fullmatch(loader):
+            return _NO_LOADER  # a malformed measurement list qualifies nobody
+        if unit in measurements:
+            return _NO_LOADER  # a unit measured twice is ambiguous in either order
+        measurements[unit] = loader
+    units = {_unit_hash(device_id), _unit_hash(peripheral_id)} - {None}
+    vetoing = {_unit_hash(unit) for unit in veto} - {None}
+    evidence = {measurements[unit] for unit in units | vetoing if unit in measurements}
+    if len(evidence | ({reported} if reported else set())) > 1:
+        return _NO_LOADER  # the unit's identities, or its own report, disagree about its loader
+    measured = [measurements[unit] for unit in units if unit in measurements]
+    return reported or (measured[0] if measured else None)
+
+
 def _bootloader_is_eligible(kv: Dict, bootloader_sha256: Optional[str]) -> bool:
     """Opt-in compatibility gate, not authentication or proof of device identity.
 
@@ -218,6 +429,94 @@ def _bootloader_is_eligible(kv: Dict, bootloader_sha256: Optional[str]) -> bool:
     )
 
 
+def _rollout_percent(kv: Dict, *, require_explicit: bool = False) -> Optional[int]:
+    if require_explicit and 'rollout_percent' not in kv:
+        return None
+    raw_percent = str(kv.get('rollout_percent', '100')).strip()
+    if not re.fullmatch(r'[0-9]+', raw_percent):
+        return None
+    percent = int(raw_percent)
+    return percent if 0 <= percent <= 100 else None
+
+
+def _in_cohort(device_id: Optional[str], percent: int) -> bool:
+    if percent == 100:
+        return True
+    if percent == 0 or not device_id or not device_id.strip():
+        return False
+    # Hash only the identifier, not the release, so expanding the percentage
+    # retains existing members and successive releases share the same cohort.
+    bucket = int.from_bytes(hashlib.sha256(device_id.encode('utf-8')).digest()[:8], 'big') % 100
+    return bucket < percent
+
+
+def _matched_units(kv: Dict, device_id: Optional[str], peripheral_id: Optional[str]) -> Tuple[Optional[str], ...]:
+    """The request's identities that the release's unit allowlists name."""
+    presented = {AUDIENCE_DEVICES_KEY: _unit_hash(device_id), AUDIENCE_PERIPHERALS_KEY: _unit_hash(peripheral_id)}
+    matched = {key: presented[key] for key, units in _unit_lists(kv) or [] if presented[key] in units}
+    return matched.get(AUDIENCE_DEVICES_KEY), matched.get(AUDIENCE_PERIPHERALS_KEY)
+
+
+def _secure_link_offer(
+    kv: Dict,
+    audience: Optional[ReleaseAudience],
+    device_id: Optional[str],
+    peripheral_id: Optional[str],
+    reported_loader: Optional[str],
+) -> bool:
+    """Who gets a secure-link release, and on what loader evidence.
+
+    Pilot (owner AND a listed unit): the loader is the unit's report, or a jig
+    receipt keyed by the identity that matched. Everyone else needs
+    rollout_stage:ramp, a valid serial hash (device_id) at every percentage,
+    100% included, and a loader reported by the unit or measured for that
+    serial. A serial-less unit is never offered outside the pilot.
+    """
+    if not _secure_link_audience(kv, audience, device_id, peripheral_id):
+        return False
+    owner = bool(
+        audience and AUDIENCE_UIDS_KEY in kv and audience.uid_sha256 in (_parse_list(kv[AUDIENCE_UIDS_KEY]) or [])
+    )
+    presented = (device_id, peripheral_id)
+    pilot_ids = _matched_units(kv, device_id, peripheral_id) if owner else (None, None)
+    if any(pilot_ids):
+        return _bootloader_is_eligible(kv, _effective_loader(kv, reported_loader, *pilot_ids, veto=presented))
+    serial = _unit_hash(device_id)
+    if serial is None:
+        return False
+    return _bootloader_is_eligible(kv, _effective_loader(kv, reported_loader, serial, None, veto=presented))
+
+
+def _secure_link_audience(
+    kv: Dict, audience: Optional[ReleaseAudience], device_id: Optional[str], peripheral_id: Optional[str] = None
+) -> bool:
+    """Owner AND unit for the pilot; percentage cohorts require explicit rollout_stage:ramp."""
+    if _audience_match(kv, audience, device_id, peripheral_id) is None:
+        return False  # malformed audience
+    if AUDIENCE_CHANNELS_KEY in kv and not (audience and audience.channel in _parse_list(kv[AUDIENCE_CHANNELS_KEY])):
+        return False  # channels restrict; alone they never grant
+    percent = _rollout_percent(kv, require_explicit=True)
+    if percent is None:
+        return False
+    raw_stage = kv.get(ROLLOUT_STAGE_KEY)
+    stage = ROLLOUT_STAGE_PILOT if raw_stage is None else str(raw_stage).strip().lower()
+    if stage not in (ROLLOUT_STAGE_PILOT, ROLLOUT_STAGE_RAMP):
+        return False
+    declares_pilot = AUDIENCE_UIDS_KEY in kv and (AUDIENCE_DEVICES_KEY in kv or AUDIENCE_PERIPHERALS_KEY in kv)
+    pilot = declares_pilot and bool(
+        audience
+        and audience.uid_sha256 in _parse_list(kv[AUDIENCE_UIDS_KEY])
+        and _on_unit(kv, device_id, peripheral_id)
+    )
+    if stage == ROLLOUT_STAGE_PILOT:
+        return percent == 0 and pilot
+    if percent == 100:
+        return True
+    if not declares_pilot:
+        return False
+    return pilot or _in_cohort(device_id, percent)
+
+
 def _release_is_eligible(
     kv: Dict,
     device_id: Optional[str],
@@ -225,6 +524,8 @@ def _release_is_eligible(
     ignore_rollout_percent: bool = False,
     audience: Optional[ReleaseAudience] = None,
     bootloader_sha256: Optional[str] = None,
+    secure_link: bool = False,
+    peripheral_id: Optional[str] = None,
 ) -> bool:
     """Stable nested cohorts. Missing policy preserves published-release behavior.
 
@@ -235,32 +536,24 @@ def _release_is_eligible(
     blocked = str(kv.get('blocked', 'false')).strip().lower()
     if blocked != 'false':
         return False
+    if secure_link:
+        return _secure_link_offer(kv, audience, device_id, peripheral_id, bootloader_sha256)
     if not _bootloader_is_eligible(kv, bootloader_sha256):
         return False
     if ignore_rollout_percent:
         return True
-    if AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv:
-        matched = _audience_match(kv, audience)
+    if any(
+        key in kv for key in (AUDIENCE_UIDS_KEY, AUDIENCE_CHANNELS_KEY, AUDIENCE_DEVICES_KEY, AUDIENCE_PERIPHERALS_KEY)
+    ):
+        matched = _audience_match(kv, audience, device_id, peripheral_id)
         if matched is None:
             return False
         if matched:
             return True
         if AUDIENCE_CHANNELS_KEY in kv:
             return False
-    raw_percent = str(kv.get('rollout_percent', '100')).strip()
-    if not re.fullmatch(r'[0-9]+', raw_percent):
-        return False
-    percent = int(raw_percent)
-    if not 0 <= percent <= 100:
-        return False
-    if percent == 100:
-        return True
-    if percent == 0 or not device_id or not device_id.strip():
-        return False
-    # Hash only the identifier, not the release, so expanding the percentage
-    # retains existing members and successive releases share the same cohort.
-    bucket = int.from_bytes(hashlib.sha256(device_id.encode('utf-8')).digest()[:8], 'big') % 100
-    return bucket < percent
+    percent = _rollout_percent(kv)
+    return percent is not None and _in_cohort(device_id, percent)
 
 
 def _find_candidate_releases(
@@ -272,12 +565,19 @@ def _find_candidate_releases(
     ignore_rollout_percent: bool = False,
     audience: Optional[ReleaseAudience] = None,
     bootloader_sha256: Optional[str] = None,
+    client: Optional[AppClient] = None,
+    peripheral_id: Optional[str] = None,
+    stable: bool = False,
 ) -> List[Dict]:
     """Filter releases matching the device prefix.
 
     When current_firmware_tuple is provided, only returns releases newer than
     the current version that meet minimum firmware requirements (update flow).
-    When None, returns all valid releases (stable/rollback flow).
+    When None, returns all valid releases (stable/rollback flow). A secure-link
+    release also needs its gates (_secure_link_offer_allowed) and keeps its
+    audience and rollout even when ignore_rollout_percent is set. With stable, only
+    fully released builds qualify, and device_id serves only as a secure-link
+    release's unit evidence, never as a cohort key.
     """
     candidates = []
     for release in releases:
@@ -298,14 +598,6 @@ def _find_candidate_releases(
         if not _bootloader_declaration_is_valid(release.get("body")):
             continue
         kv = extract_key_value_pairs(release.get("body"))
-        if not _release_is_eligible(
-            kv,
-            device_id,
-            ignore_rollout_percent=ignore_rollout_percent,
-            audience=audience,
-            bootloader_sha256=bootloader_sha256,
-        ):
-            continue
 
         release_firmware_version_str = kv.get("release_firmware_version")
         if not release_firmware_version_str:
@@ -314,6 +606,31 @@ def _find_candidate_releases(
         release_firmware_tuple = _parse_firmware_version(release_firmware_version_str)
         # Skip releases with unparseable release_firmware_version metadata.
         if release_firmware_tuple is None:
+            continue
+
+        tag_tuple = _tag_version(tag_name)
+        secure_link = _is_secure_link_release(release_prefix, release_firmware_tuple) or (
+            tag_tuple is not None and _is_secure_link_release(release_prefix, tag_tuple)
+        )
+        if secure_link and (
+            tag_tuple != release_firmware_tuple
+            or not _policy_block_is_unambiguous(release.get("body"))
+            or not _secure_link_offer_allowed(kv, client)
+        ):
+            continue
+        if stable and secure_link and _rollout_percent(kv, require_explicit=True) != 100:
+            continue
+        if not _release_is_eligible(
+            kv,
+            device_id if secure_link or not stable else None,
+            ignore_rollout_percent=ignore_rollout_percent,
+            audience=audience,
+            bootloader_sha256=(
+                bootloader_sha256 if secure_link else _effective_loader(kv, bootloader_sha256, device_id, peripheral_id)
+            ),
+            secure_link=secure_link,
+            peripheral_id=peripheral_id,
+        ):
             continue
 
         if current_firmware_tuple is not None:
@@ -340,6 +657,10 @@ def _find_release_by_version(
     target_firmware_tuple: Tuple[int, ...],
     *,
     bootloader_sha256: Optional[str] = None,
+    device_id: Optional[str] = None,
+    audience: Optional[ReleaseAudience] = None,
+    client: Optional[AppClient] = None,
+    peripheral_id: Optional[str] = None,
 ) -> Optional[Dict]:
     """Return the release whose release_firmware_version equals the target, or None.
 
@@ -347,10 +668,18 @@ def _find_release_by_version(
     filtering, sorts newest-published first (matching get_stable/get_latest) so the result is
     deterministic if two releases ever advertise the same version, then matches the exact target. An
     unparseable stored version simply won't equal the (already-validated) target, so it is skipped.
-    Ignores rollout_percent for support/reverts; blocked releases remain unavailable.
+    Ignores rollout_percent for support/reverts, except on a secure-link release;
+    blocked releases remain unavailable.
     """
     candidates = _find_candidate_releases(
-        releases, release_prefix, ignore_rollout_percent=True, bootloader_sha256=bootloader_sha256
+        releases,
+        release_prefix,
+        device_id=device_id,
+        ignore_rollout_percent=True,
+        audience=audience,
+        bootloader_sha256=bootloader_sha256,
+        client=client,
+        peripheral_id=peripheral_id,
     )
     candidates.sort(key=lambda r: r.get("published_at", ""), reverse=True)
     for release in candidates:
@@ -441,13 +770,17 @@ async def get_latest_version(
     device_id: Optional[str] = None,
     request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
     bootloader_sha256: Optional[str] = None,
+    peripheral_id: Optional[str] = None,
 ):
     """Return the newest eligible update using stable device rollout cohorts.
 
     device_id is the hex SHA-256 of the device's normalized DIS serial, never the
     raw serial. Omit it when no serial is available; unidentified clients cannot
-    receive partial rollouts. Blocked releases are never offered. Releases with an
-    audience (allow_uid_sha256, channels) also read the caller's token and app channel.
+    receive partial rollouts. peripheral_id is the hex SHA-256 of the Bluetooth
+    identifier the app connects to; it only matches unit allowlists and bench
+    loader measurements, never a rollout cohort. Blocked releases are never offered.
+    Releases with an audience (allow_uid_sha256, channels) also read the caller's
+    token and app channel.
     """
     device = _get_device_by_model_number(device_model)
     if not device:
@@ -477,6 +810,8 @@ async def get_latest_version(
         device_id,
         audience=audience,
         bootloader_sha256=bootloader_sha256,
+        client=_request_app_client(request),
+        peripheral_id=peripheral_id,
     )
 
     if not candidates:
@@ -487,10 +822,17 @@ async def get_latest_version(
 
 
 @router.get("/v2/firmware/stable", response_model=FirmwareVersionResponse)
-async def get_stable_version(device_model: str, bootloader_sha256: Optional[str] = None):
+async def get_stable_version(
+    device_model: str,
+    bootloader_sha256: Optional[str] = None,
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+    device_id: Optional[str] = None,
+):
     """Return the latest stable firmware for a device, regardless of current version.
 
     Used for rolling back to the official stable firmware after flashing custom firmware.
+    device_id (the hex SHA-256 of the DIS serial) is the unit evidence a released
+    secure-link firmware needs here as on the update path.
     """
     device = _get_device_by_model_number(device_model)
     if not device:
@@ -501,7 +843,14 @@ async def get_stable_version(device_model: str, bootloader_sha256: Optional[str]
         raise HTTPException(status_code=404, detail="No releases found for the repository")
 
     release_prefix = _get_release_prefix(device)
-    candidates = _find_candidate_releases(releases, release_prefix, bootloader_sha256=bootloader_sha256)
+    candidates = _find_candidate_releases(
+        releases,
+        release_prefix,
+        device_id=device_id,
+        bootloader_sha256=bootloader_sha256,
+        client=_request_app_client(request),
+        stable=True,
+    )
 
     if not candidates:
         raise HTTPException(status_code=404, detail="No stable firmware found for your device.")
@@ -511,12 +860,20 @@ async def get_stable_version(device_model: str, bootloader_sha256: Optional[str]
 
 
 @router.get("/v2/firmware/version", response_model=FirmwareVersionResponse)
-async def get_firmware_version(device_model: str, version: str, bootloader_sha256: Optional[str] = None):
+async def get_firmware_version(
+    device_model: str,
+    version: str,
+    bootloader_sha256: Optional[str] = None,
+    device_id: Optional[str] = None,
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+    peripheral_id: Optional[str] = None,
+):
     """Return the OTA metadata for a specific published firmware version of a device.
 
     Complements /v2/firmware/stable by making any individual published build addressable, e.g. to pin
     or roll a device back to a known-good earlier version, or for QA/support to flash a named build.
-    Explicit requests ignore rollout_percent for support/reverts, but blocked releases return 404.
+    Explicit requests ignore rollout_percent for support/reverts, but blocked releases return 404, and
+    a secure-link release keeps its app floors, loader guard, audience and rollout.
     """
     device = _get_device_by_model_number(device_model)
     if not device:
@@ -530,7 +887,16 @@ async def get_firmware_version(device_model: str, version: str, bootloader_sha25
     if not releases:
         raise HTTPException(status_code=404, detail="No releases found for the repository")
 
-    match = _find_release_by_version(releases, _get_release_prefix(device), target, bootloader_sha256=bootloader_sha256)
+    match = _find_release_by_version(
+        releases,
+        _get_release_prefix(device),
+        target,
+        bootloader_sha256=bootloader_sha256,
+        device_id=device_id,
+        audience=await _request_audience(request, releases),
+        client=_request_app_client(request),
+        peripheral_id=peripheral_id,
+    )
     if not match:
         raise HTTPException(status_code=404, detail="Requested firmware version not found for your device.")
 

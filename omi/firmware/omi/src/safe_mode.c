@@ -6,6 +6,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include "bond_store.h"
 #include "boot_telemetry.h"
 #if defined(CONFIG_MCUMGR)
 #include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt.h>
@@ -81,6 +82,8 @@ static volatile struct retained_boot retained;
 #endif
 #define GUARD_TELEMETRY 1u
 #define GUARD_SD_INIT 2u
+/* SAFE's mount and Bluetooth settings load for the stored bond. */
+#define GUARD_BT_SETTINGS 4u
 
 _Static_assert(sizeof(retained) <= 64, "retained boot record exceeds reservation");
 _Static_assert(sizeof(retained) == 64 && offsetof(struct retained_boot, dfu_pending) == 36 &&
@@ -95,6 +98,12 @@ struct bootstate {
 };
 static struct bootstate saved;
 static bool active;
+/* The charger hold ran on this boot (not a latch kept across a reset). */
+static bool manual_entry;
+static bool manual_sampled;
+#ifdef OMI_SAFE_MODE_HOST
+static bool host_manual_hold;
+#endif
 static bool previous_fatal;
 static uint32_t boot_reset_reason;
 static bool settings_ready;
@@ -132,7 +141,7 @@ static void retained_seal(void)
 static bool retained_valid(void)
 {
     return retained.magic == BOOT_MAGIC && retained.count <= BOOT_COUNT_MAX && retained.latch_reason <= 3 &&
-           retained.fatal <= 1 && retained.telemetry_blocked <= (GUARD_TELEMETRY | GUARD_SD_INIT) &&
+           retained.fatal <= 1 && retained.telemetry_blocked <= (GUARD_TELEMETRY | GUARD_SD_INIT | GUARD_BT_SETTINGS) &&
            retained.telemetry_fatal <= 1 && retained.total_seeded <= 1 && retained.dfu_pending <= DFU_RETRY_ONE &&
            retained.persist_attempted <= 1 && memcmp((const void *) retained.fw, FW, sizeof(FW)) == 0 &&
            retained.crc == retained_crc();
@@ -306,9 +315,50 @@ static int read_bootstate(const char *name, size_t len, settings_read_cb read_cb
     return safe_mode_settings_set("bootstate", len, read_cb, cb_arg);
 }
 
+bool safe_mode_check_manual_entry(void)
+{
+    if (manual_sampled) {
+        return manual_entry;
+    }
+    manual_sampled = true;
+#ifndef OMI_SAFE_MODE_HOST
+    /* Manual entry is a support gesture: hold the button for 10 s at power-on
+     * while on the charger. The charger requirement keeps an ordinary long
+     * press (wake, or a held power-off) from ever reaching SAFE. button.c is
+     * not running yet, so its 3 s power-off cannot fire during this hold.
+     * The status pin reads 0 while the charge IC is active (see battery.c).
+     */
+    const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_NODELABEL(usr_btn), gpios);
+    const struct gpio_dt_spec charger = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(bat_chg_pin), gpios, {0});
+    if (gpio_is_ready_dt(&button) && gpio_is_ready_dt(&charger) && !gpio_pin_configure_dt(&button, GPIO_INPUT) &&
+        !gpio_pin_configure_dt(&charger, GPIO_INPUT | GPIO_PULL_UP)) {
+        int held = 0;
+        while (gpio_pin_get_dt(&button) > 0 && gpio_pin_get_dt(&charger) == 0) {
+            if (held >= SAFE_ENTRY_HOLD_MS) {
+                retained.latch_reason = 2;
+                manual_entry = true;
+                retained_seal();
+                break;
+            }
+            k_msleep(SAFE_ENTRY_POLL_MS);
+            held += SAFE_ENTRY_POLL_MS;
+        }
+    }
+#else
+    if (host_manual_hold) {
+        retained.latch_reason = 2;
+        manual_entry = true;
+        retained_seal();
+    }
+#endif
+    return manual_entry;
+}
+
 void safe_mode_restore(void)
 {
-    if (!resolve_dfu) {
+    /* Charger-hold recovery must never touch the settings partition or spend
+     * the pending-DFU resolve budget on this boot. */
+    if (safe_mode_check_manual_entry() || !resolve_dfu) {
         return;
     }
     /* Spend an attempt BEFORE any backend access. A failed/hung read keeps
@@ -324,7 +374,7 @@ void safe_mode_restore(void)
     retained_seal();
     int err = settings_subsys_init();
     if (!err) {
-        err = settings_load_subtree_direct("omi/bootstate", read_bootstate, NULL);
+        err = bond_store_load_subtree_direct("omi/bootstate", read_bootstate, NULL);
     }
     safe_mode_settings_ready(err);
 }
@@ -413,28 +463,7 @@ bool safe_mode_boot(void)
     dfu_callback.event_id =
         MGMT_EVT_OP_IMG_MGMT_DFU_PENDING | MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK | MGMT_EVT_OP_IMG_MGMT_DFU_STOPPED;
     mgmt_callback_register(&dfu_callback);
-#ifndef OMI_SAFE_MODE_HOST
-    /* Manual entry is a support gesture: hold the button for 10 s at power-on
-     * while on the charger. The charger requirement keeps an ordinary long
-     * press (wake, or a held power-off) from ever reaching SAFE. button.c is
-     * not running yet, so its 3 s power-off cannot fire during this hold.
-     * The status pin reads 0 while the charge IC is active (see battery.c).
-     */
-    const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_NODELABEL(usr_btn), gpios);
-    const struct gpio_dt_spec charger = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(bat_chg_pin), gpios, {0});
-    if (gpio_is_ready_dt(&button) && gpio_is_ready_dt(&charger) && !gpio_pin_configure_dt(&button, GPIO_INPUT) &&
-        !gpio_pin_configure_dt(&charger, GPIO_INPUT | GPIO_PULL_UP)) {
-        int held = 0;
-        while (gpio_pin_get_dt(&button) > 0 && gpio_pin_get_dt(&charger) == 0) {
-            if (held >= SAFE_ENTRY_HOLD_MS) {
-                retained.latch_reason = 2;
-                break;
-            }
-            k_msleep(SAFE_ENTRY_POLL_MS);
-            held += SAFE_ENTRY_POLL_MS;
-        }
-    }
-#endif
+    (void) safe_mode_check_manual_entry();
 #ifdef CONFIG_OMI_SIM_FORCE_SAFE_MODE
     retained.latch_reason = 3;
 #endif
@@ -453,6 +482,31 @@ bool safe_mode_boot(void)
 bool safe_mode_active(void)
 {
     return active;
+}
+
+bool safe_mode_manual_entry(void)
+{
+    return manual_entry;
+}
+
+bool safe_mode_bt_settings_begin(void)
+{
+    /* One attempt per SAFE session: a set guard means an earlier boot never
+     * returned from it (watchdog) or failed before clearing it. */
+    if (!retained_valid() || (retained.telemetry_blocked & GUARD_BT_SETTINGS)) {
+        return false;
+    }
+    retained.telemetry_blocked |= GUARD_BT_SETTINGS;
+    retained_seal();
+    return true;
+}
+
+void safe_mode_bt_settings_end(void)
+{
+    if (retained_valid() && (retained.telemetry_blocked & GUARD_BT_SETTINGS)) {
+        retained.telemetry_blocked &= ~GUARD_BT_SETTINGS;
+        retained_seal();
+    }
 }
 
 void safe_mode_main_loop_ready(bool advertising)
@@ -603,7 +657,12 @@ void safe_mode_run(void)
     bool released = false;
     for (;;) {
         watchdog_feed();
-        set_led_red(true);
+        /* Blue while a recovery pairing window is open, red otherwise. */
+        if (transport_pairing_window_open()) {
+            set_led_blue(true);
+        } else {
+            set_led_red(true);
+        }
         k_msleep(50);
         led_off();
         k_msleep(950);

@@ -543,6 +543,22 @@ class AppLocalizationsDe extends AppLocalizations {
       'Gerät entkoppelt. Gehen Sie zu Einstellungen > Bluetooth und vergessen Sie das Gerät, um die Entkopplung abzuschließen.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi wurde nicht mit diesem Telefon gekoppelt. Tippen Sie einmal auf die Taste von Omi, damit es blau blinkt, und verbinden Sie sich erneut. Wenn Omi mit einem anderen Telefon gekoppelt ist, tippen Sie zweimal auf die Taste und halten Sie sie dann 3 Sekunden lang gedrückt, bis Omi vibriert und blau blinkt, und verbinden Sie sich erneut.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Die Kopplung dieses Telefons mit Omi ist veraltet. Entfernen Sie Omi in den Bluetooth-Einstellungen, tippen Sie einmal auf die Taste von Omi, damit es blau blinkt, und verbinden Sie sich erneut. Wenn Omi mit einem anderen Telefon gekoppelt ist, tippen Sie zweimal auf die Taste und halten Sie sie dann 3 Sekunden lang gedrückt, bis Omi vibriert und blau blinkt.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Die Kopplung wurde nicht abgeschlossen. Verbinden Sie sich erneut und tippen Sie auf „Koppeln“, wenn Ihr Telefon danach fragt.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Um die Verbindung wiederherzustellen, drücken Sie einmal auf die Taste am Omi, bis es blau blinkt, und tippen Sie dann auf „Koppeln“, wenn Ihr Telefon danach fragt.';
+
+  @override
   String get unpairDialogTitle => 'Gerät entkoppeln';
 
   @override

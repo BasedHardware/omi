@@ -539,6 +539,22 @@ class AppLocalizationsLt extends AppLocalizations {
       'Įrenginys atjungtas. Eikite į Nustatymai > Bluetooth ir pamiršite įrenginį, kad užbaigtumėte atsiejimą.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi nebuvo susietas su šiuo telefonu. Vieną kartą bakstelėkite Omi mygtuką, kad jis mirksėtų mėlynai, ir prisijunkite iš naujo. Jei Omi susietas su kitu telefonu, du kartus bakstelėkite mygtuką, tada palaikykite jį 3 sekundes, kol jis suvibruos ir sumirksės mėlynai, ir prisijunkite iš naujo.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Šio telefono susiejimas su Omi pasenęs. Pamirškite Omi „Bluetooth“ nustatymuose, vieną kartą bakstelėkite Omi mygtuką, kad jis mirksėtų mėlynai, ir prisijunkite iš naujo. Jei Omi susietas su kitu telefonu, du kartus bakstelėkite mygtuką, tada palaikykite jį 3 sekundes, kol jis suvibruos ir sumirksės mėlynai.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Susiejimas nebaigtas. Prisijunkite iš naujo ir bakstelėkite „Susieti“, kai telefonas paklaus.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Norėdami užbaigti pakartotinį prisijungimą, vieną kartą paspauskite Omi mygtuką, kad jis mirksėtų mėlynai, tada telefone palieskite Susieti.';
+
+  @override
   String get unpairDialogTitle => 'Atjungti įrenginį';
 
   @override

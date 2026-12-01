@@ -4,12 +4,14 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/services/devices/saved_pendant_reconnect.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/secure_link.dart';
 
 /// Callback signature for characteristic value updates.
 typedef CharacteristicValueCallback = void Function(String serviceUuid, String characteristicUuid, Uint8List value);
@@ -123,7 +125,33 @@ class BleBridge implements BleFlutterApi {
   final Set<void Function(String reason)> _scanBlockedListeners = {};
   void Function(BlePeripheral peripheral)? peripheralDiscoveredCallback;
   void Function(List<String> peripheralUuids)? stateRestoredCallback;
-  VoidCallback? pairingLostCallback;
+
+  /// A pairing failed on [peripheralUuid] (uppercased). Only that device's
+  /// recovery is affected.
+  void Function(String peripheralUuid, PairingLoss loss)? pairingLostCallback;
+
+  /// Pendants whose firmware requires a bonded, encrypted link. Persisted, so
+  /// a native pairing failure on a cold launch selects the pendant guidance
+  /// before Dart has read the pendant's features.
+  static const _bondedLinkPendantsKey = 'bondedLinkPendants';
+  Set<String>? _bondedLinkPendantsCache;
+  Set<String> get _bondedLinkPendants => _bondedLinkPendantsCache ??=
+      SharedPreferencesUtil().getStringList(_bondedLinkPendantsKey).map((id) => id.toUpperCase()).toSet();
+
+  void markBondedLinkPendant(String peripheralUuid) {
+    if (_bondedLinkPendants.add(peripheralUuid.toUpperCase())) {
+      unawaited(SharedPreferencesUtil().saveStringList(_bondedLinkPendantsKey, _bondedLinkPendants.toList()));
+    }
+  }
+
+  bool isBondedLinkPendant(String peripheralUuid) => _bondedLinkPendants.contains(peripheralUuid.toUpperCase());
+
+  @visibleForTesting
+  void resetBondedLinkPendantsForTest() => _bondedLinkPendantsCache = null;
+
+  /// A pairing failure that Dart observed on its secure-link gate.
+  void reportPairingLoss(String peripheralUuid, PairingLoss loss) =>
+      pairingLostCallback?.call(peripheralUuid.toUpperCase(), loss);
 
   final List<void Function(String fileName)> _batchRecordingFinalizedListeners = [];
 
@@ -251,7 +279,12 @@ class BleBridge implements BleFlutterApi {
     // Disconnect notification must not wait for optional telemetry storage.
     if (!cccdRecovery) _invalidateIngress(key);
     _disconnectCallbacks[key]?.call(false, error);
-    if (error == 'pairing_lost') pairingLostCallback?.call();
+    final loss = pairingLossFromDisconnectReason(error);
+    if (loss != null) {
+      // Only the CV1 secure-link flow refuses or cancels a pairing natively.
+      if (loss != PairingLoss.staleKey) markBondedLinkPendant(key);
+      pairingLostCallback?.call(key, loss);
+    }
     try {
       // Without a binding, no native diagnostics channel exists. Fail here
       // synchronously so disconnect listeners keep their original ordering.

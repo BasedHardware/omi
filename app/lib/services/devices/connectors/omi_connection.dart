@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart';
 import 'package:version/version.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/secure_link.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
@@ -87,6 +89,7 @@ class OmiDeviceConnection extends DeviceConnection {
     final t = transport;
     if (t is NativeBleTransport) {
       t.beforeAudioResubscribe = (_) => _audioResubscribeGate();
+      t.secureLinkGate = (isCurrent) => _secureLinkGate(t, isCurrent);
     }
   }
 
@@ -140,6 +143,7 @@ class OmiDeviceConnection extends DeviceConnection {
   void onPhysicalConnectionLost() {
     _endCustodySession();
     _physicalReady = Completer<void>();
+    _linkFeatures = null;
   }
 
   void _endCustodySession() {
@@ -385,6 +389,83 @@ class OmiDeviceConnection extends DeviceConnection {
     await retryRingCustodyProbe();
 
     await performSyncTime();
+  }
+
+  /// How long the gate waits for this phone's pairing prompt to be answered.
+  @visibleForTesting
+  static Duration pairingPromptBudget = const Duration(seconds: 30);
+
+  /// Pause after a pairing that has not completed. The next read may show the
+  /// system prompt again, so they stay few.
+  @visibleForTesting
+  static Duration rejectedRetryDelay = const Duration(seconds: 5);
+  static const int _rejectedAttempts = 3;
+  static const Duration _protectedReadTimeout = Duration(seconds: 10);
+
+  /// The transport runs this on every native ready, before the link counts as
+  /// connected: custody, time sync, capture and settings all wait for it.
+  /// Firmware that advertises [OmiFeatures.encryptedLink] rejects them until
+  /// this phone has bonded and the pendant has admitted the link, so a
+  /// protected read must succeed on this link first. Older firmware cannot
+  /// keep a bond across a reboot and is never asked to pair. Native Android
+  /// bonds before it reports ready; on iOS the protected read starts system
+  /// pairing. An ATT error during pairing is ambiguous (prompt still open,
+  /// pendant still verifying the bond), so it is retried until the outcome is
+  /// known; only a forgotten key is final at once. Nothing is reported for a
+  /// link that [isCurrent] says is gone.
+  Future<void> _secureLinkGate(NativeBleTransport t, bool Function() isCurrent) async {
+    _linkFeatures = null;
+    int? features;
+    for (var attempt = 0; attempt < 3 && features == null; attempt++) {
+      if (attempt > 0) await Future<void>.delayed(const Duration(milliseconds: 500));
+      features = await _readFeatures();
+    }
+    final id = t.deviceId;
+    if (features != null) {
+      _linkFeatures = features;
+      if ((features & OmiFeatures.encryptedLink) == 0) return;
+      BleBridge.instance.markBondedLinkPendant(id);
+    } else if (!BleBridge.instance.isBondedLinkPendant(id)) {
+      // An unreadable bitmap is not legacy firmware: admit nothing yet.
+      throw const SecureLinkRefusal(null, 'features unreadable');
+    }
+
+    final deadline = DateTime.now().add(pairingPromptBudget);
+    var rejected = 0;
+    while (true) {
+      final left = deadline.difference(DateTime.now());
+      final outcome = await t.probeProtectedRead(timeSyncServiceUuid, timeSyncReadCharacteristicUuid,
+          left < _protectedReadTimeout ? left : _protectedReadTimeout);
+      if (!isCurrent()) throw const SecureLinkRefusal(null, 'link replaced');
+      final expired = !DateTime.now().isBefore(deadline);
+      switch (outcome) {
+        case ProtectedReadOutcome.ok:
+          return;
+        case ProtectedReadOutcome.staleKey:
+          _refuseLink(id, PairingLoss.staleKey, isCurrent);
+        case ProtectedReadOutcome.rejected:
+          if (++rejected >= _rejectedAttempts || expired) _refuseLink(id, PairingLoss.refused, isCurrent);
+          await Future<void>.delayed(rejectedRetryDelay);
+        case ProtectedReadOutcome.notAdmitted:
+        case ProtectedReadOutcome.timeout:
+        case ProtectedReadOutcome.failed:
+          // A link that dropped mid-pairing is an ordinary disconnect.
+          if (!await t.isConnected()) throw const SecureLinkRefusal(null, 'disconnected while pairing');
+          if (expired) {
+            _refuseLink(id, rejected > 0 ? PairingLoss.refused : PairingLoss.cancelled, isCurrent);
+          }
+          await Future<void>.delayed(outcome == ProtectedReadOutcome.notAdmitted
+              ? const Duration(milliseconds: 500)
+              : const Duration(seconds: 1));
+      }
+    }
+  }
+
+  Never _refuseLink(String id, PairingLoss loss, bool Function() isCurrent) {
+    Logger.debug('OmiDeviceConnection: link not secured (${loss.name})');
+    if (!isCurrent()) throw const SecureLinkRefusal(null, 'link replaced');
+    BleBridge.instance.reportPairingLoss(id, loss);
+    throw SecureLinkRefusal(loss, 'not secured');
   }
 
   Future<bool> performSyncTime() async {
@@ -1330,18 +1411,36 @@ class OmiDeviceConnection extends DeviceConnection {
     }
   }
 
+  /// Features of the current link. Read on every link and never cached from
+  /// a failed or short read, which callers still see as 0 (legacy).
+  int? _linkFeatures;
+
   @override
-  Future<int> performGetFeatures() async {
+  Future<int> getFeatures() async {
+    final cached = _linkFeatures;
+    if (cached != null) return cached;
+    if (!await isConnected()) return 0;
+    final features = await _readFeatures();
+    if (features != null) _linkFeatures = features;
+    return features ?? 0;
+  }
+
+  @override
+  Future<int> performGetFeatures() async => await _readFeatures() ?? 0;
+
+  /// 0 when the firmware has no features characteristic, null when the read
+  /// failed or was short.
+  Future<int?> _readFeatures() async {
+    if (_featuresCharacteristicAbsent()) return 0;
     try {
       final value = await transport.readCharacteristic(featuresServiceUuid, featuresCharacteristicUuid);
       if (value.length >= 4) {
         return ByteData.view(Uint8List.fromList(value).buffer).getUint32(0, Endian.little);
       }
-      return 0;
     } catch (e) {
       Logger.debug('OmiDeviceConnection: Error getting features: $e');
-      return 0;
     }
+    return null;
   }
 
   @override

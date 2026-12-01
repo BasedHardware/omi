@@ -108,6 +108,8 @@ int settings_load_subtree_direct(const char *key, settings_load_direct_cb cb, vo
 static void boot(uint32_t reason, bool load_settings)
 {
     active = false;
+    manual_entry = false;
+    manual_sampled = false;
     settings_ready = false;
     self_test_done = false;
     ready_at = 0;
@@ -118,7 +120,9 @@ static void boot(uint32_t reason, bool load_settings)
     safe_mode_early_boot();
     image0_upload = false;
     if (load_settings) {
-        safe_mode_restore();
+        if (!safe_mode_check_manual_entry()) {
+            safe_mode_restore();
+        }
     }
     safe_mode_boot();
     if (load_settings) {
@@ -576,7 +580,45 @@ int main(void)
     telemetry_hang = false;
     boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
     assert(active && telemetry_opens == 1 && disk.state == 0);
-    retained.telemetry_blocked = 4;
+    /* SAFE's settings guard: one mount and Bluetooth load per SAFE session. */
+    assert(safe_mode_bt_settings_begin() && (retained.telemetry_blocked & GUARD_BT_SETTINGS) && retained_valid());
+    assert(!safe_mode_bt_settings_begin());    /* armed: the next attempt uses RAM keys */
+    boot(NRF_RESET_RESETREAS_DOG0_MASK, true); /* a hang cut by the watchdog keeps SAFE and the guard */
+    assert(active && retained_valid() && !safe_mode_bt_settings_begin());
+    /* A warm software reset after a returned mount error (guard kept armed)
+     * must also keep the guard armed on the next SAFE boot. */
+    boot(NRF_RESET_RESETREAS_SREQ_MASK, true);
+    assert(active && retained_valid() && !safe_mode_bt_settings_begin());
+    safe_mode_bt_settings_end();
+    assert(!(retained.telemetry_blocked & GUARD_BT_SETTINGS) && retained_valid() && safe_mode_bt_settings_begin());
+    boot(0, true); /* a power cycle starts a fresh trial without the guard */
+    assert(!active && !(retained.telemetry_blocked & GUARD_BT_SETTINGS) && retained_valid());
+
+    /* Pending DFU + hung settings backend + manual charger hold: manual entry
+     * must be detected before any restore I/O, bypassing safe_mode_restore()
+     * so the hung backend is never touched and the pending DFU budget stays intact. */
+    clean();
+    boot(0, false);
+    retained.latch_reason = 1;
+    retained.dfu_pending = DFU_PENDING;
+    retained_seal();
+    init_hang = true;
+    load_hang = true;
+    init_calls = 0;
+    loads = 0;
+    host_manual_hold = true;
+    if (!setjmp(watchdog_reset)) {
+        boot(NRF_RESET_RESETREAS_SREQ_MASK, true);
+    } else {
+        assert(false); /* manual hold must never touch the hung settings backend */
+    }
+    host_manual_hold = false;
+    init_hang = false;
+    load_hang = false;
+    assert(active && safe_mode_manual_entry() && retained.latch_reason == 2);
+    assert(init_calls == 0 && loads == 0 && retained.dfu_pending == DFU_PENDING);
+
+    retained.telemetry_blocked = 8;
     retained_seal();
     assert(!retained_valid());
     new_trial();

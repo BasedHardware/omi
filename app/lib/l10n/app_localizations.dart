@@ -1215,6 +1215,30 @@ abstract class AppLocalizations {
   /// **'Device unpaired. Go to Settings > Bluetooth and forget the device to complete unpairing.'**
   String get deviceUnpairedMessage;
 
+  /// Shown when an Omi pendant that requires a bonded link refused to pair with this phone: no pairing window was open, or another phone owns it; explains the tap that opens the window and the reset gesture
+  ///
+  /// In en, this message translates to:
+  /// **'Omi didn’t pair with this phone. Tap the button on Omi once so it blinks blue, then connect again. If Omi is paired with another phone, double-tap its button, then hold it for 3 seconds until it vibrates and blinks blue, and connect again.'**
+  String get omiPairingResetMessage;
+
+  /// Shown when this phone holds an Omi pendant pairing key the pendant no longer accepts; explains forgetting Omi in Bluetooth settings, the tap that opens the pendant's pairing window and the reset gesture
+  ///
+  /// In en, this message translates to:
+  /// **'This phone’s pairing with Omi is out of date. Forget Omi in Bluetooth settings, tap the button on Omi once so it blinks blue, then connect again. If Omi is paired with another phone, double-tap its button, then hold it for 3 seconds until it vibrates and blinks blue.'**
+  String get omiPairingStaleMessage;
+
+  /// Shown when pairing with an Omi pendant was cancelled or not answered on this phone; Pair is the button on the phone's system pairing prompt
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing didn’t finish. Connect again and tap Pair when your phone asks.'**
+  String get omiPairingCancelledMessage;
+
+  /// Shown while confirming a firmware update that enables encrypted BLE pairing on Omi; instructs the user to tap the pendant button once to open pairing and accept the system Pair prompt
+  ///
+  /// In en, this message translates to:
+  /// **'To finish reconnecting, tap the button on Omi once so it blinks blue, then tap Pair when your phone asks.'**
+  String get firmwarePostUpgradePairingGuidance;
+
   /// Unpair dialog title
   ///
   /// In en, this message translates to:

@@ -43,6 +43,11 @@ target_include_directories(app PRIVATE ../src . include)
 target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/host/sim_host.c)
 
 # Settings fault injection without touching production code.
+if(CONFIG_OMI_SIM_BOND_STORE_READ_FAULT)
+  target_sources(app PRIVATE ../src/bond_store.c sim_bond_store_probe.c)
+  zephyr_ld_options(-Wl,--wrap=nvs_read)
+endif()
+
 zephyr_ld_options(
   -Wl,--wrap=settings_subsys_init
   -Wl,--wrap=settings_load_subtree

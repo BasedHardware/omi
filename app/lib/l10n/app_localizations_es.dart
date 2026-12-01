@@ -539,6 +539,22 @@ class AppLocalizationsEs extends AppLocalizations {
       'Dispositivo desvinculado. Ve a Configuración > Bluetooth y olvida el dispositivo para completar la desvinculación.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi no se vinculó con este teléfono. Toca el botón de Omi una vez para que parpadee en azul y vuelve a conectarte. Si Omi está vinculado con otro teléfono, toca dos veces el botón y luego mantenlo pulsado 3 segundos hasta que vibre y parpadee en azul, y vuelve a conectarte.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'La vinculación de este teléfono con Omi está desactualizada. Olvida Omi en los ajustes de Bluetooth, toca el botón de Omi una vez para que parpadee en azul y vuelve a conectarte. Si Omi está vinculado con otro teléfono, toca dos veces el botón y luego mantenlo pulsado 3 segundos hasta que vibre y parpadee en azul.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'La vinculación no se completó. Vuelve a conectarte y toca Vincular cuando tu teléfono lo pida.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Para terminar de reconectar, pulsa una vez el botón de Omi hasta que parpadee en azul y luego toca Enlazar cuando te lo pida tu teléfono.';
+
+  @override
   String get unpairDialogTitle => 'Desvincular dispositivo';
 
   @override

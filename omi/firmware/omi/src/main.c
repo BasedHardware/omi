@@ -79,6 +79,20 @@ void set_led_state()
         return;
     }
 
+    // The bond-clear gesture is blinking its own confirmation.
+    if (button_led_feedback_active()) {
+        return;
+    }
+
+    // Blue blink: a pairing window is open and a phone can pair now.
+    if (transport_pairing_window_open()) {
+        set_led_green(is_charging);
+        set_led_blue(blink_toggle);
+        set_led_red(false);
+        blink_toggle = !blink_toggle;
+        return;
+    }
+
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
     // If RTC not synced, blink red to warn user to connect phone app
     if (!rtc_is_valid()) {
@@ -142,10 +156,13 @@ int main(void)
         LOG_WRN("Watchdog init failed (err %d), continuing without watchdog", ret);
     }
 
-    /* Decide from validated RAM first. Only cold/invalid RAM (or an interrupted
-     * DFU commit) needs the isolated bootstate read. Never load app settings in SAFE.
+    /* Detect charger-hold manual SAFE before any settings restore I/O. Only
+     * cold/invalid RAM (or an interrupted DFU commit) needs the isolated
+     * bootstate read. Never load app settings in SAFE.
      */
-    safe_mode_restore();
+    if (!safe_mode_check_manual_entry()) {
+        safe_mode_restore();
+    }
     if (safe_mode_boot()) {
         safe_mode_run();
         return 0;

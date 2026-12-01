@@ -534,6 +534,21 @@ class AppLocalizationsHe extends AppLocalizations {
       'מכשיר לא זוווג. עבור להגדרות > Bluetooth ושכח את המכשיר כדי להשלים את הביטול זיווג.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi לא הותאם לטלפון הזה. הקישו פעם אחת על הכפתור של Omi כדי שיהבהב בכחול, ואז התחברו שוב. אם Omi מותאם לטלפון אחר, הקישו פעמיים על הכפתור ואז החזיקו אותו 3 שניות עד שירטוט ויהבהב בכחול, והתחברו שוב.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'ההתאמה של הטלפון הזה עם Omi אינה עדכנית. שכחו את Omi בהגדרות ה-Bluetooth, הקישו פעם אחת על הכפתור של Omi כדי שיהבהב בכחול, ואז התחברו שוב. אם Omi מותאם לטלפון אחר, הקישו פעמיים על הכפתור ואז החזיקו אותו 3 שניות עד שירטוט ויהבהב בכחול.';
+
+  @override
+  String get omiPairingCancelledMessage => 'ההתאמה לא הושלמה. התחברו שוב והקישו על “התאם” כשהטלפון יבקש.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'כדי לסיים את החיבור מחדש, לחצו פעם אחת על הכפתור ב-Omi עד שיהבהב בכחול, ואז הקישו על קשר כשהטלפון שואל.';
+
+  @override
   String get unpairDialogTitle => 'בטל זיווג מכשיר';
 
   @override

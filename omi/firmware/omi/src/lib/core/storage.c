@@ -12,6 +12,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 
+#include "ble_perm.h"
 #include "custody.h"
 #include "rtc.h"
 #include "sd_card.h"
@@ -95,18 +96,18 @@ static struct bt_gatt_attr storage_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&storage_service_uuid),
     BT_GATT_CHARACTERISTIC(&storage_write_uuid.uuid,
                            BT_GATT_CHRC_WRITE | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_WRITE,
                            NULL,
                            storage_write_handler,
                            NULL),
-    BT_GATT_CCC(storage_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC(storage_config_changed_handler, OMI_GATT_PERM_CCC),
     BT_GATT_CHARACTERISTIC(&storage_read_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            storage_read_characteristic,
                            NULL,
                            NULL),
-    BT_GATT_CCC(storage_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC(storage_config_changed_handler, OMI_GATT_PERM_CCC),
 };
 
 struct bt_gatt_service storage_service = BT_GATT_SERVICE(storage_service_attr);
@@ -267,7 +268,9 @@ static void storage_status_cache_maybe_refresh(bool force)
 
 static bool storage_notify_ready(struct bt_conn *conn)
 {
-    return conn &&
+    /* The notifying attribute has write-only permissions, so the host's own
+     * notify check cannot see that recordings need an encrypted link. */
+    return conn && transport_link_secure(conn) &&
            bt_gatt_is_subscribed(conn, &storage_service.attrs[STORAGE_WRITE_NOTIFY_ATTR_IDX], BT_GATT_CCC_NOTIFY);
 }
 

@@ -10,6 +10,10 @@
 #   MIN_FW                minimum_firmware_required (optional; line omitted if blank)
 #   MIN_APP               minimum_app_version (optional)
 #   MIN_APP_CODE          minimum_app_version_code (optional)
+#   REQUIRED_BOOTLOADER   required_bootloader_sha256: comma-separated SHA-256 of
+#                         qualified installed loaders (optional; the workflow sets
+#                         the jig-qualified loader for CV1 3.0.25 and later, which
+#                         the backend requires)
 #   OTA_STEPS             ota_update_steps, comma-separated (optional)
 #   IS_LEGACY_SECURE_DFU  "True"/"False" to emit the line; blank to omit it
 #   ROLLOUT_PERCENT       optional 0-100 cohort (CV1 workflow supplies 1)
@@ -34,14 +38,21 @@ set -euo pipefail
 # interpolated input, including prose outside the block, before writing a file.
 python3 - <<'PY'
 import os
+import re
 
 keys = {
     'release_firmware_version', 'minimum_firmware_required', 'minimum_app_version',
     'minimum_app_version_code', 'ota_update_steps', 'is_legacy_secure_dfu',
-    'rollout_percent', 'blocked', 'changelog',
+    'rollout_percent', 'rollout_stage', 'blocked', 'changelog', 'required_bootloader_sha256',
+    'allow_uid_sha256', 'allow_device_sha256', 'allow_peripheral_sha256', 'channels', 'measured_bootloader_sha256',
+    'minimum_app_version_ios', 'minimum_app_version_android',
+    'minimum_app_version_code_ios', 'minimum_app_version_code_android',
 }
+loaders = os.environ.get('REQUIRED_BOOTLOADER', '')
+if loaders and not re.fullmatch(r'[0-9a-f]{64}(,[0-9a-f]{64})*', loaders):
+    raise SystemExit('REQUIRED_BOOTLOADER must be comma-separated lowercase SHA-256 values')
 for name in (
-    'TITLE', 'VER', 'CHANGELOG', 'MIN_FW', 'MIN_APP', 'MIN_APP_CODE',
+    'TITLE', 'VER', 'CHANGELOG', 'MIN_FW', 'MIN_APP', 'MIN_APP_CODE', 'REQUIRED_BOOTLOADER',
     'OTA_STEPS', 'IS_LEGACY_SECURE_DFU', 'ROLLOUT_PERCENT', 'BLOCKED', 'HOW_TO_FLASH',
 ):
     value = os.environ.get(name, '')
@@ -85,6 +96,7 @@ PY
   if [ -n "${MIN_FW:-}" ];       then echo "minimum_firmware_required:$MIN_FW"; fi
   if [ -n "${MIN_APP:-}" ];      then echo "minimum_app_version:$MIN_APP"; fi
   if [ -n "${MIN_APP_CODE:-}" ]; then echo "minimum_app_version_code:$MIN_APP_CODE"; fi
+  if [ -n "${REQUIRED_BOOTLOADER:-}" ]; then echo "required_bootloader_sha256:$REQUIRED_BOOTLOADER"; fi
   if [ -n "${OTA_STEPS:-}" ];    then echo "ota_update_steps:$OTA_STEPS"; fi
   if [ -n "${IS_LEGACY_SECURE_DFU:-}" ]; then echo "is_legacy_secure_dfu:$IS_LEGACY_SECURE_DFU"; fi
   if [ -n "${ROLLOUT_PERCENT:-}" ]; then echo "rollout_percent:$ROLLOUT_PERCENT"; fi

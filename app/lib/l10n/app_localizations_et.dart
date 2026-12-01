@@ -538,6 +538,22 @@ class AppLocalizationsEt extends AppLocalizations {
       'Seadme sidumine tühistatud. Minge Seaded > Bluetooth ja unustage seade sidumise tühistamise lõpetamiseks.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi ei sidunud selle telefoniga. Vajutage Omi nuppu üks kord, et see vilguks siniselt, ja looge uuesti ühendus. Kui Omi on seotud teise telefoniga, vajutage nuppu kaks korda ja hoidke seda siis 3 sekundit all, kuni see vibreerib ja vilgub siniselt, ning looge uuesti ühendus.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Selle telefoni sidumine Omiga on aegunud. Unustage Omi Bluetoothi seadetes, vajutage Omi nuppu üks kord, et see vilguks siniselt, ja looge uuesti ühendus. Kui Omi on seotud teise telefoniga, vajutage nuppu kaks korda ja hoidke seda siis 3 sekundit all, kuni see vibreerib ja vilgub siniselt.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Sidumine jäi lõpetamata. Looge uuesti ühendus ja puudutage nuppu Seo, kui telefon seda küsib.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Taasühendamise lõpetamiseks vajuta üks kord Omi nuppu, kuni see vilgub siniselt, ja seejärel puuduta telefonis valikut Seo.';
+
+  @override
   String get unpairDialogTitle => 'Tühista seadme sidumine';
 
   @override

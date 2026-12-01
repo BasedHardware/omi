@@ -149,6 +149,9 @@ dependency_overrides:
   # Vendored with a one-time BGTask registration guard; see packages/flutter_background_service_ios/README.md.
   flutter_background_service_ios:
     path: packages/flutter_background_service_ios
+  # Vendored with per-attempt update managers and teardown; see packages/mcumgr_flutter/README.md.
+  mcumgr_flutter:
+    path: packages/mcumgr_flutter
   uuid: ^4.4.0
   opus_flutter_ios:
     git:

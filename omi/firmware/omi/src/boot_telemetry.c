@@ -6,6 +6,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
 
+#include "bond_store.h"
 #include "safe_mode.h"
 #ifndef CONFIG_OMI_NATIVE_SIM
 #include <zephyr/dfu/mcuboot.h>
@@ -117,7 +118,7 @@ void omi_boot_telemetry_open(void)
         opened = true;
         int err = settings_subsys_init();
         if (!err) {
-            err = settings_load_subtree_direct("omi/boot_telemetry", load_record, NULL);
+            err = bond_store_load_subtree_direct("omi/boot_telemetry", load_record, NULL);
         }
         /* Bad record is replaceable; failed backend access is not. */
         writable = err == 0;

@@ -23,6 +23,7 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
+import 'package:omi/services/devices/secure_link.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -36,6 +37,10 @@ import 'package:omi/utils/analytics/product_telemetry.dart';
 class OnboardingProvider extends BaseProvider with MessageNotifierMixin implements IDeviceServiceSubsciption {
   DeviceProvider? deviceProvider;
   DeviceConnectFailureShownFailureReason? pairingFailureReason;
+
+  /// Set when the failed device is a pendant that needs an encrypted link, so
+  /// the card can give its pairing-window or reset guidance.
+  PairingLoss? pairingFailurePendantLoss;
   int pairingFailureVersion = 0;
 
   void dismissPairingFailure() {
@@ -389,6 +394,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     try {
       if (isClicked) return;
       pairingFailureReason = null;
+      pairingFailurePendantLoss = null;
       isClicked = true;
 
       connectingToDeviceId = device.id;
@@ -461,8 +467,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       connectingToDeviceId = null; // Reset the connecting device
       deviceProvider?.setIsConnected(false);
       pairingFailureVersion++;
-      pairingFailureReason =
-          connectFailureReason(e, staleBond: ServiceManager.instance().device.staleBondRecoveryRequired);
+      final deviceService = ServiceManager.instance().device;
+      pairingFailureReason = connectFailureReason(e, staleBond: deviceService.staleBondRecoveryRequiredFor(device.id));
+      pairingFailurePendantLoss =
+          BleBridge.instance.isBondedLinkPendant(device.id) ? deviceService.pairingRecoveryFor(device.id) : null;
       PlatformManager.instance.analytics.deviceConnectFailed(classifyDeviceConnectError(e));
       notifyError('DEVICE_CONNECT_FAILED');
       notifyListeners();

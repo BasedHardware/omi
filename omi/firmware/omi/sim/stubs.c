@@ -228,13 +228,46 @@ struct bt_conn *get_current_connection(void)
 {
     return omi_sim_connected() ? (struct bt_conn *) &fake_conn : NULL;
 }
+struct bt_conn *get_current_connection_ref(void)
+{
+    return get_current_connection();
+}
+void bt_conn_unref(struct bt_conn *conn)
+{
+    ARG_UNUSED(conn);
+}
+/* The simulated link counts as encrypted so button notifications still flow. */
+bool transport_link_secure(struct bt_conn *conn)
+{
+    return conn != NULL;
+}
+/* No radio in the simulator, so no pairing window. */
+bool transport_pairing_window_open(void)
+{
+    return false;
+}
+bool transport_tap_opens_pairing(void)
+{
+    return false;
+}
+int transport_clear_bonds(void)
+{
+    printk("SIM: transport_clear_bonds\n");
+    return 0;
+}
 static bool transport_up;
 bool omi_sim_transport_up(void)
 {
     return transport_up;
 }
+#ifdef CONFIG_OMI_SIM_BOND_STORE_READ_FAULT
+void sim_bond_store_probe(void);
+#endif
 int transport_start(void)
 {
+#ifdef CONFIG_OMI_SIM_BOND_STORE_READ_FAULT
+    sim_bond_store_probe(); /* after app_settings_init() mounted the real backend */
+#endif
     transport_up = true;
     LOG_INF("SIM: Transport bluetooth initialized (stub; BLE disabled)");
     LOG_INF("SIM: Advertising successfully started (stub; no radio)");
@@ -407,11 +440,9 @@ void omi_sim_dfu(int op)
 static void finish_dfu(struct k_work *work)
 {
     ARG_UNUSED(work);
-    if (!sim_dfu_callback) {
-        return;
-    }
-    if (!safe_mode_active()) {
-        /* Manual entry samples the button for up to 10 s before SAFE starts. */
+    if (!sim_dfu_callback || !safe_mode_active()) {
+        /* Manual entry samples the button for up to 10 s, before any settings
+         * access and before SAFE starts and registers its DFU callback. */
         k_work_schedule(k_work_delayable_from_work(work), K_SECONDS(1));
         return;
     }

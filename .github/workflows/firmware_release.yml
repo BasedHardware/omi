@@ -162,6 +162,12 @@ jobs:
         if: ${{ inputs.publish != 'publish' }}
         run: sudo chown -R "$(id -u):$(id -g)" omi/firmware
 
+      # Kconfig can drop a requested value whose dependencies are unmet, so
+      # check the BLE link policy in the configuration the image was built with.
+      - name: Check built BLE link configuration
+        if: ${{ inputs.publish != 'publish' }}
+        run: python3 .github/scripts/check_firmware_ble_permissions.py --effective-config omi/firmware/v2.9.0/build/omi/zephyr/.config
+
       - name: Upload custom MCUboot qualification evidence (never release assets)
         if: ${{ inputs.publish != 'publish' }}
         uses: actions/upload-artifact@v7
@@ -249,6 +255,23 @@ jobs:
           if [ -z "$MIN_FW" ]; then
             echo "::error::minimum_firmware_required is required to publish (every CV1 release so far: 3.0.6, with minimum_app_version 1.0.74 and minimum_app_version_code 438)"
             exit 1
+          fi
+          # The backend serves a release only to app builds at or above both floors.
+          if [ -z "$MIN_APP" ] || [ -z "$MIN_APP_CODE" ]; then
+            echo "::error::minimum_app_version and minimum_app_version_code are both required to publish"
+            exit 1
+          fi
+          # 3.0.25+ needs an encrypted, bonded link; the backend never offers it
+          # without a loader guard (SECURE_LINK_FIRMWARE_FROM in routers/firmware.py).
+          # Guard it to the jig-qualified loader only; add more by editing the body
+          # once a loader is independently qualified.
+          if python3 -c 'import sys; sys.exit(0 if tuple(map(int, sys.argv[1].split("."))) >= (3, 0, 25) else 1)' "$VER"; then
+            REQUIRED_BOOTLOADER="$(python3 -c 'import json; print(json.load(open("omi/firmware/bootloader/cv1-bootloader-policy.json"))["qualification"]["boot_sha256"])')"
+            if [ -z "$REQUIRED_BOOTLOADER" ]; then
+              echo "::error::no qualified loader in cv1-bootloader-policy.json; 3.0.25+ cannot be published"
+              exit 1
+            fi
+            export REQUIRED_BOOTLOADER
           fi
           OUT="$RUNNER_TEMP/cv1-body.md"
           OUT="$OUT" bash omi/firmware/scripts/ci/make-release-body.sh

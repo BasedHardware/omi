@@ -537,6 +537,22 @@ class AppLocalizationsPl extends AppLocalizations {
       'Urządzenie rozłączone. Przejdź do Ustawienia > Bluetooth i zapomnij urządzenie, aby zakończyć rozłączanie.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi nie sparował się z tym telefonem. Dotknij raz przycisku Omi, aby zaczął migać na niebiesko, a następnie połącz się ponownie. Jeśli Omi jest sparowany z innym telefonem, dotknij dwukrotnie przycisku, a potem przytrzymaj go przez 3 sekundy, aż zawibruje i mignie na niebiesko, i połącz się ponownie.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Parowanie tego telefonu z Omi jest nieaktualne. Zapomnij Omi w ustawieniach Bluetooth, dotknij raz przycisku Omi, aby zaczął migać na niebiesko, a następnie połącz się ponownie. Jeśli Omi jest sparowany z innym telefonem, dotknij dwukrotnie przycisku, a potem przytrzymaj go przez 3 sekundy, aż zawibruje i mignie na niebiesko.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Parowanie nie zostało ukończone. Połącz się ponownie i dotknij Paruj, gdy telefon o to poprosi.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Aby dokończyć ponowne łączenie, naciśnij raz przycisk na Omi, aż zamiga na niebiesko, a następnie dotknij Połącz w parę, gdy telefon o to zapyta.';
+
+  @override
   String get unpairDialogTitle => 'Rozparuj urządzenie';
 
   @override
