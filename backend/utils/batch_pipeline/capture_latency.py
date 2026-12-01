@@ -15,6 +15,14 @@ server admitted it: ``on_time`` (within the fresh bar, 10 minutes), ``late`` (up
 a phone or pendant that held its files and then sent them together). Capture-to-text cannot answer "how fast do we
 work through audio that arrived late", because for such audio it is almost all time spent on the device.
 
+``served`` says which queue class the unit's job row carries at the write: ``fresh``, ``recent`` or ``deep``, or
+``promoted`` for a just-recorded upload that experiment ``fresh_class_for_new_audio`` put in the fresh ring
+while it stayed admitted as recent. A promoted unit whose promotion ended at a retry stays in ``promoted``, so
+its slow tail is not moved into the series it is compared with. Compare ``promoted`` with ``recent`` at
+``arrival="on_time"`` to read that experiment. The label is the row's class, not who transcribed the unit: a
+vendor-route unit, or one the vendor overflow pump moved out of the GPU queue, keeps it (a promoted unit a
+vendor transcribed still reads ``promoted``).
+
 Observation never fails the write it follows.
 """
 
@@ -48,8 +56,8 @@ BACKLOG_LAG_SECONDS = 21600.0
 ADMITTED_TO_TEXT = Histogram(
     'omi_batch_pipeline_admitted_to_text_seconds',
     'Server admission of a batch unit to its transcript committed into a conversation, by how late the audio '
-    'arrived and by rollout cohort',
-    ['arrival', 'rollout'],
+    'arrived, by rollout cohort and by the queue class that served it',
+    ['arrival', 'rollout', 'served'],
     buckets=TEXT_BUCKETS,
 )
 ADMITTED_TO_TEXT_BY_PRIORITY = Histogram(
@@ -58,10 +66,12 @@ ADMITTED_TO_TEXT_BY_PRIORITY = Histogram(
     ['priority'],
     buckets=TEXT_BUCKETS,
 )
+SERVED = ('fresh', 'recent', 'deep', 'promoted')
 for rollout in ROLLOUTS:
     CAPTURE_TO_TEXT.labels(rollout)
     for arrival in ARRIVALS:
-        ADMITTED_TO_TEXT.labels(arrival, rollout)
+        # The other classes export their series from the first unit they serve.
+        ADMITTED_TO_TEXT.labels(arrival, rollout, 'recent')
 
 
 def rollout_cohort(uid: str | None) -> str:
@@ -79,6 +89,21 @@ def arrival_class(lag_seconds: float) -> str:
     return 'late' if lag_seconds <= BACKLOG_LAG_SECONDS else 'backlog'
 
 
+def served_class(job: dict | None) -> str:
+    """The class the row sits in; ``promoted`` when it was put ahead of the class it was admitted with.
+
+    A row lowered by age keeps an admitted class ahead of its own. Only a promotion leaves one behind it
+    (while promoted) or equal to it (after the promotion ended at a requeue).
+    """
+    priority = (job or {}).get('priority')
+    if type(priority) is not int or not 0 <= priority <= 2:
+        return 'recent'
+    admitted = (job or {}).get('admitted_priority')
+    if type(admitted) is int and admitted >= priority:
+        return 'promoted'
+    return SERVED[priority]
+
+
 def observe(item, uid: str | None, now: float, job: dict | None = None) -> None:
     try:
         captured = float(item.capture_at) + float(item.duration_seconds)
@@ -91,7 +116,7 @@ def observe(item, uid: str | None, now: float, job: dict | None = None) -> None:
         admitted = (job or {}).get('enqueued_at')
         if isinstance(admitted, (int, float)) and not isinstance(admitted, bool) and math.isfinite(admitted):
             latency = max(0.0, float(now) - admitted)
-            ADMITTED_TO_TEXT.labels(arrival_class(admitted - captured), rollout).observe(latency)
+            ADMITTED_TO_TEXT.labels(arrival_class(admitted - captured), rollout, served_class(job)).observe(latency)
             # The scheduler leases the job's effective priority; admitted_priority is its original class.
             raw_priority = (job or {}).get('priority')
             priority = 'unknown'

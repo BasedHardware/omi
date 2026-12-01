@@ -65,7 +65,12 @@ must still pass: a scenario whose unnamed check fails is ``failed``, not ``xfail
   Every other field must hold for one holder.
 - ``no_hidden_with`` (a label): no hidden conversation holds its speech.
 - ``recording`` (a label): ``fast_finish``, the outcome ``fast_finish.run`` returned for it (``written``,
-  ``privacy_blocked``, ...), or ``"none"`` when no pass ran.
+  ``privacy_blocked``, ...), or ``"none"`` when no pass ran. With STT routing on
+  (``OMI_PIPELINE_LAB_STT_ROUTING=product``, ``stt_routing/routing.py``) an ``audio_file`` recording also
+  answers what routing decided for it: ``route`` (``parakeet``, ``multilingual``, ``mixed``), ``route_reason``
+  (``vendor:unsupported_language``, ``gpu_refused:unsupported_language``, ...), ``lid_probes`` (vendor
+  language probes spent on it, an exact count) and ``gpu_refused`` (a GPU worker refuses it). A recording
+  routing did not route answers none of these, so such a check fails.
 - ``finish_response`` (a tap number, 1 = ``finish.at``, 2 = the first ``again_at``, ...): what that tap
   returned. ``outcome`` (``in_progress``: a capture was in progress, the route's in-progress branch;
   ``no_pointer``: ``finish_live_window`` answered; ``not_found``: it answered nothing), ``titled``,
@@ -217,7 +222,9 @@ BOOL_FIELDS = (
     'visible', 'on_home', 'manual_end', 'titled', 'has_notes', 'home_titled', 'home_has_notes', 'memory_final',
     'summary_owed',
 )  # fmt: skip
-RECORDING_FIELDS = ('fast_finish',)
+RECORDING_FIELDS = ('fast_finish', 'route', 'route_reason', 'lid_probes', 'gpu_refused')
+ROUTE_FIELDS = ('route', 'route_reason', 'lid_probes', 'gpu_refused')  # what STT routing decided (audio_file only)
+ROUTE_NAMES = ('parakeet', 'multilingual', 'mixed')  # stt_routing/routing.py PARAKEET, MULTILINGUAL, MIXED
 QUEUE_FIELDS = ('created', 'ran', 'retries', 'refused', 'dropped')
 QUEUE_LIMIT_KEYS = ('slots', 'min_backoff', 'max_backoff', 'max_attempts')
 _QUEUE_NAME = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
@@ -684,6 +691,15 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
         raise ScenarioError(f'{where}.outcome: one of {RESPONSE_OUTCOMES}')
     if 'fast_finish' in fields and (not isinstance(fields['fast_finish'], str) or not fields['fast_finish']):
         raise ScenarioError(f'{where}.fast_finish: an outcome name, or "none"')
+    if target_key == 'recording':
+        if 'route' in fields and fields['route'] not in ROUTE_NAMES:
+            raise ScenarioError(f'{where}.route: one of {ROUTE_NAMES}')
+        if 'route_reason' in fields and (not isinstance(fields['route_reason'], str) or not fields['route_reason']):
+            raise ScenarioError(f'{where}.route_reason: a route reason from stt_routing')
+        if 'lid_probes' in fields:
+            fields['lid_probes'] = _count(fields['lid_probes'], f'{where}.lid_probes')
+        if 'gpu_refused' in fields and not isinstance(fields['gpu_refused'], bool):
+            raise ScenarioError(f'{where}.gpu_refused: true or false')
     kwargs: dict[str, Any] = {}
     value = raw[target_key]
     if target_key in ('conversation_of', 'no_hidden_with', 'recording'):

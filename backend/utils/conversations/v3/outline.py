@@ -860,6 +860,44 @@ def wanted(groups, cache):
     ]
 
 
+# Experiment outline_keep_stored: the bound ``save_outline`` already keeps, and a ceiling on the lease document.
+STORED_OUTLINES = 128
+STORED_OUTLINE_BYTES = 256 * 1024
+
+
+def with_unvisited(cached, cache, replaced_previews, *, every):
+    """The pass's outline cache, preceded by stored outlines of stretches this pass did not visit.
+
+    ``every`` is a partial pass (``service._keeps_unselected_outlines``): all of them stay, as before.
+    Otherwise (experiment ``outline_keep_stored``) only what a later pass can reuse unchanged stays: a model
+    outline that did not fail and is not a timing preview, newest first, inside the row and byte bounds. Such a
+    row is marked ``kept`` until a pass visits its stretch again, so a hit on it counts as a model call saved.
+    """
+    replaced = {row['fingerprint'] for row in cache}
+    rest = [
+        row for row in cached if row.get('preview_key') not in replaced_previews and row['fingerprint'] not in replaced
+    ]
+    if every:
+        return rest + cache
+    size = sum(len(json.dumps(row, default=str)) for row in cache)
+    kept = []
+    for row in reversed(rest):
+        if row.get('preview_key') or any(entry.get('_outline_failed') for entry in row['entries']):
+            continue
+        size += len(json.dumps(row, default=str))
+        if len(kept) + len(cache) >= STORED_OUTLINES or size > STORED_OUTLINE_BYTES:
+            break
+        kept.append({**row, 'kept': True})
+    return kept[::-1] + cache
+
+
+def reuse_source(hit, group, on_open):
+    """``kept`` is a model call saved: without the kept row this pass would have asked the model."""
+    if not hit.get('kept'):
+        return 'visited'
+    return 'kept' if group['outline_ready'] or on_open else 'kept_open'
+
+
 def _line_anchors(lines):
     counts = {}
     for line in lines:
