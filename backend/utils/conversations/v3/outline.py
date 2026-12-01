@@ -188,6 +188,11 @@ UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
 # Set by the loader on a held device-sync source when an admitted batch unit of that device, next to it in capture
 # time, has not landed yet: the next file of the same talk is still being transcribed.
 PENDING_UNIT = '_v3_pending_unit'
+# Set by ``_settle_older`` with SETTLE_UNTIL: the stretch's wait cap, fixed at its first hold from its first landing
+# (``policy.SETTLE_CAP_FIELD``), and, when SETTLE_UNTIL is only the next look for a pending unit, that look
+# (``policy.SETTLE_RECHECK_FIELD``), so it never stands in for the stretch's own landing deadline.
+SETTLE_CAP = '_v3_settle_cap'
+SETTLE_RECHECK = '_v3_settle_recheck'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
@@ -477,6 +482,8 @@ def stretches(
     for row in members:
         row.pop(HOLD_UNTIL, None)
         row.pop(SETTLE_UNTIL, None)
+        row.pop(SETTLE_CAP, None)
+        row.pop(SETTLE_RECHECK, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
     # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
@@ -807,7 +814,15 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     for index, group in enumerate(groups):
         rids = group_rids(group)
         # A stored deadline that is not a valid instant is no deadline: the stretch keeps main's plan.
-        held = [due for rid in rids if (due := instant(by_id[rid].get(policy.SETTLE_UNTIL_FIELD))) is not None]
+        stored = [due for rid in rids if (due := instant(by_id[rid].get(policy.SETTLE_UNTIL_FIELD))) is not None]
+        # A stored next look for a pending unit is not a deadline of the stretch: a pass that no longer finds the unit
+        # (it landed, failed, or the lookup did not run) falls back to the landing deadline.
+        held = [
+            due
+            for rid in rids
+            if (due := instant(by_id[rid].get(policy.SETTLE_UNTIL_FIELD))) is not None
+            and due != instant(by_id[rid].get(policy.SETTLE_RECHECK_FIELD))
+        ]
         devices = {_device(by_id[rid]) for rid in rids}
         eligible = (
             not group['manual_end']
@@ -820,7 +835,7 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             and all(device_sync_landing(by_id[rid]) for rid in rids)
             and len(devices) == 1
             and None not in devices
-            and bool(held or devices <= newer_devices[index])
+            and bool(stored or devices <= newer_devices[index])
         )
         # Only an eligible stretch's clocks are read, and every sum goes through ``shifted``: a stamp it cannot place
         # keeps main's plan.
@@ -838,37 +853,42 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             kept.append(group)
             continue
         deadline = max([landing_deadline, *held])
+        # Fixed at the stretch's first hold from its first landing and kept while it waits: a later file appended to
+        # the same recording moves its landing clock, never this cap.
+        caps = [cap for rid in rids if (cap := instant(by_id[rid].get(policy.SETTLE_CAP_FIELD))) is not None]
+        cap = min(caps) if caps else shifted(min(landings, default=end), policy.SETTLE_PENDING_UNIT_CAP)
+
+        def hold(until, recheck=None):
+            for rid in rids:
+                by_id[rid][SETTLE_UNTIL] = until
+                by_id[rid][SETTLE_CAP] = cap
+                by_id[rid][SETTLE_RECHECK] = recheck
+
         sibling_wait = shifted(deadline, policy.TRANSCRIPT_WAIT)
         if (
             sibling_wait is not None
             and now < sibling_wait
             and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
         ):
-            for rid in rids:
-                by_id[rid][SETTLE_UNTIL] = deadline
+            hold(deadline)
             continue
         # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
         if now < deadline and not _audio_covers(members, end, cover_until):
-            for rid in rids:
-                by_id[rid][SETTLE_UNTIL] = deadline
+            hold(deadline)
             continue
-        # Past its deadline, a file of the same talk the device already uploaded may still be in transcription (it
-        # can take minutes longer than the lock delay): wait for it, looked at again each recheck, never past the cap
-        # after the stretch's first landing. Once it lands, its landing moves the deadline as any landing does.
-        pending_cap = (
-            shifted(min(landings, default=end), policy.SETTLE_PENDING_UNIT_CAP)
-            if any(by_id[rid].get(PENDING_UNIT) for rid in rids)
-            else None
-        )
+        # Past its deadline, a file of the same talk the device already uploaded may still be in transcription or
+        # projection (it can take minutes longer than the lock delay): wait for it, looked at again each recheck,
+        # never past the cap. Once it lands, its landing moves the deadline as any landing does.
         recheck = shifted(now, policy.SETTLE_PENDING_UNIT_RECHECK)
         if (
-            pending_cap is not None
+            cap is not None
             and recheck is not None
-            and now < pending_cap
+            and now < cap
+            and any(by_id[rid].get(PENDING_UNIT) for rid in rids)
             and not _audio_covers(members, end, cover_until)
         ):
-            for rid in rids:
-                by_id[rid][SETTLE_UNTIL] = min(recheck, pending_cap)
+            due = min(recheck, cap)
+            hold(due, due)
             continue
         kept.append(group)
     return kept

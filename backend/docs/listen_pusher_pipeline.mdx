@@ -228,8 +228,9 @@ transcribed audio covering the silence gap after it, and that no conversation ha
 yet, is left out of live passes and its recordings stay pending until its lock delay after
 landing has passed, so the next file of an offline-synced talk joins it. Past that deadline it
 also waits while a batch unit of that device next to it in capture time is admitted but not yet
-landed (the next file is still being transcribed), re-checked each minute and never past
-`SETTLE_PENDING_UNIT_CAP` (15 minutes) after its first landing. Every other capture
+landed or whose speech is not assigned yet (the next file is still being transcribed or projected),
+re-checked each minute (`v3_settle_recheck_at`) and never past `v3_settle_cap_at`, 15 minutes after
+its first landing, fixed at its first hold. Every other capture
 keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
 once the stretch is planned), and the builder is woken at it by a Cloud Task with payload
 `trigger: "settlement_deadline"`, which answers 503 while the builder lease is busy so the

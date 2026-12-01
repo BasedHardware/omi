@@ -238,6 +238,7 @@ def entries():
                         'claims': [],
                     }
                 },
+                'budget': import_module('utils.conversations.v3').SiblingReads(),
                 'now': FROZEN_NOW,
                 'silence_gap': timedelta(seconds=300),
                 'lock_delay': timedelta(seconds=300),
@@ -246,7 +247,13 @@ def entries():
         ),
         DriverEntry(
             'database.conversations_v3._admitted_units',
-            base={'uid': SHAPE_UID, 'since': FROZEN_NOW.timestamp()},
+            base={
+                'uid': SHAPE_UID,
+                'left': FROZEN_NOW.timestamp() - 2100,
+                'right': FROZEN_NOW.timestamp() + 420,
+                'limit': 16,
+                'timeout': 3.0,
+            },
             patchers=(_prod_stage,),
         ),
         DriverEntry(
