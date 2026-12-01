@@ -45,12 +45,6 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 )
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
-# An older device-sync stretch held while its speech settles (``outline._settle_older``, allowlisted owners) waits this
-# long after the latest landing of its own sources, so the next file of the talk can land and join it even when its
-# batch transcription takes minutes; a landing inside the window restarts it. It never waits past
-# SETTLE_OLDER_SYNC_CAP after its first arrival.
-SETTLE_OLDER_SYNC_WINDOW = timedelta(minutes=10)
-SETTLE_OLDER_SYNC_CAP = timedelta(minutes=20)
 # Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
 # after its last speech. A seal sooner after the last line cut live speech, such as a socket reconnect, and the
 # next capture from the same device opening that soon may carry the rest. 30 s of margin for the clocks.

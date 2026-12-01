@@ -106,6 +106,12 @@ def evaluate(rule: FlagRule, uid: str, platform: str | None = None) -> Resolved:
     return Resolved(True, rule.variant, rule.payload)
 
 
+def admits_everyone(rule: FlagRule) -> bool:
+    """True when ``evaluate`` answers enabled for every uid on the server: active, at 100 %, nobody
+    denied and no platform limit (a server read carries no platform)."""
+    return rule.active and rule.rollout_percentage >= 100 and not rule.deny_uids and not rule.platforms
+
+
 class _SnapshotCache:
     def __init__(self) -> None:
         self._lock = Lock()

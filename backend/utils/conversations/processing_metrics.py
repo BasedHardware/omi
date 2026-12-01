@@ -7,7 +7,9 @@ from prometheus_client import Counter
 
 FROM_SEGMENTS_METRIC_ROUTE = 'from_segments'
 REPROCESS_METRIC_ROUTE = 'reprocess'
-RETRYABLE_PROCESSING_FAILURE_CLASSES = frozenset({'timeout', 'transport', 'provider_status'})
+RETRYABLE_PROCESSING_FAILURE_CLASSES = frozenset(
+    {'timeout', 'transport', 'provider_status', 'request_budget_exhausted'}
+)
 RETRYABLE_PROCESSING_ROUTES = frozenset(
     {
         'conversation_processing',

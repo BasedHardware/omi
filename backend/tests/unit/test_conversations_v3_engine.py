@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
@@ -593,23 +594,39 @@ def test_manual_end_with_any_speech_is_visible_and_sticky(words):
     assert rebuilt['manual_end'] is True and rebuilt['home_hidden'] is False
 
 
-@pytest.mark.parametrize('kind', ['media', 'background'])
-@pytest.mark.parametrize('enabled,expected_hidden', [(True, False), (False, True)])
-def test_manual_end_visibility_preserves_media_and_background_classification(kind, enabled, expected_hidden):
-    row = recording(finished_at=NOW + timedelta(seconds=10), v3_manual_end=True)
-    group = outline.stretches([row], NOW + timedelta(seconds=11))[0]
-    built = planner.build(
-        'u', planner.windows([group], [[entry(kind=kind)]])[0], {'r': row}, manual_end_home_visible=enabled
+@pytest.mark.parametrize('native', [False, True])
+@pytest.mark.parametrize('recognized', [False, True])
+@pytest.mark.parametrize('kind', ['conversation', 'media', 'background'])
+def test_six_word_manual_end_visible(native, recognized, kind):
+    end = NOW + timedelta(seconds=10)
+    fields = native_ready_fields(end) if native else {'finished_at': end, 'v3_manual_end': True}
+    row = recording(
+        segments=[{'text': 'one two three four five six', 'start': 0, 'end': 10, 'is_user': recognized}], **fields
     )
-    assert built['manual_end'] is True and built['home_hidden'] is expected_hidden
-    assert built['kind'] == built['outline_kind'] == kind
-    assert built['home_hidden_reason'] == ('media' if kind == 'media' else 'background_wearer_recognized')
-
-    # Rebuilding a retained row can lack the cut on this pass. The row still owns the manual end.
+    group = outline.stretches([row], end + timedelta(seconds=1))[0]
     window = planner.windows([group], [[entry(kind=kind)]])[0]
-    window['manual_end'] = False
-    rebuilt = planner.build('u', window, {'r': row}, built, manual_end_home_visible=enabled)
-    assert rebuilt['manual_end'] is True and rebuilt['home_hidden'] is expected_hidden
+    built = planner.build('u', window, {'r': row})
+    assert built['manual_end'] and not built['home_hidden']
+    assert built['outline_kind'] == kind
+
+
+@pytest.mark.parametrize(
+    'setting,words,hidden', [(None, 149, True), (None, 150, False), ('0', 6, False), ('off', 6, False)]
+)
+def test_uncertain_background_uses_own_words(monkeypatch, setting, words, hidden):
+    key = 'CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS'
+    monkeypatch.delenv(key, raising=False)
+    if setting is not None:
+        monkeypatch.setenv(key, setting)
+    row = recording(segments=[{'text': 'word ' * words, 'start': 0, 'end': 10}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    window = planner.windows([group], [[entry(kind='background')]])[0]
+    window['_stretch_words'] = 300
+    built = planner.build('u', window, {'r': row})
+    assert built['home_hidden'] is hidden
+    assert built['home_hidden_reason'] == (
+        'uncertain_background_below_word_minimum' if hidden else 'wearer_recognition_uncertain'
+    )
 
 
 def test_only_final_fragment_of_manual_end_bypasses_classification():
@@ -627,16 +644,36 @@ def test_only_final_fragment_of_manual_end_bypasses_classification():
     assert [(r['manual_end'], r['home_hidden']) for r in built] == [(False, True), (True, False)]
 
 
-def test_manual_end_without_speech_creates_no_window():
-    row = recording(finished_at=NOW, v3_manual_end=True)
-    row['transcript_segments'] = []
-    assert planner.windows(outline.stretches([row], NOW), []) == []
+@pytest.mark.parametrize('native', [False, True])
+def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native, monkeypatch):
+    from utils.conversations import home_step
+
+    monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
+    end = NOW + timedelta(seconds=10)
+    fields = native_ready_fields(end) if native else dict(status='completed', finished_at=end, v3_manual_end=True)
+    source = recording(**fields)
+    source['transcript_segments'] = []
+    inputs = {source['id']: source}
+    (row,) = silent_finish.rows_for_sources('u', inputs, {}, [])
+    assert row['manual_end'] and not row['home_hidden'] and row['terminal_no_derived_effects']
+    assert row['transcript_segments'] == []
+    assert home_step.classify(row) == home_step.READY
+    assert home_step.classify({**row, 'finished_at': end - timedelta(days=2)}) == home_step.READY
+    assert not silent_finish.rows_for_sources('u', inputs, {row['id']: row}, [])
+    for flags in (
+        {'deleted': True},
+        {'discarded': True},
+        {'data_protection_level': 'private'},
+        {'deleted_spans': [{}]},
+    ):
+        assert not silent_finish.rows_for_sources('u', {source['id']: {**source, **flags}}, {}, [])
 
 
 @pytest.mark.parametrize(
     'recognized,words,expected_hidden', [(False, 150, False), (True, 150, True), (False, 149, True)]
 )
-def test_background_visibility_requires_wearer_recognition(recognized, words, expected_hidden):
+def test_background_visibility_requires_wearer_recognition(recognized, words, expected_hidden, monkeypatch):
+    monkeypatch.delenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', raising=False)
     row = recording(segments=[{'id': 's', 'text': 'speech ' * words, 'start': 0, 'end': 10, 'is_user': recognized}])
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
     result = planner.build('u', planner.windows([group], [[entry(kind='background')]])[0], {'r': row})
@@ -645,7 +682,7 @@ def test_background_visibility_requires_wearer_recognition(recognized, words, ex
     assert result['home_hidden_reason'] == (
         'background_wearer_recognized'
         if recognized
-        else 'wearer_recognition_uncertain' if words >= 150 else 'below_word_minimum'
+        else 'wearer_recognition_uncertain' if words >= 150 else 'uncertain_background_below_word_minimum'
     )
 
 

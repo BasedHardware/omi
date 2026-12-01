@@ -16103,18 +16103,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Gada maksa: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Ietaupiet $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dienas bez maksas, pēc tam $perMonth/mēn., gada maksa: $price';
   }
 
   @override
@@ -16187,5 +16177,95 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces';
 
   @override
+  String get connectAgentChatApps => 'Tērzēšanas lietotnes';
+
+  @override
+  String get connectClaudeTitle => 'Savienot Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Tas aizņem apmēram minūti. Pievienojiet Omi Claude vienu reizi, un tas darbosies gan tālrunī, gan datorā.';
+
+  @override
+  String get connectClaudeStepCopy => 'Nokopēsim Omi servera saiti';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Kad atvērsies Claude, saite jau būs starpliktuvē.';
+
+  @override
+  String get connectClaudeStepAdd => 'Ielīmējiet to pielāgotā savienotājā';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude atvērs pielāgota savienotāja pievienošanas veidlapu. Nosauciet to par Omi un ielīmējiet saiti.';
+
+  @override
+  String get connectClaudeStepApprove => 'Pieskarieties pie “Pievienot”, tad “Savienot” un pierakstieties Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Izmantojiet to pašu kontu, ko lietojat šeit, un pēc tam atgriezieties. Mēs automātiski pārbaudīsim savienojumu.';
+
+  @override
+  String get connectClaudeOpen => 'Kopēt saiti un atvērt Claude';
+
+  @override
+  String get disconnectClaude => 'Atvienot Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Atvienot Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude vairs nevarēs lasīt jūsu Omi atmiņas, sarunas vai uzdevumus.';
+
+  @override
+  String get connectAiPromptTitle => 'Izmantojiet Omi kopā ar savu ierasto MI';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Savienojiet vienreiz un pēc tam jautājiet par savām sarunām, atmiņām un uzdevumiem.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Viens pieskāriens';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Apmēram minūte';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Es neizmantoju MI rīkus';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ja Claude pieprasa OAuth klienta ID, ievadiet $clientId un atstājiet klienta noslēpumu tukšu.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Varat izveidot savienojumu jebkurā laikā: Iestatījumi › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor un citi';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'Jebkurā laikā savienojiet ChatGPT, Claude vai savus aģentus sadaļā Iestatījumi.';
+
+  @override
+  String get recapNotifyTitle => 'Jūsu dienas kopsavilkums ir gatavs';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi apkopo jūsu dienu: svarīgākos notikumus, lēmumus un uzdevumus. Ieslēdziet paziņojumus, lai saņemtu katru kopsavilkumu, tiklīdz tas ir gatavs.';
+
+  @override
+  String get recapNotifyAllow => 'Ieslēgt paziņojumus';
+
+  @override
   String get livePreviewLiveTextReason => 'Vērojiet, kā jūsu vārdi parādās, kamēr runājat.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ja sāksiet šodien, pirmais maksājums ap $date';
+  }
 }

@@ -91,7 +91,6 @@ from utils.conversations.v3.outline import (
     capture_span_without_transcript,
     device_sync_landing,
     instant,
-    settle_older_deadline,
     shifted,
 )
 from utils.conversations import terminal_settled
@@ -343,13 +342,13 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
 
 
 def speech_moved(recording, current):
-    """True when a loaded source recording changed only by receiving more speech."""
+    """Permit append races except on exact-input plans, including sealed silent Finish cards."""
     fence = recording.get('_v3_fence')
     return bool(
         fence is not None
         and current
         and not recording.get('_v3_derive')
-        # A live re-derive replans sealed sources only; any change during its pass is a conflict.
+        and not (recording.get('v3_manual_end') and not recording.get('transcript_segments'))
         and not recording.get('_v3_rederive_live')
         and not recording.get('deleted')
         and not recording.get('sync_merged_into')
@@ -955,10 +954,8 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         start, end = capture_span_without_transcript(row, lock_delay)
         if start is None or end is None:
             continue
-        # Freshly landed old speech is held until the same deadline the plan uses (``settle_older_deadline``).
-        due = settle_older_deadline([row], end) if landed is not None else None
         if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
-            due is not None and now < due and landed - end >= lock_delay
+            landed is not None and now - landed < lock_delay and landed - end >= lock_delay
         ):
             seeds.append((device, start, end, row))
     clusters = []

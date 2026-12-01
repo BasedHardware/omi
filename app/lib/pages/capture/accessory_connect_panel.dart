@@ -129,12 +129,24 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> {
           ),
           const SizedBox(height: OmiSpacing.lg),
           if (phase != AccessoryPairingPhase.connected)
-            OmiButton(
-              key: const Key('connect_accessory_add_device'),
-              label: phase == AccessoryPairingPhase.failed ? l10n.tryAgain : l10n.pairingAddDevice,
-              expand: true,
-              isLoading: _flow.isBusy,
-              onPressed: _flow.isBusy ? null : _flow.start,
+            // The status line above is the one progress indicator; a second spinner in an empty
+            // button under it reads as clutter. Keep the button's space so nothing jumps.
+            Visibility(
+              visible: !_flow.isBusy,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: OmiButton(
+                key: const Key('connect_accessory_add_device'),
+                label: phase == AccessoryPairingPhase.failed ? l10n.tryAgain : l10n.pairingAddDevice,
+                expand: true,
+                // Fire and forget: the button must not spin for the flow it starts.
+                onPressed: _flow.isBusy
+                    ? null
+                    : () {
+                        _flow.start();
+                      },
+              ),
             ),
           if (widget.onSkip != null && phase != AccessoryPairingPhase.connected) ...[
             const SizedBox(height: OmiSpacing.xxs),

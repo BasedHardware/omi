@@ -208,6 +208,7 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   Future<void> _abandonTranscriptionSocket({required String reason}) async {
     final previousSocket = _socket;
+    _retireEndBarrier();
     _socket = null;
     _transcriptServiceReady = false;
     if (previousSocket != null) _completeWedgeSession(previousSocket, intentional: true);
