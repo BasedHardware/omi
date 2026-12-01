@@ -1272,7 +1272,13 @@ def preserve_finished_windows(
                 if owner or any(a < line['end'] and line['start'] < b for a, b in spans):
                     published_partitions.add(partition)
             if owner:
-                if gaps and not window.get('_keep_unmatched_together'):
+                # Only a protected line of a recording the run already holds ends it. Another recording's line is
+                # concurrent speech: closing the run there shredded a late file into one card per turn.
+                if (
+                    gaps
+                    and not window.get('_keep_unmatched_together')
+                    and any(gap['conversation_id'] == line['conversation_id'] for gap in gaps)
+                ):
                     fresh.append(
                         {
                             **window,

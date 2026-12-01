@@ -209,17 +209,14 @@ class FragmentationRepro(unittest.TestCase):
         recordings = {'live': live, 'synced': synced}
         groups, windows = plan(recordings, existing, 390)
         assert [group['finished'] for group in groups] == [False]
-        assert [(w.get('existing_id'), w['finished']) for w in windows] == [
-            (None, True),
-            (published['id'], True),
-            (None, True),
-            (None, False),
-        ]
+        # The published row's lines are another recording's concurrent speech: they no longer cut the late file into a
+        # card per gap, so the late turns and the open edge stay one open window.
+        assert [(w.get('existing_id'), w['finished']) for w in windows] == [(None, False), (published['id'], True)]
         # No speech is lost or moved, and the open edge holds the stretch's latest line.
         assert sorted(line['start'] for w in windows for line in w['lines']) == sorted(
             line['start'] for line in groups[0]['lines']
         )
-        assert windows[-1]['lines'][-1] is groups[0]['lines'][-1]
+        assert windows[0]['lines'][-1] is groups[0]['lines'][-1]
 
         rows, used = [], {published['id']}
         for window in windows:
@@ -228,16 +225,16 @@ class FragmentationRepro(unittest.TestCase):
                 used.add(prior['id'])
             rows.append(planner.build('synthetic', window, recordings, prior))
         # commit_projection refuses more than one in-progress row; the stored open row keeps its id.
-        assert [row['status'] == 'in_progress' for row in rows] == [False, False, False, True]
-        assert rows[-1]['id'] == open_row['id']
-        assert len({row['id'] for row in rows}) == 4
+        assert [row['status'] == 'in_progress' for row in rows] == [True, False]
+        assert rows[0]['id'] == open_row['id']
+        assert len({row['id'] for row in rows}) == 2
         # The retained row keeps its claims and audio; the open edge claims only unpublished audio.
         assert rows[1]['_v3_claims']['live'] == held
         assert rows[1]['recording_pieces'] == published['recording_pieces']
-        assert rows[-1]['_v3_claims']['live'] == [
+        assert rows[0]['_v3_claims']['live'] == [
             {'start': origin + timedelta(seconds=370), 'end': origin + timedelta(seconds=380)}
         ]
-        assert [(piece['start'], piece['end']) for piece in rows[-1]['recording_pieces']] == [(370, 380)]
+        assert [(piece['start'], piece['end']) for piece in rows[0]['recording_pieces']] == [(370, 380)]
 
     def test_fresh_prefix_finishes_when_published_speech_ends_the_open_stretch(self):
         origin = datetime(2026, 11, 19, tzinfo=timezone.utc)
