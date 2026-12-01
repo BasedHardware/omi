@@ -70,6 +70,9 @@ def provider_server():
 
         def do_GET(self):
             route, _, key = urlsplit(self.path).path.rpartition('/')
+            if self.server.gateway and route in keyed_routes:
+                self._gateway()
+                return
             if route in keyed_routes:
                 self._keyed(route, key)
             else:
@@ -77,8 +80,12 @@ def provider_server():
 
         def do_POST(self):
             try:
-                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 path = urlsplit(self.path).path
+                raw = self.rfile.read(int(self.headers['Content-Length']))
+                if self.server.gateway and path in gateway_routes:
+                    self._gateway(raw)
+                    return
+                body = json.loads(raw)
                 if path in keyed_routes:
                     self._keyed(path, self.headers.get('Idempotency-Key'), body)
                     return
@@ -92,27 +99,54 @@ def provider_server():
                 result, status = {'error': {'message': 'unknown replay provider request'}}, 400
             self._respond(status, result)
 
+        def _gateway(self, body=None):
+            status, headers, raw = self.server.gateway.forward(self.command, self.path, self.headers, body)
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
     keyed_routes = {'/v1/chat/completions/operations', '/v1/chat/completions/operations-v2'}
+    gateway_routes = keyed_routes | {'/v1/chat/completions', '/v1/embeddings'}
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         server.errors = []
         server.reference = None
+        server.gateway = None
         server.completions = {}
         server.completion_lock = Lock()
 
         def dispatch(path, body, headers):
             state = server.state
+            if path.startswith('/upstream/') and server.gateway:
+                body = server.gateway.upstream_body(body, headers)
+                path = path.removeprefix('/upstream')
             if path.startswith('/receive/'):
                 key = headers.get('X-Omi-Idempotency-Key') or headers.get('Idempotency-Key')
                 state.webhook(path.removeprefix('/receive/'), key, body)
                 return {}
             if path == '/v1/embeddings':
-                state.record_embedding_request(body.get('input', []))
+                values = body['input']
+                if isinstance(values, str) or (values and all(type(value) is int for value in values)):
+                    values = [values]
+                tokens = state.record_embedding_request(values)
+                if server.gateway:
+                    state.replay_token_calls.append(
+                        {
+                            'feature': body['model'].removeprefix('omi:auto:'),
+                            'input': tokens,
+                            'output': 0,
+                            'embedding': True,
+                        }
+                    )
                 return {
                     'object': 'list',
                     'data': [
                         {'object': 'embedding', 'index': i, 'embedding': [0.125, 0.25, 0.5]}
-                        for i, _ in enumerate(body['input'])
+                        for i, _ in enumerate(values)
                     ],
+                    'usage': {'prompt_tokens': tokens, 'total_tokens': tokens},
                 }
             if path != '/v1/chat/completions':
                 raise ValueError('unknown replay gateway endpoint')
@@ -122,6 +156,10 @@ def provider_server():
                 raise ValueError('missing replay response')
             completion = fixture if isinstance(fixture, str) else json.dumps(fixture, ensure_ascii=False)
             prompt_tokens, completion_tokens = state.record_provider_call(feature, body.get('messages', []), completion)
+            if server.gateway:
+                state.replay_token_calls.append(
+                    {'feature': feature, 'input': prompt_tokens, 'output': completion_tokens, 'embedding': False}
+                )
             return {
                 'id': 'replay-response',
                 'object': 'chat.completion',

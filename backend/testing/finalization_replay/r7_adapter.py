@@ -1,0 +1,291 @@
+"""Run the pinned synthetic R7 measurement against local emulators."""
+
+import argparse
+from contextlib import ExitStack, redirect_stdout
+from hashlib import file_digest, sha256
+import importlib
+import json
+import logging
+import os
+from pathlib import Path
+from runpy import run_path
+import signal
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from uuid import uuid4
+
+FROZEN = 'b6f42614d538a82016f16ced72c73bc0aef81100'
+CORPUS = '283a521f0dda1c16dc250bf57650ae222773f5f5453d7d4d941ff461907b1318'
+SETTINGS = {
+    'paired_lifecycle': True,
+    'gateway_v2': True,
+    'automatic_profile_refresh': True,
+    'firestore_meter_before_database': True,
+}
+
+
+def candidate_lifecycle(cases, binary, database, key, backend, diag):
+    metrics = importlib.import_module('testing.finalization_replay.metrics')
+    if 'database._client' in sys.modules:
+        raise RuntimeError('Firestore meter must be installed before database imports')
+    metrics.install_firestore_meter()
+    providers = importlib.import_module('testing.finalization_replay.providers')
+    client = diag.firestore.Client(
+        project=f'demo-sync-replay-{uuid4().hex[:12]}', credentials=diag.AnonymousCredentials()
+    )
+    connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+    with ExitStack() as cleanup, providers.provider_server() as server:
+        cleanup.callback(client.close)
+        cleanup.callback(diag._clear, client)
+        url = f'http://127.0.0.1:{server.server_port}'
+        states = diag._seed(client, cases, url)
+        for state in states:
+            state.replay_fence = state.case.get('delete_before_worker_read', False)
+            state.replay_erase = state.case.get('erase_after', False)
+            state.compare_full_derived_documents = True
+        with (
+            patch.object(diag.store_fixtures, '_emulator_client', lambda: client),
+            diag.replay_environment(diag._ReplayKey(key, client.project, url)),
+            providers.allow_provider_port(server.server_port, connect, connect_ex),
+        ):
+            diag.tiktoken.encoding_for_model('text-embedding-3-large')
+            redis_db = sys.modules['database.redis_db']
+            with (
+                diag.fakeredis.FakeRedis() as redis,
+                patch.object(redis_db, 'r', redis),
+                patch.object(redis_db, 'create_bounded_redis_client', lambda *_a, **_kw: redis),
+            ):
+                runtime = importlib.import_module('testing.finalization_replay.ordinary_sync_runtime')
+                bridge = importlib.import_module('testing.finalization_replay.gateway_bridge')
+                if not runtime.ai_profile_refresh.automatic_refresh_enabled():
+                    raise RuntimeError('candidate automatic profile refresh is disabled')
+                with bridge.gateway_bridge(client, server, connect, connect_ex) as gateway:
+                    return runtime.run_cases(
+                        states, 'go', binary, database, key, backend, server, client, url, bridge=gateway
+                    )
+
+
+def run_child(backend, side, phase, binary):
+    # -I drops the caller's cwd, PYTHONPATH and user site. There is only one
+    # product backend root in this process, even for Python imports on Go's side.
+    sys.path.insert(0, str(backend))
+    diag = importlib.import_module('testing.finalization_replay.ordinary_sync_diag')
+    diag.emulator_endpoint()
+    raw_cases = diag.read_corpus(sys.stdin.buffer.read())
+    logging.disable(logging.CRITICAL)
+
+    # Send service chatter to stderr so stdout remains a single JSON value.
+    with redirect_stdout(sys.stderr):
+        if phase == 'assignment':
+            assignment = run_path(str(Path(__file__).with_name('r7_assignment.py')))
+            result = assignment['measure_assignment'](raw_cases, side)
+        else:
+            cases = diag._stored_sync_cases(raw_cases, paired_lifecycle=True)
+            with diag.replay_database(os.environ['TEST_DATABASE_URL']) as database:
+                if side == 'python':
+                    result = diag._run_side(cases, side, binary, database, diag.DEFAULT_TEST_KEY, backend, SETTINGS)
+                else:
+                    result = candidate_lifecycle(cases, binary, database, diag.DEFAULT_TEST_KEY, backend, diag)
+    json.dump(result, sys.stdout, ensure_ascii=True, allow_nan=False)
+
+
+def run_process(backend, side, phase, binary, payload, env, output):
+    args = [sys.executable, '-IB', __file__, '--child', str(backend), side, phase, str(binary)]
+    with (output / f'{side}-{phase}.log').open('xb') as log:
+        process = subprocess.Popen(
+            args, cwd=backend, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log
+        )
+        try:
+            data, _ = process.communicate(payload, timeout=700)
+            if process.returncode:
+                raise RuntimeError(f'{side} {phase} exited {process.returncode}. See {log.name}')
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+    return json.loads(data)
+
+
+def digest_files(root, names):
+    return {name: sha256((root / name).read_bytes()).hexdigest() for name in names}
+
+
+def write_json(path, value):
+    with path.open('x', encoding='utf-8') as output:
+        json.dump(value, output, indent=2, allow_nan=False)
+        output.write('\n')
+
+
+def git(repo, *args):
+    return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
+
+
+def build_workerd(module, work):
+    # Attach read attribution to the existing test connection without adding a
+    # production Docstore option or modifying any file in the serving tree.
+    test = module / 'cmd/workerd/ordinary_sync_replay_test.go'
+    source = test.read_text()
+    original = 'docs, err := docstore.Open(t.Context(), docstore.Config{Project: input.Project, Emulator: emulator})'
+    if source.count(original) != 1:
+        raise ValueError('Workerd replay test connection changed. Update the R7 meter binding.')
+    instrumented = work / test.name
+    instrumented.write_text(
+        source.replace(
+            original,
+            't.Setenv("FIRESTORE_EMULATOR_HOST", "")\n\tdocs, err := docstore.OpenR7ReplayMeter(t.Context(), input.Project, emulator)',
+        )
+    )
+    transport = work / 'r7_replay_meter.go'
+    transport.write_bytes((module / 'tools/replay/r7-docstore.go.txt').read_bytes())
+    overlay = work / 'overlay.json'
+    write_json(
+        overlay,
+        {
+            'Replace': {
+                str(test): str(instrumented),
+                str(module / 'internal/platform/docstore' / transport.name): str(transport),
+            }
+        },
+    )
+    binary = work / 'workerd.test'
+    subprocess.run(
+        [
+            'go',
+            'test',
+            '-overlay',
+            str(overlay),
+            '-tags',
+            'omi_r7_replay_meter',
+            '-c',
+            '-o',
+            str(binary),
+            './cmd/workerd',
+        ],
+        cwd=module,
+        check=True,
+    )
+    return binary
+
+
+def run(args):
+    repo = Path(git(Path(__file__).resolve().parent, 'rev-parse', '--show-toplevel'))
+    backend = repo / 'backend'
+    candidate = git(repo, 'rev-parse', 'HEAD')
+    if git(repo, 'rev-parse', '--verify', f'{FROZEN}^{{commit}}') != FROZEN:
+        raise ValueError('frozen revision is unavailable')
+    payload = args.corpus.read_bytes()
+    if sha256(payload).hexdigest() != CORPUS:
+        raise ValueError('expected the archived 42-case synthetic corpus by SHA-256')
+    serving_paths = (
+        'backend',
+        'backend-go',
+        ':(exclude)backend/testing/finalization_replay',
+        ':(exclude)backend-go/tools/replay',
+    )
+    if git(repo, 'status', '--porcelain', '--untracked-files=all', '--', *serving_paths):
+        raise ValueError('candidate serving files must match the reported Git revision')
+    args.output.mkdir(mode=0o700)
+    env = {
+        key: os.environ[key]
+        for key in ('PATH', 'TMPDIR', 'FIRESTORE_EMULATOR_HOST', 'TEST_DATABASE_URL', 'TIKTOKEN_CACHE_DIR')
+        if key in os.environ
+    }
+    env['NO_PROXY'] = env['no_proxy'] = '*'
+    with TemporaryDirectory(prefix='omi-r7-') as directory:
+        work = Path(directory)
+        archive = work / 'frozen.tar'
+        subprocess.run(
+            [
+                'git',
+                '-C',
+                str(repo),
+                'archive',
+                '-o',
+                str(archive),
+                FROZEN,
+                'backend',
+                'backend-go/tools/replay/r7-manifest.json',
+            ],
+            check=True,
+        )
+        subprocess.run(['tar', '-xf', str(archive), '-C', str(work)], check=True)
+        binary = build_workerd(repo / 'backend-go', work)
+        manifest = json.loads((work / 'backend-go/tools/replay/r7-manifest.json').read_text())
+        report_tools = importlib.import_module('testing.finalization_replay.r7_report')
+
+        with binary.open('rb') as source:
+            harness = Path('testing/finalization_replay')
+            bridge_files = (
+                'gateway_bridge.py',
+                'gateway_v2.py',
+                'ordinary_sync_diag.py',
+                'ordinary_sync_runtime.py',
+                'providers.py',
+            )
+            provenance = {
+                'bridge_revision': FROZEN,
+                'python_revision': FROZEN,
+                'worker_revision': candidate,
+                'candidate_gateway_revision': candidate,
+                'corpus_sha256': CORPUS,
+                'bridge_source_sha256': digest_files(work / 'backend' / harness, bridge_files),
+                'candidate_bridge_source_sha256': digest_files(backend / harness, bridge_files),
+                'worker_binary_sha256': file_digest(source, 'sha256').hexdigest(),
+                'replay_settings': SETTINGS,
+                'hold': 'on',
+                'provider_mode': 'loopback_fixture',
+                'go_admission': {'enabled': False, 'allowlist': []},
+            }
+        sides = {'python': work / 'backend', 'go': backend}
+        assignments = {
+            side: run_process(root, side, 'assignment', binary, payload, env, args.output)
+            for side, root in sides.items()
+        }
+        assignment = report_tools.assignment_report(assignments)
+        write_json(args.output / 'assignment.json', provenance | assignment)
+        observations = report_tools.pair_cases(
+            {
+                side: run_process(root, side, 'lifecycle', binary, payload, env, args.output)
+                for side, root in sides.items()
+            },
+            assignment['cases'],
+        )
+        report = report_tools.gateway_report(observations, manifest['entrypoint_contract'])
+        write_json(args.output / 'gateway-r7.json', provenance | report)
+        for case in observations:
+            for side in sides:
+                case.get(side, {}).pop('gateway_r7', None)
+        write_json(args.output / 'observations.json', provenance | {'cases': observations})
+        print(
+            f"Assignment {assignment['status']} ({len(assignment['cases'])} cases). "
+            f"Gateway measurement {report['measurement_status']} ({len(report['cases'])} cases)."
+        )
+        return 0 if assignment['status'] == 'pass' and report['complete_pairs'] == len(report['cases']) else 2
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--child':
+        backend, side, phase, binary = sys.argv[2:]
+        run_child(Path(backend), side, phase, Path(binary))
+        return 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--corpus', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    return run(parser.parse_args())
+
+
+def _terminate(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, _terminate)
+    sys.exit(main())
