@@ -41,7 +41,7 @@ class OmiBleManager internal constructor(private val application: Application) {
     companion object {
         private const val TAG = "OmiBle"
         private const val RSSI_HISTORY_LIMIT = 120
-        private const val BOND_TIMEOUT_MS = 30000L // 30s: time to answer the system pairing prompt
+        internal const val BOND_TIMEOUT_MS = 30000L // 30s: time to answer the system pairing prompt
         private const val MTU_TIMEOUT_MS = 10000L // bounds an accepted requestMtu that never delivers onMtuChanged
         private const val PREFS_BATTERY = "battery_history"
         private val BATTERY_LEVEL_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
@@ -86,6 +86,8 @@ class OmiBleManager internal constructor(private val application: Application) {
         /** Two fresh links may repair CCCD state; then stop battery-draining retries until an ACK. */
         internal const val CCCD_TIMEOUT_RECONNECT_BUDGET = 2
         internal const val CCCD_TIMEOUT_STATUS = -2
+        /** A read whose reply was still owed when it timed out retired its link. */
+        internal const val READ_TIMEOUT_STATUS = -3
     }
 
     // ── Listener for the foreground service ──
@@ -139,6 +141,18 @@ class OmiBleManager internal constructor(private val application: Application) {
         var timeoutRunnable: Runnable? = null
     }
 
+    private class MtuTimeoutException : Exception("MTU request timed out")
+
+    /**
+     * MTU is link state: one exchange per GATT. Requests made while it runs share
+     * it, and later ones get its answer. A timed-out exchange's reply is still
+     * owed, so no second exchange runs on that link for a late reply to settle.
+     */
+    private class MtuLink(first: (Result<Int>) -> Unit) {
+        val waiters = mutableListOf(first)
+        var answer: Result<Int>? = null
+    }
+
     val connectedGatts = ConcurrentHashMap<String, BluetoothGatt>()
     private val opLock = Any()
     private var nextOpId = 0L
@@ -146,6 +160,7 @@ class OmiBleManager internal constructor(private val application: Application) {
     private val pendingReads = mutableListOf<ActiveGattRead>()
     private var activeMtuRequest: ActiveMtuRequest? = null
     private val pendingMtuRequests = mutableListOf<ActiveMtuRequest>()
+    private val mtuLinks = java.util.IdentityHashMap<BluetoothGatt, MtuLink>()
     internal var gattReadInvoker: (BluetoothGatt, BluetoothGattCharacteristic) -> Boolean = { gatt, c -> gatt.readCharacteristic(c) }
     internal var gattMtuInvoker: (BluetoothGatt, Int) -> Boolean = { gatt, mtu -> gatt.requestMtu(mtu) }
     private val writeCompletions = ConcurrentHashMap<String, (Result<Unit>) -> Unit>()
@@ -157,10 +172,13 @@ class OmiBleManager internal constructor(private val application: Application) {
     private var scanTimeoutRunnable: Runnable? = null
 
     private val gattQueue: ConcurrentLinkedQueue<Runnable> = ConcurrentLinkedQueue()
+    /** The link each queued command belongs to, so teardown drops only that link's commands. */
+    private val commandOwners = java.util.IdentityHashMap<Runnable, BluetoothGatt>()
     @Volatile
     private var isProcessingCommand = false
 
     private var rssiKeepAliveRunnable: Runnable? = null
+    private var rssiKeepAliveAddress: String? = null
     private val rssiKeepAliveInterval = 10_000L // ms; only one low-cost local radio read per interval.
     @Volatile
     var isRssiStreamingEnabled = false
@@ -423,7 +441,7 @@ class OmiBleManager internal constructor(private val application: Application) {
 
     fun closeGatt(address: String) {
         val addr = address.uppercase()
-        cleanupPeripheral(addr)
+        cleanupLink(addr, connectedGatts[addr])
         connectedGatts[addr]?.close()
         connectedGatts.remove(addr)
         lastAudioNotification.forget(addr)
@@ -448,7 +466,7 @@ class OmiBleManager internal constructor(private val application: Application) {
      * awaited, not restarted (a second createBond() can spawn another pair
      * dialog or restart SMP).
      */
-    internal fun secureBond(address: String, completion: (BondOutcome) -> Unit) {
+    internal fun secureBond(address: String, timeoutMs: Long = BOND_TIMEOUT_MS, completion: (BondOutcome) -> Unit) {
         val addr = address.uppercase()
         val gatt = connectedGatts[addr]
         if (gatt == null) {
@@ -476,7 +494,7 @@ class OmiBleManager internal constructor(private val application: Application) {
         synchronized(bondTimeouts) {
             bondTimeouts.put(addr to generation, timeout)?.let { mainHandler.removeCallbacks(it) }
         }
-        mainHandler.postDelayed(timeout, BOND_TIMEOUT_MS)
+        mainHandler.postDelayed(timeout, timeoutMs)
         if (bonding) {
             Log.i(TAG, "secureBond: $addr already bonding, awaiting completion")
             return
@@ -512,7 +530,7 @@ class OmiBleManager internal constructor(private val application: Application) {
         }
         if (!shouldInvoke) return
         op.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-        if (releaseCommand) completeCommand(op.command)
+        if (releaseCommand) completeCommand(op.command) else dropQueuedCommand(op.command)
         op.completion(result)
     }
 
@@ -541,6 +559,8 @@ class OmiBleManager internal constructor(private val application: Application) {
             }
             if (!shouldStart) {
                 settleRead(op, Result.failure(Exception("Peripheral disconnected")), releaseCommand = true)
+                // Settled earlier (a timeout while queued): its command must still give way.
+                completeCommand(op.command)
                 return@Runnable
             }
             if (timeoutMs != null && startTimeoutOnIssue) {
@@ -572,16 +592,19 @@ class OmiBleManager internal constructor(private val application: Application) {
         )
         if (timeoutMs != null) {
             op.timeoutRunnable = Runnable {
-                val release = synchronized(opLock) { activeRead === op }
+                val issued = synchronized(opLock) { activeRead === op && !op.settled }
                 if (!op.settled) onTimeout?.invoke()
-                settleRead(op, Result.failure(Exception(timeoutMessage)), releaseCommand = release)
+                settleRead(op, Result.failure(Exception(timeoutMessage)), releaseCommand = !issued)
+                // An issued read's reply is still owed, and an Android read reply names no
+                // request: it would settle the next read of this link. Retire the link.
+                if (issued && !retireGatt(op.gatt, "Read timed out", READ_TIMEOUT_STATUS)) completeCommand(op.command)
             }
         }
         synchronized(opLock) { pendingReads.add(op) }
         if (timeoutMs != null && !startTimeoutOnIssue) {
             op.timeoutRunnable?.let { mainHandler.postDelayed(it, timeoutMs) }
         }
-        enqueueCommand(command)
+        enqueueCommand(command, gatt)
     }
 
     internal fun readFirmwareDiagnosticsIfDue(address: String, outcome: (FirmwareReadOutcome, String?) -> Unit, completion: (Result<ByteArray>) -> Unit) {
@@ -680,20 +703,55 @@ class OmiBleManager internal constructor(private val application: Application) {
         }
         if (!shouldInvoke) return
         op.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-        if (releaseCommand) completeCommand(op.command)
+        if (releaseCommand) completeCommand(op.command) else dropQueuedCommand(op.command)
         op.completion(result)
     }
 
     /**
-     * Requests an MTU update owned by `(gatt, operation)`. Multiple overlapping
-     * requests (across devices or delayed reconnects) serialize on the command
-     * queue and settle only from a matching `onMtuChanged` for their own `gatt`.
+     * The MTU of `gatt`, negotiated once per link (MtuLink). Exchanges for
+     * different links serialize on the command queue and settle only from a
+     * matching `onMtuChanged` for their own `gatt`.
      */
     internal fun requestMtu(
         address: String,
         gatt: BluetoothGatt,
         mtu: Int,
         timeoutMs: Long = MTU_TIMEOUT_MS,
+        completion: (Result<Int>) -> Unit,
+    ) {
+        lateinit var link: MtuLink
+        val known = synchronized(opLock) {
+            val current = mtuLinks[gatt]
+            when {
+                current == null -> { link = MtuLink(completion); mtuLinks[gatt] = link; null }
+                current.answer != null -> current.answer
+                else -> { current.waiters += completion; return }
+            }
+        }
+        if (known != null) {
+            mainHandler.post { completion(known) }
+            return
+        }
+        exchangeMtu(address, gatt, mtu, timeoutMs) { result ->
+            val waiters = synchronized(opLock) {
+                when {
+                    result.isSuccess -> link.answer = result
+                    result.exceptionOrNull() is MtuTimeoutException ->
+                        link.answer = Result.failure(Exception("MTU exchange timed out; its reply is still owed"))
+                    // Rejected, failed or ended with its link: a later request may try again.
+                    mtuLinks[gatt] === link -> mtuLinks.remove(gatt)
+                }
+                link.waiters.toList().also { link.waiters.clear() }
+            }
+            waiters.forEach { it(result) }
+        }
+    }
+
+    private fun exchangeMtu(
+        address: String,
+        gatt: BluetoothGatt,
+        mtu: Int,
+        timeoutMs: Long,
         completion: (Result<Int>) -> Unit,
     ) {
         val addr = address.uppercase()
@@ -707,6 +765,7 @@ class OmiBleManager internal constructor(private val application: Application) {
             }
             if (!shouldStart) {
                 settleMtu(op, Result.failure(Exception("Peripheral disconnected")), releaseCommand = true)
+                completeCommand(op.command)
                 return@Runnable
             }
             op.timeoutRunnable?.let { mainHandler.postDelayed(it, timeoutMs) }
@@ -732,10 +791,10 @@ class OmiBleManager internal constructor(private val application: Application) {
         )
         op.timeoutRunnable = Runnable {
             val release = synchronized(opLock) { activeMtuRequest === op }
-            settleMtu(op, Result.failure(Exception("MTU request timed out")), releaseCommand = release)
+            settleMtu(op, Result.failure(MtuTimeoutException()), releaseCommand = release)
         }
         synchronized(opLock) { pendingMtuRequests.add(op) }
-        enqueueCommand(command)
+        enqueueCommand(command, gatt)
     }
 
     fun writeCharacteristic(
@@ -767,7 +826,7 @@ class OmiBleManager internal constructor(private val application: Application) {
             }
         }
 
-        enqueueCommand {
+        enqueueCommand(gatt) {
             ringReadDiagnostics.requested(addr, gatt, characteristicUuid, data)
             @Suppress("deprecation")
             val success = if (Build.VERSION.SDK_INT >= 33) {
@@ -813,7 +872,7 @@ class OmiBleManager internal constructor(private val application: Application) {
         scheduleTimeout = { mainHandler.postDelayed(it, CCCD_ACK_TIMEOUT_MS) },
         cancelTimeout = { mainHandler.removeCallbacks(it) },
         completeCommand = { completeCommand(it) },
-        retireConnection = { retireGatt(it) },
+        retireConnection = { retireGatt(it, "CCCD ACK timed out", CCCD_TIMEOUT_STATUS) },
         onAcknowledged = {
             val addr = it.device.address.uppercase()
             if (cccdReconnectPolicy.onAcknowledged(addr)) flutterApi?.onCaptureHealth(addr, "null") {}
@@ -859,23 +918,25 @@ class OmiBleManager internal constructor(private val application: Application) {
             }
         }
         write = cccdWrites.register(gatt, descriptor, command, completion)
-        enqueueCommand(command)
+        enqueueCommand(command, gatt)
     }
 
-    private fun retireGatt(gatt: BluetoothGatt) {
+    /** Ends the current link [gatt] whose state is ambiguous; false when it is not current. */
+    private fun retireGatt(gatt: BluetoothGatt, reason: String, status: Int): Boolean {
         val addr = gatt.device.address.uppercase()
-        if (!connectedGatts.remove(addr, gatt)) return
-        Log.w(TAG, "CCCD ACK timed out for $addr; retiring GATT")
-        cleanupPeripheral(addr)
+        if (!connectedGatts.remove(addr, gatt)) return false
+        Log.w(TAG, "$reason for $addr; retiring GATT")
+        cleanupLink(addr, gatt)
         try { gatt.disconnect() } catch (e: Exception) { Log.w(TAG, "GATT disconnect failed: ${e.message}") }
         try { gatt.close() } catch (e: Exception) { Log.w(TAG, "GATT close failed: ${e.message}") }
         // The managed service retains reconnect policy, including user-disconnect guards.
-        connectionListener?.onGattDisconnected(addr, gatt.hashCode(), CCCD_TIMEOUT_STATUS)
+        connectionListener?.onGattDisconnected(addr, gatt.hashCode(), status)
+        return true
     }
 
     private val discoveryFailureRetire = DiscoveryFailureRetire<BluetoothGatt>(
         releaseTrackedLink = { gatt -> connectedGatts.remove(gatt.device.address.uppercase(), gatt) },
-        cleanupPeripheral = { cleanupPeripheral(it) },
+        cleanupLink = { gatt, address -> cleanupLink(address, gatt) },
         disconnectLink = { it.disconnect() },
         closeLink = { it.close() },
         onTeardownError = { stage, e -> Log.w(TAG, "Discovery retire $stage failed: ${e.message}") },
@@ -908,6 +969,7 @@ class OmiBleManager internal constructor(private val application: Application) {
         }
         synchronized(this) {
             rssiKeepAliveRunnable = runnable
+            rssiKeepAliveAddress = normalizedAddress
             connectedGatts[normalizedAddress]?.let { gatt ->
                 gatt.readRemoteRssi()
                 mainHandler.postDelayed(runnable, rssiKeepAliveInterval)
@@ -923,6 +985,13 @@ class OmiBleManager internal constructor(private val application: Application) {
         synchronized(this) {
             rssiKeepAliveRunnable?.let { mainHandler.removeCallbacks(it) }
             rssiKeepAliveRunnable = null
+            rssiKeepAliveAddress = null
+        }
+    }
+
+    private fun stopRssiKeepAliveFor(address: String) {
+        synchronized(this) {
+            if (rssiKeepAliveAddress == address) stopRssiKeepAlive()
         }
     }
 
@@ -945,10 +1014,37 @@ class OmiBleManager internal constructor(private val application: Application) {
 
     // ── Command queue ──
 
+    /** Queues [command]; with an [owner], teardown of that link drops it. */
     @Synchronized
-    fun enqueueCommand(command: Runnable) {
+    fun enqueueCommand(command: Runnable, owner: BluetoothGatt? = null) {
+        if (owner != null) commandOwners[command] = owner
         gattQueue.add(command)
         processNextCommand()
+    }
+
+    fun enqueueCommand(owner: BluetoothGatt, command: () -> Unit) = enqueueCommand(Runnable(command), owner)
+
+    /** A settled operation's command leaves the queue; one already running gives way when it runs. */
+    @Synchronized
+    private fun dropQueuedCommand(command: Runnable) {
+        if (ownsCommand(command)) return
+        if (gattQueue.remove(command)) commandOwners.remove(command)
+    }
+
+    /** Drops every queued command of [gatt]; another link's commands keep their place. */
+    @Synchronized
+    private fun dropCommands(gatt: BluetoothGatt) {
+        val owned = commandOwners.entries.filter { it.value === gatt }.map { it.key }
+        if (owned.isEmpty()) return
+        val head = gattQueue.peek()
+        for (command in owned) {
+            gattQueue.remove(command)
+            commandOwners.remove(command)
+        }
+        if (head != null && owned.any { it === head }) {
+            isProcessingCommand = false
+            processNextCommand()
+        }
     }
 
     @Synchronized
@@ -986,7 +1082,7 @@ class OmiBleManager internal constructor(private val application: Application) {
     }
 
     private fun advanceCommand() {
-        gattQueue.poll()
+        gattQueue.poll()?.let { commandOwners.remove(it) }
         isProcessingCommand = false
         processNextCommand()
     }
@@ -1011,21 +1107,30 @@ class OmiBleManager internal constructor(private val application: Application) {
     }
 
     fun cleanupPeripheral(address: String) {
-        // Clear ownership before callbacks can enqueue work for a replacement link.
-        gattQueue.clear()
-        isProcessingCommand = false
         val addr = address.uppercase()
+        cleanupLink(addr, connectedGatts[addr])
+    }
+
+    /**
+     * Ends the work of one link: its queued commands, reads, MTU exchange and CCCD
+     * writes. Another device's work, and a replacement link's, keep their place.
+     */
+    private fun cleanupLink(addr: String, gatt: BluetoothGatt?) {
+        // Clear ownership before callbacks can enqueue work for a replacement link.
+        if (gatt != null) dropCommands(gatt)
         servicesDiscoveredFor.remove(addr)
-        stopRssiKeepAlive()
+        stopRssiKeepAliveFor(addr)
         // Only this peripheral's bond wait and timeout end; another device's continues.
         finishBond(addr, BondOutcome.DISCONNECTED)
         cancelBondTimeoutsFor(addr)
 
+        fun ended(opGatt: BluetoothGatt, opAddress: String) = if (gatt != null) opGatt === gatt else opAddress == addr
         val readsToFail: List<ActiveGattRead>
         val mtusToFail: List<ActiveMtuRequest>
         synchronized(opLock) {
-            readsToFail = pendingReads.filter { it.address == addr }
-            mtusToFail = pendingMtuRequests.filter { it.address == addr }
+            readsToFail = pendingReads.filter { ended(it.gatt, it.address) }
+            mtusToFail = pendingMtuRequests.filter { ended(it.gatt, it.address) }
+            if (gatt != null) mtuLinks.remove(gatt)
         }
         readsToFail.forEach { settleRead(it, Result.failure(Exception("Peripheral disconnected")), releaseCommand = false) }
         mtusToFail.forEach { settleMtu(it, Result.failure(Exception("Peripheral disconnected")), releaseCommand = false) }
@@ -1034,7 +1139,7 @@ class OmiBleManager internal constructor(private val application: Application) {
             writeCompletions.remove(key)?.invoke(Result.failure(Exception("Peripheral disconnected")))
         }
 
-        cccdWrites.failAll(Exception("Peripheral disconnected"))
+        if (gatt != null) cccdWrites.failConnection(gatt, Exception("Peripheral disconnected"))
     }
 
     // ── Battery history ──
@@ -1120,7 +1225,7 @@ class OmiBleManager internal constructor(private val application: Application) {
                     ringReadDiagnostics.connected(address, gatt)
 
                     // Discover services
-                    enqueueCommand {
+                    enqueueCommand(gatt) {
                         if (!gatt.discoverServices()) {
                             Log.e(TAG, "discoverServices returned false for $address")
                             completeCommand()
@@ -1132,7 +1237,7 @@ class OmiBleManager internal constructor(private val application: Application) {
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     Log.i(TAG, "Disconnected from $address (status=$status, gattHash=${gatt.hashCode()})")
-                    cleanupPeripheral(address)
+                    cleanupLink(address, gatt)
 
                     // Notify the connection owner with GATT hash for stale callback rejection
                     connectionListener?.onGattDisconnected(address, gatt.hashCode(), status)

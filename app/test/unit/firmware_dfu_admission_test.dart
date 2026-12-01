@@ -168,6 +168,7 @@ class _FakeUpdateManager extends mcumgr.FirmwareUpdateManager {
 class _FakeUpdateManagerFactory extends mcumgr.UpdateManagerFactory {
   final _FakeUpdateManager Function(int index, String deviceId) builder;
   final List<_FakeUpdateManager> created = [];
+  final List<String> keys = [];
 
   _FakeUpdateManagerFactory(this.builder);
 
@@ -175,9 +176,25 @@ class _FakeUpdateManagerFactory extends mcumgr.UpdateManagerFactory {
   Future<mcumgr.FirmwareUpdateManager> getUpdateManager(String deviceId) async {
     final manager = builder(created.length, deviceId);
     created.add(manager);
+    keys.add(deviceId);
     return manager;
   }
 }
+
+/// An SMP image list as a pendant answers it.
+final _imageList = [
+  mcumgr.ImageSlot(
+    image: 0,
+    slot: 0,
+    version: '3.0.21',
+    hash: Uint8List(32),
+    bootable: true,
+    pending: false,
+    confirmed: true,
+    active: true,
+    permanent: false,
+  ),
+];
 
 class _TestDeviceProvider extends DeviceProvider {
   final _revisions = StreamController<FirmwareRevisionObservation>.broadcast(sync: true);
@@ -196,9 +213,13 @@ class _TestDeviceProvider extends DeviceProvider {
     _revisions.add((deviceId: deviceId, version: version));
   }
 
+  /// Completes when the app's link has been released (the handoff).
+  Future<void> handoff = Future.value();
+
   @override
   Future<void> prepareDFU() async {
     prepareCalls++;
+    await handoff;
   }
 
   @override
@@ -276,7 +297,6 @@ void main() {
   tearDown(() {
     debugMcuUpdateManagerFactory = null;
     debugProcessMcuZipFile = null;
-    debugDfuPrepareDelay = null;
     debugMcuSmpRetryDelays = null;
     debugMcuSmpReadinessTimeout = null;
     debugLatestFirmwareLookup = null;
@@ -334,7 +354,7 @@ void main() {
             if (index < 2) {
               throw Exception('Insufficient encryption during SMP CCC subscription');
             }
-            return const [];
+            return _imageList;
           },
           onUpdate: (manager, images, config) async {
             scheduleMicrotask(() {
@@ -352,7 +372,6 @@ void main() {
       debugProcessMcuZipFile = (_) async => [
             mcumgr.Image(image: 0, data: Uint8List.fromList([1, 2, 3]))
           ];
-      debugDfuPrepareDelay = Duration.zero;
       debugMcuSmpRetryDelays = const [Duration.zero, Duration.zero, Duration.zero];
 
       final provider = _TestDeviceProvider();
@@ -382,6 +401,11 @@ void main() {
       expect(factory.created[2].readImageListCalls, 1);
       expect(factory.created[2].updateCalls, 1);
       expect(factory.created[2].lastConfiguration?.firmwareUpgradeMode, FirmwareUpgradeMode.confirmOnly);
+      // Settings hold the bond, identity and app settings: an update never erases them.
+      expect(factory.created[2].lastConfiguration?.eraseAppSettings, isFalse);
+      // Each attempt has its own native manager, so its events stay its own.
+      expect(factory.keys.toSet().length, 3);
+      expect(factory.keys.every((k) => k.startsWith('${device.id}#')), isTrue);
       expect(state.isVerifying, isTrue);
       expect(state.awaitingPostUpgradePairing, isTrue);
       expect(state.updateFailure, isNull);
@@ -397,12 +421,13 @@ void main() {
     testWidgets('retries pre-upload SMP stream errors on a fresh manager', (tester) async {
       final factory = _FakeUpdateManagerFactory((index, _) {
         return _FakeUpdateManager(
-          onReadImageList: () async => const [],
+          onReadImageList: () async => _imageList,
           onUpdate: (manager, images, config) async {
             scheduleMicrotask(() {
               if (index == 0) {
                 manager.emitState(mcumgr.FirmwareUpgradeState.validate);
-                manager.emitError('SMP notification setup failed');
+                manager.emitError(const mcumgr.McuUpdateFailure(
+                    'SMP notification setup failed', mcumgr.FirmwareUpgradeState.validate));
               } else {
                 manager.emitState(mcumgr.FirmwareUpgradeState.upload);
                 manager.emitState(mcumgr.FirmwareUpgradeState.success);
@@ -416,7 +441,6 @@ void main() {
       debugProcessMcuZipFile = (_) async => [
             mcumgr.Image(image: 0, data: Uint8List.fromList([1, 2, 3]))
           ];
-      debugDfuPrepareDelay = Duration.zero;
       debugMcuSmpRetryDelays = const [Duration.zero, Duration.zero];
 
       final provider = _TestDeviceProvider();
@@ -453,12 +477,13 @@ void main() {
     testWidgets('does not retry after upload has started', (tester) async {
       final factory = _FakeUpdateManagerFactory((index, _) {
         return _FakeUpdateManager(
-          onReadImageList: () async => const [],
+          onReadImageList: () async => _imageList,
           onUpdate: (manager, images, config) async {
             scheduleMicrotask(() {
               manager.emitState(mcumgr.FirmwareUpgradeState.upload);
               manager.emitProgress(512, 4096);
-              manager.emitError('link dropped mid-upload');
+              manager.emitError(
+                  const mcumgr.McuUpdateFailure('link dropped mid-upload', mcumgr.FirmwareUpgradeState.upload));
             });
           },
         );
@@ -468,7 +493,6 @@ void main() {
       debugProcessMcuZipFile = (_) async => [
             mcumgr.Image(image: 0, data: Uint8List.fromList([1, 2, 3]))
           ];
-      debugDfuPrepareDelay = Duration.zero;
       debugMcuSmpRetryDelays = const [Duration.zero, Duration.zero];
 
       final provider = _TestDeviceProvider();
@@ -505,7 +529,6 @@ void main() {
       debugProcessMcuZipFile = (_) async => [
             mcumgr.Image(image: 0, data: Uint8List.fromList([1, 2, 3]))
           ];
-      debugDfuPrepareDelay = Duration.zero;
       debugMcuSmpRetryDelays = const [Duration.zero, Duration.zero];
 
       final provider = _TestDeviceProvider();
@@ -532,6 +555,128 @@ void main() {
       expect(state.updateFailure, FirmwareUpdateFailure.install);
       expect(state.isInstalling, isFalse);
     });
+
+    Future<_MixinHarnessState> pumpHarness(WidgetTester tester, _TestDeviceProvider provider) async {
+      final key = GlobalKey<_MixinHarnessState>();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<DeviceProvider>.value(
+          value: provider,
+          child: MaterialApp(home: _MixinHarness(key: key, offeredVersion: '3.0.25')),
+        ),
+      );
+      return key.currentState!;
+    }
+
+    void useImages() {
+      debugProcessMcuZipFile = (_) async => [
+            mcumgr.Image(image: 0, data: Uint8List.fromList([1, 2, 3]))
+          ];
+      debugMcuSmpRetryDelays = const [Duration.zero, Duration.zero];
+    }
+
+    testWidgets('a missing or empty image list is not readiness', (tester) async {
+      final factory = _FakeUpdateManagerFactory((index, _) {
+        return _FakeUpdateManager(
+          onReadImageList: () async => index == 0
+              ? null
+              : index == 1
+                  ? const <mcumgr.ImageSlot>[]
+                  : _imageList,
+          onUpdate: (manager, images, config) async {
+            scheduleMicrotask(() => manager.emitState(mcumgr.FirmwareUpgradeState.success));
+          },
+        );
+      });
+      debugMcuUpdateManagerFactory = factory;
+      useImages();
+      final provider = _TestDeviceProvider();
+      addTearDown(provider.dispose);
+      final state = await pumpHarness(tester, provider);
+      await tester.runAsync(() => state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path));
+      await tester.pump();
+
+      expect(factory.created.length, 3);
+      expect(factory.created[0].updateCalls + factory.created[1].updateCalls, 0);
+      expect(factory.created[2].updateCalls, 1);
+      expect(state.updateFailure, isNull);
+    });
+
+    testWidgets('a failure the native side places in upload is not retried, whatever Dart saw', (tester) async {
+      final factory = _FakeUpdateManagerFactory((index, _) {
+        return _FakeUpdateManager(
+          onReadImageList: () async => _imageList,
+          onUpdate: (manager, images, config) async {
+            // No state event reached Dart before the failure.
+            scheduleMicrotask(() =>
+                manager.emitError(const mcumgr.McuUpdateFailure('link dropped', mcumgr.FirmwareUpgradeState.upload)));
+          },
+        );
+      });
+      debugMcuUpdateManagerFactory = factory;
+      useImages();
+      final provider = _TestDeviceProvider();
+      addTearDown(provider.dispose);
+      final state = await pumpHarness(tester, provider);
+      await tester.runAsync(() => state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path));
+      await tester.pump();
+
+      expect(factory.created.length, 1);
+      expect(state.updateFailure, FirmwareUpdateFailure.install);
+    });
+
+    testWidgets('a failure without a native state is not retried', (tester) async {
+      final factory = _FakeUpdateManagerFactory((index, _) {
+        return _FakeUpdateManager(
+          onReadImageList: () async => _imageList,
+          onUpdate: (manager, images, config) async {
+            scheduleMicrotask(() {
+              manager.emitState(mcumgr.FirmwareUpgradeState.validate);
+              manager.emitError('SMP setup failed');
+            });
+          },
+        );
+      });
+      debugMcuUpdateManagerFactory = factory;
+      useImages();
+      final provider = _TestDeviceProvider();
+      addTearDown(provider.dispose);
+      final state = await pumpHarness(tester, provider);
+      await tester.runAsync(() => state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path));
+      await tester.pump();
+
+      expect(factory.created.length, 1);
+      expect(state.updateFailure, FirmwareUpdateFailure.install);
+    });
+
+    testWidgets('the update starts once the app has released the link, not after a timer', (tester) async {
+      final factory = _FakeUpdateManagerFactory((index, _) {
+        return _FakeUpdateManager(
+          onReadImageList: () async => _imageList,
+          onUpdate: (manager, images, config) async {
+            scheduleMicrotask(() => manager.emitState(mcumgr.FirmwareUpgradeState.success));
+          },
+        );
+      });
+      debugMcuUpdateManagerFactory = factory;
+      useImages();
+      final provider = _TestDeviceProvider();
+      addTearDown(provider.dispose);
+      final state = await pumpHarness(tester, provider);
+      await tester.runAsync(() async {
+        final released = Completer<void>();
+        provider.handoff = released.future;
+        final update = state.startMCUDfu(cv1Device(), zipFilePath: fakeZipFile.path);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(factory.created, isEmpty); // the app still holds the link
+        released.complete();
+        final started = DateTime.now();
+        while (factory.created.isEmpty && DateTime.now().difference(started) < const Duration(milliseconds: 500)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(factory.created.length, 1); // right after the release
+        await update;
+      });
+    });
   });
 
   group('FirmwareUpdate post-upgrade tap guidance', () {
@@ -543,7 +688,7 @@ void main() {
       var guidanceVisibleWhenResetCalled = false;
       final factory = _FakeUpdateManagerFactory((index, _) {
         return _FakeUpdateManager(
-          onReadImageList: () async => const [],
+          onReadImageList: () async => _imageList,
           onUpdate: (manager, images, config) async {
             scheduleMicrotask(() {
               manager.emitState(mcumgr.FirmwareUpgradeState.upload);
@@ -557,7 +702,6 @@ void main() {
       debugProcessMcuZipFile = (_) async => [
             mcumgr.Image(image: 0, data: Uint8List.fromList([1, 2, 3]))
           ];
-      debugDfuPrepareDelay = Duration.zero;
       debugMcuSmpRetryDelays = const [Duration.zero];
       debugLatestFirmwareLookup = ({
         required String deviceModelNumber,
@@ -627,7 +771,7 @@ void main() {
     testWidgets('omits tap-to-pair guidance when already upgrading from bonded >= 3.0.25', (tester) async {
       final factory = _FakeUpdateManagerFactory((index, _) {
         return _FakeUpdateManager(
-          onReadImageList: () async => const [],
+          onReadImageList: () async => _imageList,
           onUpdate: (manager, images, config) async {
             scheduleMicrotask(() {
               manager.emitState(mcumgr.FirmwareUpgradeState.upload);
@@ -641,7 +785,6 @@ void main() {
       debugProcessMcuZipFile = (_) async => [
             mcumgr.Image(image: 0, data: Uint8List.fromList([1, 2, 3]))
           ];
-      debugDfuPrepareDelay = Duration.zero;
       debugMcuSmpRetryDelays = const [Duration.zero];
       debugLatestFirmwareLookup = ({
         required String deviceModelNumber,

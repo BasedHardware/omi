@@ -239,27 +239,38 @@ int settings_load_subtree_direct(const char *subtree, settings_load_direct_cb cb
 static int handler_calls, commits;
 int settings_name_steq(const char *name, const char *key, const char **next)
 {
-    (void) next;
+    if (next != NULL) {
+        *next = NULL;
+    }
     size_t n = strlen(key);
-    return strncmp(name, key, n) == 0 && (name[n] == '\0' || name[n] == '/');
-}
-
-int settings_call_set_handler(const char *name,
-                              size_t len,
-                              settings_read_cb read_cb,
-                              void *read_cb_arg,
-                              const struct settings_load_arg *load_arg)
-{
-    if (load_arg != NULL && load_arg->subtree != NULL && !settings_name_steq(name, load_arg->subtree, NULL)) {
+    if (strncmp(name, key, n) != 0) {
         return 0;
     }
-    uint8_t value[200];
-    (void) read_cb(read_cb_arg, value, len < sizeof(value) ? len : sizeof(value));
-    handler_calls++;
-    if (load_arg != NULL && load_arg->cb != NULL) {
-        return load_arg->cb(name, len, read_cb, read_cb_arg, load_arg->param);
+    if (name[n] == '/') {
+        if (next != NULL) {
+            *next = name + n + 1;
+        }
+        return 1;
     }
+    return name[n] == '\0';
+}
+
+/* A catch-all handler: the host's own loading is modelled by reboot(). */
+static int count_set(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+    (void) key;
+    uint8_t value[200];
+    (void) read_cb(cb_arg, value, len < sizeof(value) ? len : sizeof(value));
+    handler_calls++;
     return 0;
+}
+
+static struct settings_handler_static catch_all = {.name = "", .h_set = count_set};
+
+struct settings_handler_static *settings_parse_and_lookup(const char *name, const char **next)
+{
+    *next = name;
+    return &catch_all;
 }
 
 int settings_commit_subtree(const char *subtree)

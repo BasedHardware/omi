@@ -135,7 +135,8 @@ Stable discovery has no token or channel, so an audience never admits a release 
 
 Set `blocked:true` in the same block to stop all new offers, even at 100%.
 The stable and exact-version endpoints also honor the block. Stable discovery
-excludes partial rollouts because it has no device identifier. Explicit version
+excludes partial rollouts; it uses `device_id` only as an encrypted-link
+release's unit evidence, never as a cohort key. Explicit version
 requests ignore `rollout_percent` for support and emergency reverts, but return
 404 for a blocked release. This cannot cancel an in-progress download/install or
 recall a cached/direct asset URL. Release metadata is normally cached for five
@@ -155,20 +156,37 @@ Every offer path enforces both, a named version included.
 - Publish dark: the workflow publishes 3.0.25 and later at `rollout_percent:0`,
   on the emergency path too, and the release body generator never writes
   `rollout_stage` or the unit allowlists.
-- Pilot, edited into the body by hand: `allow_uid_sha256` (the owner) and a unit
-  allowlist, `allow_device_sha256` (hashed DIS serial) or
+- One block: the body has exactly one `KEY_VALUE` block, each policy key once
+  (a case variant counts as a repeat), LF line breaks only, and the tag's
+  version equals `release_firmware_version`. Anything else is never offered.
+  Check every body before publishing or editing it:
+  `python3 omi/firmware/scripts/ci/cv1_release.py check-body --tag Omi_CV1_v<ver> --body <file>`
+  (`publish` runs the same check).
+- Pilot at 0%, by jig receipt, edited into the body by hand: `allow_uid_sha256`
+  (the owner) and a unit allowlist, `allow_device_sha256` (hashed DIS serial) or
   `allow_peripheral_sha256`. Both must match. 3.0.21 has no DIS serial, so the
   app also sends `peripheral_id`: the SHA-256 of the Bluetooth identifier it
-  connects to, lowercased (Android: the identity address; iOS: the CoreBluetooth
-  identifier, which differs per phone, so list each owner phone).
-  `peripheral_id` never places a unit in a percentage cohort.
+  connects to, lowercased (Android: the address the app observed; iOS: the
+  CoreBluetooth identifier, which differs per phone, so record each owner
+  iPhone's identifier as its own entry). List a unit only after both target
+  phones have shown its actual 3.0.21 request (`peripheral_id` from that phone)
+  and the jig has measured its loader. `peripheral_id` never places a unit in a
+  percentage cohort.
 - Loader receipt: 3.0.21 cannot report its loader, so the jig measurement goes in
-  `measured_bootloader_sha256:<unit>=<loader sha256>`, keyed by the same unit
-  hashes. A unit listed twice, or a request whose serial and peripheral
-  identities carry different measurements, gets nothing.
+  `measured_bootloader_sha256:<unit>=<loader sha256>`, one entry per listed
+  identity, each with the same physically measured loader. A receipt counts only
+  for the identity that matched the allowlist; a receipt for the request's other
+  identity can only refuse. A unit listed twice, or a unit whose identities or
+  own report disagree about its loader, gets nothing. `check-body` refuses an
+  `allow_peripheral_sha256` entry without its receipt.
 - Ramp: only after the pilot checklist passes, add `rollout_stage:ramp` and raise
   `rollout_percent`. Without it the release reaches only the pilot, whatever the
-  percentage; a percentage other than 0 or an unknown stage reaches nobody.
+  percentage; a percentage other than 0 or an unknown stage reaches nobody. The
+  ramp reaches only units that send a serial (`device_id`), at every percentage
+  including 100%, on a loader the unit reports or the jig measured for that
+  serial, from app builds at or above the tested store floors. A unit without a
+  serial (3.0.21) is never offered 3.0.25 outside the pilot: unmeasured units
+  stay out, 100% included.
 
 The jig receipt for each pilot unit records the signed artifact's SHA-256, the
 unit's Bluetooth identity address, the CoreBluetooth identifier each owner

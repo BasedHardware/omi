@@ -12,7 +12,7 @@ class DiscoveryFailureRetireTest {
         val events = mutableListOf<String>()
         val retire = DiscoveryFailureRetire<Any>(
             releaseTrackedLink = { owned.remove(it) },
-            cleanupPeripheral = { events.add("cleanup:$it") },
+            cleanupLink = { _, address -> events.add("cleanup:$address") },
             disconnectLink = {
                 if (failDisconnect) throw IllegalStateException("stack refused") else events.add("disconnect")
             },

@@ -58,6 +58,32 @@ internal object SecureLinkPolicy {
         else -> BondOutcome.FAILED
     }
 
+    /**
+     * A first enrollment (no bond on this phone) can retry for as long as the
+     * pendant's pairing window stays open after the tap the app prompts for
+     * (PAIRING_WINDOW_NORMAL_MS in the firmware).
+     */
+    const val FIRST_ENROLLMENT_RETRY_MS = 120_000L
+
+    /**
+     * The end of this link's first-enrollment window: started by the first attempt
+     * without a bond, kept across its retries, and none once the phone holds a bond.
+     */
+    fun enrollmentDeadline(current: Long?, bondState: Int, now: Long): Long? =
+        if (bondState == BOND_STATE_BONDED) null else current ?: (now + FIRST_ENROLLMENT_RETRY_MS)
+
+    /**
+     * Whether a pairing failure still reconnects. A pendant whose pairing window is
+     * closed refuses the bond until the prompted tap opens it, so during a first
+     * enrollment that refusal retries; a cancelled prompt, or the window's end, does not.
+     */
+    fun retriesPairingFailure(reason: String?, enrollingUntil: Long?, now: Long): Boolean =
+        reason == "pairing_refused" && enrollingUntil != null && now < enrollingUntil
+
+    /** How long one bond attempt waits: a first enrollment waits out its window. */
+    fun bondTimeoutMs(enrollingUntil: Long?, now: Long, defaultMs: Long): Long =
+        if (enrollingUntil == null) defaultMs else maxOf(defaultMs, enrollingUntil - now)
+
     /** Disconnect reason for Flutter, or null when the link should just reconnect. */
     fun pairingFailureReason(outcome: BondOutcome): String? = when (outcome) {
         BondOutcome.REFUSED -> "pairing_refused"

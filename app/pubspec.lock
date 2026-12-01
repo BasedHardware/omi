@@ -1359,10 +1359,9 @@ packages:
   mcumgr_flutter:
     dependency: "direct main"
     description:
-      name: mcumgr_flutter
-      sha256: e19a5c420bdc20c831ffc4673a01b8fb1825fb3f42524cfc454a9862b20453f2
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/mcumgr_flutter"
+      relative: true
+    source: path
     version: "0.4.2"
   meta:
     dependency: transitive

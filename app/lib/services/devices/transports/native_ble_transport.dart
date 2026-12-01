@@ -76,6 +76,11 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   // must replay it (native kept the link), while a successful one discards it.
   bool _releasePending = false;
   List<BleService>? _readyWhileReleasing;
+
+  /// Bumped by every [connect] and [disconnect] from above. Work that awaited
+  /// native across one of them (retiring a refused link) belongs to an attempt
+  /// that is no longer this transport's.
+  int _attemptEpoch = 0;
   Timer? _audioLivenessTimer;
   int _audioSilenceResubscribes = 0;
   int _subscriptionGeneration = 0;
@@ -122,6 +127,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   Future<void> connect() => _connectInFlight ??= _connect().whenComplete(() => _connectInFlight = null);
 
   Future<void> _connect() async {
+    _attemptEpoch++;
     hasRetryableConnectFailure = true;
     if (_state == DeviceTransportState.connected && await isConnected()) return;
 
@@ -164,6 +170,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
 
   @override
   Future<void> disconnect() async {
+    _attemptEpoch++;
     if (_deviceReadyCompleter case final completer? when !completer.isCompleted) {
       completer.completeError('unmanaged');
     }
@@ -520,11 +527,13 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     if (retry >= secureLinkRetryDelays.length) {
       if (generation != _linkGeneration || _nativeReleased) return;
       Logger.debug('[NativeBleTransport] retiring a link the gate kept refusing');
+      final epoch = _attemptEpoch;
       try {
-        // The unmanage reports its own disconnect; only an explicit disconnect()
-        // from above stops the fresh connect.
+        // The unmanage reports its own disconnect. A connect() or disconnect()
+        // from above while it was pending owns the peripheral now: the fresh
+        // connect is theirs, never adopted here.
         await _hostApi.unmanageDevice(_peripheralUuid);
-        if (!_nativeReleased) await _hostApi.manageDevice(_peripheralUuid, requiresBond);
+        if (epoch == _attemptEpoch && !_nativeReleased) await _hostApi.manageDevice(_peripheralUuid, requiresBond);
       } catch (e) {
         Logger.debug('[NativeBleTransport] retiring the refused link failed: $e');
       }

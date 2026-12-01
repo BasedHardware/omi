@@ -24,7 +24,7 @@ static int failures;
 
 #define NAMECNT 0x8000U
 #define OFFSET 0x4000U
-#define SLOTS 64
+#define SLOTS 256
 
 struct entry {
     bool used;
@@ -47,6 +47,8 @@ static char handled[8][32];
 static uint8_t handled_value[8][96];
 static ssize_t handled_len[8];
 static int stop_direct_after;
+static int direct_result;       /* what direct_cb returns once it stops the load */
+static const char *reject_name; /* the handler rejects this record */
 
 static struct entry *slot(uint16_t id, bool create)
 {
@@ -154,29 +156,39 @@ int settings_save_one(const char *name, const void *value, size_t val_len)
 
 int settings_name_steq(const char *name, const char *key, const char **next)
 {
-    (void) next;
+    if (next != NULL) {
+        *next = NULL;
+    }
     size_t n = strlen(key);
-    return strncmp(name, key, n) == 0 && (name[n] == '\0' || name[n] == '/');
-}
-
-int settings_call_set_handler(const char *name,
-                              size_t len,
-                              settings_read_cb read_cb,
-                              void *read_cb_arg,
-                              const struct settings_load_arg *load_arg)
-{
-    if (load_arg != NULL && load_arg->subtree != NULL && !settings_name_steq(name, load_arg->subtree, NULL)) {
+    if (strncmp(name, key, n) != 0) {
         return 0;
     }
+    if (name[n] == '/') {
+        if (next != NULL) {
+            *next = name + n + 1;
+        }
+        return 1;
+    }
+    return name[n] == '\0';
+}
+
+/* One catch-all handler records what a load applies: the full record name (the
+ * fake lookup passes it whole) and the bytes it reads. */
+static int record_set(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
     int i = handler_calls < 8 ? handler_calls : 7;
     handler_calls++;
-    snprintf(handled[i], sizeof(handled[i]), "%s", name);
-    handled_len[i] = read_cb(read_cb_arg, handled_value[i], len < sizeof(handled_value[i]) ? len : 0);
-    if (load_arg != NULL && load_arg->cb != NULL) {
-        direct_calls++;
-        return load_arg->cb(name, len, read_cb, read_cb_arg, load_arg->param);
-    }
-    return 0; /* the settings core ignores handler errors */
+    snprintf(handled[i], sizeof(handled[i]), "%s", key);
+    handled_len[i] = read_cb(cb_arg, handled_value[i], len < sizeof(handled_value[i]) ? len : 0);
+    return reject_name != NULL && strcmp(key, reject_name) == 0 ? -EINVAL : 0;
+}
+
+static struct settings_handler_static catch_all = {.name = "", .h_set = record_set};
+
+struct settings_handler_static *settings_parse_and_lookup(const char *name, const char **next)
+{
+    *next = name;
+    return &catch_all;
 }
 
 int settings_commit_subtree(const char *subtree)
@@ -205,11 +217,12 @@ int settings_load_subtree_direct(const char *subtree, settings_load_direct_cb cb
 static int direct_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg, void *param)
 {
     (void) key;
-    (void) len;
-    (void) read_cb;
-    (void) cb_arg;
     (void) param;
-    return direct_calls >= stop_direct_after ? 1 : 0;
+    uint8_t bytes[96];
+    int i = handler_calls < 8 ? handler_calls : 7;
+    handler_calls++;
+    handled_len[i] = read_cb(cb_arg, bytes, len < sizeof(bytes) ? len : 0);
+    return ++direct_calls >= stop_direct_after ? direct_result : 0;
 }
 
 static void reset(void)
@@ -220,6 +233,8 @@ static void reset(void)
     dst = NULL;
     stock_loads = commits = handler_calls = direct_calls = 0;
     stop_direct_after = 1000;
+    direct_result = 1;
+    reject_name = NULL;
     last_commit[0] = '\0';
 }
 
@@ -387,14 +402,52 @@ static void test_loads(void)
     clear_faults();
     CHECK(owner_store_intact());
 
-    /* A value that read on the first pass fails when its handler reads it:
-     * the error comes back and the commit does not run. */
+    /* Every record is read once: a value that would fail on a second read is
+     * applied from the staged bytes, so the load completes as one snapshot. */
     owner_store();
     fail(0x8002 + OFFSET, EIO);
     slot(0x8002 + OFFSET, false)->fail_after = 1;
-    CHECK(bond_store_load_subtree("bt") == -EIO && commits == 0);
+    CHECK(bond_store_load_subtree("bt") == 0 && commits == 1 && handler_calls == 2);
+    CHECK(strcmp(handled[0], "bt/keys/aabbccddeeff0") == 0 && handled_len[0] == (ssize_t) sizeof(key) &&
+          memcmp(handled_value[0], key, sizeof(key)) == 0);
+    CHECK(slot(0x8002 + OFFSET, false)->reads == 1);
     clear_faults();
     CHECK(owner_store_intact());
+
+    /* A read of one record returns the bytes its own walk read. */
+    owner_store();
+    fail(0x8002 + OFFSET, EIO);
+    slot(0x8002 + OFFSET, false)->fail_after = 1;
+    uint8_t copy[sizeof(key)] = {0};
+    CHECK(bond_store_read("bt/keys/aabbccddeeff0", copy, sizeof(copy)) == (ssize_t) sizeof(key) &&
+          memcmp(copy, key, sizeof(key)) == 0);
+    clear_faults();
+
+    /* A handler that rejects a bond, identity or IRK record is counted; other
+     * rejections are only logged. The load itself completes, as stock does. */
+    owner_store();
+    reject_name = "bt/keys/aabbccddeeff0";
+    CHECK(bond_store_load_subtree("bt") == 0 && bond_store_rejected() == 1 && commits == 1);
+    reject_name = "omi/muted";
+    CHECK(bond_store_load_subtree("omi") == 0 && bond_store_rejected() == 0);
+    reject_name = "bt/id";
+    CHECK(bond_store_load_subtree("bt") == 0 && bond_store_rejected() == 1);
+    reject_name = NULL;
+    CHECK(bond_store_load_subtree("bt") == 0 && bond_store_rejected() == 0);
+
+    /* A record too large to read in one piece, or a subtree larger than the
+     * staging area, fails the load before any handler runs. */
+    owner_store();
+    uint8_t large[600] = {0};
+    record(0x8005, "bt/large", large, sizeof(large));
+    CHECK(bond_store_load_subtree("bt") == -EMSGSIZE && handler_calls == 0 && commits == 0);
+    owner_store();
+    for (uint16_t id = 0x8005; id < 0x8005 + 70; id++) {
+        char many[24];
+        snprintf(many, sizeof(many), "omi/r%u", (unsigned int) id);
+        record(id, many, "x", 1);
+    }
+    CHECK(bond_store_load_subtree("omi") == -ENOMEM && handler_calls == 0 && commits == 0);
 
     /* Half-written records and free ids are skipped, not errors, and stay. */
     owner_store();
@@ -405,10 +458,15 @@ static void test_loads(void)
     CHECK(slot(0x8003 + OFFSET, false) != NULL && slot(0x8006, false) != NULL && stored_count() == 0x8006);
 
     /* Direct loads: the callback sees the subtree's records; asking to stop
-     * ends the load without an error, and no commit runs. */
+     * ends the load without an error, a negative result is returned, and no
+     * commit runs. */
     owner_store();
     stop_direct_after = 1;
     CHECK(bond_store_load_subtree_direct("bt", direct_cb, NULL) == 0 && direct_calls == 1 && commits == 0);
+    owner_store();
+    stop_direct_after = 1;
+    direct_result = -EIO;
+    CHECK(bond_store_load_subtree_direct("bt", direct_cb, NULL) == -EIO && direct_calls == 1 && commits == 0);
 
     /* The record count does not read: the load fails and later saves are
      * refused, because the backend may allocate ids that hold records. */

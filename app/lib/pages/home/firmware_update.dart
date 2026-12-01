@@ -85,8 +85,10 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
     if (widget.isRollback) {
       final bootloaderSha256 = await readConnectedBootloaderSha256(device.id);
-      final answered = await _answered(
-          () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
+      final answered = await _answered(() => getStableVersion(
+          deviceModelNumber: device.modelNumber,
+          bootloaderSha256: bootloaderSha256,
+          serialNumber: device.serialNumber));
       if (!answered) return _failCheck();
       final stableVersion = latestFirmwareDetails['version']?.toString();
       final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&

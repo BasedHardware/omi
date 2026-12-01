@@ -27,6 +27,10 @@ struct OmiBleSecureLinkGate {
     private var classifications: [String: LinkClassification] = [:]
     private var verifiedLinks: [String: Int] = [:]
     private var waiting: [String: [() -> Void]] = [:]
+    /// Links whose GATT table has the features characteristic, and links whose
+    /// features were read in full: every link reads them afresh.
+    private var featuresAvailable: [String: Int] = [:]
+    private var featuresRead: [String: Int] = [:]
     private var nextLink = 0
 
     init(defaults: UserDefaults = .standard) {
@@ -43,7 +47,19 @@ struct OmiBleSecureLinkGate {
         classifications.removeValue(forKey: uuid)
         verifiedLinks.removeValue(forKey: uuid)
         waiting.removeValue(forKey: uuid)
+        featuresAvailable.removeValue(forKey: uuid)
+        featuresRead.removeValue(forKey: uuid)
         return nextLink
+    }
+
+    /// The connection ended: nothing on it stays admitted, and held work is dropped.
+    mutating func disconnected(_ uuid: String) {
+        links.removeValue(forKey: uuid)
+        classifications.removeValue(forKey: uuid)
+        verifiedLinks.removeValue(forKey: uuid)
+        waiting.removeValue(forKey: uuid)
+        featuresAvailable.removeValue(forKey: uuid)
+        featuresRead.removeValue(forKey: uuid)
     }
 
     /// The current connection, created for a link restored without didConnect.
@@ -59,6 +75,7 @@ struct OmiBleSecureLinkGate {
     /// stays `.unclassified` until its features read completes on this link.
     mutating func observeServices(_ uuid: String, hasFeaturesCharacteristic: Bool, link: Int) {
         guard links[uuid] == link else { return }
+        if hasFeaturesCharacteristic { featuresAvailable[uuid] = link }
         if pendants.contains(uuid) {
             classifications[uuid] = .requiresProof
         } else if hasFeaturesCharacteristic {
@@ -77,6 +94,7 @@ struct OmiBleSecureLinkGate {
     mutating func learnFeatures(_ uuid: String, value: Data, link: Int) -> [() -> Void] {
         guard links[uuid] == link else { return [] }
         guard value.count >= 4 else { return [] }
+        featuresRead[uuid] = link
         let bytes = [UInt8](value.prefix(4))
         let features = UInt32(bytes[0]) | UInt32(bytes[1]) << 8 | UInt32(bytes[2]) << 16 | UInt32(bytes[3]) << 24
         if features & Self.encryptedLinkFeature != 0 {
@@ -100,6 +118,13 @@ struct OmiBleSecureLinkGate {
 
     func needsClassification(_ uuid: String) -> Bool {
         !requiresProof(uuid) && classifications[uuid] == .unclassified
+    }
+
+    /// True until the current link has read the features in full, a known
+    /// pendant included; the proof read follows it.
+    func needsFeatures(_ uuid: String) -> Bool {
+        guard let link = links[uuid] else { return false }
+        return featuresAvailable[uuid] == link && featuresRead[uuid] != link
     }
 
     func isVerified(_ uuid: String) -> Bool {
@@ -133,5 +158,86 @@ struct OmiBleSecureLinkGate {
         guard links[uuid] == link else { return [] }
         verifiedLinks[uuid] = link
         return waiting.removeValue(forKey: uuid) ?? []
+    }
+}
+
+/// The identity a GATT read was issued on. A callback settles the read only
+/// when it comes from the same peripheral and characteristic objects on the
+/// same link; anything else (a replaced peripheral, a rediscovered
+/// characteristic, an earlier link) belongs to no waiter.
+struct OmiBleReadOwner: Equatable {
+    let link: Int?
+    let peripheral: ObjectIdentifier
+    let characteristic: ObjectIdentifier
+}
+
+/// One characteristic's reads. Waiters queue in order and only the head is
+/// outstanding; it is bound to its owner when issued, never when queued. A
+/// timed-out read's reply is still owed, so nothing else is issued until that
+/// reply arrives: it can never settle a later read.
+struct OmiBleReadQueue<Waiter> {
+    enum Settled {
+        case owned(Waiter)
+        case lateReply
+        case unowned
+    }
+
+    private var entries: [(id: UInt64, waiter: Waiter)] = []
+    private var issued: (id: UInt64, owner: OmiBleReadOwner)?
+    private(set) var expired: OmiBleReadOwner?
+
+    var isEmpty: Bool { entries.isEmpty && expired == nil }
+
+    mutating func append(id: UInt64, waiter: Waiter) {
+        entries.append((id, waiter))
+    }
+
+    /// The head to issue now: nothing outstanding and no late reply owed.
+    func next() -> (id: UInt64, waiter: Waiter)? {
+        guard issued == nil, expired == nil else { return nil }
+        return entries.first
+    }
+
+    mutating func markIssued(id: UInt64, owner: OmiBleReadOwner) {
+        guard entries.first?.id == id, issued == nil else { return }
+        issued = (id, owner)
+    }
+
+    /// Removes an entry that could not be issued (its characteristic or link is gone).
+    mutating func remove(id: UInt64) -> Waiter? {
+        guard let index = entries.firstIndex(where: { $0.id == id }), issued?.id != id else { return nil }
+        return entries.remove(at: index).waiter
+    }
+
+    /// A callback from `owner`: the outstanding read's reply, a timed-out read's
+    /// late reply, or nothing this queue issued.
+    mutating func settle(owner: OmiBleReadOwner) -> Settled {
+        if let head = issued, head.owner == owner, entries.first?.id == head.id {
+            issued = nil
+            return .owned(entries.removeFirst().waiter)
+        }
+        if expired == owner {
+            expired = nil
+            return .lateReply
+        }
+        return .unowned
+    }
+
+    /// The outstanding read `id` timed out: its waiter is failed by the caller,
+    /// and its owner's reply is still owed.
+    mutating func expire(id: UInt64) -> (waiter: Waiter, owner: OmiBleReadOwner)? {
+        guard let head = issued, head.id == id, entries.first?.id == id else { return nil }
+        issued = nil
+        expired = head.owner
+        return (entries.removeFirst().waiter, head.owner)
+    }
+
+    /// The link ended: every waiter, issued or queued, for the caller to fail.
+    mutating func drain() -> [Waiter] {
+        let waiters = entries.map(\.waiter)
+        entries = []
+        issued = nil
+        expired = nil
+        return waiters
     }
 }

@@ -40,6 +40,10 @@ const Duration _defaultMcuSmpReadinessTimeout = Duration(seconds: 15);
 
 enum _McuDfuAttemptOutcome { succeeded, retryPreUpload, failed }
 
+/// Attempt numbers for update manager keys ("<device>#<attempt>"): each native
+/// attempt has its own manager and events, unique for the process.
+int _mcuAttemptSerial = 0;
+
 /// Why an Omi firmware update stopped, so the page can say what happened and what to do.
 enum FirmwareUpdateFailure {
   /// The firmware file could not be downloaded (network).
@@ -66,9 +70,6 @@ mcumgr.UpdateManagerFactory? debugMcuUpdateManagerFactory;
 
 @visibleForTesting
 Future<List<mcumgr.Image>> Function(Uint8List zipFileData)? debugProcessMcuZipFile;
-
-@visibleForTesting
-Duration? debugDfuPrepareDelay;
 
 @visibleForTesting
 List<Duration>? debugMcuSmpRetryDelays;
@@ -260,11 +261,9 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       observedFirmwareVersion = null;
       updateFailure = null;
     });
+    // The update runs on its own link: hand the pendant over only once the
+    // app's connection has been released, not after a fixed delay.
     await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    final prepareDelay = debugDfuPrepareDelay ?? const Duration(seconds: 2);
-    if (prepareDelay > Duration.zero) {
-      await Future.delayed(prepareDelay);
-    }
     if (!mounted) return;
 
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
@@ -284,11 +283,12 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       return;
     }
 
-    // Explicit confirmOnly mode confirms before reset so Nordic does not need
-    // to reconnect over SMP after the pendant reboots into new firmware.
+    // Confirm before reset, so the updater need not reconnect after the pendant
+    // reboots. Never erase app settings: they hold the bond, the identity and
+    // the user's settings (the firmware has no erase handler either).
     const configuration = mcumgr.FirmwareUpgradeConfiguration(
       estimatedSwapTime: Duration(seconds: 0),
-      eraseAppSettings: true,
+      eraseAppSettings: false,
       pipelineDepth: 1,
       firmwareUpgradeMode: FirmwareUpgradeMode.confirmOnly,
     );
@@ -311,22 +311,22 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     final maxAttempts = retryDelays.length + 1;
 
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
-      if (!mounted) {
-        await killMcuUpdateManager();
-        return;
-      }
       await killMcuUpdateManager();
+      if (!mounted) return;
       final mcumgr.FirmwareUpdateManager updateManager;
       try {
-        updateManager = await managerFactory!.getUpdateManager(btDevice.id);
+        // Each attempt gets its own native manager, so nothing an earlier
+        // attempt reports reaches this one.
+        updateManager = await managerFactory!.getUpdateManager('${btDevice.id}#${++_mcuAttemptSerial}');
         _mcuUpdateManager = updateManager;
-        // Prove the fresh Nordic-managed link has completed encryption, SMP CCC
-        // subscription, and admission before handing off to DFU upload.
-        await updateManager.readImageList().timeout(readinessTimeout);
+        // The pendant answers SMP on this link only once it is encrypted and
+        // admitted: a real image list is the proof, not just a reply.
+        final slots = await updateManager.readImageList().timeout(readinessTimeout);
+        if (slots == null || slots.isEmpty) throw StateError('no image list from the pendant');
       } catch (e) {
         Logger.debug('SMP readiness check attempt ${attempt + 1}/$maxAttempts failed: $e');
         await killMcuUpdateManager();
-        if (attempt + 1 < maxAttempts) {
+        if (attempt + 1 < maxAttempts && mounted) {
           final delay = retryDelays[attempt];
           if (delay > Duration.zero) await Future.delayed(delay);
           continue;
@@ -347,26 +347,26 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       // a failure arrives as a stream error, and a cancel closes the stream without success.
       final attemptOutcome = Completer<_McuDfuAttemptOutcome>();
       var attemptFinished = false;
-      var uploadStarted = false;
+      var bytesSent = false;
       var lastState = mcumgr.FirmwareUpgradeState.none;
-      String failureClass() => lastState == mcumgr.FirmwareUpgradeState.upload
+      String failureClass(mcumgr.FirmwareUpgradeState state) => state == mcumgr.FirmwareUpgradeState.upload
           ? 'upload_error'
-          : lastState == mcumgr.FirmwareUpgradeState.test || lastState == mcumgr.FirmwareUpgradeState.reset
+          : state == mcumgr.FirmwareUpgradeState.test ||
+                  state == mcumgr.FirmwareUpgradeState.reset ||
+                  state == mcumgr.FirmwareUpgradeState.confirm
               ? 'mark_error'
               : 'native_dfu_error';
-      bool canRetryPreUpload() =>
-          !uploadStarted &&
-          attempt + 1 < maxAttempts &&
-          (lastState == mcumgr.FirmwareUpgradeState.none ||
-              lastState == mcumgr.FirmwareUpgradeState.validate ||
-              lastState == mcumgr.FirmwareUpgradeState.requestMcuMgrParameters ||
-              lastState == mcumgr.FirmwareUpgradeState.eraseAppSettings ||
-              lastState == mcumgr.FirmwareUpgradeState.bootloaderInfo);
 
       void finishAttempt(_McuDfuAttemptOutcome result) {
         if (attemptFinished) return;
         attemptFinished = true;
         if (!attemptOutcome.isCompleted) attemptOutcome.complete(result);
+      }
+
+      void fail(String failureClass) {
+        finishAttempt(_McuDfuAttemptOutcome.failed);
+        _firmwareTelemetry?.failed(failureClass: failureClass);
+        _fail(FirmwareUpdateFailure.install);
       }
 
       late final StreamSubscription<mcumgr.FirmwareUpgradeState> stateSub;
@@ -377,13 +377,6 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         (state) {
           if (attemptFinished) return;
           lastState = state;
-          if (state == mcumgr.FirmwareUpgradeState.upload ||
-              state == mcumgr.FirmwareUpgradeState.test ||
-              state == mcumgr.FirmwareUpgradeState.reset ||
-              state == mcumgr.FirmwareUpgradeState.confirm ||
-              state == mcumgr.FirmwareUpgradeState.success) {
-            uploadStarted = true;
-          }
           Logger.debug('update state: $state');
           if (state == mcumgr.FirmwareUpgradeState.test || state == mcumgr.FirmwareUpgradeState.reset) {
             _firmwareTelemetry?.uploadFinished();
@@ -399,13 +392,15 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         onError: (Object error) {
           if (attemptFinished) return;
           Logger.debug('update error (attempt ${attempt + 1}/$maxAttempts, state=$lastState): $error');
-          if (canRetryPreUpload()) {
+          // Only the native side knows where it failed: retry only when it says
+          // no image data was sent yet.
+          final failedIn = error is mcumgr.McuUpdateFailure ? error.state : null;
+          final beforeUpload = error is mcumgr.McuUpdateFailure && error.beforeUpload && !bytesSent;
+          if (beforeUpload && attempt + 1 < maxAttempts) {
             finishAttempt(_McuDfuAttemptOutcome.retryPreUpload);
             return;
           }
-          finishAttempt(_McuDfuAttemptOutcome.failed);
-          _firmwareTelemetry?.failed(failureClass: failureClass());
-          _fail(FirmwareUpdateFailure.install);
+          fail(failureClass(failedIn ?? lastState));
         },
         onDone: () {
           if (attemptFinished || !isInstalling) return;
@@ -413,19 +408,13 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
             finishAttempt(_McuDfuAttemptOutcome.failed);
             return;
           }
-          if (canRetryPreUpload()) {
-            finishAttempt(_McuDfuAttemptOutcome.retryPreUpload);
-            return;
-          }
-          finishAttempt(_McuDfuAttemptOutcome.failed);
-          _firmwareTelemetry?.failed(failureClass: 'native_dfu_error');
-          _fail(FirmwareUpdateFailure.install);
+          fail('native_dfu_error');
         },
       );
 
       progressSub = updateManager.progressStream.listen((progress) {
         if (attemptFinished) return;
-        if (progress.bytesSent > 0) uploadStarted = true;
+        if (progress.bytesSent > 0) bytesSent = true;
         Logger.debug('progress: $progress');
         if (!mounted) return;
         setState(() {
@@ -443,13 +432,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
         await updateManager.update(images, configuration: configuration);
       } catch (e) {
         Logger.debug('update start failed (attempt ${attempt + 1}/$maxAttempts, state=$lastState): $e');
-        if (canRetryPreUpload()) {
-          finishAttempt(_McuDfuAttemptOutcome.retryPreUpload);
-        } else if (!attemptFinished) {
-          finishAttempt(_McuDfuAttemptOutcome.failed);
-          _firmwareTelemetry?.failed(failureClass: failureClass());
-          _fail(FirmwareUpdateFailure.install);
-        }
+        if (!attemptFinished) fail(failureClass(lastState));
       }
 
       final result = await attemptOutcome.future;
@@ -483,10 +466,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       updateFailure = null;
     });
     await Provider.of<DeviceProvider>(context, listen: false).prepareDFU();
-    final prepareDelay = debugDfuPrepareDelay ?? const Duration(seconds: 2);
-    if (prepareDelay > Duration.zero) {
-      await Future.delayed(prepareDelay);
-    }
+    await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
     String firmwareFile = zipFilePath ?? '${(await getApplicationDocumentsDirectory()).path}/firmware.zip';
     if (!fileInAssets && !await File(firmwareFile).exists()) {
@@ -663,9 +643,10 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   }
 
   /// Returns false when the check itself failed (no answer).
-  Future<bool> getStableVersion({required String deviceModelNumber, String? bootloaderSha256}) async {
-    final details =
-        await getStableFirmwareVersion(deviceModelNumber: deviceModelNumber, bootloaderSha256: bootloaderSha256);
+  Future<bool> getStableVersion(
+      {required String deviceModelNumber, String? bootloaderSha256, String? serialNumber}) async {
+    final details = await getStableFirmwareVersion(
+        deviceModelNumber: deviceModelNumber, bootloaderSha256: bootloaderSha256, serialNumber: serialNumber);
     latestFirmwareDetails = details ?? {};
     if (details == null) return false;
     if (latestFirmwareDetails['ota_update_steps'] != null) {

@@ -18,6 +18,10 @@ String? firmwarePeripheralId(String? bleId) {
   return sha256.convert(utf8.encode(id)).toString();
 }
 
+/// `device_id` for a firmware offer: the SHA-256 of the DIS serial. Never the raw serial.
+String? _serialDeviceId(String? serialNumber) =>
+    serialNumber == null || serialNumber.trim().isEmpty ? null : sha256.convert(utf8.encode(serialNumber)).toString();
+
 Uri latestFirmwareVersionUri({
   required String deviceModelNumber,
   required String firmwareRevision,
@@ -36,8 +40,7 @@ Uri latestFirmwareVersionUri({
     'hardware_revision': hardwareRevision,
     'manufacturer_name': manufacturerName,
     // DIS provides the normalized serial. Never put the raw value in request logs.
-    if (serialNumber != null && serialNumber.trim().isNotEmpty)
-      'device_id': sha256.convert(utf8.encode(serialNumber)).toString(),
+    if (_serialDeviceId(serialNumber) case final deviceId?) 'device_id': deviceId,
     if (peripheralId != null) 'peripheral_id': peripheralId,
   });
 }
@@ -102,17 +105,22 @@ String? _errorDetail(String body) {
   }
 }
 
-Uri stableFirmwareVersionUri({required String deviceModelNumber, String? bootloaderSha256}) {
+/// A secure-link stable release is offered outside its pilot only to a unit that sends its serial hash.
+Uri stableFirmwareVersionUri({required String deviceModelNumber, String? bootloaderSha256, String? serialNumber}) {
   return Uri.parse('${Env.apiBaseUrl}v2/firmware/stable').replace(queryParameters: {
     'device_model': deviceModelNumber,
     if (isBootloaderSha256(bootloaderSha256)) 'bootloader_sha256': bootloaderSha256!,
+    if (_serialDeviceId(serialNumber) case final deviceId?) 'device_id': deviceId,
   });
 }
 
 /// The stable firmware for this model, or null when the request failed.
-Future<Map?> getStableFirmwareVersion({required String deviceModelNumber, String? bootloaderSha256}) async {
+Future<Map?> getStableFirmwareVersion(
+    {required String deviceModelNumber, String? bootloaderSha256, String? serialNumber}) async {
   var res = await makeApiCall(
-    url: stableFirmwareVersionUri(deviceModelNumber: deviceModelNumber, bootloaderSha256: bootloaderSha256).toString(),
+    url: stableFirmwareVersionUri(
+            deviceModelNumber: deviceModelNumber, bootloaderSha256: bootloaderSha256, serialNumber: serialNumber)
+        .toString(),
     headers: {},
     body: '',
     method: 'GET',

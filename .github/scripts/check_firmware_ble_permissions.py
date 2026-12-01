@@ -52,6 +52,7 @@ REQUIRED_CONF = {
     "CONFIG_BT_SMP_SC_PAIR_ONLY": "y",
     "CONFIG_BT_PRIVACY": "y",
     "CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT": "y",
+    "CONFIG_MCUMGR_GRP_ZBASIC": "n",
 }
 
 FORBIDDEN_CONF = {
@@ -59,6 +60,7 @@ FORBIDDEN_CONF = {
     "CONFIG_BT_SMP_SC_ONLY": "requires Level 4, which NoInputNoOutput hardware can never reach",
     "CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW": "plain SMP would accept firmware uploads from any central",
     "CONFIG_BT_DEVICE_NAME_GATT_WRITABLE": "any central could rename the pendant through Generic Access",
+    "CONFIG_MCUMGR_GRP_ZBASIC_STORAGE_ERASE": "an update could erase the settings partition: the bond, identity and app settings",
 }
 
 PERM_RE = re.compile(r"\bBT_GATT_PERM_(?:READ|WRITE)\b")

@@ -169,4 +169,25 @@ class SecureLinkPolicyTest {
             SecureLinkPolicy.decideProbeOutcome(null, 0, SecureLinkPolicy.BOND_STATE_NONE),
         )
     }
+
+    @Test
+    fun `a first enrollment retries a closed pairing window until the window ends`() {
+        val now = 1_000_000L
+        val until = SecureLinkPolicy.enrollmentDeadline(null, SecureLinkPolicy.BOND_STATE_NONE, now)!!
+        assertEquals(now + SecureLinkPolicy.FIRST_ENROLLMENT_RETRY_MS, until)
+        // The window is kept across retries, and ends once the phone holds a bond.
+        assertEquals(until, SecureLinkPolicy.enrollmentDeadline(until, SecureLinkPolicy.BOND_STATE_NONE, now + 30_000))
+        assertEquals(until, SecureLinkPolicy.enrollmentDeadline(until, SecureLinkPolicy.BOND_STATE_BONDING, now + 30_000))
+        assertNull(SecureLinkPolicy.enrollmentDeadline(until, SecureLinkPolicy.BOND_STATE_BONDED, now))
+        // A refusal (the pendant's window is closed) keeps reconnecting through the window;
+        // a cancelled prompt, or a refusal after the window, does not.
+        assertTrue(SecureLinkPolicy.retriesPairingFailure("pairing_refused", until, now + 60_000))
+        assertFalse(SecureLinkPolicy.retriesPairingFailure("pairing_refused", until, until))
+        assertFalse(SecureLinkPolicy.retriesPairingFailure("pairing_cancelled", until, now))
+        assertFalse(SecureLinkPolicy.retriesPairingFailure("pairing_refused", null, now))
+        // A pending first bond waits out the window, never less than the usual prompt time.
+        assertEquals(SecureLinkPolicy.FIRST_ENROLLMENT_RETRY_MS, SecureLinkPolicy.bondTimeoutMs(until, now, 30_000L))
+        assertEquals(30_000L, SecureLinkPolicy.bondTimeoutMs(until, until - 1_000L, 30_000L))
+        assertEquals(30_000L, SecureLinkPolicy.bondTimeoutMs(null, now, 30_000L))
+    }
 }

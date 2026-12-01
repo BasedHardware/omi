@@ -230,6 +230,8 @@ bool settings_fallback_active(void) { return fallback_active; }
 /* SAFE and normal mode load the Bluetooth subtree only: never app settings. */
 int bond_store_load_subtree(const char *subtree) { assert(strcmp(subtree, "bt") == 0); ++settings_reads; return load_error; }
 int settings_load_subtree(const char *subtree) { return bond_store_load_subtree(subtree); }
+static int rejected_records;
+int bond_store_rejected(void) { return rejected_records; }
 typedef int bt_addr_le_t;
 static void bt_id_get(bt_addr_le_t *a, size_t *n) { (void)a; *n = 0; }
 static int bt_id_create(void *a, void *b) { (void)a; (void)b; ++identities; return 0; }
@@ -345,9 +347,11 @@ int main(void) {
     assert(transport_start_safe() == -5 && bt_settings_ends == 1); /* failed BT load keeps guard armed */
     load_error = 0; fallback_active = true;
     assert(transport_start_safe() == 0 && bt_settings_ends == 1); /* mount fallback keeps guard armed */
-    fallback_active = false;
+    fallback_active = false; rejected_records = 1;
+    assert(transport_start_safe() == 0 && bt_settings_ends == 1); /* a rejected bond record keeps it armed */
+    rejected_records = 0;
     register_error = -12;
-    assert(transport_start_safe() == -12 && registrations == 3 && recovery_enrollments == 2);
+    assert(transport_start_safe() == -12 && registrations == 4 && recovery_enrollments == 3);
     return 0;
 }
 '''

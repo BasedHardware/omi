@@ -44,6 +44,7 @@ BtDevice _savedDevice() => BtDevice(id: _id, name: 'Omi', type: DeviceType.omi, 
 class _Native {
   int? features = OmiFeatures.encryptedLink | OmiFeatures.captureMute;
   FutureOr<bool> Function()? isConnectedHook;
+  Future<void> Function()? unmanageHook;
   bool connected = true;
   final calls = <String>[];
 
@@ -63,6 +64,7 @@ class _Native {
     });
     _handle('unmanageDevice', (_) async {
       calls.add('unmanage');
+      await unmanageHook?.call();
       return <Object?>[];
     });
     _handle('isPeripheralConnected', (_) async {
@@ -305,6 +307,34 @@ void main() {
     expect(native.calls, containsAllInOrder(['unmanage', 'manage']));
     expect(omi.status, DeviceConnectionState.disconnected);
     expect(losses, isEmpty);
+  });
+
+  test('a connect made while a refused link is being retired keeps its own attempt', () async {
+    native.features = OmiFeatures.captureMute;
+    final omi = connection();
+    await omi.connect();
+    await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+    native.features = null;
+    native.readyOnManage = false;
+    final release = Completer<void>();
+    native.unmanageHook = () => release.future;
+    BleBridge.instance.onDeviceReady(_id, _services);
+    for (var i = 0; i < 200 && !native.calls.contains('unmanage'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(native.calls, contains('unmanage'));
+
+    // The replacement attempt: a connect from above while the retirement's unmanage is pending.
+    native.unmanageHook = null;
+    native.features = OmiFeatures.captureMute;
+    native.readyOnManage = true;
+    final manages = native.calls.where((call) => call == 'manage').length;
+    await omi.connect();
+    release.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
+    expect(native.calls.where((call) => call == 'manage').length, manages + 1);
+    expect(omi.status, DeviceConnectionState.connected);
   });
 
   test('a key the pendant forgot is a stale key', () async {

@@ -177,7 +177,9 @@ class OmiBleForegroundService : Service() {
         /** GATT generation whose secure-link check is in flight; a replay joins it. */
         var securingGattHash: Int? = null,
         /** Set when pairing failed on this device: the disconnect reports it and no retry runs until Dart re-manages. */
-        var pairingFailure: String? = null
+        var pairingFailure: String? = null,
+        /** End of the first-enrollment window (elapsedRealtime) while this phone holds no bond (SecureLinkPolicy). */
+        var enrollingUntil: Long? = null,
     ) {
         internal val reconnectDiagnostics = BleReconnectDiagnostics()
     }
@@ -357,12 +359,22 @@ class OmiBleForegroundService : Service() {
                 }
                 true -> {
                     rememberSecureLinkPendant(addr)
-                    bleManager.secureBond(addr) { outcome ->
+                    // A first enrollment keeps its bond attempt (and retries a closed
+                    // window) until the pendant's window can have been opened by the tap.
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val bondState = bleManager.connectedGatts[addr]?.device?.bondState ?: BluetoothDevice.BOND_NONE
+                    val enrollingUntil = managedDevices[addr]?.let { managed ->
+                        SecureLinkPolicy.enrollmentDeadline(managed.enrollingUntil, bondState, now)
+                            .also { managed.enrollingUntil = it }
+                    }
+                    val bondTimeoutMs = SecureLinkPolicy.bondTimeoutMs(enrollingUntil, now, OmiBleManager.BOND_TIMEOUT_MS)
+                    bleManager.secureBond(addr, bondTimeoutMs) { outcome ->
                         if (!isCurrentLink(addr, gattHash)) return@secureBond
                         if (outcome != BondOutcome.BONDED) {
                             failSecureLink(addr, SecureLinkPolicy.pairingFailureReason(outcome), "bond_${outcome.name.lowercase()}")
                             return@secureBond
                         }
+                        managedDevices[addr]?.enrollingUntil = null
                         verifySecureLink(addr, services, gattHash, afterReady)
                     }
                 }
@@ -547,7 +559,7 @@ class OmiBleForegroundService : Service() {
         }
 
         Log.i(TAG, "notifyReadyForConnectedGatt: rediscovering services for already-connected $addr")
-        bleManager.enqueueCommand {
+        bleManager.enqueueCommand(gatt) {
             if (!gatt.discoverServices()) {
                 Log.e(TAG, "notifyReadyForConnectedGatt: discoverServices returned false for $addr")
                 bleManager.completeCommand()
@@ -563,7 +575,7 @@ class OmiBleForegroundService : Service() {
         Log.i(TAG, "manageDevice: $addr (requiresBond=$requiresBond)")
         if (bleManager.savedReconnect.isBlocked(addr)) return
         // Dart manages a device again only once the user acted on pairing guidance.
-        managedDevices[addr]?.pairingFailure = null
+        managedDevices[addr]?.let { it.pairingFailure = null; it.enrollingUntil = null }
 
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putString(PREFS_KEY, "$addr|$requiresBond")
@@ -833,6 +845,13 @@ class OmiBleForegroundService : Service() {
         val managed = managedDevices[addr] ?: return false
 
         if (managed.pairingFailure != null) {
+            // A first enrollment refused by a closed pairing window keeps reconnecting
+            // until the prompted tap can open it; the refusal still reaches Flutter.
+            if (SecureLinkPolicy.retriesPairingFailure(
+                    managed.pairingFailure, managed.enrollingUntil, android.os.SystemClock.elapsedRealtime())) {
+                scheduleReconnect(addr, managed, RECONNECT_DELAY_MS, retryPairing = true)
+                return true
+            }
             reportSavedReconnect(addr, "failed:pairing_lost")
             return false
         }
@@ -851,13 +870,14 @@ class OmiBleForegroundService : Service() {
         return true
     }
 
-    private fun scheduleReconnect(addr: String, managed: ManagedDevice, delayMs: Long) {
+    private fun scheduleReconnect(addr: String, managed: ManagedDevice, delayMs: Long, retryPairing: Boolean = false) {
         managed.pendingReconnect?.let { handler.removeCallbacks(it) }
         managed.retryCount++
         Log.i(TAG, "Retry #${managed.retryCount} for $addr in ${delayMs}ms")
 
         val runnable = Runnable {
             managed.pendingReconnect = null
+            if (retryPairing) managed.pairingFailure = null
             connectToDevice(addr, "retry_${managed.retryCount}")
         }
         managed.pendingReconnect = runnable

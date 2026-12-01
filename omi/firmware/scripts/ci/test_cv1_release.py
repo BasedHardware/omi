@@ -46,6 +46,115 @@ def sim_report(sha, ver, **overrides):
     return report
 
 
+OWNER = hashlib.sha256(b'owner-uid').hexdigest()
+SERIAL = hashlib.sha256(b'CV1-SERIAL').hexdigest()
+ANDROID_UNIT = hashlib.sha256(b'c6:05:04:03:02:01').hexdigest()
+IPHONE_UNIT = hashlib.sha256(b'e621e1f8-c36c-495a-93fc-0c247a3e6e5f').hexdigest()
+QUALIFIED = 'a' * 64
+GATES = f'required_bootloader_sha256:{QUALIFIED}\nminimum_app_version:1.0.540\nminimum_app_version_code:710\n'
+
+
+def secure_body(ver, policy, gates=GATES):
+    return f'## Omi CV1 Firmware v{ver}\n\n<!-- KEY_VALUE_START\nchangelog:Fixes\nrelease_firmware_version:{ver}\n{gates}{policy}KEY_VALUE_END -->\n'
+
+
+def receipts(*units):
+    return 'measured_bootloader_sha256:' + ','.join(f'{unit}={QUALIFIED}' for unit in units) + '\n'
+
+
+PILOT = f'rollout_percent:0\nallow_uid_sha256:{OWNER}\nallow_peripheral_sha256:{ANDROID_UNIT},{IPHONE_UNIT}\n'
+
+
+class ReleaseBodyTests(unittest.TestCase):
+    def test_a_body_has_one_unambiguous_block(self):
+        good = secure_body('3.0.25', PILOT + receipts(ANDROID_UNIT, IPHONE_UNIT))
+        release.validate_release_body(good, 'Omi_CV1_v3.0.25')
+        for bad in (
+            good + '\n<!-- KEY_VALUE_START\nrollout_percent:100\nKEY_VALUE_END -->',
+            good.replace('rollout_percent:0\n', 'rollout_percent:0\nrollout_percent:100\n'),
+            good.replace('rollout_percent:0\n', 'rollout_percent:0\nRollout_stage:ramp\n'),
+            good.replace('changelog:Fixes\n', 'changelog:Fixes\rrollout_stage:ramp\n'),
+            good.replace('changelog:Fixes\n', 'changelog:Fixes\u2028rollout_percent:100\n'),
+            good.replace('changelog:Fixes\n', 'changelog:Fixes\nand more fixes\n'),
+        ):
+            with self.subTest(bad=bad[-120:]), self.assertRaises(ValueError):
+                release.validate_release_body(bad, 'Omi_CV1_v3.0.25')
+
+    def test_the_tag_and_metadata_versions_agree(self):
+        body = secure_body('3.0.25', PILOT + receipts(ANDROID_UNIT, IPHONE_UNIT))
+        for tag in ('Omi_CV1_v3.0.24', 'Omi_CV1_v3.0.26', 'v3.0.25'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'does not match'):
+                release.validate_release_body(body, tag)
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            release.validate_release_body(secure_body('3.0.24', 'rollout_percent:100\n'), 'Omi_CV1_v3.0.25')
+
+    def test_secure_link_pilot_is_by_jig_receipt_and_never_a_percentage_for_serial_less_units(self):
+        ok = [
+            'rollout_percent:0\n',  # published dark
+            PILOT + receipts(ANDROID_UNIT, IPHONE_UNIT),
+            f'rollout_percent:0\nallow_uid_sha256:{OWNER}\nallow_device_sha256:{SERIAL}\n',
+            'rollout_stage:ramp\nrollout_percent:100\n' + PILOT.replace('rollout_percent:0\n', '') + receipts(ANDROID_UNIT, IPHONE_UNIT),
+            'rollout_stage:ramp\nrollout_percent:10\n' + receipts(SERIAL),
+        ]
+        for policy in ok:
+            with self.subTest(policy=policy):
+                release.validate_release_body(secure_body('3.0.25', policy), 'Omi_CV1_v3.0.25')
+        bad = [
+            '',  # no explicit percentage
+            'rollout_percent:1\n',  # a percentage without the ramp stage
+            'rollout_stage:soon\nrollout_percent:0\n',
+            f'rollout_percent:0\nallow_uid_sha256:{OWNER}\n',  # an owner without the unit
+            f'rollout_percent:0\nallow_peripheral_sha256:{ANDROID_UNIT}\n' + receipts(ANDROID_UNIT),  # a unit without the owner
+            # Each phone's identifier for a unit without a serial needs the unit's jig receipt.
+            PILOT,
+            PILOT + receipts(ANDROID_UNIT),
+            'rollout_stage:ramp\nrollout_percent:100\n' + PILOT.replace('rollout_percent:0\n', '') + receipts(IPHONE_UNIT),
+            PILOT + receipts(ANDROID_UNIT, IPHONE_UNIT, ANDROID_UNIT),
+            PILOT.replace(IPHONE_UNIT, IPHONE_UNIT.upper()) + receipts(ANDROID_UNIT, IPHONE_UNIT),
+        ]
+        for policy in bad:
+            with self.subTest(policy=policy), self.assertRaises(ValueError):
+                release.validate_release_body(secure_body('3.0.25', policy), 'Omi_CV1_v3.0.25')
+        for gates in (GATES.replace('minimum_app_version_code:710\n', ''), GATES.split('\n', 1)[1]):
+            with self.subTest(gates=gates), self.assertRaises(ValueError):
+                release.validate_release_body(secure_body('3.0.25', 'rollout_percent:0\n', gates), 'Omi_CV1_v3.0.25')
+
+    def test_the_generated_publish_body_passes_the_check(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / 'body.md'
+            subprocess.run(
+                ['bash', str(Path(__file__).with_name('make-release-body.sh'))],
+                env=dict(
+                    os.environ,
+                    TITLE='Omi CV1 Firmware v3.0.25',
+                    VER='3.0.25',
+                    OUT=str(out),
+                    MIN_FW='3.0.6',
+                    MIN_APP='1.0.540',
+                    MIN_APP_CODE='710',
+                    REQUIRED_BOOTLOADER=QUALIFIED,
+                    IS_LEGACY_SECURE_DFU='False',
+                    ROLLOUT_PERCENT='0',
+                    BLOCKED='false',
+                ),
+                check=True,
+                capture_output=True,
+            )
+            release.validate_release_body(out.read_text(), 'Omi_CV1_v3.0.25')
+
+    def test_check_body_command(self):
+        with tempfile.TemporaryDirectory() as temp:
+            body = Path(temp) / 'body.md'
+            body.write_text(secure_body('3.0.25', PILOT + receipts(ANDROID_UNIT, IPHONE_UNIT)))
+            argv = ['cv1_release.py', 'check-body', '--tag', 'Omi_CV1_v3.0.25', '--body', str(body)]
+            with patch.object(sys, 'argv', argv), patch.object(release, 'gh') as gh:
+                release.main()
+                body.write_text(secure_body('3.0.25', PILOT))
+                with self.assertRaisesRegex(ValueError, 'jig receipt'):
+                    release.main()
+                gh.assert_not_called()
+
+
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         catalog = patch.object(release, 'sim_catalog', return_value=set(CATALOG))
@@ -546,6 +655,8 @@ class ReleaseTests(unittest.TestCase):
 
     def publish_env(self):
         (self.root / 'cv1-validated-run.json').write_text(json.dumps({'run': self.run, 'workflow_id': 42}))
+        body = self.root / 'body.md'
+        body.write_text(secure_body('3.0.21', 'rollout_percent:0\n'))
         return dict(
             os.environ,
             VERSION_INPUT='3.0.21',
@@ -558,7 +669,7 @@ class ReleaseTests(unittest.TestCase):
             GITHUB_REPOSITORY='BasedHardware/omi',
             INCLUDE_NETWORK_CORE='false',
             OUT=str(self.assets),
-            BODY_FILE='body.md',
+            BODY_FILE=str(body),
         )
 
     def test_publish_uses_only_verified_release_assets(self):
@@ -600,6 +711,20 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'checksum'):
                 release.main()
             gh.assert_not_called()
+
+    def test_publish_checks_the_body_before_any_write(self):
+        env = self.publish_env()
+        for body in (
+            secure_body('3.0.25', 'rollout_percent:0\n'),  # the tag is 3.0.21
+            secure_body('3.0.21', 'rollout_percent:0\nrollout_percent:1\n'),
+        ):
+            Path(env['BODY_FILE']).write_text(body)
+            with self.subTest(body=body[-80:]), patch.dict(os.environ, env, clear=True), patch.object(
+                sys, 'argv', ['cv1_release.py', 'publish']
+            ), patch.object(release, 'gh') as gh:
+                with self.assertRaises(ValueError):
+                    release.main()
+                gh.assert_not_called()
 
     def test_publish_refuses_existing_tag_or_mismatched_release_tag(self):
         for failure in ('existing', 'before-create', 'after-create', 'release-tag'):

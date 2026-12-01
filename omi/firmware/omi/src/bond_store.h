@@ -10,8 +10,8 @@
  * error (so "absent" is only ever a proven absence), and never write.
  *
  * Boot loads go through bond_store_load_subtree(): it reads every record of
- * the subtree before calling any handler, never runs the stock NVS loader and
- * never prunes. Without an NVS settings backend (SAFE on the RAM store) the
+ * the subtree once, before calling any handler, applies only those bytes,
+ * never runs the stock NVS loader and never prunes. Without an NVS settings backend (SAFE on the RAM store) the
  * readers return -ENODEV and the loaders use the stock loader, which has
  * nothing to prune there.
  */
@@ -51,19 +51,27 @@ ssize_t bond_store_read(const char *name, void *buf, size_t len);
 void bond_store_key_name(const uint8_t addr[6], uint8_t type, char *out, size_t out_len);
 
 #if defined(CONFIG_BT_SETTINGS) || defined(CONFIG_OMI_SIM_BOND_STORE_READ_FAULT) || defined(BOND_STORE_HOST_TEST)
-/* settings_load_subtree() and settings_load_subtree_direct() without writes.
- * The NVS record count must read back as the backend's own count, and every
- * record in the subtree (name and full value) must read before any handler
- * runs; otherwise the load returns that error and calls nothing. A record
- * whose name reads outside the subtree is skipped, never touched. Commit
- * handlers then run as in the stock load, so their saves (identity, database
- * hash) still reach flash. When the count cannot be trusted, writes are
- * refused for the rest of the boot: a save would reuse a record's id. */
+/* settings_load_subtree() and settings_load_subtree_direct() without writes,
+ * under the settings lock. The NVS record count must read back as the
+ * backend's own count, and every record in the subtree (name and full value)
+ * is read once into a staged copy before any handler runs; a record that does
+ * not read fails the load and nothing is applied. Handlers then get only the
+ * staged bytes, never a second read. A record whose name reads outside the
+ * subtree is skipped, never touched. A direct callback's negative result is
+ * returned. Commit handlers then run as in the stock load, so their saves
+ * (identity, database hash) still reach flash. When the count cannot be
+ * trusted, writes are refused for the rest of the boot: a save would reuse a
+ * record's id. */
 int bond_store_load_subtree(const char *subtree);
 int bond_store_load_subtree_direct(const char *subtree, settings_load_direct_cb cb, void *param);
+
+/* Bond, identity and IRK records whose handler rejected them in the last load:
+ * the host runs without them, so SAFE keeps its settings guard armed. */
+int bond_store_rejected(void);
 #else
 #define bond_store_load_subtree(subtree) settings_load_subtree(subtree)
 #define bond_store_load_subtree_direct(subtree, cb, param) settings_load_subtree_direct(subtree, cb, param)
+#define bond_store_rejected() 0
 #endif
 
 #endif

@@ -2604,9 +2604,13 @@ int transport_start_safe(void)
         return err;
     }
     /* Mount and Bluetooth load returned cleanly: a later SAFE boot may try them
-     * again. If automatic SAFE fell back to RAM keys after a mount error, keep
-     * the retained guard armed so warm reboots skip the broken partition too. */
-    if (!settings_fallback_active()) {
+     * again. If automatic SAFE fell back to RAM keys after a mount error, or the
+     * host rejected a stored bond, identity or IRK record, keep the retained
+     * guard armed so warm reboots skip the partition too. */
+    int rejected = bond_store_rejected();
+    if (rejected > 0) {
+        LOG_ERR("Stored Bluetooth records rejected (%d); the SAFE settings guard stays armed", rejected);
+    } else if (!settings_fallback_active()) {
         safe_mode_bt_settings_end();
     }
     err = register_pairing_policy();

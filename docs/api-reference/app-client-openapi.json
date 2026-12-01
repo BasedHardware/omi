@@ -88556,7 +88556,7 @@
     },
     "/v2/firmware/stable": {
       "get": {
-        "description": "Return the latest stable firmware for a device, regardless of current version.\n\nUsed for rolling back to the official stable firmware after flashing custom firmware.",
+        "description": "Return the latest stable firmware for a device, regardless of current version.\n\nUsed for rolling back to the official stable firmware after flashing custom firmware.\ndevice_id (the hex SHA-256 of the DIS serial) is the unit evidence a released\nsecure-link firmware needs here as on the update path.",
         "operationId": "get_stable_version_v2_firmware_stable_get",
         "parameters": [
           {
@@ -88582,6 +88582,22 @@
                 }
               ],
               "title": "Bootloader Sha256"
+            }
+          },
+          {
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Device Id"
             }
           }
         ],

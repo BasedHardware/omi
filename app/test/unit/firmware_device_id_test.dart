@@ -92,4 +92,16 @@ void main() {
     );
     expect(uri.queryParameters.containsKey('peripheral_id'), isFalse);
   });
+
+  test('the stable firmware query carries the serial hash too, never the raw serial', () {
+    const serial = '1A2B3C4D5E6F7081';
+    final uri = stableFirmwareVersionUri(deviceModelNumber: 'Omi CV 1', serialNumber: serial);
+    expect(uri.path, endsWith('/v2/firmware/stable'));
+    expect(uri.queryParameters['device_id'], _latestUri(serial: serial).queryParameters['device_id']);
+    expect(uri.toString(), isNot(contains(serial)));
+    for (final blank in [null, '', '   ']) {
+      final none = stableFirmwareVersionUri(deviceModelNumber: 'Omi CV 1', serialNumber: blank);
+      expect(none.queryParameters.containsKey('device_id'), isFalse);
+    }
+  });
 }

@@ -1781,7 +1781,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         try {
           var stableDetails = await getStableFirmwareVersion(
                   deviceModelNumber: pairedDevice?.modelNumber ?? '',
-                  bootloaderSha256: await readConnectedBootloaderSha256(pairedDevice?.id ?? '')) ??
+                  bootloaderSha256: await readConnectedBootloaderSha256(pairedDevice?.id ?? ''),
+                  serialNumber: pairedDevice?.serialNumber) ??
               {};
           if (!_isCurrent(generation) || !_isCurrentFirmwareCheckSession(checkSession)) {
             Logger.debug('Discarding stable firmware result from a stale device session');
@@ -2011,12 +2012,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   @override
   void onStatusChanged(DeviceServiceStatus status) {}
 
-  prepareDFU() {
-    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate || connectedDevice == null) {
+  /// Releases the app's link to the pendant for a firmware update; completes once
+  /// the native side has let it go, so the updater's own link starts clean.
+  Future<void> prepareDFU() async {
+    final device = connectedDevice;
+    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate || device == null) {
       return;
     }
     setFirmwareUpdateInProgress(true);
-    _bleDisconnectDevice(connectedDevice!);
+    await _bleDisconnectDevice(device);
   }
 
   // Reset firmware update state when update completes or fails
