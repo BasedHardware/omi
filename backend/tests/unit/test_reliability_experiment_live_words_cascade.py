@@ -415,8 +415,8 @@ def _calls(path, name):
     ]
 
 
-def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_the_tail():
-    """The plumbing, read from the source: one prompt-only use, and nothing that stores the words."""
+def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_receives_it():
+    """The tail reaches notes and the bounded transient title, never canonical transcript writes."""
     tree = ast.parse((BACKEND / 'utils/conversations/process_conversation.py').read_text())
     readers = _calls('utils/conversations/process_conversation.py', 'in_prompt')
     assert len(readers) == 1
@@ -430,7 +430,7 @@ def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_t
     assert any(
         isinstance(value, ast.Call) and getattr(value.func, 'attr', None) == 'in_prompt' for value in prompt_arguments
     )
-    # Nothing outside the tail's own module, the stored End and the summary pass names the stored words.
+    # Only the existing notes path and the transient End-title path may read these draft words.
     holders = set()
     for folder in ('config', 'database', 'models', 'routers', 'utils'):
         for path in (BACKEND / folder).rglob('*.py'):
@@ -443,6 +443,7 @@ def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_t
         'models/conversation.py',
         'routers/conversations.py',
         'utils/conversations/process_conversation.py',
+        'utils/conversations/v3/end_title.py',
         'utils/conversations/v3/live_tail.py',
         'utils/conversations/v3/manual_cuts.py',
         'utils/conversations/v3/service.py',

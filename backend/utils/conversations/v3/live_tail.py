@@ -13,6 +13,10 @@ with them:
 * ``accept`` checks and bounds the payload on arrival (plain words, sane times, size caps);
 * the result is kept, encrypted, with the stored End (``database/conversations_v3_manual_cuts``) and
   nowhere else. It is never written to a conversation, a recording row or the transcript;
+* an accepted native End may also return a transient title from these words (``end_title``), after
+  current batch privacy and model-compute admission. It changes only the existing End response;
+  an encrypted five-minute cache deduplicates retries. No transcript, derived row or native completion
+  proof is written, and full notes still require the canonical whole-record ledger;
 * when the conversation that End closed is summarised, ``for_conversation`` drops every word a stored
   line already covers in time and ``in_prompt`` adds what is left to the notes prompt, after the
   transcript, marked as a draft;
@@ -28,7 +32,7 @@ their End closed, so what those notes say (title, summary, the action items they
 reflect them, and so can whatever reads the notes afterwards. The bounds: on only under the
 experiment, at most ``MAX_WORDS`` words and ``MAX_CHARS`` characters, plain text with control
 characters removed, only words timed inside the ended conversation and before the End, dropped where
-stored text exists, never stored in the transcript, never read directly by anything but that prompt
+stored text exists, never stored in the transcript, read only by that notes prompt and the transient End-title prompt
 (the discard and wake-word checks, memory extraction and search read the stored transcript), and
 removed from the stored End once nothing of it is left uncovered or the End is a day old.
 
