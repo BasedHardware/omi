@@ -52,7 +52,9 @@ PROD_TRAIN_WORKFLOWS = frozenset(
 ACTIVE_RUN_STATES = ('in_progress', 'queued', 'waiting', 'requested', 'pending')
 ACTIVE_DEPLOYMENT_STATES = frozenset({'queued', 'in_progress', 'pending', 'waiting'})
 RUN_URL = re.compile(r'/actions/runs/(\d+)')
-BUILD_ONLY_TITLE = re.compile(r'Deploy Backend \(prod build-only service=\S+ source=[0-9a-f]{40} lock=build ')
+# The run title's lock label comes from the same mode test as the concurrency group, so any source value
+# (even one the workflow later rejects) takes the build group, not prod-train.
+BUILD_ONLY_TITLE = re.compile(r'Deploy Backend \(prod build-only service=\S+ source=\S* lock=build ')
 EXIT_FREE, EXIT_UNKNOWN, EXIT_HELD = 0, 1, 10
 RUN_PAGE_SIZE, MAX_RUN_PAGES = 100, 10
 

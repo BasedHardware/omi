@@ -816,6 +816,12 @@ def validate_prod_train_lock(groups: dict[str, str], workflow_text: dict[str, st
 # no deploy lock. It serializes only with other builds of the same source commit.
 # Every other prod mode of the workflow keeps prod-train.
 BUILD_ONLY_LANES = {"gcp_backend.yml": "build-backend-prod-RELEASE_SHA"}
+# Every other mode the workflow declares; each must keep prod-train.
+BUILD_ONLY_OTHER_MODES = {
+    "gcp_backend.yml": ("deploy", "workerd-image-only", "workerd-install", "workerd-rollback",
+                        "repair-traffic-only", "operator-qualify-publish", "recover-pump-cap",
+                        "recover-split", "probe-app-icon"),
+}
 
 
 def validate_build_only_lane(name: str, group: str) -> list[str]:
@@ -825,7 +831,7 @@ def validate_build_only_lane(name: str, group: str) -> list[str]:
         resolved = resolve_environment(group, "prod", break_glass=broken, mode="build-only")
         if resolved != expected:
             errors.append(f"{name}: the prod build-only lane must take {expected!r}, got {resolved!r}")
-    for mode in ("deploy", "repair-traffic-only", "workerd-install"):
+    for mode in BUILD_ONLY_OTHER_MODES[name]:
         if resolve_environment(group, "prod", mode=mode) != PROD_TRAIN_GROUP:
             errors.append(f"{name}: prod mode={mode} must keep the {PROD_TRAIN_GROUP!r} lock")
     if resolve_environment(group, "development", mode="build-only") == PROD_TRAIN_GROUP:
@@ -1589,6 +1595,12 @@ def _self_test_prod_train_lock() -> None:
     every_mode = "${{ github.event.inputs.environment == 'prod' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || 'x' }}"
     if not validate_build_only_lane("gcp_backend.yml", every_mode):
         raise PolicyError("a group that moves deploy mode off prod-train satisfied the build-only contract")
+    one_mode = backend.replace(
+        "github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && ",
+        "github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'build-only' || "
+        "github.event.inputs.mode == 'workerd-rollback') && ")
+    if not validate_build_only_lane("gcp_backend.yml", one_mode):
+        raise PolicyError("a group that moves workerd-rollback off prod-train satisfied the build-only contract")
     unserialized_pusher = isolated.replace("'deploy-gke-pusher-prod'", "format('pusher-{0}', github.run_id)")
     if not validate_pusher_isolated_lanes("gcp_backend_pusher.yml", unserialized_pusher):
         raise PolicyError("a run-scoped pusher isolated lane satisfied the per-target contract")

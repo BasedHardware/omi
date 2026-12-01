@@ -185,7 +185,7 @@ on:
         required: false
         default: ''
       break_glass_lock:
-        description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)'
+        description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded). Prod build-only never takes prod-train, so it ignores this'
         required: false
         default: false
         type: boolean
