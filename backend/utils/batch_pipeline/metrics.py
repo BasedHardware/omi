@@ -26,7 +26,12 @@ from database.batch_pipeline_store import (
     timeliness_sample,
     allowance_held_count,
 )
-from utils.batch_pipeline.leader import TIMELINESS_LEASE_GRACE_SECONDS, TIMELINESS_METRICS, LeaderLease
+from utils.batch_pipeline.leader import (
+    LIVE_READY_METRICS,
+    TIMELINESS_LEASE_GRACE_SECONDS,
+    TIMELINESS_METRICS,
+    LeaderLease,
+)
 from utils.batch_pipeline.contracts import Priority, WORK_OUTCOMES
 from utils.observability.reasons import AdmissionHoldReason, ReasonFamily, reason_label
 from utils.lifecycle_metrics import PhaseMetrics
@@ -34,6 +39,7 @@ from utils.batch_pipeline import vendor_route_metrics as vendor_metrics, record_
 from utils.batch_pipeline.fresh_guard import FreshGuard
 from utils.batch_pipeline.delivered_share import DeliveredShare
 from utils.batch_pipeline.packing_counterfactual import PackingMetrics
+from utils.batch_pipeline.live_ready import sample_live_ready
 
 PROJECTION_FINISH_READS = Counter(
     'omi_batch_projection_finish_reads_total',
@@ -208,6 +214,8 @@ class QueueMetrics:
         self._oldest_lock = threading.Lock()
         self._oldest_observed = None
         self._capacity_observed = None
+        self._live_ready_observed = None
+        self._live_ready_leader = None
         self.held_expired = Counter(
             'omi_batch_held_expired_total',
             'Unique fenced held expirations across jobs and projection receipts; content retained',
@@ -408,6 +416,20 @@ class QueueMetrics:
             registry=registry,
             fresh=lambda: self._sample_fresh(self._capacity_observed),
         )
+        self.live_ready_gauges = tuple(
+            _FreshQueueGauge(
+                f'omi_batch_pipeline_live_ready_{suffix}',
+                description,
+                ['worker_release', 'namespace'],
+                registry=registry,
+                fresh=self._live_ready_fresh,
+            )
+            for suffix, description in (
+                ('units', 'Due admissible ready units with audio ending inside the live window'),
+                ('oldest_age_seconds', 'Age since audio end of the oldest live ready unit'),
+                ('unmeasured_units', 'Due admissible ready units without a usable capture clock'),
+            )
+        )
         self.capacity_refreshed_at = _FreshQueueGauge(
             'omi_batch_pipeline_capacity_refreshed_at_seconds',
             'Last complete three-priority admissible capacity count',
@@ -573,6 +595,7 @@ class QueueMetrics:
             self.ready_units,
             self.refreshed_at,
             self.capacity_refreshed_at,
+            *self.live_ready_gauges,
         ):
             gauge.clear()
         # The held gauges live in the vendor-route module: a former leader must not keep exporting
@@ -581,7 +604,7 @@ class QueueMetrics:
         vendor_metrics.HELD_OLDEST_AGE.set(0)
         self._held_due = 0.0
         self._provider_observed = None
-        self._oldest_observed = self._capacity_observed = None
+        self._oldest_observed = self._capacity_observed = self._live_ready_observed = None
 
     def _refresh(self, store: Store, now: float) -> None:
         elected = lever_enabled('batch_metrics_oldest_leader')
@@ -644,7 +667,38 @@ class QueueMetrics:
                 self.ready_units.labels(LABELS[priority], *self.scope).set(count)
             self.capacity_refreshed_at.labels(*self.scope).set(now)
             self._capacity_observed = observed
+        self._refresh_live_ready(store, now)
         self._refresh_vendor_held(store, now)
+
+    def _live_ready_fresh(self) -> bool:
+        observed = self._live_ready_observed
+        return observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+
+    def _refresh_live_ready(self, store: Store, now: float) -> None:
+        primary = getattr(store, 'primary', store)
+        if not self.capacity_sampling or not isinstance(primary, FirestoreStore):
+            return
+        # Worker HPA metrics are sampled on every pod. Elect only the live-ready
+        # query so serving's queue lease and per-pod HPA heartbeats are unaffected.
+        if self._live_ready_leader is None:
+            self._live_ready_leader = LeaderLease(store, LIVE_READY_METRICS, ttl_seconds=120)
+        if not self._live_ready_leader.acquire():
+            self._live_ready_observed = None
+            return
+        try:
+            sample = sample_live_ready(primary.client, primary.namespace, now)
+        except Exception as error:
+            self._live_ready_observed = None
+            logging.getLogger(__name__).warning(
+                'event=batch_live_ready_sample outcome=unavailable exception_type=%s', type(error).__name__
+            )
+            return
+        self._live_ready_observed = None
+        for gauge, value in zip(
+            self.live_ready_gauges, (sample.units, sample.oldest_age_seconds, sample.unmeasured_units)
+        ):
+            gauge.labels(*self.scope).set(value)
+        self._live_ready_observed = time.monotonic()
 
     def _refresh_vendor_held(self, store: Store, now: float) -> None:
         """Feed ``vendor_route_metrics.held_units``, which had no producer: the gauges read 0 over a real stock.

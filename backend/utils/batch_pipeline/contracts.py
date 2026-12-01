@@ -15,6 +15,7 @@ from utils.batch_pipeline.errors import validate_worker_failure
 from utils.observability.reasons import WorkerValidationReason, WorkOutcome, reason_values
 
 MAX_PROJECTION_PARTS = 128
+MAX_CAPTURE_DURATION_SECONDS = 7200
 
 # The worker's fetch_decode check admits decoded audio up to 0.1s longer than
 # the admitted capture, and its span edges ride that decoded sample clock, so
@@ -147,7 +148,7 @@ class WorkItem:
             raise ValueError('audio_uri must be a bounded durable reference')
         if not math.isfinite(self.capture_at) or self.capture_at < 0:
             raise ValueError('capture_at must be a UTC epoch timestamp')
-        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= 7200:
+        if not math.isfinite(self.duration_seconds) or not 0 < self.duration_seconds <= MAX_CAPTURE_DURATION_SECONDS:
             raise ValueError('audio duration must be in (0, 7200]')
         if self.conversation_id is not None and (
             not self.conversation_id or len(self.conversation_id) > 128 or '/' in self.conversation_id

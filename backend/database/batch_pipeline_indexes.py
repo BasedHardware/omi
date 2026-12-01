@@ -221,6 +221,21 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         )
         for stage in ('prod', 'dev')
     ),
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_live_ready_{name}',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            tuple(
+                _asc(field)
+                for field in (
+                    'state', 'merge_pending', 'compute_decision.outcome', *clock_fields, 'available_at', '__name__'
+                )
+            ),
+        )
+        for stage in ('prod', 'dev')
+        for name, clock_fields in (('due', ()), ('capture', ('capture_at', 'duration_seconds')))
+    ),
     # 2-hour timeliness alarm: committed units whose projection receipt is quarantined (job recovery_state held).
     *(
         FirestoreIndexRequirement(

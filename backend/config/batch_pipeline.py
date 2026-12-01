@@ -104,6 +104,13 @@ def in_percent_cohort(owner_id: str, percent: float) -> bool:
     return bucket < percent
 
 
+LIVE_WINDOW_SECONDS = 6 * 60 * 60  # Same default as SYNC_FRESH_MAX_AGE_SECONDS.
+
+
+def live_window_seconds() -> int:
+    return max(1, int(os.getenv('LIVE_WINDOW_SECONDS', str(LIVE_WINDOW_SECONDS))))
+
+
 def fresh_gpu_priority_enabled() -> bool:
     """Ship-on: catch-up audio in the 6 h fresh sync lane leases GPU after fresh uploads.
 
