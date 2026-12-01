@@ -236,9 +236,12 @@ func TestPairedErasureStillRejectsBadFinalizationWitnesses(t *testing.T) {
 			py.BeforeErasure.BatchPrivacy.Fields["generation"] = json.Number("8")
 			mustMap(py.BeforeErasure.Derived[path])["generation"] = json.Number("8")
 		}, func(path string) string { return "/python/derived_documents/" + escapePointer(path) + "/generation" }, "invalid_binding"},
-		{"extra reads before erase", func(py, _ *observation, _ string) {
-			py.BeforeErasure.Cost.Firestore.BatchPrivacyDocumentReads++
-		}, func(string) string { return "/python/firestore_operations/batch_pipeline_privacy_document" }, "invalid_operations"},
+		{"extra reads before erase", func(_, goRun *observation, _ string) {
+			goRun.BeforeErasure.Cost.Firestore.BatchPrivacyDocumentReads++
+		}, func(string) string { return "/go/firestore_operations/batch_pipeline_privacy_document" }, "invalid_operations"},
+		{"extra reads after erase", func(_, goRun *observation, _ string) {
+			goRun.Cost.Firestore.BatchPrivacyDocumentReads++
+		}, func(string) string { return "/go/firestore_operations/batch_pipeline_privacy_document_after_erasure" }, "invalid_operations"},
 		{"Go jobs still present", func(_, goRun *observation, _ string) {
 			mustMap(goRun.Effects["erasure"])["jobs_for_uid"] = json.Number("1")
 		}, func(string) string { return "/effects/erasure" }, "invalid_binding"},

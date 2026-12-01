@@ -205,16 +205,18 @@ class FirestoreEnrichmentOutbox:
             outbox.valid_effects_binding(dict(row)) if effects else outbox.valid_dispatch_binding(row.get('dispatch'))
         )
 
-    def _blocked(self, row_id: str) -> bool:
-        """Discard the row when its owner is privacy-fenced (invariant 6); True when it was discarded."""
+    def _blocked(self, row_id: str, *, wake_token: str | None = None) -> bool | None:
+        """Discard a privacy-fenced row. Return None for a superseded push."""
         if self._privacy_blocked is None:
             from utils.enrichment.custody import discard_blocked
 
-            return discard_blocked(row_id)
+            return discard_blocked(row_id) if wake_token is None else discard_blocked(row_id, wake_token=wake_token)
         probe = self._privacy_blocked
         outbox = _outbox()
 
         def discard(old):
+            if wake_token is not None and (not old or old.get('task_token') != wake_token):
+                return old, None
             if not old or (old.get('dormant') and not outbox.ownership_parked(old)) or not old.get('uid'):
                 return old, False
             if not probe(old['uid'], {'conversation_id': old.get('conversation_id')}):
@@ -367,7 +369,10 @@ class FirestoreEnrichmentOutbox:
         from utils.conversations.demand_processing import admit
         from config.demand_processing import enabled
 
-        if self._blocked(row_id):
+        blocked = self._blocked(row_id, wake_token=wake_token)
+        if blocked is None:
+            return Outcome.STALE
+        if blocked:
             return Outcome.DISCARDED
         from utils.enrichment.age_gate import park_if_expired
 
@@ -666,7 +671,7 @@ class FirestoreEnrichmentOutbox:
         counts = _outbox().sweep(
             now=now,
             limit=limit,
-            discard=self._blocked,
+            discard=lambda row_id: self._blocked(row_id) is True,
             client=self._bound_client,
             wake=None if self._create_wake is None else self._wake,
             cursor=True,

@@ -28,7 +28,7 @@ from utils.byok import has_byok_keys, set_byok_keys
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.lifecycle import ingest_sync_conversation
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
-from utils.enrichment import callback, outbox
+from utils.enrichment import age_gate, callback, outbox
 from utils.enrichment.consumer import EnrichmentConsumer
 from utils.rollout import go_finalization_admission as rollout
 from utils.sync import go_finalization, processing_hold
@@ -121,9 +121,19 @@ def assign_and_enqueue(state, scope):
     require(processing_hold.scheduling_enabled(), 'fresh serving assignment requires hold scheduling')
     with suspend_meter():
         require(not state.conversation.get().exists, 'conversation was seeded before assignment')
-    row = _assignment_row(
-        state.raw_case, state, seed_document, encryption, recent_end=datetime.now(timezone.utc) - timedelta(minutes=10)
-    )
+    row = _assignment_row(state.raw_case, state, seed_document, encryption)
+    # Model a fresh delivery in the age gate without rewriting persisted
+    # capture dates. The frozen Python lifecycle uses the archived dates
+    # for downstream work, including the profile refresh lookback.
+    recent_end = datetime.now(timezone.utc) - timedelta(minutes=10)
+    age_offset = (recent_end - row['finished_at']).total_seconds()
+    expired = age_gate.expired
+
+    def fixture_age(obligation, created_at=None, *, now):
+        created = age_gate.timestamp(created_at)
+        return expired(obligation, created + age_offset if created is not None else None, now=now)
+
+    scope.enter_context(patch.object(age_gate, 'expired', fixture_age))
     row['structured'] = build_deterministic_minimum_structured(
         CreateConversation.model_validate(row), uid=state.uid
     ).model_dump()
@@ -132,6 +142,7 @@ def assign_and_enqueue(state, scope):
         stored = state.conversation.get().to_dict() or {}
     hold = stored.get(processing_hold.FIELD) or {}
     require(assigned['id'] == state.cid and stored.get('sync_content_revision') == revision, 'wrong source revision')
+    require(stored.get('created_at') == row['created_at'], 'assignment changed the archived capture date')
     require(
         hold.get('held') is True
         and hold.get('pending_since')

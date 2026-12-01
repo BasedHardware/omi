@@ -168,7 +168,7 @@ def test_merged_held_piece_transfers_to_parent_without_full_run(state, monkeypat
     rows, tasks = state
     outbox.mark('u', 'piece', 'en', now=100, sync_hold=True)
     key = outbox.key('u', 'piece')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     monkeypatch.setattr(
         callback.conversations_db,
         'get_conversation',
@@ -193,7 +193,7 @@ def test_merged_held_piece_transfers_to_parent_without_full_run(state, monkeypat
 
 def test_real_consumer_keeps_hold_metadata_and_deferred_wake(state, monkeypatch):
     rows, tasks = state
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     outbox.mark('u', 'c', 'en', now=100, sync_hold=True)
     key = outbox.key('u', 'c')
 
@@ -529,7 +529,7 @@ def test_budget_deferral_retains_late_revision_until_funding_returns(state, monk
     from utils.conversations import process_conversation as processor
 
     rows, tasks = state
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     monkeypatch.setattr(processor.funded_processing, 'enabled', lambda *_: True)
     allowed = False
     monkeypatch.setattr(processor.funded_processing, 'processing_allowed', lambda *_: allowed)
@@ -578,7 +578,7 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     from utils.conversations import lazy_enrichment, process_conversation as processor
 
     rows, tasks = state
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     world = World(monkeypatch)
     world.add('c', 0, 5, sync_content_revision=2)
     current = world.get('user-1', 'c')
@@ -766,7 +766,7 @@ def test_default_consumer_defers_foreign_finalization(state, monkeypatch, claime
     key = outbox.key('u', 'c')
     if not claimed:
         rows[key]['summary_seen'] = True
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
 
     source = {'id': 'c', 'status': 'completed', 'sync_relevance': 'review', 'sync_content_revision': 7}
     foreign = {'finalization_engine': 'go', 'finalization_owner_epoch': 1}
@@ -850,7 +850,7 @@ def test_default_consumer_defers_a_processor_ownership_refusal(state, monkeypatc
     outbox.mark('u', 'c', 'en', now=100)
     key = outbox.key('u', 'c')
     rows[key]['summary_seen'] = True  # No PROCESS_CONTEXT for a follow-up.
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_, **_kwargs: {'id': 'c'})
     monkeypatch.setattr(callback, 'deserialize_conversation', lambda _: SimpleNamespace(discarded=False))
     processor = Mock(side_effect=FinalizationOwnedElsewhere)

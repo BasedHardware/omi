@@ -364,7 +364,7 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     else:
         reprocess.mark('u', 'c', 'en', now=0)
     key = reprocess.key('u', 'c\0effects' if effects_only else 'c')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     wake = tasks[-1]['task_token']
     worlds = {
         'c': {'status': 'completed', 'sync_bridge_pending': {'target_id': 'target'}},

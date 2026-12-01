@@ -55,7 +55,6 @@ func markUnreadableTerminalConsequences(entry *caseReport, python, goRun *observ
 		privacyPath := "/python/derived_documents/" + escapePointer(batchPrivacyDocumentPath(python.OwnerID))
 		terminalPaths["/python/batch_pipeline_privacy/final"] = "missing_document"
 		terminalPaths["/python/batch_pipeline_privacy/final_snapshot"] = "invalid_binding"
-		terminalPaths["/python/firestore_operations/batch_pipeline_privacy_document"] = "invalid_operations"
 		terminalPaths[privacyPath+"/memo_schema"] = "missing_evidence"
 		terminalPaths[privacyPath+"/memo_token"] = "invalid_binding"
 	}

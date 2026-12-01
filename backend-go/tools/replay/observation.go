@@ -34,6 +34,9 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 	applyComparisonRules(diffs, python, goRun, pythonTokens, goTokens)
 	if pairedErasure {
 		reviewPostErasurePrivacy(diffs, python, goRun, pythonFinalization, goFinalization)
+		if !batchPrivacyWithinBudget(python, goRun) {
+			addDifference(&diffs, "/go/firestore_operations/batch_pipeline_privacy_document_after_erasure", "invalid_operations")
+		}
 		preWipe := []difference{}
 		compareDocuments(&preWipe, pythonFinalization, goFinalization)
 		reviewSpeakerDifferences(&preWipe, pythonFinalization, goFinalization)
