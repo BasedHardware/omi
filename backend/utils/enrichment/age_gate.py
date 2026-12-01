@@ -1,5 +1,6 @@
 """Reversible durable parking of historical enrichment, without deleting debt."""
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 import logging
 import math
@@ -77,7 +78,7 @@ def park_row(row, *, now: float):
     return result
 
 
-def conversation_created_at(row, client):
+def conversation_created_at(row, client, *, transaction=None):
     if client is None or not row.get('uid') or not row.get('conversation_id'):
         return None
     snapshot = (
@@ -85,23 +86,27 @@ def conversation_created_at(row, client):
         .document(row['uid'])
         .collection('conversations')
         .document(row['conversation_id'])
-        .get(field_paths=['created_at'])
+        .get(field_paths=['created_at'], transaction=transaction)
     )
     return (snapshot.to_dict() or {}).get('created_at') if snapshot.exists else None
 
 
-def expiration_patch(row, client, *, now: float):
+def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], object] | None = None):
     """Return a parking update for the caller's current, unleased row."""
     seconds = max_age_seconds()
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
     if expired(row, now=now):
         return park_row(row, now=now)
-    if client is None:
-        from utils.enrichment import outbox
+    if load_created_at is None:
+        if client is None:
+            from utils.enrichment import outbox
 
-        client = outbox.get_firestore_client()
-    if expired(row, conversation_created_at(row, client), now=now):
+            client = outbox.get_firestore_client()
+        created_at = conversation_created_at(row, client)
+    else:
+        created_at = load_created_at()
+    if expired(row, created_at, now=now):
         return park_row(row, now=now)
     return None
 

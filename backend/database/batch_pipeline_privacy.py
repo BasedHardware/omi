@@ -135,6 +135,7 @@ def assert_batch_write_allowed(
     conversation_ids: Iterable[str] = (),
     expected_generation: int | None = None,
     snapshots: dict | None = None,
+    conversation_created_at_out: dict[str, Any] | None = None,
     allow_token_mint: bool = True,
     read_budget=None,
     verified_out: set | None = None,
@@ -148,6 +149,9 @@ def assert_batch_write_allowed(
     unseen ids are walked live and their rows are exported, so a caller may get a
     partial export. Shadow never publishes snapshots, raises its failure or
     changes a decision.
+
+    ``conversation_created_at_out`` exports timestamps from rows the authority
+    walk reads. Memo hits may omit entries and do not export cached payloads.
 
     ``verified_out`` optionally receives every conversation document id this
     check actually verified, redirect hops included. Callers use it to keep a
@@ -205,6 +209,8 @@ def assert_batch_write_allowed(
         read_budget=read_budget,
         verified_out=verified_out,
     )
+    if conversation_created_at_out is not None:
+        kwargs['conversation_created_at_out'] = conversation_created_at_out
     if live_version_out is not None and not shadow:
         kwargs['live_version_out'] = live_version_out
     if enforce:
@@ -337,6 +343,7 @@ def _assert_batch_write_allowed_memo(
     conversation_ids: Iterable[str] = (),
     expected_generation: int | None = None,
     snapshots: dict | None = None,
+    conversation_created_at_out: dict[str, Any] | None = None,
     allow_token_mint: bool = True,
     read_budget=None,
     verified_out: set | None = None,
@@ -396,6 +403,7 @@ def _assert_batch_write_allowed_memo(
             conversation_ids=conversation_ids,
             expected_generation=expected_generation,
             snapshots=snapshots,
+            conversation_created_at_out=conversation_created_at_out,
             read_budget=read_budget,
             verified_out=verified_out,
             live_version_out=live_version_out,
@@ -433,6 +441,7 @@ def _assert_batch_write_allowed_memo(
                 conversation_ids=ids,
                 expected_generation=expected_generation,
                 snapshots=snapshots,
+                conversation_created_at_out=conversation_created_at_out,
                 read_budget=read_budget,
                 verified_out=verified_out,
             )
@@ -460,6 +469,7 @@ def _assert_batch_write_allowed_memo(
                 version=version,
                 authority_generation=authority_generation,
                 snapshots=snapshots,
+                conversation_created_at_out=conversation_created_at_out,
                 read_budget=read_budget,
                 attempt=attempt,
                 evidence=evidence,
@@ -527,6 +537,7 @@ def _assert_batch_write_allowed_memo(
             # An export caller admitted by the owner memo still gets its rows
             # from the walk it actually paid for.
             snapshots=snapshots,
+            conversation_created_at_out=conversation_created_at_out,
             privacy_snapshot=snapshot,
             read_budget=read_budget,
             walk_out=walk_out,
@@ -617,6 +628,7 @@ def _owner_decision(
     evidence,
     started: float,
     verified_out: set | None = None,
+    conversation_created_at_out: dict[str, Any] | None = None,
     shared_owner: str | None = None,
 ) -> int | None:
     """Serve one check from the owner-level memo; None when it cannot certify.
@@ -688,7 +700,15 @@ def _owner_decision(
 
         try:
             _verify_conversation_ids(
-                client, transaction, uid, new_ids, user_sync_enabled, snapshots, read, verified_out=verified_out
+                client,
+                transaction,
+                uid,
+                new_ids,
+                user_sync_enabled,
+                snapshots,
+                read,
+                verified_out=verified_out,
+                conversation_created_at_out=conversation_created_at_out,
             )
         except BatchPrivacyBlocked:
             # The entry's previously certified ids remain certified, but a
@@ -740,6 +760,7 @@ def _assert_batch_write_allowed_live(
     conversation_ids: Iterable[str] = (),
     expected_generation: int | None = None,
     snapshots: dict | None = None,
+    conversation_created_at_out: dict[str, Any] | None = None,
     read_budget=None,
     privacy_snapshot: Any = None,
     walk_out: dict | None = None,
@@ -817,6 +838,7 @@ def _assert_batch_write_allowed_live(
         read,
         walk_out=walk_out,
         verified_out=verified_out,
+        conversation_created_at_out=conversation_created_at_out,
     )
     if live_version_out is not None and not negative_on:
         version = token_version(privacy_snapshot)
@@ -835,6 +857,7 @@ def _verify_conversation_ids(
     read,
     walk_out: dict | None = None,
     verified_out: set | None = None,
+    conversation_created_at_out: dict[str, Any] | None = None,
 ) -> None:
     """Check every source id (and its redirect chain) inside this transaction.
 
@@ -880,6 +903,8 @@ def _verify_conversation_ids(
             chain[conversation_id] = bool(conversation.exists)
             if snapshots is not None:
                 snapshots.setdefault('conversations', {})[conversation_id] = row
+            if conversation_created_at_out is not None:
+                conversation_created_at_out[conversation_id] = row.get('created_at')
             if recording_policy_denies(row, user_sync_enabled):
                 raise BatchPrivacyBlocked('recording_privacy_changed')
             if redirected and not conversation.exists:

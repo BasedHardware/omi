@@ -402,7 +402,7 @@ class FirestoreEnrichmentOutbox:
         expired_sources = []
         claim_owner = []
 
-        def claim(old):
+        def claim(old, load_created_at=None):
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -412,7 +412,7 @@ class FirestoreEnrichmentOutbox:
                 return old, (Outcome.BUSY, None)
             if not demand_enabled:
                 # Without a separate scheduler decision, park or claim in one CAS.
-                expired = age_gate.expiration_patch(old, self._bound_client, now=now)
+                expired = age_gate.expiration_patch(old, self._bound_client, now=now, load_created_at=load_created_at)
                 if expired:
                     return expired, (Outcome.STALE, expired)
             row = dict(old)

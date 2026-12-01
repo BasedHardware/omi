@@ -466,30 +466,56 @@ def test_stale_wake_cannot_discard_the_current_obligation(outbox, monkeypatch):
     assert row(client, uid, 'c') is None
 
 
-def test_claim_reads_the_outbox_row_only_in_its_privacy_transaction(outbox, monkeypatch):
+@pytest.mark.parametrize(
+    'created_at,exports_source,should_park',
+    [(1, True, True), (400_000, True, False), (None, True, False), (1, False, True)],
+)
+def test_claim_reuses_its_privacy_transaction_reads(outbox, monkeypatch, created_at, exports_source, should_park):
     from database.outbox import Claim
     from google.cloud.firestore_v1.document import DocumentReference
 
     client, uid, _ = outbox
-    client.collection('users').document(uid).collection('conversations').document('c').set({'id': 'c'})
-    reprocess.mark(uid, 'c', 'en', now=0)
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    source = client.collection('users').document(uid).collection('conversations').document('c')
+    source.set({'id': 'c', 'created_at': created_at} if created_at is not None else {'id': 'c'})
+    reprocess.mark(uid, 'c', 'en', now=400_000)
     key = reprocess.key(uid, 'c')
     token = row(client, uid, 'c')['task_token']
     get = DocumentReference.get
     outbox_reads = []
+    source_reads = []
 
     def count_get(ref, *args, **kwargs):
         if ref.path == f'{reprocess.COLLECTION}/{key}':
             outbox_reads.append(kwargs.get('transaction'))
+        elif ref.path == source.path:
+            source_reads.append((kwargs.get('transaction'), kwargs.get('field_paths')))
         return get(ref, *args, **kwargs)
 
-    privacy_check = Mock(wraps=batch_pipeline_privacy.assert_batch_write_allowed)
+    def check_privacy(*args, **kwargs):
+        result = batch_pipeline_privacy.assert_batch_write_allowed(*args, **kwargs)
+        if not exports_source:
+            # A certified memo can allow without exporting a source row.
+            kwargs['conversation_created_at_out'].clear()
+        return result
+
+    privacy_check = Mock(wraps=check_privacy)
     monkeypatch.setattr(DocumentReference, 'get', count_get)
     monkeypatch.setattr('utils.enrichment.custody.assert_batch_write_allowed', privacy_check)
 
-    claim = FirestoreEnrichmentOutbox(client).claim_key(key, token, 120, now=600)
+    claim = FirestoreEnrichmentOutbox(client).claim_key(key, token, 120, now=400_600)
 
-    assert isinstance(claim, Claim)
     assert len(outbox_reads) == 1 and outbox_reads[0] is not None
-    privacy_check.assert_called_once_with(client, outbox_reads[0], uid, conversation_ids=['c'])
-    assert row(client, uid, 'c')['owner'] == claim.lease_token
+    transaction = outbox_reads[0]
+    privacy_check.assert_called_once()
+    assert privacy_check.call_args.args == (client, transaction, uid)
+    assert privacy_check.call_args.kwargs['conversation_ids'] == ['c']
+    assert source_reads == [(transaction, None)] + ([] if exports_source else [(transaction, ['created_at'])])
+    saved = row(client, uid, 'c')
+    if should_park:
+        assert claim is Outcome.STALE
+        assert saved['age_gate_parked']
+        assert saved['task_token'] != token
+    else:
+        assert isinstance(claim, Claim)
+        assert saved['owner'] == claim.lease_token
