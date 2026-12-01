@@ -2209,6 +2209,10 @@ def persist_processing_result_with_lifecycle(
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
         if family_enabled:
+            # Processing materializes the model's False default. Preserve an
+            # absent STT marker when that default carries no authority change.
+            if 'uses_custom_stt' not in existing and write_data.get('uses_custom_stt') is False:
+                write_data.pop('uses_custom_stt')
             omit_unchanged_conversation_authority(write_data, existing)
             transaction.update(conversation_ref, update_fields(write_data))
         else:
