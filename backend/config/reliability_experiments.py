@@ -41,6 +41,7 @@ VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
+FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -159,6 +160,20 @@ EXPERIMENTS = {
         'yet included) runs the stage in the current task, counted as a fallback. Handlers never read the switch: '
         'they do whatever is owed, so switching an account either way strands nothing. Off, every stage runs '
         'inside the grouping task on the shared queue, as before.'
+    ),
+    FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY: (
+        'A phone upload that the sync lanes file as backfill (no server capture proof) and whose audio is at '
+        'most 10 minutes old (FRESH_CAPTURE_LAG_SECONDS, the age the upload route already computes) has its '
+        'new GPU units served with the fresh class instead of the recent one: the job row carries priority 0 '
+        'and admitted_priority 1 (utils/batch_pipeline/fresh_class.py is the one reader, called from batch '
+        'intake). Only the class the scheduler serves changes. The sync lane, compute admission, fair-use '
+        'metering, the enrichment queue binding and the upload hold all still read the admitted class or the '
+        'lane. The promotion covers the first wait: a unit that is held, deferred or retried rejoins as '
+        'recent. It pauses while the fresh ring holds 600 or more waiting units (one count per 30 s per '
+        'process) and resumes under 300, so units that are fresh today are served no later than before; an '
+        'unreadable count means no promotion. Vendor-route uploads, automatic releases, repair re-drives '
+        'and uploads held to be combined are never promoted. Off, every such upload is queued as recent, '
+        'as before.'
     ),
 }
 

@@ -79,8 +79,9 @@ def admitted_samples(monkeypatch):
     seen = []
     for arrival in capture_latency.ARRIVALS:
         for rollout in capture_latency.ROLLOUTS:
+            # These units carry no queue class on their row, which reads as the recent class.
             monkeypatch.setattr(
-                capture_latency.ADMITTED_TO_TEXT.labels(arrival, rollout),
+                capture_latency.ADMITTED_TO_TEXT.labels(arrival, rollout, 'recent'),
                 'observe',
                 lambda seconds, arrival=arrival, rollout=rollout: seen.append((arrival, rollout, seconds)),
             )
