@@ -15,6 +15,7 @@ from redis.exceptions import RedisError
 
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_account_authority_schema import PRIVACY_COLLECTION
+from database.batch_privacy_projection_metrics import SHADOW
 from database.privacy_ttl_cache import disabled
 from database.redis_connection import create_bounded_redis_client
 
@@ -23,7 +24,6 @@ CLOCK_MARGIN = 5
 MAX_IDS = 256
 MAX_BYTES = 20 * 1024
 CACHE = Counter('omi_batch_pipeline_tokenless_cache_total', 'Tokenless precheck observations', ['site', 'outcome'])
-SHADOW = Counter('omi_batch_pipeline_tokenless_shadow_total', 'Tokenless versus live authority', ['site', 'outcome'])
 INVALIDATION = Counter('omi_batch_pipeline_tokenless_invalidation_total', 'Post-commit owner markers', ['outcome'])
 
 
