@@ -134,8 +134,6 @@ class _HomePageProductState extends State<_HomePageProduct> {
   /// ineligible reader never sees it.
   Future<void> _showHomeTrialSheetOnce() async {
     if (!_homeTrialSheetArmed || _homeTrialSheetChecking) return;
-    // This open belongs to the trial sheet; the Connect AI page waits for a later one.
-    ConnectAiPrompt.instance.holdForThisOpen();
     final usage = context.read<UsageProvider>();
     if (usage.subscription == null) {
       // Eligibility is unknown until the subscription loads: wait for it rather than spend the offer.
@@ -151,6 +149,9 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (!usage.showSubscriptionUI) return;
     if (usage.subscription?.subscription.plan.isPaid == true) return;
     if (usage.subscription?.trialEligible != true) return;
+    // This open belongs to the trial sheet; the Connect AI page waits for a later one. Only when the
+    // sheet really shows: an ineligible reader's open stays free for it.
+    ConnectAiPrompt.instance.holdForThisOpen();
     PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
     await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
@@ -236,6 +237,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   CaptureProvider? _captureProviderForQuickActions;
   late final VoidCallback _releaseFeedbackClearance;
   Timer? _announcementTimer;
+
+  /// A second Connect AI check on a cold open, after the trial sheet has had time to decide.
+  Timer? _connectAiRecheckTimer;
   Timer? _homeWidgetFreshnessTimer;
 
   void _ensurePageInitialized(int pageIndex) {
@@ -615,6 +619,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         if (!mounted) return;
 
         unawaited(_maybeOfferConnectAi());
+        // The trial sheet may still be waiting on the subscription (up to 6 s); look again once it
+        // has decided, so an open it did not use is not lost.
+        _connectAiRecheckTimer?.cancel();
+        _connectAiRecheckTimer = Timer(const Duration(seconds: 8), () {
+          if (mounted) unawaited(_maybeOfferConnectAi());
+        });
 
         final announcementProvider = Provider.of<AnnouncementProvider>(context, listen: false);
         final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
@@ -1179,6 +1189,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     _releaseFeedbackClearance();
     _announcementTimer?.cancel();
     _announcementTimer = null;
+    _connectAiRecheckTimer?.cancel();
+    _connectAiRecheckTimer = null;
     _homeWidgetFreshnessTimer?.cancel();
     _homeWidgetFreshnessTimer = null;
     WidgetsBinding.instance.removeObserver(this);
