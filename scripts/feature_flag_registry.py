@@ -464,8 +464,10 @@ def relevant_code(path: str) -> bool:
     )
 
 
-def python_reads(path: str, text: str, known: set[str]) -> list[tuple[str, int]]:
-    if not any(
+def python_reads(path: str, text: str, known: set[str], *, scan_all: bool = False) -> list[tuple[str, int]]:
+    # scan_all skips the cheap token gate; added_read_keys uses it for the base side of a diff so a
+    # file that gains a token does not report its unchanged reads as added.
+    if not scan_all and not any(
         token in text
         for token in ("getenv", "environ", "_FLAG_KEY", "_ENV", "_COHORT", "_HEADER", "enabled_env_var", "kill_switch")
     ):
@@ -566,10 +568,10 @@ def extract_code_reads(root: Path, known: set[str]) -> list[Read]:
     return reads
 
 
-def extract_file_reads(path: str, text: str, known: set[str]) -> list[Read]:
+def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool = False) -> list[Read]:
     matches: list[tuple[str, int]] = []
     if path.endswith(".py"):
-        matches = python_reads(path, text, known)
+        matches = python_reads(path, text, known, scan_all=scan_all)
     else:
         patterns = (
             (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER, SWIFT_RUNTIME_ENV)

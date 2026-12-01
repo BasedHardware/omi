@@ -196,6 +196,10 @@ class $AssetsImagesGen {
   AssetGenImage get omiWithoutRopeGreenCharging =>
       const AssetGenImage('assets/images/omi-without-rope-green-charging.webp');
 
+  /// File path: assets/images/omi-without-rope-red.webp
+  AssetGenImage get omiWithoutRopeRed =>
+      const AssetGenImage('assets/images/omi-without-rope-red.webp');
+
   /// File path: assets/images/omi-without-rope-turned-off.webp
   AssetGenImage get omiWithoutRopeTurnedOff =>
       const AssetGenImage('assets/images/omi-without-rope-turned-off.webp');
@@ -340,6 +344,7 @@ class $AssetsImagesGen {
         omiWithRopeNoPadding,
         omiWithRope,
         omiWithoutRopeGreenCharging,
+        omiWithoutRopeRed,
         omiWithoutRopeTurnedOff,
         omiWithoutRope,
         onboardingBg1,

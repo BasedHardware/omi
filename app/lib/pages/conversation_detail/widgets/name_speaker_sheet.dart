@@ -8,7 +8,9 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/pages/conversation_detail/widgets/speaker_voice_sample.dart';
 import 'package:omi/pages/settings/people.dart';
+import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/providers/people_provider.dart';
@@ -148,6 +150,8 @@ Future<void> showNameSpeakerSheet(
   Future<bool> Function(SpeakerRejection kind)? onSpeakerRejected,
   Future<bool> Function()? onNotAPerson,
   bool unresolvedSpeakers = false,
+  ConversationPlaybackController? clipPlayback,
+  Set<String>? playableSegmentIds,
 }) {
   return showOmiSheet<void>(
     context: context,
@@ -167,6 +171,8 @@ Future<void> showNameSpeakerSheet(
       onSpeakerRejected: onSpeakerRejected,
       onNotAPerson: onNotAPerson,
       feedbackContext: context,
+      clipPlayback: clipPlayback,
+      playableSegmentIds: playableSegmentIds,
     ),
   );
 }
@@ -199,6 +205,14 @@ class NameSpeakerBottomSheet extends StatefulWidget {
   /// page's clearance above a pinned bottom action ([OmiFeedbackClearance]).
   final BuildContext? feedbackContext;
 
+  /// The detail page's player, for the speaker's clips; null (a live capture, a conversation
+  /// without audio) shows the talk time alone.
+  final ConversationPlaybackController? clipPlayback;
+
+  /// Lines on [clipPlayback]'s clock. Lines loaded from the capture's other recordings run on
+  /// their own clocks and are never offered as clips.
+  final Set<String>? playableSegmentIds;
+
   const NameSpeakerBottomSheet({
     super.key,
     required this.speakerId,
@@ -213,13 +227,15 @@ class NameSpeakerBottomSheet extends StatefulWidget {
     this.feedbackContext,
     this.onSpeakerRejected,
     this.onNotAPerson,
+    this.clipPlayback,
+    this.playableSegmentIds,
   });
 
   @override
   State<NameSpeakerBottomSheet> createState() => _NameSpeakerBottomSheetState();
 }
 
-class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
+class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with WidgetsBindingObserver {
   List<TranscriptSegment>? _recordingLines;
   List<TranscriptSegment> get _segments => _recordingLines ?? widget.segments;
 
@@ -352,6 +368,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadRecordingLines();
     });
@@ -411,8 +428,23 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
     });
   }
 
+  /// A clip's 8 s bound is enforced from the player's position reports in Dart
+  /// ([ConversationPlaybackController.playClip]); just_audio has no native end point that leaves
+  /// the conversation's playlist and wall mapping alone (`setClip` reloads the source as a single
+  /// clipped URI with clip-relative positions). Once the app leaves the screen those reports may
+  /// stop while the audio session keeps playing, so a clip would run on past its end. Stop it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      widget.clipPlayback?.stopClip();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    // A clip still playing stops with the sheet.
+    widget.clipPlayback?.stopClip();
     _controller.dispose();
     _searchController.dispose();
     super.dispose();
@@ -440,6 +472,12 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _buildHeader(),
+                      const SizedBox(height: OmiSpacing.sm),
+                      SpeakerVoiceSampleSection(
+                        lines: _sameSpeakerLines.toList(),
+                        playableIds: widget.playableSegmentIds,
+                        playback: widget.clipPlayback,
+                      ),
                       const SizedBox(height: 16),
                       if (_isCreatingNewPerson)
                         _buildNewPersonInput(people, userName)

@@ -158,6 +158,12 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   @override
   bool get isSyncing => false;
   @override
+  bool get isPendantTransferActive => false;
+  @override
+  bool get uploadsFailing => false;
+  @override
+  int get readyRingSeconds => 0;
+  @override
   bool get isRateLimited => false;
   @override
   int get missingWalsInSeconds => 0;

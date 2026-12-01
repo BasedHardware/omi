@@ -45,6 +45,13 @@ ELIGIBILITY_SOURCE_ADMISSION = 'provider_admission'
 ELIGIBILITY_SOURCE_REDRIVE = 'vendor_held_redrive'
 ELIGIBILITY_SOURCE_OBSERVED = 'eligibility_observed'
 ELIGIBILITY_SOURCE_DEFERRED = 'eligibility_deferred_until'
+ELIGIBILITY_SOURCE_OVERFLOW = 'gpu_overflow'
+# Stamped by admission on a GPU unit a vendor may take after it waits past the overflow threshold
+# (utils.batch_pipeline.overflow_pump); the value is the admission language the vendor route uses.
+OVERFLOW_LANGUAGE_FIELD = 'overflow_language'
+# Writer-owned eligibility clock, set only on stamped units (enqueued_at + BATCH_VENDOR_OVERFLOW_ENTER_SECONDS),
+# so the pump's oldest-first query sees nothing else.
+OVERFLOW_DUE_FIELD = 'overflow_due_at'
 
 SttRouteName = Literal['parakeet', 'provider']
 ProviderReason = Literal['none', 'byok', 'unsupported_language']

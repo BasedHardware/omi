@@ -164,6 +164,9 @@ class _StubSyncProvider extends ChangeNotifier implements SyncProvider {
   bool get isRateLimited => false;
 
   @override
+  bool get uploadsFailing => false;
+
+  @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
       (doneSeconds: 0, totalSeconds: 0, tracked: false);
 
