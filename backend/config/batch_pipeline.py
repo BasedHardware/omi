@@ -976,6 +976,14 @@ def projection_followup_slots(default: int = PROJECTION_FOLLOWUP_SLOTS_DEFAULT) 
 PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX = 900.0
 
 
+def projection_followup_discovery_interval_is_set() -> bool:
+    """Whether ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` carries a value.
+
+    A set value, ``0`` included, is an operator's decision for this process and wins over rule
+    batch_scan_pace (``utils.batch_pipeline.push_pace``); an unset one leaves the pace to the rule."""
+    return bool(os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip())
+
+
 def projection_followup_discovery_interval_seconds() -> float:
     """Minimum seconds between one serving process's periodic follow-up discovery reads.
 
@@ -1133,6 +1141,11 @@ def merge_head_wait_seconds() -> float:
 
 # A head still unready this long after admission is starved stock, not a unit about to finish.
 MERGE_STALE_HEAD_SECONDS = 1800.0
+
+
+# A head still without text this long after admission is not coming within any head wait.
+# Production, 2026-11-30: none of the sampled heads this old got its text within the wait.
+MERGE_GONE_HEAD_SECONDS = 86400.0
 
 
 def merge_stale_head_skip(owner_id: str) -> bool:
