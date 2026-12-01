@@ -65,6 +65,7 @@ from config.conversations_v3 import (
     boundary_seconds,
     capture_continuity_enabled,
     commit_lease_renewal_enabled,
+    multipart_backfill_bound,
     multipart_transcript_write_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
@@ -1598,9 +1599,7 @@ def commit_projection(
             raise Conflict('recording_decode_unavailable')
         prior = existing.get(row['id']) or {}
         stored_multipart = prior.get(transcript_multipart.PRIOR_FIELD)
-        backfill_bound = transcript_part_retirement.bound_to_backfill(
-            row
-        ) or transcript_part_retirement.bound_to_backfill(prior)
+        backfill_bound = multipart_backfill_bound(row) or multipart_backfill_bound(prior)
         retired_or_live_parts = stored_multipart is not None or prior.get('transcript_parts_present')
         if backfill_bound and retired_or_live_parts and not row.get('deleted'):
             raise Conflict('v3_multipart_budget')

@@ -11,7 +11,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.conversations_v3 import multipart_transcript_write_enabled
+from config.conversations_v3 import multipart_backfill_bound, multipart_transcript_write_enabled
 from database import transcript_multipart
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -29,11 +29,6 @@ MAX_MARKERS_PER_SWEEP = 8
 MAX_PARTS_PER_MARKER = 32
 GRACE = timedelta(minutes=2)
 _PART_ID = re.compile(r'[0-9a-f]{64}')
-
-
-def bound_to_backfill(row: dict[str, Any]) -> bool:
-    """Exclude ambiguous lineage as well as directly undo-removable copies."""
-    return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
 
 
 def live_ids(value: Any, *, cid: str | None = None) -> frozenset[str]:
@@ -113,7 +108,7 @@ def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_clien
     old = prior.get('transcript_segments')
     if not transcript_multipart.is_multipart(old) or 'transcript_segments' not in payload:
         return None
-    if not multipart_transcript_write_enabled(uid) or bound_to_backfill(prior):
+    if not multipart_transcript_write_enabled(uid) or multipart_backfill_bound(prior):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     previous = live_ids(old, cid=card.id)
     if prior.get(TRACKED_FIELD) != live_fingerprint(previous):

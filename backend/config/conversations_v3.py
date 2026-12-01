@@ -80,6 +80,11 @@ def transcript_size_cap_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP')
 
 
+def multipart_backfill_bound(row: dict) -> bool:
+    """Exclude ambiguous lineage and directly undo-removable copies from multipart publication."""
+    return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
+
+
 def multipart_transcript_write_enabled(uid: str) -> bool:
     return default_off('CONVERSATIONS_V3_MULTIPART_WRITES') and cohort_admits(
         uid, os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT')

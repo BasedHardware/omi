@@ -33,6 +33,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_backfill_bound,
     multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
@@ -781,8 +782,8 @@ async def _plan_projection(
     multipart = (
         not derive
         and multipart_transcript_write_enabled(uid)
-        and not any(transcript_part_retirement.bound_to_backfill(row) for row in existing.values())
-        and not any(transcript_part_retirement.bound_to_backfill(row) for row in recordings.values())
+        and not any(multipart_backfill_bound(row) for row in existing.values())
+        and not any(multipart_backfill_bound(row) for row in recordings.values())
     )
     size_cap = transcript_size_cap_enabled() and not multipart
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
