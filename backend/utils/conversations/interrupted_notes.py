@@ -7,13 +7,8 @@ import httpx
 
 from database._client import get_data_plane_firestore_client
 from database.conversation_effect_fence import require_active_account
-from models.finalization_owner import CUSTODY_FIELD
-from utils.llm.finalization_notes_operation import (
-    HandedBackNotes,
-    NotesHandbackUnavailable,
-    handed_back_notes,
-    notes_v2_operation_id,
-)
+from models.finalization_owner import CUSTODY_FIELD, HandedBackNotes, NotesHandbackUnavailable, notes_v2_operation_id
+from utils.llm.finalization_notes_operation import handed_back_notes
 from utils.llm.gateway_client import get_llm_gateway_base_url, llm_gateway_headers
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
 

@@ -10,8 +10,8 @@ from uuid import UUID
 
 import httpx
 
-from models.interrupted_notes import HandedBackNotes, NotesHandbackUnavailable, bind_handback
-from models.interrupted_notes import notes_v2_operation_id as notes_v2_operation_id
+from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, bind_handback
+from models.finalization_owner import notes_v2_operation_id as notes_v2_operation_id
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
 from utils.executors import db_executor, run_blocking
 

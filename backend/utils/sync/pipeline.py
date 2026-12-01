@@ -1072,10 +1072,9 @@ def _reprocess_conversation_after_update(
 ):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
-    from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
     from database.conversation_effect_fence import ConversationEffectFenced
     from utils.conversations.interrupted_notes import resume_interrupted_notes
-    from utils.llm.finalization_notes_operation import NotesHandbackUnavailable
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
