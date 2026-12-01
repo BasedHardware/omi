@@ -42,7 +42,7 @@ def test_helm_retains_legacy_fallbacks(component, stage):
     assert 'DREAM_AGENT_UID_ALLOWLIST' in env
     if stage == 'prod':
         assert env['DREAM_AGENT_UID_ALLOWLIST']
-        assert env['SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST']
+        assert env['SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST'] == ''  # removed with the retired shadow (#26828)
         if component == 'backend-listen':
             for key in (
                 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST',
