@@ -808,8 +808,11 @@ def test_deployed_prod_values_price_android_buyers_locally_by_default(monkeypatc
     # Nothing in the committed table is dropped as malformed or unrepresentable.
     assert table.countries == payload['countries']
     assert table.amounts == payload['currencies']
-    assert len(table.countries) == 63 and len(table.amounts) == 43
-    for country in ('GB', 'DE', 'JP', 'IN', 'BR', 'TR', 'NG'):
+    assert len(table.countries) == 32 and len(table.amounts) == 12
+    for country in ('GB', 'DE', 'JP', 'IN', 'BR', 'AU', 'CA', 'MX', 'AE'):
         assert local_currency.offer_for('android', country) == local_currency.Offer('local', table.countries[country])
+    # High-volatility currencies stay out: those buyers keep USD.
+    for country in ('AR', 'TR', 'NG', 'EG', 'PK', 'UA', 'BD', 'KE'):
+        assert local_currency.offer_for('android', country) == local_currency.DEFAULT
     assert local_currency.offer_for('android', 'US') == local_currency.DEFAULT
     assert local_currency.offer_for('ios', 'GB') == local_currency.DEFAULT
