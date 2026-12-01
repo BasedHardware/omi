@@ -78,6 +78,7 @@ from database.batch_pipeline_projection_protocol import (
     binding_from_hint,
     normalized_binding,
 )
+from utils.batch_pipeline import tail_priority_metrics
 from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
 
 logger = logging.getLogger(__name__)
@@ -260,11 +261,13 @@ class ProjectionStore:
         self._mirror(binding)
         return receipt
 
-    def check(self, session):
+    def check(self, session, *, precheck=False):
         @firestore.transactional
         def read(transaction):
             session.prepare(
-                transaction, lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id)
+                transaction,
+                lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id),
+                precheck=precheck,
             )
 
         self.run(read, policy=session.policy)
@@ -716,6 +719,7 @@ class ProjectionStore:
         seconds = 0.0
         source = 'sync_backfill'
         source_deleted = False
+        sibling_jobs = []
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -741,6 +745,8 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
+            if len(binding.segment_ids) > 1:
+                sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
                 source = 'sync_fresh'
         ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
@@ -799,6 +805,7 @@ class ProjectionStore:
         return {
             'seconds': seconds,
             'source': source,
+            'tail_sibling_order': tail_priority_metrics.sibling_order(sibling_jobs),
             'updates': updates,
             'hour': f'{stamp.year}-{stamp.month:02d}-{stamp.day:02d}-{stamp.hour:02d}',
             'completed': ledger.get('status') == 'completed',
@@ -1291,6 +1298,9 @@ class ProjectionStore:
         if changed:
             # Before any notes wake: the woken callback's seal proof reads this stage.
             self._observe_transcription(binding, now, completion_accounting, result)
+            order = completion_accounting.get('tail_sibling_order')
+            if order and not completion_accounting.get('source_deleted'):
+                tail_priority_metrics.SIBLING_ORDER.labels(order).inc()
         if changed and native_manual_wakes:
             from utils.conversations.v3.triggers import wake_native_manual_ready
 

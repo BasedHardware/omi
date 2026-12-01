@@ -13752,6 +13752,15 @@ class AppLocalizationsTh extends AppLocalizations {
   String get summaryFailedTitle => 'สรุปไม่ได้';
 
   @override
+  String get summaryProviderQuota => 'เติมเงินในบัญชีผู้ให้บริการ AI ของคุณหรือตรวจสอบโควตา';
+
+  @override
+  String get summaryProviderRateLimit => 'ผู้ให้บริการ AI ของคุณกำลังจำกัดความถี่ของคำขอ โปรดลองอีกครั้งในภายหลัง';
+
+  @override
+  String get summaryProviderInvalidKey => 'อัปเดตคีย์ API ของผู้ให้บริการ AI ในการตั้งค่า';
+
+  @override
   String get summaryFailedBody => 'เกิดข้อผิดพลาดขณะสรุปบทสนทนานี้';
 
   @override
@@ -15985,18 +15994,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'เรียกเก็บเงินรายปี $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'ประหยัด $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return 'ใช้ฟรี $days วัน จากนั้น $perMonth/เดือน เรียกเก็บเงินรายปี $price';
   }
 
   @override
@@ -16068,4 +16067,9 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'หากเริ่มวันนี้ เรียกเก็บเงินครั้งแรกราว $date';
+  }
 }

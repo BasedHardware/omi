@@ -13626,6 +13626,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get summaryFailedTitle => '要約できませんでした';
 
   @override
+  String get summaryProviderQuota => 'AIプロバイダーのアカウントにチャージするか、利用枠を確認してください。';
+
+  @override
+  String get summaryProviderRateLimit => 'AIプロバイダーがリクエストの頻度を制限しています。時間をおいて再試行してください。';
+
+  @override
+  String get summaryProviderInvalidKey => '設定でAIプロバイダーのAPIキーを更新してください。';
+
+  @override
   String get summaryFailedBody => 'この会話の要約中に問題が発生しました。';
 
   @override
@@ -15821,18 +15830,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return '年額 $price で請求';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent%お得';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days日間無料、その後$perMonth/月、年額$priceで請求';
   }
 
   @override
@@ -15903,4 +15902,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => '話すと、あなたの言葉がリアルタイムで表示されます。';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '今日始めた場合、初回請求は$date頃';
+  }
 }

@@ -13879,6 +13879,16 @@ class AppLocalizationsRo extends AppLocalizations {
   String get summaryFailedTitle => 'Nu s-a putut rezuma';
 
   @override
+  String get summaryProviderQuota => 'Alimentează contul la furnizorul tău de IA sau verifică limita de utilizare.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Furnizorul tău de IA limitează frecvența solicitărilor. Încearcă din nou mai târziu.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Actualizează cheia API a furnizorului tău de IA din setări.';
+
+  @override
   String get summaryFailedBody => 'A apărut o problemă la rezumarea acestei conversații.';
 
   @override
@@ -16130,18 +16140,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Facturat anual cu $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Economisești $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days zile gratuite, apoi $perMonth/lună, facturat anual cu $price';
   }
 
   @override
@@ -16214,4 +16214,9 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Vezi cum apar cuvintele tale în timp ce vorbești.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Dacă începi azi, prima plată în jurul datei de $date';
+  }
 }

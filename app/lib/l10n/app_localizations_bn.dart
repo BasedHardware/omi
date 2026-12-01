@@ -13817,6 +13817,15 @@ class AppLocalizationsBn extends AppLocalizations {
   String get summaryFailedTitle => 'সারসংক্ষেপ করা যায়নি';
 
   @override
+  String get summaryProviderQuota => 'আপনার এআই প্রদানকারীর অ্যাকাউন্টে ব্যালান্স যোগ করুন বা কোটা দেখুন।';
+
+  @override
+  String get summaryProviderRateLimit => 'আপনার এআই প্রদানকারী অনুরোধের হার সীমিত করছে। পরে আবার চেষ্টা করুন।';
+
+  @override
+  String get summaryProviderInvalidKey => 'সেটিংসে আপনার এআই প্রদানকারীর API কী আপডেট করুন।';
+
+  @override
   String get summaryFailedBody => 'এই কথোপকথনের সারসংক্ষেপ করার সময় কিছু ভুল হয়েছে।';
 
   @override
@@ -16053,18 +16062,8 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'বার্ষিক বিল: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% সাশ্রয় করুন';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days দিন বিনামূল্যে, এরপর $perMonth/মাস, বার্ষিক বিল $price';
   }
 
   @override
@@ -16137,4 +16136,9 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'আজ শুরু করলে, প্রথম চার্জ আনুমানিক $date';
+  }
 }

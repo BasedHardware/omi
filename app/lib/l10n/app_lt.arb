@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Pasiektas santraukų limitas",
     "summaryLimitBody": "Per pastarąją valandą kelis kartus iš naujo sugeneravote santraukas. Bandykite vėliau.",
     "summaryFailedTitle": "Nepavyko apibendrinti",
+    "summaryProviderQuota": "Papildykite paskyros balansą pas DI paslaugų teikėją arba patikrinkite kvotą.",
+    "summaryProviderRateLimit": "Jūsų DI paslaugų teikėjas riboja užklausų dažnį. Bandykite dar kartą vėliau.",
+    "summaryProviderInvalidKey": "Nustatymuose atnaujinkite DI paslaugų teikėjo API raktą.",
     "summaryFailedBody": "Apibendrinant šį pokalbį kažkas nutiko.",
     "noContentToDisplay": "Nėra turinio rodyti",
     "processingTakingLonger": "Vis dar vyksta — tai užtrunka ilgiau nei įprasta.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Leisti vietovės nustatymą",
     "pairingConnecting": "Jungiamasi…",
     "consentPromiseEncrypted": "Šifruojami siunčiant ir saugant.",
-    "paywallTrialYearlyTerms": "{days} d. nemokamai, tada {perMonth}/mėn., metinė kaina – {price}",
     "deviceUploadingQueue": "Įkeliama {duration}",
     "voiceProfileRecordingInProgress": "Omi šiuo metu įrašo pokalbį. Pirmiausia jį užbaikite, tada grįžkite mokyti Omi savo balso.",
     "speakerClipStop": "Sustabdyti garso fragmentą",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Klausomasi per jūsų telefoną",
     "pairingPickerClosed": "Susiejimo langas uždarytas.",
     "syncCardNoNewRecordings": "Nėra naujų įrašų, kuriuos reikėtų sinchronizuoti",
-    "paywallTrialBilledYearlyAt": "Metinė kaina – {price}",
     "permissionPrimingLocationTitle": "Prisiminkite, kur viskas vyko",
     "firstMemoryFreeTalkTitle": "Papasakokite Omi apie savo savaitę",
     "localAudioKeepRecentConfirmTitle": "Palikti tik paskutinių 7 dienų įrašus?",
@@ -4874,5 +4875,6 @@
     "pairingHelpKeepClose": "Įjunkite Bluetooth ir laikykite Omi visai šalia telefono.",
     "pairingHelpRestart": "Išjunkite ir vėl įjunkite Omi, tada bandykite dar kartą.",
     "pairingHelpOtherDevices": "Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius",
-    "livePreviewLiveTextReason": "Stebėkite, kaip jūsų žodžiai pasirodo kalbant."
+    "livePreviewLiveTextReason": "Stebėkite, kaip jūsų žodžiai pasirodo kalbant.",
+    "paywallTrialFirstChargeOn": "Jei pradėsite šiandien, pirmas mokėjimas apie {date}"
 }

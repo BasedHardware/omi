@@ -13881,6 +13881,16 @@ class AppLocalizationsMk extends AppLocalizations {
   String get summaryFailedTitle => 'Не може да се сумира';
 
   @override
+  String get summaryProviderQuota => 'Надополнете ја сметката кај вашиот давател на ВИ или проверете ја квотата.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Вашиот давател на ВИ ја ограничува зачестеноста на барањата. Обидете се повторно подоцна.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Ажурирајте го API-клучот на вашиот давател на ВИ во поставките.';
+
+  @override
   String get summaryFailedBody => 'Нешто тргна наопаку при сумирањето на овој разговор.';
 
   @override
@@ -16127,18 +16137,8 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Годишна наплата од $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Заштедете $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дена бесплатно, потоа $perMonth/мес., годишна наплата од $price';
   }
 
   @override
@@ -16212,4 +16212,9 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Видете ги вашите зборови како се појавуваат додека зборувате.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ако започнете денес, прва наплата околу $date';
+  }
 }

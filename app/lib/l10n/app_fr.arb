@@ -4288,6 +4288,9 @@
     "summaryLimitTitle": "Limite de résumés atteinte",
     "summaryLimitBody": "Vous avez régénéré plusieurs résumés au cours de la dernière heure. Réessayez plus tard.",
     "summaryFailedTitle": "Impossible de résumer",
+    "summaryProviderQuota": "Rechargez votre compte chez votre fournisseur d’IA ou vérifiez votre quota.",
+    "summaryProviderRateLimit": "Votre fournisseur d’IA limite la fréquence des requêtes. Réessayez plus tard.",
+    "summaryProviderInvalidKey": "Mettez à jour la clé API de votre fournisseur d’IA dans les paramètres.",
     "summaryFailedBody": "Un problème est survenu lors du résumé de cette conversation.",
     "noContentToDisplay": "Aucun contenu à afficher",
     "processingTakingLonger": "Toujours en cours — cela prend plus de temps que d’habitude.",
@@ -4831,7 +4834,6 @@
     "permissionPrimingLocationCta": "Autoriser la localisation",
     "pairingConnecting": "Connexion…",
     "consentPromiseEncrypted": "Chiffrées lors du transfert et du stockage.",
-    "paywallTrialYearlyTerms": "{days} jours gratuits, puis {perMonth}/mois, facturés {price} par an",
     "deviceUploadingQueue": "{duration} en cours d'envoi",
     "voiceProfileRecordingInProgress": "Omi enregistre une conversation en ce moment. Terminez-la d'abord, puis revenez apprendre votre voix à Omi.",
     "speakerClipStop": "Arrêter l’extrait",
@@ -4856,7 +4858,6 @@
     "firstMemoryListeningPhone": "Écoute via votre téléphone",
     "pairingPickerClosed": "La fenêtre de jumelage a été fermée.",
     "syncCardNoNewRecordings": "Aucun nouvel enregistrement à synchroniser",
-    "paywallTrialBilledYearlyAt": "Facturé annuellement : {price}",
     "permissionPrimingLocationTitle": "Retrouvez le lieu de chaque événement",
     "firstMemoryFreeTalkTitle": "Racontez votre semaine à Omi",
     "localAudioKeepRecentConfirmTitle": "Garder uniquement les 7 derniers jours ?",
@@ -4909,5 +4910,6 @@
     "pairingHelpKeepClose": "Gardez Omi juste à côté de votre téléphone, avec le Bluetooth activé.",
     "pairingHelpRestart": "Éteignez Omi, rallumez-le, puis réessayez.",
     "pairingHelpOtherDevices": "Vous utilisez un autre appareil ? Voir tous les appareils compatibles",
-    "livePreviewLiveTextReason": "Voyez vos mots apparaître pendant que vous parlez."
+    "livePreviewLiveTextReason": "Voyez vos mots apparaître pendant que vous parlez.",
+    "paywallTrialFirstChargeOn": "Si vous commencez aujourd'hui, premier prélèvement vers le {date}"
 }

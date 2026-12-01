@@ -13911,6 +13911,15 @@ class AppLocalizationsEl extends AppLocalizations {
   String get summaryFailedTitle => 'Δεν ήταν δυνατή η σύνοψη';
 
   @override
+  String get summaryProviderQuota => 'Προσθέστε υπόλοιπο στον λογαριασμό του παρόχου AI ή ελέγξτε το όριο χρήσης.';
+
+  @override
+  String get summaryProviderRateLimit => 'Ο πάροχος AI περιορίζει τη συχνότητα των αιτημάτων. Δοκιμάστε ξανά αργότερα.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Ενημερώστε το κλειδί API του παρόχου AI στις ρυθμίσεις.';
+
+  @override
   String get summaryFailedBody => 'Παρουσιάστηκε πρόβλημα κατά τη σύνοψη αυτής της συνομιλίας.';
 
   @override
@@ -16172,18 +16181,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Ετήσια χρέωση: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Εξοικονομήστε $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days ημέρες δωρεάν, μετά $perMonth/μήνα, ετήσια χρέωση $price';
   }
 
   @override
@@ -16259,4 +16258,9 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Αν ξεκινήσετε σήμερα, πρώτη χρέωση περίπου $date';
+  }
 }

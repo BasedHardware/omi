@@ -13827,6 +13827,16 @@ class AppLocalizationsSv extends AppLocalizations {
   String get summaryFailedTitle => 'Det gick inte att sammanfatta';
 
   @override
+  String get summaryProviderQuota => 'Fyll på saldot hos din AI-leverantör eller kontrollera din kvot.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Din AI-leverantör begränsar hur ofta du kan skicka förfrågningar. Försök igen senare.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Uppdatera API-nyckeln för din AI-leverantör i inställningarna.';
+
+  @override
   String get summaryFailedBody => 'Något gick fel när det här samtalet skulle sammanfattas.';
 
   @override
@@ -16069,18 +16079,8 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Debiteras årsvis med $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Spara $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dagar gratis, sedan $perMonth/mån, debiteras årsvis med $price';
   }
 
   @override
@@ -16153,4 +16153,9 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Se dina ord visas medan du pratar.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Börjar du i dag, första debitering runt $date';
+  }
 }

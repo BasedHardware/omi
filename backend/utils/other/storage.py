@@ -24,7 +24,7 @@ import wave
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from itertools import chain
-from config import audio_archive
+from config import audio_archive, backend_sync_workers
 from config.record_wal_storage import private_archive_bucket
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
@@ -94,11 +94,11 @@ logger = logging.getLogger(__name__)
 
 
 # Per-request fan-out limits for storage_executor (#7387)
-_STORAGE_CHUNK_SEM = threading.BoundedSemaphore(32)
+_STORAGE_CHUNK_SEM = threading.BoundedSemaphore(backend_sync_workers.worker_budget(32))
 # 4 → 2 in #7526 was load-shedding while the pool was full of sleeping
 # per-file deletion timers; restored to 4 now that the janitor thread
 # (deferred_delete.py) holds those instead of pool threads.
-_PRECACHE_FILE_SEM = threading.BoundedSemaphore(4)
+_PRECACHE_FILE_SEM = threading.BoundedSemaphore(backend_sync_workers.worker_budget(4))
 _CHUNK_WINDOW_SIZE = 8
 
 _merge_tracker_lock = threading.Lock()

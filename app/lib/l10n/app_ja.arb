@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "要約の上限に達しました",
     "summaryLimitBody": "過去 1 時間に何度も要約を再生成しました。しばらくしてからもう一度お試しください。",
     "summaryFailedTitle": "要約できませんでした",
+    "summaryProviderQuota": "AIプロバイダーのアカウントにチャージするか、利用枠を確認してください。",
+    "summaryProviderRateLimit": "AIプロバイダーがリクエストの頻度を制限しています。時間をおいて再試行してください。",
+    "summaryProviderInvalidKey": "設定でAIプロバイダーのAPIキーを更新してください。",
     "summaryFailedBody": "この会話の要約中に問題が発生しました。",
     "noContentToDisplay": "表示するコンテンツがありません",
     "processingTakingLonger": "まだ処理中です。通常より時間がかかっています。",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "位置情報を許可",
     "pairingConnecting": "接続中…",
     "consentPromiseEncrypted": "転送中も保存中も暗号化されます。",
-    "paywallTrialYearlyTerms": "{days}日間無料、その後{perMonth}/月、年額{price}で請求",
     "deviceUploadingQueue": "{duration}をアップロード中",
     "voiceProfileRecordingInProgress": "Omiは現在会話を録音中です。録音を終了してから、Omiに声を学習させてください。",
     "speakerClipStop": "クリップを停止",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "スマートフォンで聞き取り中",
     "pairingPickerClosed": "ペアリング画面が閉じられました。",
     "syncCardNoNewRecordings": "同期する新しい録音はありません",
-    "paywallTrialBilledYearlyAt": "年額 {price} で請求",
     "permissionPrimingLocationTitle": "出来事があった場所を記録",
     "firstMemoryFreeTalkTitle": "今週のことをOmiに話しましょう",
     "localAudioKeepRecentConfirmTitle": "過去7日分だけを保存しますか？",
@@ -4874,5 +4875,6 @@
     "pairingHelpKeepClose": "Bluetoothをオンにして、Omiをスマートフォンのすぐそばに置いてください。",
     "pairingHelpRestart": "Omiの電源を切って入れ直し、もう一度お試しください。",
     "pairingHelpOtherDevices": "別のデバイスをお使いですか？対応デバイスをすべて見る",
-    "livePreviewLiveTextReason": "話すと、あなたの言葉がリアルタイムで表示されます。"
+    "livePreviewLiveTextReason": "話すと、あなたの言葉がリアルタイムで表示されます。",
+    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求は{date}頃"
 }

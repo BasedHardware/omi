@@ -4288,6 +4288,9 @@
     "summaryLimitTitle": "Osiągnięto limit podsumowań",
     "summaryLimitBody": "W ciągu ostatniej godziny kilkakrotnie wygenerowano ponownie podsumowania. Spróbuj ponownie później.",
     "summaryFailedTitle": "Nie udało się podsumować",
+    "summaryProviderQuota": "Doładuj konto u dostawcy AI lub sprawdź limit użycia.",
+    "summaryProviderRateLimit": "Twój dostawca AI ogranicza częstotliwość żądań. Spróbuj ponownie później.",
+    "summaryProviderInvalidKey": "Zaktualizuj klucz API dostawcy AI w ustawieniach.",
     "summaryFailedBody": "Coś poszło nie tak podczas podsumowywania tej rozmowy.",
     "noContentToDisplay": "Brak treści do wyświetlenia",
     "processingTakingLonger": "Nadal działa — trwa to dłużej niż zwykle.",
@@ -4831,7 +4834,6 @@
     "permissionPrimingLocationCta": "Zezwól na lokalizację",
     "pairingConnecting": "Łączenie…",
     "consentPromiseEncrypted": "Szyfrowane podczas przesyłania i przechowywania.",
-    "paywallTrialYearlyTerms": "{days} dni za darmo, potem {perMonth}/mies., opłata roczna: {price}",
     "deviceUploadingQueue": "Przesyłanie {duration}",
     "voiceProfileRecordingInProgress": "Omi nagrywa teraz rozmowę. Najpierw ją zakończ, a potem wróć, aby nauczyć Omi swojego głosu.",
     "speakerClipStop": "Zatrzymaj fragment",
@@ -4856,7 +4858,6 @@
     "firstMemoryListeningPhone": "Słuchanie przez telefon",
     "pairingPickerClosed": "Okno parowania zostało zamknięte.",
     "syncCardNoNewRecordings": "Brak nowych nagrań do synchronizacji",
-    "paywallTrialBilledYearlyAt": "Opłata roczna: {price}",
     "permissionPrimingLocationTitle": "Pamiętaj, gdzie coś się wydarzyło",
     "firstMemoryFreeTalkTitle": "Opowiedz Omi o swoim tygodniu",
     "localAudioKeepRecentConfirmTitle": "Zachować tylko ostatnie 7 dni?",
@@ -4909,5 +4910,6 @@
     "pairingHelpKeepClose": "Trzymaj Omi tuż obok telefonu i włącz Bluetooth.",
     "pairingHelpRestart": "Wyłącz i włącz Omi, a następnie spróbuj ponownie.",
     "pairingHelpOtherDevices": "Używasz innego urządzenia? Zobacz wszystkie obsługiwane urządzenia",
-    "livePreviewLiveTextReason": "Zobacz, jak Twoje słowa pojawiają się, gdy mówisz."
+    "livePreviewLiveTextReason": "Zobacz, jak Twoje słowa pojawiają się, gdy mówisz.",
+    "paywallTrialFirstChargeOn": "Jeśli zaczniesz dziś, pierwsze obciążenie około {date}"
 }

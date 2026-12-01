@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Dosiahnutý limit zhrnutí",
     "summaryLimitBody": "Za poslednú hodinu ste niekoľkokrát znova vygenerovali zhrnutia. Skúste to neskôr.",
     "summaryFailedTitle": "Zhrnutie sa nepodarilo",
+    "summaryProviderQuota": "Dobite si kredit u svojho poskytovateľa AI alebo skontrolujte kvótu.",
+    "summaryProviderRateLimit": "Váš poskytovateľ AI obmedzuje frekvenciu požiadaviek. Skúste to znova neskôr.",
+    "summaryProviderInvalidKey": "Aktualizujte kľúč API svojho poskytovateľa AI v nastaveniach.",
     "summaryFailedBody": "Pri zhrnutí tohto rozhovoru sa niečo pokazilo.",
     "noContentToDisplay": "Žiadny obsah na zobrazenie",
     "processingTakingLonger": "Stále prebieha — trvá to dlhšie ako zvyčajne.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Povoliť polohu",
     "pairingConnecting": "Pripája sa…",
     "consentPromiseEncrypted": "Šifrované počas prenosu aj ukladania.",
-    "paywallTrialYearlyTerms": "{days} dní zadarmo, potom {perMonth}/mes., ročná platba: {price}",
     "deviceUploadingQueue": "Nahráva sa {duration}",
     "voiceProfileRecordingInProgress": "Omi práve nahráva konverzáciu. Najprv ju dokončite a potom sa vráťte, aby ste Omi naučili svoj hlas.",
     "speakerClipStop": "Zastaviť klip",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Počúva cez váš telefón",
     "pairingPickerClosed": "Okno párovania bolo zatvorené.",
     "syncCardNoNewRecordings": "Žiadne nové nahrávky na synchronizáciu",
-    "paywallTrialBilledYearlyAt": "Ročná platba: {price}",
     "permissionPrimingLocationTitle": "Zapamätajte si, kde sa čo stalo",
     "firstMemoryFreeTalkTitle": "Povedzte Omi o svojom týždni",
     "localAudioKeepRecentConfirmTitle": "Ponechať iba posledných 7 dní?",
@@ -4874,5 +4875,6 @@
     "pairingHelpKeepClose": "Držte Omi hneď vedľa telefónu a zapnite Bluetooth.",
     "pairingHelpRestart": "Vypnite a znova zapnite Omi a potom to skúste znova.",
     "pairingHelpOtherDevices": "Používate iné zariadenie? Pozrite si všetky podporované zariadenia",
-    "livePreviewLiveTextReason": "Pozerajte, ako sa vaše slová objavujú počas rozprávania."
+    "livePreviewLiveTextReason": "Pozerajte, ako sa vaše slová objavujú počas rozprávania.",
+    "paywallTrialFirstChargeOn": "Ak začnete dnes, prvá platba okolo {date}"
 }

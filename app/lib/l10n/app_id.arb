@@ -4288,6 +4288,9 @@
     "summaryLimitTitle": "Batas ringkasan tercapai",
     "summaryLimitBody": "Anda telah membuat ulang beberapa ringkasan dalam satu jam terakhir. Coba lagi nanti.",
     "summaryFailedTitle": "Tidak dapat meringkas",
+    "summaryProviderQuota": "Isi saldo akun penyedia AI Anda atau periksa kuotanya.",
+    "summaryProviderRateLimit": "Penyedia AI Anda membatasi frekuensi permintaan. Coba lagi nanti.",
+    "summaryProviderInvalidKey": "Perbarui kunci API penyedia AI Anda di Pengaturan.",
     "summaryFailedBody": "Terjadi kesalahan saat meringkas percakapan ini.",
     "noContentToDisplay": "Tidak ada konten untuk ditampilkan",
     "processingTakingLonger": "Masih diproses — ini memakan waktu lebih lama dari biasanya.",
@@ -4831,7 +4834,6 @@
     "permissionPrimingLocationCta": "Izinkan akses lokasi",
     "pairingConnecting": "Menghubungkan…",
     "consentPromiseEncrypted": "Data dienkripsi saat dikirim dan disimpan.",
-    "paywallTrialYearlyTerms": "{days} hari gratis, lalu {perMonth}/bln, ditagih tahunan sebesar {price}",
     "deviceUploadingQueue": "{duration} sedang diunggah",
     "voiceProfileRecordingInProgress": "Omi sedang merekam percakapan. Selesaikan dulu, lalu kembali untuk mengajari Omi suara Anda.",
     "speakerClipStop": "Hentikan klip",
@@ -4856,7 +4858,6 @@
     "firstMemoryListeningPhone": "Mendengarkan melalui ponsel",
     "pairingPickerClosed": "Jendela pemasangan ditutup.",
     "syncCardNoNewRecordings": "Tidak ada rekaman baru untuk disinkronkan",
-    "paywallTrialBilledYearlyAt": "Ditagih tahunan sebesar {price}",
     "permissionPrimingLocationTitle": "Ingat di mana percakapan terjadi",
     "firstMemoryFreeTalkTitle": "Ceritakan minggu Anda kepada Omi",
     "localAudioKeepRecentConfirmTitle": "Simpan hanya 7 hari terakhir?",
@@ -4909,5 +4910,6 @@
     "pairingHelpKeepClose": "Letakkan Omi tepat di samping ponsel Anda dan nyalakan Bluetooth.",
     "pairingHelpRestart": "Matikan Omi, lalu nyalakan lagi dan coba kembali.",
     "pairingHelpOtherDevices": "Menggunakan perangkat lain? Lihat semua perangkat yang didukung",
-    "livePreviewLiveTextReason": "Lihat kata-kata Anda muncul saat Anda berbicara."
+    "livePreviewLiveTextReason": "Lihat kata-kata Anda muncul saat Anda berbicara.",
+    "paywallTrialFirstChargeOn": "Jika mulai hari ini, tagihan pertama sekitar {date}"
 }

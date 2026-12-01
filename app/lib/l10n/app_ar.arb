@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "تم بلوغ حد الملخصات",
     "summaryLimitBody": "لقد أعدت إنشاء عدة ملخصات خلال الساعة الماضية. حاول مرة أخرى لاحقًا.",
     "summaryFailedTitle": "تعذر التلخيص",
+    "summaryProviderQuota": "اشحن رصيد حسابك لدى مزوّد الذكاء الاصطناعي أو تحقّق من حصته.",
+    "summaryProviderRateLimit": "يفرض مزوّد الذكاء الاصطناعي حدًا على معدل الطلبات. حاول مجددًا لاحقًا.",
+    "summaryProviderInvalidKey": "حدّث مفتاح API لمزوّد الذكاء الاصطناعي في الإعدادات.",
     "summaryFailedBody": "حدث خطأ ما أثناء تلخيص هذه المحادثة.",
     "noContentToDisplay": "لا يوجد محتوى للعرض",
     "processingTakingLonger": "ما زال قيد العمل — يستغرق وقتًا أطول من المعتاد.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "السماح بالوصول إلى الموقع",
     "pairingConnecting": "جارٍ الاتصال…",
     "consentPromiseEncrypted": "مشفّرة أثناء الإرسال والتخزين.",
-    "paywallTrialYearlyTerms": "{days} أيام مجانًا، ثم {perMonth}/شهر، تُحصَّل سنويًا بقيمة {price}",
     "deviceUploadingQueue": "جارٍ رفع {duration}",
     "voiceProfileRecordingInProgress": "يسجّل Omi محادثة الآن. أنهِها أولًا، ثم عُد لتعليم Omi صوتك.",
     "speakerClipStop": "إيقاف المقطع",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "يستمع عبر هاتفك",
     "pairingPickerClosed": "تم إغلاق نافذة الاقتران.",
     "syncCardNoNewRecordings": "لا توجد تسجيلات جديدة للمزامنة",
-    "paywallTrialBilledYearlyAt": "تُحصَّل سنويًا بقيمة {price}",
     "permissionPrimingLocationTitle": "تذكّر أين حدثت الأمور",
     "firstMemoryFreeTalkTitle": "أخبر Omi عن أسبوعك",
     "localAudioKeepRecentConfirmTitle": "الاحتفاظ بآخر 7 أيام فقط؟",
@@ -4874,5 +4875,6 @@
     "pairingHelpKeepClose": "أبقِ Omi بجوار هاتفك تمامًا، مع تشغيل البلوتوث.",
     "pairingHelpRestart": "أوقف تشغيل Omi ثم شغّله مرة أخرى، ثم حاول مجددًا.",
     "pairingHelpOtherDevices": "تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة",
-    "livePreviewLiveTextReason": "شاهد كلماتك تظهر أثناء حديثك."
+    "livePreviewLiveTextReason": "شاهد كلماتك تظهر أثناء حديثك.",
+    "paywallTrialFirstChargeOn": "إذا بدأت اليوم، فأول دفعة نحو {date}"
 }

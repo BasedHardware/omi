@@ -13631,6 +13631,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get summaryFailedTitle => '요약하지 못함';
 
   @override
+  String get summaryProviderQuota => 'AI 제공업체 계정을 충전하거나 사용량 한도를 확인하세요.';
+
+  @override
+  String get summaryProviderRateLimit => 'AI 제공업체가 요청 빈도를 제한하고 있습니다. 나중에 다시 시도하세요.';
+
+  @override
+  String get summaryProviderInvalidKey => '설정에서 AI 제공업체의 API 키를 업데이트하세요.';
+
+  @override
   String get summaryFailedBody => '이 대화를 요약하는 중 문제가 발생했습니다.';
 
   @override
@@ -15828,18 +15837,8 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return '연간 $price 청구';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% 절약';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days일 무료, 이후 월 $perMonth, 연간 $price 청구';
   }
 
   @override
@@ -15911,4 +15910,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => '말하는 대로 내 말이 화면에 표시됩니다.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '오늘 시작하면 첫 결제는 $date경';
+  }
 }

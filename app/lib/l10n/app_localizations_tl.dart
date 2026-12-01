@@ -13929,6 +13929,16 @@ class AppLocalizationsTl extends AppLocalizations {
   String get summaryFailedTitle => 'Hindi ma-summarize';
 
   @override
+  String get summaryProviderQuota => 'Magdagdag ng balanse sa account mo sa AI provider o tingnan ang quota nito.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Nililimitahan ng AI provider mo ang dalas ng mga request. Subukan ulit mamaya.';
+
+  @override
+  String get summaryProviderInvalidKey => 'I-update ang API key ng AI provider mo sa Mga Setting.';
+
+  @override
   String get summaryFailedBody => 'Nagkaproblema habang ini-summarize ang usapang ito.';
 
   @override
@@ -16194,18 +16204,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Sisingilin taun-taon ng $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Makatipid ng $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days araw na libre, pagkatapos ay $perMonth/buwan, sisingilin taun-taon ng $price';
   }
 
   @override
@@ -16280,4 +16280,9 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Kitang-kita ang iyong mga salita habang nagsasalita ka.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Kung magsisimula ka ngayon, unang singil bandang $date';
+  }
 }

@@ -11622,6 +11622,9 @@
     "summaryLimitTitle": "Dostignut je limit sažetaka",
     "summaryLimitBody": "U posljednjih sat vremena ste više puta ponovo generisali sažetke. Pokušajte ponovo kasnije.",
     "summaryFailedTitle": "Sažimanje nije uspjelo",
+    "summaryProviderQuota": "Dopunite stanje na računu kod AI pružaoca usluge ili provjerite kvotu.",
+    "summaryProviderRateLimit": "Vaš AI pružalac usluge ograničava učestalost zahtjeva. Pokušajte ponovo kasnije.",
+    "summaryProviderInvalidKey": "Ažurirajte API ključ svog AI pružaoca usluge u postavkama.",
     "summaryFailedBody": "Nešto je pošlo po zlu prilikom sažimanja ovog razgovora.",
     "noContentToDisplay": "Nema sadržaja za prikaz",
     "@noContentToDisplay": {
@@ -12304,7 +12307,6 @@
     "firstMemoryKeepTalking": "Nastavite govoriti…",
     "pairingPickerClosed": "Prozor za uparivanje je zatvoren.",
     "syncCardNoNewRecordings": "Nema novih snimaka za sinhronizaciju",
-    "paywallTrialBilledYearlyAt": "Godišnja naplata: {price}",
     "localAudioKeepRecentConfirmTitle": "Zadržati samo posljednjih 7 dana?",
     "pairingSetupFailed": "Postavljanje nije završeno. Držite uređaj blizu telefona i pokušajte ponovo.",
     "consentPromiseOpenSource": "Omi je otvorenog koda, pa svako može provjeriti šta radi.",
@@ -12331,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Otpremanje nije uspjelo",
     "firstMemoryFreeTalkPhone": "Samo pričajte. Za sada Omi sluša preko vašeg telefona.",
     "consentPromiseEncrypted": "Šifrovani su tokom prenosa i pohrane.",
-    "paywallTrialYearlyTerms": "{days} dana besplatno, zatim {perMonth}/mj., godišnja naplata {price}",
     "deviceUploadingQueue": "Otprema se {duration}",
     "voiceProfileRecordingInProgress": "Omi trenutno snima razgovor. Prvo ga završite, pa se vratite da naučite Omi svom glasu.",
     "speakerClipStop": "Zaustavi isječak",
@@ -12380,5 +12381,6 @@
     "pairingHelpKeepClose": "Držite Omi odmah pored telefona i uključite Bluetooth.",
     "pairingHelpRestart": "Isključite pa ponovo uključite Omi, a zatim pokušajte ponovo.",
     "pairingHelpOtherDevices": "Koristite drugi uređaj? Pogledajte sve podržane uređaje",
-    "livePreviewLiveTextReason": "Gledajte kako se vaše riječi pojavljuju dok govorite."
+    "livePreviewLiveTextReason": "Gledajte kako se vaše riječi pojavljuju dok govorite.",
+    "paywallTrialFirstChargeOn": "Ako počnete danas, prva naplata oko {date}"
 }

@@ -4253,6 +4253,9 @@
     "summaryLimitTitle": "Limita de rezumate a fost atinsă",
     "summaryLimitBody": "Ai regenerat mai multe rezumate în ultima oră. Încearcă din nou mai târziu.",
     "summaryFailedTitle": "Nu s-a putut rezuma",
+    "summaryProviderQuota": "Alimentează contul la furnizorul tău de IA sau verifică limita de utilizare.",
+    "summaryProviderRateLimit": "Furnizorul tău de IA limitează frecvența solicitărilor. Încearcă din nou mai târziu.",
+    "summaryProviderInvalidKey": "Actualizează cheia API a furnizorului tău de IA din setări.",
     "summaryFailedBody": "A apărut o problemă la rezumarea acestei conversații.",
     "noContentToDisplay": "Nu există conținut de afișat",
     "processingTakingLonger": "Încă se procesează — durează mai mult decât de obicei.",
@@ -4796,7 +4799,6 @@
     "permissionPrimingLocationCta": "Permite accesul la locație",
     "pairingConnecting": "Se conectează…",
     "consentPromiseEncrypted": "Criptate în timpul transferului și al stocării.",
-    "paywallTrialYearlyTerms": "{days} zile gratuite, apoi {perMonth}/lună, facturat anual cu {price}",
     "deviceUploadingQueue": "Se încarcă {duration}",
     "voiceProfileRecordingInProgress": "Omi înregistrează o conversație chiar acum. Termin-o mai întâi, apoi revino pentru a-ți învăța vocea pe Omi.",
     "speakerClipStop": "Oprește fragmentul",
@@ -4821,7 +4823,6 @@
     "firstMemoryListeningPhone": "Ascultă prin telefon",
     "pairingPickerClosed": "Fereastra de asociere a fost închisă.",
     "syncCardNoNewRecordings": "Nu există înregistrări noi de sincronizat",
-    "paywallTrialBilledYearlyAt": "Facturat anual cu {price}",
     "permissionPrimingLocationTitle": "Ține minte unde s-au întâmplat lucrurile",
     "firstMemoryFreeTalkTitle": "Povestește-i lui Omi despre săptămâna ta",
     "localAudioKeepRecentConfirmTitle": "Păstrezi doar ultimele 7 zile?",
@@ -4874,5 +4875,6 @@
     "pairingHelpKeepClose": "Ține Omi chiar lângă telefon, cu Bluetooth pornit.",
     "pairingHelpRestart": "Oprește și repornește Omi, apoi încearcă din nou.",
     "pairingHelpOtherDevices": "Folosești alt dispozitiv? Vezi toate dispozitivele compatibile",
-    "livePreviewLiveTextReason": "Vezi cum apar cuvintele tale în timp ce vorbești."
+    "livePreviewLiveTextReason": "Vezi cum apar cuvintele tale în timp ce vorbești.",
+    "paywallTrialFirstChargeOn": "Dacă începi azi, prima plată în jurul datei de {date}"
 }

@@ -13926,6 +13926,16 @@ class AppLocalizationsDe extends AppLocalizations {
   String get summaryFailedTitle => 'Zusammenfassung fehlgeschlagen';
 
   @override
+  String get summaryProviderQuota => 'Lade dein Guthaben beim KI-Anbieter auf oder prüfe dein Kontingent.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Dein KI-Anbieter begrenzt die Anzahl der Anfragen pro Zeitraum. Versuche es später erneut.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Aktualisiere den API-Schlüssel deines KI-Anbieters in den Einstellungen.';
+
+  @override
   String get summaryFailedBody => 'Beim Zusammenfassen dieses Gesprächs ist ein Fehler aufgetreten.';
 
   @override
@@ -16183,18 +16193,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Jährliche Abrechnung: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Sparen Sie $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days Tage kostenlos, danach $perMonth/Mon., jährliche Abrechnung: $price';
   }
 
   @override
@@ -16269,4 +16269,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Sehen Sie, wie Ihre Wörter erscheinen, während Sie sprechen.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Wenn du heute startest, erste Abbuchung um den $date';
+  }
 }
