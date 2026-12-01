@@ -1,8 +1,8 @@
-import os
 import re
 import threading
 from typing import TYPE_CHECKING, Any
 
+from config.backend_sync_workers import sidecar_port, worker_directory
 from database.fsr_cache_telemetry import OMI_FALLBACK_TOTAL as OMI_FALLBACK_TOTAL
 from utils.conversation_relevance_labels import DECISION_TRIGGERS, TERMINAL_METRIC_TRIGGERS, TERMINAL_METRIC_REASONS
 
@@ -1104,6 +1104,22 @@ OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL = Counter(
     ['memo'],
 )
 
+OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL = Counter(
+    'omi_sync_coverage_multipart_waits_total',
+    'Multipart uploads answered by a recording audio coverage wait',
+    ['protocol'],
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL = Counter(
+    'omi_sync_coverage_precheck_deferrals_total',
+    'WAL multipart uploads deferred by an exact coverage precheck',
+)
+
+OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL = Counter(
+    'omi_sync_coverage_precheck_avoided_audio_bytes_total',
+    'Signed original audio bytes represented by deferred WAL multipart attempts',
+)
+
 OMI_SYNC_RECORDING_AGE_SECONDS = Histogram(
     'omi_sync_recording_age_seconds',
     'Oldest recording age at sync admission by lane',
@@ -1748,7 +1764,14 @@ def metrics_response() -> 'Response':
     # /metrics route needs the web framework.
     from fastapi import Response
 
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    registry = REGISTRY
+    if directory := worker_directory():
+        # Shared metrics imports must stay usable without the Prometheus subpackages
+        # and worker runtime. Only the opted-in scrape needs the group registry.
+        from utils.sync.worker_metrics import worker_group_registry
+
+        registry = worker_group_registry(directory)
+    return Response(content=generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
 
 _sidecar_server_lock = threading.Lock()
@@ -1758,15 +1781,8 @@ _sidecar_server_thread: threading.Thread | None = None
 
 def start_metrics_sidecar_server() -> None:
     """Expose the process registry only on loopback for the Cloud Run sidecar."""
-    raw_port = os.environ.get('PROMETHEUS_SIDECAR_PORT', '').strip()
-    if not raw_port:
+    if (port := sidecar_port()) is None:
         return
-    try:
-        port = int(raw_port)
-    except ValueError as exc:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be an integer') from exc
-    if not 1 <= port <= 65535:
-        raise RuntimeError('PROMETHEUS_SIDECAR_PORT must be between 1 and 65535')
 
     global _sidecar_server, _sidecar_server_thread
     with _sidecar_server_lock:

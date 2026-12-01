@@ -129,7 +129,26 @@ FIELD_SITES = {
         ),
     ],
     # Client polling adapter only; never writes conversation lifecycle status.
+    # 'completed' answers a settled handoff (SCA-5807 phase 2); 'processing' a held one.
     'database/record_wal_handoff.py': [
+        (
+            'status',
+            'status',
+            "'completed'",
+            (
+                'failed_segments',
+                'job_id',
+                'lane',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'status',
+                'successful_segments',
+                'total_files',
+                'total_segments',
+            ),
+        ),
         (
             'status',
             'status',
@@ -321,8 +340,8 @@ FIELD_SITES = {
         ),
     ],
     'utils/conversations/v3/service.py': [
-        ('_plan_projection', 'status', "'in_progress'", ('status',)),
-        ('_plan_projection', 'status', "prior['status']", ('status',)),
+        ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
+        ('_plan_projection.build', 'status', "prior['status']", ('status',)),
         # Unmatched native Finish tiles stay addressable with their stale work settled.
         (
             'reconcile',
@@ -792,7 +811,13 @@ FIELD_SITES = {
         ('ProjectionSession.write_receipt', 'state', "'ready'", ('state',)),
     ],
     'database/batch_pipeline_purge.py': [
-        ('_write_erased_result', 'projection_state', "'erased'", ('previous_segment_id', 'projection_state'))
+        ('_write_erased_result', 'projection_state', "'erased'", ('previous_segment_id', 'projection_state')),
+        (
+            'retire_recording_audio_job',
+            'state',
+            "'privacy_blocked'",
+            ('audio_erased_at', 'compute_admission_token', 'lease_until', 'merge_pending', 'next', 'state', 'token'),
+        ),
     ],
     'database/batch_pipeline_record_dead_letter.py': [
         (
@@ -3237,9 +3262,32 @@ FIELD_SITES = {
                 'policy',
                 'policy_source',
                 'protocol_version',
+                'provider_eligibility_source',
+                'provider_eligible_at',
                 'state',
                 'stt_route',
                 'token',
+            ),
+        )
+    ],
+    # SCA-5986: the overflow pump moves a waited GPU unit to provider_pending in the admission shape.
+    'utils/batch_pipeline/overflow_pump.py': [
+        (
+            'move_in_transaction',
+            'state',
+            'PENDING',
+            (
+                'attempt',
+                'available_at',
+                'lease_until',
+                'merge_pending',
+                'next',
+                'policy',
+                'requires_compute_admission',
+                'state',
+                'stt_route',
+                'token',
+                'vendor_overflow',
             ),
         )
     ],
@@ -3272,12 +3320,6 @@ FIELD_SITES = {
         )
     ],
     'utils/batch_pipeline/scheduler.py': [
-        (
-            'Scheduler._pull_shard.commit',
-            'state',
-            "'leased'",
-            ('attempt', 'lease_until', 'shared_gpu_key', 'state', 'token'),
-        ),
         ('Scheduler.complete.commit', 'state', "'result_ready'", ('ready_at', 'result', 'state')),
         ('Scheduler.defer.commit', 'state', "'retry'", ('attempt', 'available_at', 'lease_until', 'state', 'token')),
         (
@@ -3328,6 +3370,12 @@ FIELD_SITES = {
         ),
         # Shared by Scheduler.recover and the merge's stale-head promotion.
         ('requeue_due_retry', 'state', "'ready'", ('state',)),
+        (
+            'stage_ready_lease',
+            'state',
+            "'leased'",
+            ('attempt', 'lease_until', 'state', 'token'),
+        ),
     ],
     'utils/batch_pipeline/shadow_projection.py': [
         ('plan', 'status', "'empty'", ('parts', 'planned_writes', 'reads', 'status')),

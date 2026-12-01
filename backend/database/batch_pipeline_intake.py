@@ -6,7 +6,7 @@ from config.request_clock import context_fields
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Callable
+from typing import Any, Callable
 import time
 
 from config.policy import BatchUnitPolicy, resolve_batch_policy
@@ -21,6 +21,8 @@ from database import batch_pipeline_coalescing_completion as coalescing_completi
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
+from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
 from utils.batch_pipeline.result_protocol import stamp
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.conversations.v3.policy import NATIVE_MANUAL_INPUT_REVISION, NATIVE_MANUAL_STOP
@@ -51,6 +53,8 @@ def admit(
     source_aliases: dict | None = None,
     packing_observations: dict | None = None,
     intake_refusal: allowance_hold.IntakeRefusal | None = None,
+    overflow_language: str | None = None,
+    service_priority: int | None = None,
 ) -> dict:
     """Admit one content upload atomically.
 
@@ -60,8 +64,16 @@ def admit(
     non-batch ledger row it has re-validated inside this transaction (a legacy
     row legacy can no longer finish); the batch ledger write below replaces it.
     A verified intake refusal can park new GPU units before they reach the ring.
+    ``overflow_language`` stamps every new GPU-ring unit a vendor may take after it waits past the
+    overflow threshold (``utils.batch_pipeline.overflow_pump``); it survives an allowance park.
+    ``service_priority`` (experiment fresh_class_for_new_audio) is the class the GPU ring serves every
+    new unit with when it is ahead of the item's own; the row keeps the item's class as ``admitted_priority``.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
+    # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
+    ring: dict[str, Any] = (
+        {'service_priority': service_priority} if enqueue is None and service_priority is not None else {}
+    )
     if not items or tuple(item.segment_id for item in items) != binding.segment_ids:
         raise ValueError('complete ordered sibling set must match immutable projection binding')
     if any(
@@ -216,9 +228,9 @@ def admit(
                 attach_alias_artifacts(tx, item, proposal)
             else:
                 created = (
-                    Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True)
+                    Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True, **ring)
                     if park_allowance
-                    else enqueue_item(tx, item, now, policy=admission)
+                    else enqueue_item(tx, item, now, policy=admission, **ring)
                 )
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)
@@ -270,6 +282,9 @@ def admit(
             if partial_metadata.get('release'):
                 # Readers (hard-3, the 2h alarm) split released backfill from fresh audio per row.
                 job['release'] = partial_metadata['release']
+            if overflow_language and created and enqueue is None and proposal is None:
+                job[OVERFLOW_LANGUAGE_FIELD] = overflow_language
+                job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
             tx.put('jobs', item.segment_id, job)
         if intake is not None:
             tx.put('intakes', binding.job_id, {**intake, 'accepted_at': now})

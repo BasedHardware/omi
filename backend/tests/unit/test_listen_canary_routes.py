@@ -1,0 +1,60 @@
+from copy import deepcopy
+import unittest
+
+from scripts.listen_canary_routes import HOST, INCUMBENT, PATHS, SECOND_SLOT, URL_MAP, plan
+
+
+def snapshot() -> dict:
+    return {
+        'name': URL_MAP,
+        'fingerprint': 'dispatch-snapshot',
+        'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
+        'pathMatchers': [
+            {
+                'name': 'api',
+                'pathRules': [
+                    {'paths': sorted(PATHS), 'service': INCUMBENT},
+                    {'paths': ['/other'], 'service': 'other'},
+                ],
+            },
+            {'name': 'unrelated', 'defaultService': 'web'},
+        ],
+    }
+
+
+class TestListenCanaryRoutes(unittest.TestCase):
+    def test_plan_preserves_unrelated_paths_and_fences_write_with_fingerprint(self):
+        before = snapshot()
+        original = deepcopy(before)
+        patch = plan(before, INCUMBENT, 0, 10)
+        self.assertEqual(before, original)
+        self.assertEqual(patch['fingerprint'], before['fingerprint'])
+        self.assertEqual(patch['pathMatchers'][1], before['pathMatchers'][1])
+        self.assertEqual(patch['pathMatchers'][0]['pathRules'][1], before['pathMatchers'][0]['pathRules'][1])
+        listen = patch['pathMatchers'][0]['pathRules'][0]
+        self.assertEqual(
+            listen['routeAction']['weightedBackendServices'],
+            [
+                {'backendService': INCUMBENT, 'weight': 90},
+                {'backendService': SECOND_SLOT, 'weight': 10},
+            ],
+        )
+
+    def test_plan_can_promote_to_b_and_use_b_as_the_next_incumbent(self):
+        live = snapshot()
+        for old, new in zip((0, 10, 25, 50, 75, 90), (10, 25, 50, 75, 90, 100)):
+            live.update(plan(live, INCUMBENT, old, new))
+        self.assertEqual(live['pathMatchers'][0]['pathRules'][0]['service'], SECOND_SLOT)
+        live.update(plan(live, SECOND_SLOT, 0, 10))
+        live.update(plan(live, SECOND_SLOT, 10, 0))
+        self.assertEqual(live['pathMatchers'][0]['pathRules'][0]['service'], SECOND_SLOT)
+
+    def test_plan_refuses_drift_and_skipped_stages(self):
+        live = snapshot()
+        with self.assertRaisesRegex(ValueError, 'one stage'):
+            plan(live, INCUMBENT, 0, 50)
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            plan(live, INCUMBENT, 10, 25)
+        live['pathMatchers'][0]['pathRules'][0]['paths'].append('/other')
+        with self.assertRaisesRegex(ValueError, 'three Listen paths'):
+            plan(live, INCUMBENT, 0, 10)

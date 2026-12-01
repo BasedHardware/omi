@@ -41,7 +41,11 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
-from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    ConversationEffectSource,
+    require_active_account,
+)
 from database.firestore_read_metrics import FirestoreReadSite
 from database.auth import get_user_name
 from utils.conversations.transcript_for_llm import (
@@ -146,6 +150,7 @@ from utils.conversations.relevance_jev import jev_discard_probability, jev_tier_
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_FIELD
 from utils.conversations.reprocess_contract import (
     DERIVED_EFFECTS_TRANSCRIPT_FIELD,
+    EmptyAppResult,
     derived_effects_transcript_digest,
 )
 from config.jev_decisions import relevance_arm, relevance_experiment_active
@@ -262,7 +267,11 @@ from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
-from utils.other.request_deadline import RequestDeadlineExceeded, require_request_budget
+from utils.other.request_deadline import (
+    RequestDeadlineExceeded,
+    future_result_within_request_deadline,
+    require_request_budget,
+)
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
@@ -359,12 +368,15 @@ class ExplicitAppSelectionFailedError(RuntimeError):
     """A reprocess that named one summarization app ended without its result.
 
     Raised by `trigger_conversation_apps` when an explicit `app_id` selection leaves no
-    non-empty result for that app — the execution failed (the executor loop
-    already logged the exception) or the model returned empty content.
+    non-empty result for that app.
     First-party notes are a display fallback, not a substitute for the
     selection the user made, so the reprocess boundary must surface a real
     error instead of returning success with empty `apps_results` (SCA-359).
     """
+
+    def __init__(self, message: str, *, empty_result: EmptyAppResult | None = None):
+        super().__init__(message)
+        self.empty_result = empty_result
 
 
 def _stored_meeting_lookup_enabled() -> bool:
@@ -1018,6 +1030,7 @@ def trigger_conversation_apps(
     if not preserve_existing_results and not (replace_mode and filtered_apps):
         conversation.apps_results = []
     produced_results: Dict[str, str] = {}
+    empty_results: dict[str, EmptyAppResult] = {}
 
     def execute_app(app: App) -> None:
         if resumable_effect_authorizer is not None:
@@ -1047,13 +1060,20 @@ def trigger_conversation_apps(
                     roster=app_roster,
                     desktop_meeting_capture=app_desktop_capture,
                 )
-            result = get_app_result(
+            app_result = get_app_result(
                 transcript,
                 conversation.photos,
                 app,
                 language_code=language_code,
                 prompt_prefix=prompt_prefix,
-            ).strip()
+            )
+        if isinstance(app_result, EmptyAppResult):
+            empty_results[app.id] = app_result
+            result = ''
+        else:
+            result = app_result.strip()
+            if not result:
+                empty_results[app.id] = EmptyAppResult.MODEL_OUTPUT
         if replace_mode:
             # An empty answer must not evict the app's previous result.
             if result:
@@ -1079,6 +1099,8 @@ def trigger_conversation_apps(
             )
             if not persisted:
                 raise RuntimeError('conversation disappeared while persisting app result')
+        if not result and app.id == app_id:
+            return
         if app.id != 'omi-default-summary' and usage_attribution in {
             AppUsageAttribution.AUTOMATIC_PROCESSING,
             AppUsageAttribution.EXPLICIT_SELECTION,
@@ -1092,16 +1114,35 @@ def trigger_conversation_apps(
             if not recorded:
                 raise RuntimeError('first-open authority lost while recording app usage')
 
-    futures = [submit_with_context(llm_executor, execute_app, app) for app in filtered_apps]
-    succeeded = True
-    for future in futures:
+    def run_app(app: App) -> Exception | None:
         try:
-            future.result()
-        except Exception as e:
-            succeeded = False
-            logger.error(f"Error executing app: {e}")
+            execute_app(app)
+        except Exception as error:
+            # The caller awaits this outcome and owns its logging. Returning it
+            # keeps the executor's background exception logger off this path.
+            return error
+        return None
+
+    futures = {app.id: submit_with_context(llm_executor, run_app, app) for app in filtered_apps}
+    failures: dict[str, Exception] = {}
+    for executed_app_id, future in futures.items():
+        try:
+            error = future_result_within_request_deadline(future)
+        except RequestDeadlineExceeded:
+            raise
+        except Exception as future_error:
+            error = future_error
+        if isinstance(error, RequestDeadlineExceeded):
+            raise error
+        require_request_budget()
+        if error is not None:
+            failures[executed_app_id] = error
+            if executed_app_id != app_id:
+                logger.error('Error executing app: %s', type(error).__name__)
 
     if app_id:
+        if cause := failures.get(app_id):
+            raise ExplicitAppSelectionFailedError('Selected app execution failed') from cause
         # Explicit selection is fail-closed: the client asked for THIS app's summary, so a
         # missing result (execution failed above) or empty content must not masquerade as
         # success while first-party notes shadow the selection the user made (SCA-359).
@@ -1113,9 +1154,12 @@ def trigger_conversation_apps(
             selected_result = next((r for r in conversation.apps_results if r.app_id == app_id), None)
             selected_content = selected_result.content if selected_result is not None else ''
         if not selected_content.strip():
-            raise ExplicitAppSelectionFailedError(f'Selected app {app_id} produced no summary content')
+            raise ExplicitAppSelectionFailedError(
+                'Selected app produced no summary content',
+                empty_result=empty_results.get(app_id),
+            )
 
-    return succeeded
+    return not failures
 
 
 def update_goal_progress(
@@ -1222,7 +1266,10 @@ def _sweep_owned_writer_mode(uid: str) -> Optional[str]:
 @spelling_context_run
 @conversation_scope
 def extract_memories(
-    uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource | None = None
+    uid: str,
+    conversation: Conversation,
+    *,
+    effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
@@ -1707,6 +1754,7 @@ def _extract_memories_canonical(
     l1_digest = None
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
+    before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
 
     language = users_db.get_user_language_preference(uid)
     if dedupe_enabled():
@@ -1768,6 +1816,7 @@ def _extract_memories_canonical(
                     content_date=content_date,
                     strict=True,
                     known_spellings=known_spellings,
+                    before_model_call=before_model_call,
                     **external_kwargs,
                 )
             except MemoryExtractionError as exc:
@@ -1834,6 +1883,7 @@ def _extract_memories_canonical(
                 strict=True,
                 prompt_prefix=prompt_prefix,
                 rejected_memory_examples=rejected_examples,
+                before_model_call=before_model_call,
             )
         except MemoryExtractionError as exc:
             return _canonical_extraction_unavailable(conversation, source, exc)
@@ -2132,6 +2182,18 @@ def _memory_extraction_client(effect_source: ConversationEffectSource | None) ->
     if effect_source is not None:
         return db_client_module.get_data_plane_firestore_client()
     return getattr(db_client_module, 'db', None)
+
+
+def _memory_model_dispatch_guard(uid, db_client, effect_source):
+    """Revalidate deletion and source authority at the last boundary before a memory model call."""
+    if effect_source is None:
+        return None
+
+    def check():
+        require_active_account(None, db_client, uid)
+        effect_source.validate(None, db_client, uid)
+
+    return check
 
 
 def _extract_memories_inner(
@@ -2792,6 +2854,7 @@ def _process_conversation_steps(
     finalization_fence: tuple[str, int, int] | None = None,
     recovery_final_attempt: bool = True,
     async_notes: bool = False,
+    memory_deferred_observer: Callable[[], None] | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -3232,8 +3295,11 @@ def _process_conversation_steps(
 
     from utils.conversations.demand_processing import lazy_enrichment_enabled
 
+    user_reprocess = trigger is ProcessingTrigger.USER_REPROCESS
+    explicit_reprocess = user_reprocess and bool(app_id)
     lazy_effects = lazy_enrichment_enabled(uid) and not discarded and not is_server_minimum(conversation)
-    if lazy_effects and not defer_derived_effects:
+
+    def mark_lazy_effects() -> None:
         from utils.sync.reprocess import mark_effects
 
         mark_effects(
@@ -3243,13 +3309,15 @@ def _process_conversation_steps(
             immediate=trigger in {ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.FIRST_OPEN},
         )
 
+    if lazy_effects and not defer_derived_effects and not explicit_reprocess:
+        mark_lazy_effects()
+
     if relevance is not None:
         emit_recorded_decision(uid, conversation.id, relevance)
 
     # The finalizer defers effects until its ownership claim (#10468 r5). Explicit
     # app failures propagate after the bundle; automatic selection is fail-open.
     explicit_selection_failures: list[ExplicitAppSelectionFailedError] = []
-    user_reprocess = trigger is ProcessingTrigger.USER_REPROCESS
     effect_kwargs = {}
     if trigger in {
         ProcessingTrigger.SYNC_UPDATE,
@@ -3314,10 +3382,14 @@ def _process_conversation_steps(
                         if len(sentence.split()) > 5:
                             insights_gained += 1
 
-            if insights_gained > 0:
+            if insights_gained > 0 and not explicit_reprocess:
                 record_usage(uid, insights_gained=insights_gained)
 
             yield
+            # A request-scoped budget (from-segments, reprocess) must stop before the
+            # selected app's own call: starting it with a spent budget would answer a
+            # 502 app failure instead of the retryable budget answer.
+            require_request_budget()
             try:
                 trigger_conversation_apps(
                     uid,
@@ -3334,10 +3406,8 @@ def _process_conversation_steps(
             except ExplicitAppSelectionFailedError as error:
                 # Fail closed without stranding the bundle: the write-back below still
                 # persists apps_results exactly as it does today (opt-in clears a stale
-                # selection) and the remaining derived effects still run; the error is
-                # re-raised after the bundle so the reprocess boundary returns a real
+                # selection). The error is re-raised after the bundle so the boundary returns a real
                 # failure instead of success-with-notes (SCA-359).
-                logger.error('Explicit app selection failed: %s', error)
                 explicit_selection_failures.append(error)
             yield
             # Persist app output after the canonical conversation write.
@@ -3346,6 +3416,15 @@ def _process_conversation_steps(
                 'suggested_summarization_apps': conversation.suggested_summarization_apps,
             }
             conversations_db.update_conversation(uid, conversation.id, app_updates)
+            if explicit_reprocess:
+                if explicit_selection_failures:
+                    # A typed provider failure can replay the request. Leave the
+                    # derived effects for the attempt that actually gets a summary.
+                    return
+                if insights_gained > 0:
+                    record_usage(uid, insights_gained=insights_gained)
+                if lazy_effects and not defer_derived_effects:
+                    mark_lazy_effects()
             # Durable finalization owns indexing for deferred work and replays.
             if (
                 not lazy_effects
@@ -3374,12 +3453,10 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            if (
-                not lazy_effects
-                and not defer_memory_extraction
-                and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
-                and not template_only
-            ):
+            owed = not lazy_effects and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
+            if owed and defer_memory_extraction and memory_deferred_observer is not None:
+                memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
+            if owed and not defer_memory_extraction:
                 # Canonical source replacement is universal and intentionally
                 # fail-closed. Do not hide a retryable apply/store failure in an
                 # unobserved future while reporting finalization as successful.
@@ -3460,7 +3537,12 @@ def _process_conversation_steps(
         # processing step is a real error, never a 200 whose payload quietly
         # substitutes first-party notes for the selected app's summary (SCA-359).
         failure = explicit_selection_failures[0]
-        raise conversation_processing_http_exception(failure, route='conversation_processing/app_result') from failure
+        raise conversation_processing_http_exception(
+            failure.__cause__ or failure,
+            route='conversation_processing/app_result',
+            empty_app_result=failure.empty_result,
+            conversation_id=conversation.id,
+        ) from failure
     complete_explicit(uid, conversation, trigger)
     logger.info(f'process_conversation completed conversation.id= {conversation.id}')
     return conversation

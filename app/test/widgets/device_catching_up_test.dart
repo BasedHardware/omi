@@ -24,6 +24,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
@@ -82,9 +83,14 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 }
 
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _Sync({this.wals = const [], this.state = const SyncState()});
+  _Sync({this.wals = const [], this.state = const SyncState(), this.failing = false});
   List<Wal> wals;
   SyncState state;
+  bool failing;
+  @override
+  bool get uploadsFailing => failing;
+  @override
+  int get readyRingSeconds => 0;
   @override
   SyncState get syncState => state;
   @override
@@ -97,8 +103,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   bool get isRateLimited => false;
   @override
   int get missingWalsInSeconds => wals.fold(0, (v, w) => v + w.seconds);
-  void update(List<Wal> next) {
+  void update(List<Wal> next, {SyncState? state}) {
     wals = next;
+    if (state != null) this.state = state;
     notifyListeners();
   }
 
@@ -124,6 +131,12 @@ Wal _unsetClockWal({int minutes = 1}) => Wal(
     status: WalStatus.miss,
     storage: WalStorage.sdcard,
     device: 'omi');
+
+const _transferring = SyncState(status: SyncStatus.syncing, phase: SyncPhase.downloadingFromDevice);
+
+Wal _phone({int minutes = 60, String? conversationId}) => _wal(minutes: minutes)
+  ..storage = WalStorage.disk
+  ..conversationId = conversationId;
 
 void main() {
   Future<PendingWorkStore> pump(WidgetTester tester, _Sync sync,
@@ -166,8 +179,11 @@ void main() {
   }
 
   final tile = find.byKey(const Key('device_stat_catching_up'));
-  String tileValue(WidgetTester tester) =>
-      tester.widget<Text>(find.descendant(of: tile, matching: find.byType(Text)).at(1)).data!;
+  final onDevice = find.byKey(const Key('device_stat_on_device'));
+  final notUploading = find.byKey(const Key('device_stat_not_uploading'));
+  String valueOf(WidgetTester tester, Finder finder) =>
+      tester.widget<Text>(find.descendant(of: finder, matching: find.byType(Text)).at(1)).data!;
+  String tileValue(WidgetTester tester) => valueOf(tester, tile);
 
   /// Option C: no stage words, date ranges or conversation titles anywhere on the device page.
   void expectQuiet() {
@@ -179,12 +195,12 @@ void main() {
     expect(find.textContaining('Conversation '), findsNothing);
   }
 
-  testWidgets('a large idle backlog is the Catching up tile, and the tile opens On the Way', (tester) async {
-    await pump(tester, _Sync(wals: [_wal()]));
+  testWidgets('audio moving from the pendant is Catching up, and the tile opens On the Way', (tester) async {
+    await pump(tester, _Sync(wals: [_wal()], state: _transferring));
     expect(tile, findsOneWidget);
-    expect(find.byKey(const Key('device_stat_on_device')), findsNothing);
+    expect(onDevice, findsNothing);
     expect(tileValue(tester), '3h');
-    expect(find.descendant(of: tile, matching: find.textContaining('on its way')), findsOneWidget);
+    expect(find.descendant(of: tile, matching: find.text('from your Omi')), findsOneWidget);
     expect(find.byKey(const Key('device_right_now_catching_up')), findsNothing,
         reason: 'Right now keeps only Listening');
     expect(find.byType(LinearProgressIndicator), findsNothing);
@@ -196,11 +212,23 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('a backlog waiting on the pendant with nothing moving it is On Device, never Catching up',
+      (tester) async {
+    await pump(tester, _Sync(wals: [_wal()]));
+    expect(find.text('Catching up'), findsNothing);
+    expect(valueOf(tester, onDevice), '3h');
+    expect(find.descendant(of: onDevice, matching: find.text('to sync')), findsOneWidget);
+    await tester.tap(onDevice);
+    await tester.pumpAndSettle();
+    expect(find.byType(OnTheWayPage), findsOneWidget, reason: 'On the Way stays reachable');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final ids in <List<String>>[
     [],
     ['a', 'b']
   ]) {
-    testWidgets('server-only catch-up stays on the tile for targets=$ids and opens its work', (tester) async {
+    testWidgets('server work is never Catching up, and On the Way still lists it (targets=$ids)', (tester) async {
       final item = PendingWorkItem(
           id: 'sync:j',
           kind: 'sync_job',
@@ -219,145 +247,114 @@ void main() {
       ]);
       await store.refresh();
       await tester.pump();
-      expect(tile, findsOneWidget);
-      expect(tileValue(tester), '12m');
+      expect(find.text('Catching up'), findsNothing);
+      expect(onDevice, findsOneWidget);
       expectQuiet();
-      await tester.tap(tile);
+      await tester.tap(onDevice);
       await tester.pumpAndSettle();
       expect(find.byType(OnTheWayPage), findsOneWidget);
       expect(find.text('All recordings are synced'), findsNothing);
-      await tester.pageBack();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      pending.clear();
-      await store.refresh();
-      await tester.pump();
-      expect(find.text('Catching up'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
   testWidgets('a never-set device clock still counts its audio but never names 1985', (tester) async {
-    await pump(tester, _Sync(wals: [_unsetClockWal(), _wal(minutes: 180)]));
+    await pump(tester, _Sync(wals: [_unsetClockWal(), _wal(minutes: 180)], state: _transferring));
     expect(tileValue(tester), '3h 1m');
     expect(find.textContaining('1985'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a never-set clock recording alone keeps the tile', (tester) async {
-    await pump(tester, _Sync(wals: [_unsetClockWal()]));
-    expect(tileValue(tester), '1m');
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('server work stamped before 2024 keeps its tile with no title or date', (tester) async {
-    final item = PendingWorkItem(
-        id: 'sync:j',
-        kind: 'sync_job',
-        state: 'transcribing',
-        conversationIds: ['a'],
-        startedAt: _unsetClockStart,
-        durationSeconds: 720);
-    final store = await pump(tester, _Sync(), pending: [
-      item
-    ], conversations: [
-      ServerConversation(
-          id: 'a',
-          createdAt: _unsetClockStart,
-          structured: Structured('Before its clock was set', ''),
-          status: ConversationStatus.completed),
-    ]);
-    await store.refresh();
-    await tester.pump();
-    expect(tileValue(tester), '12m');
-    expect(find.text('Before its clock was set'), findsNothing);
-    expect(find.textContaining('1985'), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('catch-up clears when local work finishes; terminal failures do not masquerade as progress',
-      (tester) async {
-    final sync = _Sync(wals: [_wal()]);
+  testWidgets('Catching up ends with the transfer; terminal failures do not masquerade as progress', (tester) async {
+    final sync = _Sync(wals: [_wal()], state: _transferring);
     await pump(tester, sync);
     expect(find.text('Catching up'), findsOneWidget);
-    sync.update([_wal(status: WalStatus.synced)]);
+    sync.update([_wal()], state: const SyncState());
     await tester.pump();
     expect(find.text('Catching up'), findsNothing);
+    expect(onDevice, findsOneWidget);
     sync.update([_wal()..retryCount = 99]);
     await tester.pump();
     expect(find.text('Catching up'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a synced phone twin hides the tile instead of opening an empty page', (tester) async {
-    final phone = _wal(minutes: 4, status: WalStatus.synced)..storage = WalStorage.disk;
-    final deviceTwin = _wal(minutes: 4);
-    await pump(tester, _Sync(wals: [phone, deviceTwin]));
+  testWidgets('phone audio uploading normally is a quiet caption, never Catching up', (tester) async {
+    await pump(tester, _Sync(wals: [_phone(minutes: 83)]));
+    expect(find.text('Catching up'), findsNothing);
+    final uploading = find.byKey(const Key('device_stat_uploading'));
+    expect(find.descendant(of: uploading, matching: find.text('Uploading')), findsOneWidget);
+    expect(valueOf(tester, uploading), '1h 23m');
+    expect(onDevice, findsNothing, reason: 'nothing is on the pendant: no "On Device 0s"');
+    expectQuiet();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('audio on the pendant and phone uploads share one tile', (tester) async {
+    await pump(tester, _Sync(wals: [_wal(minutes: 180), _phone(minutes: 20)..timerStart += 4 * 3600]));
+    expect(valueOf(tester, onDevice), '3h');
+    expect(find.descendant(of: onDevice, matching: find.text('20m uploading')), findsOneWidget);
     expect(find.text('Catching up'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('phone-only waiting audio is a duration, with no stage word or bar', (tester) async {
-    final phone = _wal(minutes: 180)..storage = WalStorage.disk;
-    await pump(tester, _Sync(wals: [phone]));
-    expect(tileValue(tester), '3h');
-    expectQuiet();
-    expect(find.byType(LinearProgressIndicator), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('copies of saved conversations read Checking, never hours catching up', (tester) async {
-    final copy = _wal(minutes: 900)
-      ..storage = WalStorage.disk
-      ..conversationId = 'conv-1';
-    await pump(tester, _Sync(wals: [copy]));
-    expect(tile, findsNothing, reason: 'only copies are left: nothing is catching up');
-    final checking = find.byKey(const Key('device_stat_checking'));
-    expect(checking, findsOneWidget);
-    expect(find.descendant(of: checking, matching: find.text('15h')), findsOneWidget);
-    expect(find.descendant(of: checking, matching: find.text('recorded conversations')), findsOneWidget);
-    await tester.tap(checking);
+  testWidgets('uploads failing with a server error read Not uploading, safe on this phone', (tester) async {
+    await pump(
+        tester, _Sync(wals: [for (var i = 0; i < 4; i++) _phone(minutes: 20)..timerStart += i * 1200], failing: true));
+    expect(find.text('Catching up'), findsNothing);
+    expect(notUploading, findsOneWidget);
+    expect(valueOf(tester, notUploading), '1h 20m');
+    expect(find.descendant(of: notUploading, matching: find.text('safe on this phone')), findsOneWidget);
+    expect(find.textContaining('waiting'), findsNothing);
+    await tester.tap(notUploading);
     await tester.pumpAndSettle();
     expect(find.byType(OnTheWayPage), findsOneWidget);
+    expect(find.text("Uploads aren't going through"), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('real waiting audio keeps the tile, with copies as a quiet second caption', (tester) async {
-    final waiting = _wal(minutes: 60)..storage = WalStorage.disk;
-    final copy = _wal(minutes: 900)
-      ..storage = WalStorage.disk
-      ..conversationId = 'conv-1';
-    await pump(tester, _Sync(wals: [waiting, copy]));
-    expect(tileValue(tester), '1h', reason: 'the headline counts only audio no conversation holds');
-    expect(find.descendant(of: tile, matching: find.text('+ 15h being checked')), findsOneWidget);
+  testWidgets('a pendant transfer never hides failing uploads, and the failure never hides the transfer',
+      (tester) async {
+    await pump(tester,
+        _Sync(wals: [_wal(minutes: 60), _phone(minutes: 20)..timerStart += 7200], state: _transferring, failing: true));
+    expect(find.descendant(of: notUploading, matching: find.text('safe on this phone')), findsOneWidget);
+    expect(find.descendant(of: notUploading, matching: find.text('catching up from your Omi')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a fully synced chunk drain hides its lagging source', (tester) async {
-    final first = _wal(minutes: 2, status: WalStatus.synced)
-      ..storage = WalStorage.disk
-      ..originalStorage = WalStorage.sdcard;
-    final second = _wal(minutes: 1, status: WalStatus.synced)
-      ..storage = WalStorage.disk
-      ..originalStorage = WalStorage.sdcard
-      ..timerStart += 120;
-    final source = _wal(minutes: 3);
-    await pump(tester, _Sync(wals: [first, second, source]));
+  testWidgets('backup copies of saved conversations never count on the device page', (tester) async {
+    await pump(tester, _Sync(wals: [_phone(minutes: 900, conversationId: 'conv-1')]));
     expect(find.text('Catching up'), findsNothing);
+    expect(find.descendant(of: find.byType(DeviceStatsRow), matching: find.textContaining('15h')), findsNothing);
+    expect(find.textContaining('being checked'), findsNothing);
+    expect(find.text('Checking'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('retry-exhausted audio never holds the tile on its own', (tester) async {
+  testWidgets('real phone audio counts without its backup copies', (tester) async {
+    await pump(
+        tester, _Sync(wals: [_phone(minutes: 60), _phone(minutes: 900, conversationId: 'conv-1')..timerStart += 3600]));
+    expect(valueOf(tester, find.byKey(const Key('device_stat_uploading'))), '1h');
+    expect(find.textContaining('being checked'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a synced phone twin hides its lagging device source', (tester) async {
+    final phone = _wal(minutes: 4, status: WalStatus.synced)..storage = WalStorage.disk;
+    final deviceTwin = _wal(minutes: 4);
+    await pump(tester, _Sync(wals: [phone, deviceTwin], state: _transferring));
+    expect(tileValue(tester), '—', reason: 'the twin moved; the transfer has nothing measured left');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('retry-exhausted audio never counts', (tester) async {
     final failed = _wal(minutes: 180)
       ..retryCount = 99
       ..timerStart += 60;
     final waiting = _wal(minutes: 1);
-    final sync = _Sync(wals: [failed, waiting]);
+    final sync = _Sync(wals: [failed, waiting], state: _transferring);
     await pump(tester, sync);
     expect(tileValue(tester), '1m', reason: 'the exhausted recording is not counted as on its way');
-    sync.update([failed]);
-    await tester.pump();
-    expect(find.text('Catching up'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -377,14 +374,14 @@ void main() {
                     isCharging: true,
                     heardTodaySeconds: 33 * 60,
                     onDeviceSeconds: 0,
-                    catchUpSeconds: 8 * 3600 + 14 * 60,
-                    catchUpCaption: 'when online',
+                    pipeline: const AudioPipelineStatus(
+                        state: AudioPipelineState.catchingUp, deviceSeconds: 8 * 3600 + 14 * 60),
                     onOpenCatchUp: () => opened++,
                   )))),
         )));
     expect(tester.takeException(), isNull);
     final semantics = tester.ensureSemantics();
-    expect(tester.getSemantics(tile).label, 'Catching up, 8h 14m, when online');
+    expect(tester.getSemantics(tile).label, 'Catching up, 8h 14m, from your Omi');
     expect(tester.getSemantics(tile).flagsCollection.isButton, isTrue);
     expect(tester.getSize(tile).height, greaterThanOrEqualTo(44));
     semantics.dispose();
@@ -392,11 +389,10 @@ void main() {
     expect(opened, 1);
   });
 
-  testWidgets('a WAL-less server phase remains reachable', (tester) async {
+  testWidgets('a WAL-less server phase keeps On the Way reachable without Catching up', (tester) async {
     await pump(tester, _Sync(state: const SyncState(status: SyncStatus.fetchingConversations)));
-    expect(tile, findsOneWidget);
-    expect(tileValue(tester), '—', reason: 'pending but not yet measured');
-    await tester.tap(tile);
+    expect(find.text('Catching up'), findsNothing);
+    await tester.tap(onDevice);
     await tester.pumpAndSettle();
     expect(find.byType(OnTheWayPage), findsOneWidget);
     expect(find.text('All recordings are synced'), findsNothing);

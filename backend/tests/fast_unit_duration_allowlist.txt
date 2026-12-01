@@ -572,3 +572,5 @@ tests/unit/test_pipeline_lab_ingest_lanes.py::test_sync_lane_records_exact_segme
 # The first outline-stream case pays the event loop, httpx mock transport and SSE parsing in its call;
 # CI measured 1.13-1.56s CPU on PR #26115 (0.3s locally).
 tests/unit/test_conversations_v3_stream.py::test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream[False]
+# Simulates 10,000 same-rate windows per stage across five stages; 3.01 s CPU in CI at 9da2d74665, 1.97 s isolated.
+tests/unit/test_listen_canary_guard.py::TestListenCanaryGuard::test_at_most_one_and_a_half_percent_of_routed_same_rate_windows_trip

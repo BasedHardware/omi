@@ -42,6 +42,7 @@ DUE_FIELDS = frozenset(
         'projection_finish_due_at',
         'projection_followup_due_at',
         'record_dead_letter_deadline_at',
+        'overflow_due_at',
     }
 )
 
@@ -137,6 +138,16 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'held maintenance pass',
         'Select explicitly recoverable due debt',
         '9fb189fd290b893b22a2aad89f5f8442d0b30467532ea2a98c4d8018d7e27951',
+    ),
+    'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
+        'Goal: Pipeline',
+        'Lately admitted quarantines with no recovery intent; the lower bound on admission time keeps older '
+        'stock out, and a handed-over unit leaves the page by its recovery_state',
+        64,
+        'recovery window pass (every 5 s on the leader) while BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS is set',
+        date(2026, 12, 18),
+        'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
+        '7e1cf3e3618b02fee71119a5e700855f78139a6810a6ba66f29d017c006c8710',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
