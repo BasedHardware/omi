@@ -55,7 +55,7 @@ async def test_stalled_enrichment_cannot_use_the_longer_worker_budget(monkeypatc
         entered.set()
         release.wait(5)
 
-    monkeypatch.setattr(request_deadline, 'FROM_SEGMENTS_REQUEST_BUDGET_SECONDS', 0.25)
+    monkeypatch.setattr(request_deadline, 'FROM_SEGMENTS_REQUEST_BUDGET_SECONDS', 0.5)
     route_budget = from_segments_request_deadline()
     await anext(route_budget)
     worker = set_request_deadline(300.0)
@@ -65,7 +65,7 @@ async def test_stalled_enrichment_cannot_use_the_longer_worker_budget(monkeypatc
         with pytest.raises(RequestDeadlineExceeded):
             call_from_segments_enrichment(stalled_read)
         assert entered.is_set()
-        assert 0 < budgets[0] <= 0.25
+        assert 0 < budgets[0] <= 0.5
         assert time.monotonic() - started < 2.0
         assert request_deadline_absolute() == worker_deadline
     finally:

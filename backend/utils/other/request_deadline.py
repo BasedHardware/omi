@@ -185,14 +185,17 @@ def call_from_segments_enrichment(fn: Callable[P, T], *args: P.args, **kwargs: P
     parent_deadline = request_deadline_absolute()
     token = _deadline.set(min(step_deadline, parent_deadline) if parent_deadline is not None else step_deadline)
     try:
+        context = contextvars.copy_context()
 
         def run() -> T:
             require_request_budget()
             return fn(*args, **kwargs)
 
-        context = contextvars.copy_context()
+        def run_in_context() -> T:
+            return context.run(run)
+
         try:
-            future = from_segments_enrichment_executor.submit(context.run, run)
+            future = from_segments_enrichment_executor.submit(run_in_context)
         except ExecutorSaturatedError as error:
             raise RequestDeadlineExceeded('from-segments enrichment pool saturated') from error
         try:
