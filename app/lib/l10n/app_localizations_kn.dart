@@ -16144,11 +16144,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'ಉಳಿಸಲಾಗಿದೆ. ಹೊಸ ಸಂವಾದ ಪ್ರಾರಂಭವಾಗಿದೆ.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · ಅತ್ಯಂತ ಹತ್ತಿರದ್ದು';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'ಮ್ಯೂಟ್ / ಅನ್‌ಮ್ಯೂಟ್';
 
   @override

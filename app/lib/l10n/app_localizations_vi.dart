@@ -16096,11 +16096,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Đã lưu. Đã bắt đầu cuộc trò chuyện mới.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Gần nhất';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Tắt / Bật tiếng';
 
   @override

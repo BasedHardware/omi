@@ -252,14 +252,13 @@ class AccessorySetup {
   /// With [preferKnownExcluding], an authorized device already set up for this app and not in that
   /// list is handed back without the picker (the picker would hide it).
   ///
-  /// [nearestName] is a template with `{name}` (like "{name} · Nearest"): on iOS 26.1+, when several
-  /// devices of one kind are found (pendants all advertise "Omi"), the closest is labeled with it.
-  Future<AccessoryPick> pick({List<String>? preferKnownExcluding, String? nearestName}) async {
+  /// The first pick of an app run offers only devices right next to the phone, so the one the person
+  /// holds comes first among several identical pendants; a second pick widens to the normal range.
+  Future<AccessoryPick> pick({List<String>? preferKnownExcluding}) async {
     if (!await isActive()) return const AccessoryPick(AccessoryPickOutcome.unavailable);
     try {
       final result = await _invoke('pick', {
         if (preferKnownExcluding != null) 'preferKnownExcluding': preferKnownExcluding,
-        if (nearestName != null) 'nearestName': nearestName,
       });
       return AccessoryPick.fromNative(result is Map ? result : null);
     } catch (e) {

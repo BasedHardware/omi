@@ -16102,11 +16102,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Kaydedildi. Yeni konuşma başladı.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · En yakındaki';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Sustur / Sesi Aç';
 
   @override

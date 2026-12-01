@@ -4889,7 +4889,6 @@
     "firstMemoryFreeTalkDevice": "Konuşmanız yeterli. Omi'niz zaten dinliyor, düğmelere basmanız gerekmiyor.",
     "deviceOnboardingSkipStep": "Bu adımı atla",
     "playbackSkipForward": "{seconds} saniye ileri",
-    "accessoryPickerNearestName": "{name} · En yakındaki",
     "voiceProfileNotesOnTheWay": "Notlarınız Ana Sayfa'ya gönderiliyor",
     "permissionPrimingNotificationsBody": "Omi; konuşma özetleri, görev hatırlatıcıları ve uygulamalarınızdan gelen yanıtları gönderir. Bunu istediğiniz zaman Ayarlar'dan değiştirebilirsiniz.",
     "consentPromiseNoTraining": "Yapay zeka iş ortaklarımız modellerini konuşmalarınızla eğitmez.",

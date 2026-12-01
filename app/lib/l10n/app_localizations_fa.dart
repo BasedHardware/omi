@@ -16087,11 +16087,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'ذخیره شد. گفتگوی جدید آغاز شد.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · نزدیک‌ترین';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'بی‌صدا / باصدا';
 
   @override

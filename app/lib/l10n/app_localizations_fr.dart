@@ -16230,11 +16230,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Enregistré. Nouvelle conversation démarrée.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Le plus proche';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Couper / Réactiver le son';
 
   @override

@@ -4889,7 +4889,6 @@
     "firstMemoryFreeTalkDevice": "Fale à vontade. O seu Omi já está a ouvir, não precisa de premir nenhum botão.",
     "deviceOnboardingSkipStep": "Ignorar este passo",
     "playbackSkipForward": "Avançar {seconds} segundos",
-    "accessoryPickerNearestName": "{name} · Mais próximo",
     "voiceProfileNotesOnTheWay": "As suas notas estão a caminho do ecrã inicial",
     "permissionPrimingNotificationsBody": "O Omi envia resumos de conversas, lembretes de tarefas e respostas das suas aplicações. Pode alterar isto a qualquer momento nas Definições.",
     "consentPromiseNoTraining": "Os nossos parceiros de IA não treinam os modelos com as suas conversas.",

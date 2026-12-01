@@ -16204,11 +16204,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Αποθηκεύτηκε. Ξεκίνησε νέα συνομιλία.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Πιο κοντά';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Σίγαση / Κατάργηση σίγασης';
 
   @override
