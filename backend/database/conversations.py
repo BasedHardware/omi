@@ -6217,6 +6217,9 @@ def complete_sync_processing_hold(
             accepted = summary_delivery.ACCEPT_CONTEXT.get()
             if accepted is not None and 'summary_first_pending_at' not in existing:
                 updates['summary_first_pending_at'] = accepted
+                updates['summary_due_at'] = existing.get(
+                    'summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing)
+                )
         transaction.update(ref, updates)
         return True
 

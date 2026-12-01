@@ -204,6 +204,7 @@ DEADLINE_ENTRIES = {
     'batch:leased': (entry('utils/batch_pipeline/scheduler.py', 'Scheduler._pull_shard.commit', 'state', 'leased'),),
     'summary_debt:pending': (
         entry('utils/conversations/summary_delivery.py', 'prepare', 'summary_first_pending_at', inplace=True),
+        entry('database/conversations.py', 'complete_sync_processing_hold.finish', 'summary_first_pending_at'),
     ),
     'fair_use:warning': (
         entry(

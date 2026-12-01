@@ -250,10 +250,18 @@ def test_completion_receipt_is_revision_fenced_and_preserves_late_budget(monkeyp
     assert world.raw('parent')[hold.FIELD]['late_runs'] == 1
 
 
-@pytest.mark.parametrize('existing_pending', [{}, {'summary_first_pending_at': 75.5}])
+@pytest.mark.parametrize(
+    'existing_pending',
+    [
+        {},
+        {'summary_due_at': 205.5},
+        {'summary_due_at': None},
+        {'summary_first_pending_at': 75.5, 'summary_due_at': 195.5},
+    ],
+)
 def test_go_hold_transfer_preserves_first_pending_clock(monkeypatch, existing_pending):
     from database import conversations as conversations_db
-    from utils.conversations.summary_delivery import ACCEPT_CONTEXT
+    from utils.conversations.summary_delivery import ACCEPT_CONTEXT, summary_deadline_seconds
 
     world = World(monkeypatch)
     state = {'pending_since': 120, 'last_content_at': 300, 'held': True, hold.GO_CANDIDATE: True}
@@ -281,6 +289,9 @@ def test_go_hold_transfer_preserves_first_pending_clock(monkeypatch, existing_pe
 
     transferred = deepcopy(world.raw('parent'))
     assert transferred['summary_first_pending_at'] == existing_pending.get('summary_first_pending_at', 100.25)
+    assert transferred['summary_due_at'] == existing_pending.get(
+        'summary_due_at', 100.25 + summary_deadline_seconds(before)
+    )
     assert transferred['finalization_engine'] == 'pending' and transferred['finalization_owner_epoch'] == 1
     assert not transferred[hold.FIELD]['held'] and transferred[hold.FIELD]['pending_since'] is None
     assert hold.GO_CANDIDATE not in transferred[hold.FIELD]
