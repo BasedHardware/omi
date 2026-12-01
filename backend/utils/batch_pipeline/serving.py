@@ -178,7 +178,7 @@ class Serving:
         pass ends). Off for the owner, the sweep finds the rows as before.
         """
         committed = self.drain_owner(owner_id)
-        if isinstance(committed, int) and committed > 0 and owner_drain_enabled():
+        if committed and owner_drain_enabled():
             commit_wake.note_maintenance_commit(owner_id, self.projector)
         return committed
 
