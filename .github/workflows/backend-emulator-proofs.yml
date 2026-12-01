@@ -372,8 +372,20 @@ jobs:
           # Resolve the full dependency set with apt. A stale image index or an
           # incomplete cache falls through to the signed refresh below. Only the download is timed.
           sudo cp -t /var/cache/apt/archives/ -- "${archives[@]}"
-          if sudo timeout --kill-after=5s 45s apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=10 \
-            -o Acquire::https::Timeout=10 install --download-only --no-install-recommends -y redis-server ffmpeg libopus0; then
+          # Keep the signed image indexes and their source URI. Only choose another
+          # official mirror for the missing archives; APT checks SHA256 on download.
+          mirrorlist=/etc/apt/apt-mirrors.txt
+          if [[ -f "$mirrorlist" ]]; then
+            saved="$RUNNER_TEMP/lifecycle-apt-mirrors.orig"
+            cp "$mirrorlist" "$saved"
+            trap 'sudo cp "$saved" "$mirrorlist"' EXIT
+            {
+              printf '%s\tpriority:1\n' https://mirror.math.princeton.edu/pub/ubuntu/ https://mirror.arizona.edu/ubuntu/
+              sed -E 's/priority:[0-9]+/priority:10/' "$saved"
+            } | sudo tee "$mirrorlist" >/dev/null
+          fi
+          if sudo timeout --kill-after=5s 45s \
+            apt-get -o Acquire::ForceHash=SHA256 -o Acquire::Retries=0 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --download-only --no-install-recommends -y redis-server ffmpeg libopus0; then
             sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --no-download --no-install-recommends -y redis-server ffmpeg libopus0
             echo "installed=true" >> "$GITHUB_OUTPUT"
           fi
