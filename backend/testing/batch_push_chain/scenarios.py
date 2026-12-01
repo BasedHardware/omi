@@ -3,9 +3,10 @@
 Each function drives one or two worlds from start to stop and returns what it observed (no assertions:
 the test module judges). They are independent of each other and run side by side, one thread each.
 
-Arms: ``baseline`` has every rule off and both paced intervals at 0 (today's behaviour); ``new`` has the
-three rules on for the admitted accounts only and both paced intervals above zero on its writing
-instances. The same plan runs in both, so each account has its twin in the other arm.
+Arms: ``baseline`` has both rules off (today's behaviour); ``accounts`` has rule commit_wake on for the
+admitted accounts only and the scans untouched (the first step of a rollout); ``new`` adds rule
+batch_scan_pace, which paces both scans of its writing instances for every account. The same plan runs
+in all three, so each account has its twins in the other arms.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -30,7 +31,15 @@ def boot(
     wake_ports=None,
 ) -> World:
     """A world with its writing instances listening and its worker seeded and pumping; nothing admitted yet."""
-    world = stack.world(name, rules=rules, settings=timing.settings(paced=paced), tick=timing.tick)
+    assert timing.stock_interval == timing.followup_interval  # one pace for both scans, as in the product
+    world = stack.world(
+        name,
+        rules=rules,
+        pace=paced,
+        pace_seconds=timing.stock_interval if timing.tick else None,
+        settings=timing.settings(),
+        tick=timing.tick,
+    )
     for index, fault in enumerate(faults):
         if index:
             time.sleep(timing.pass_period / len(faults))  # instances of a fleet do not tick in phase
@@ -182,11 +191,15 @@ def read_delta(before: list[dict], after: list[dict]) -> dict[str, float]:
 
 
 def run_arms(stack: Stack, timing: Timing) -> dict:
-    """Both arms side by side on fresh data, driven in lockstep so they are measured over the same seconds."""
+    """The arms side by side on fresh data, driven in lockstep so they are measured over the same seconds."""
     plan = arm_plan(stack.run, timing)
-    shapes = {'baseline': {'rules': (), 'paced': False}, 'new': {'rules': RULES, 'paced': True}}
+    shapes = {
+        'baseline': {'rules': (), 'paced': False},
+        'accounts': {'rules': RULES, 'paced': False},
+        'new': {'rules': RULES, 'paced': True},
+    }
     marks = {'begin': time.monotonic()}
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=len(shapes)) as pool:
         arms = dict(zip(shapes, pool.map(lambda name: boot(stack, name, timing, plan, **shapes[name]), shapes)))
         marks['booted'] = time.monotonic()
         list(pool.map(lambda world: wait_stock_written(world, plan, 60 + 6 * timing.pass_period), arms.values()))

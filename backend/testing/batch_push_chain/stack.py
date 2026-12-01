@@ -125,6 +125,9 @@ class World:
     dir: Path = field(default_factory=Path)
     instances: list[Instance] = field(default_factory=list)
     workers: list[Worker] = field(default_factory=list)
+    # Rule batch_scan_pace: on for every account or off, and the pace an instance of this world uses.
+    pace: bool = False
+    pace_seconds: float | None = None
 
     @property
     def spec(self) -> dict:
@@ -133,6 +136,8 @@ class World:
             'redis_port': self.stack.redis_port,
             'redis_db': self.redis_db,
             'rules': list(self.rules),
+            'pace': self.pace,
+            'pace_seconds': self.pace_seconds,
             'settings': self.settings,
         }
 
@@ -369,8 +374,17 @@ class Stack:
             raise RuntimeError(f'zygote stopped; log: {self.root / "zygote.log"}')
         return int(json.loads(answer)['pid'])
 
-    def world(self, name: str, *, rules=(), settings: dict | None = None, tick: float | None = None) -> World:
-        made = World(self, name, tuple(rules), dict(settings or {}), tick)
+    def world(
+        self,
+        name: str,
+        *,
+        rules=(),
+        pace: bool = False,
+        pace_seconds: float | None = None,
+        settings: dict | None = None,
+        tick: float | None = None,
+    ) -> World:
+        made = World(self, name, tuple(rules), dict(settings or {}), tick, pace=pace, pace_seconds=pace_seconds)
         made.project = f'demo-push-{name}-{self.run}'
         made.dir = self.root / name
         made.dir.mkdir(parents=True, exist_ok=True)

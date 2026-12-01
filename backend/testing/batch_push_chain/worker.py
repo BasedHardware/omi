@@ -254,6 +254,7 @@ async def main(config: dict) -> None:
             'sent': dict(sent),
             'gpu_attempts': sum(gpu.attempts.values()),
             'rules': sorted(env.rules),
+            'pace': env.pace,
         }
 
     stop, halt = asyncio.Event(), asyncio.Event()

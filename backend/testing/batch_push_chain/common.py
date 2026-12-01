@@ -2,7 +2,7 @@
 
 The driver (``stack``) puts everything a process needs before its imports into the process environment
 (``base_environment``); ``connect`` then points this process at one world: an emulator project, a Redis
-database, the per-account rule resolver, and that world's settings.
+database, the two rule resolvers (per account, and for every account) and that world's settings.
 
 Not real in any process, exactly as in the repo's other emulator tests: the search index, the enrichment
 Cloud Task, the usage-plan lookup, artifact storage. The GPU and its stored result are scripted
@@ -33,12 +33,10 @@ from utils.sync import reprocess
 BACKEND = Path(__file__).resolve().parents[2]
 STAGE = 'dev'
 NAMESPACE = f'batch_pipeline_{STAGE}'
-# The three per-account rules of the push path.
-RULES = (
-    reliability_experiments.COMMIT_WAKE_FLAG_KEY,
-    reliability_experiments.MERGE_WAIT_TIMER_FLAG_KEY,
-    reliability_experiments.MERGE_GONE_HEAD_SKIP_FLAG_KEY,
-)
+# The per-account rule of the push path: the commit wake, the head-wait timer and the gone-head skip.
+RULES = (reliability_experiments.COMMIT_WAKE_FLAG_KEY,)
+# The rule that paces the scans. One switch for every account: a world has it on or off.
+PACE = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
 # Addresses, queues, credentials and other deploy-time inputs are not settings of the batch path.
 SKIP = ('URL', 'AUDIENCE', 'SERVICE_ACCOUNT', 'QUEUE', 'VENDOR', 'SHADOW', 'RECOVERY', 'WORKER', 'TASK', 'BUCKET')
 # A synthetic account id says whether a world's rules admit it: ``pw-<run>-<class>-on-<n>`` is the cohort.
@@ -129,7 +127,7 @@ _network = ExitStack()
 
 
 def connect(world: dict) -> SimpleNamespace:
-    """Bind this process to one world. ``world``: project, redis_port, redis_db, rules, settings."""
+    """Bind this process to one world. ``world``: project, redis_port, redis_db, rules, pace, settings."""
     host = os.environ.get('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         raise RuntimeError('loopback Firestore emulator required')
@@ -159,9 +157,12 @@ def connect(world: dict) -> SimpleNamespace:
     if unknown:
         raise ValueError(f'not a push rule: {sorted(unknown)}')
     resolver = lambda name, uid: name in rules and cohort(uid)
-    reliability_experiments.configure_resolver(resolver, None)
+    # The scan-pace rule at 100 % (or absent): what the flag store answers for "every account".
+    pace = world.get('pace') is True
+    everyone = lambda name: pace and name == PACE
+    reliability_experiments.configure_resolver(resolver, None, everyone=everyone)
     store = FirestoreStore(NAMESPACE, firestore_client=client)
-    return SimpleNamespace(client=client, store=store, redis=shared, resolver=resolver, rules=rules)
+    return SimpleNamespace(client=client, store=store, redis=shared, resolver=resolver, rules=rules, pace=pace)
 
 
 def metrics_snapshot(extra: dict | None = None) -> dict:

@@ -11,6 +11,8 @@ Harness-only additions, none of them in the product's path:
 
 - ``tick``: the pause between serving passes when a test compresses time (the product clamps the setting
   to 10 s or more, so a shorter pause is set on the loop's own reference to it);
+- ``pace_seconds``: the scan pace of rule batch_scan_pace when a test compresses time (a constant in the
+  product, 300 s);
 - ``GET /harness/state`` and ``/harness/metrics`` for the driver;
 - faults, each switched by the presence of a file: ``newest_fail`` raises inside the newest-commits read,
   ``stall_followups`` keeps follow-ups this process started from running, ``pause_passes`` holds the next
@@ -36,7 +38,7 @@ import uvicorn
 from config import reliability_experiments
 from routers import batch_pipeline as routes
 from testing.batch_push_chain.common import PAYLOAD, connect, metrics_snapshot, write_json
-from utils.batch_pipeline import commit_wake, serving as serving_module
+from utils.batch_pipeline import commit_wake, push_pace, serving as serving_module
 from utils.batch_pipeline.leader import QUEUE_METRICS, SERVING_LEGACY_METRICS, SERVING_MAINTENANCE, LeaderLease
 from utils.batch_pipeline.projection import Projector
 from utils.batch_pipeline.projection_followup import ProjectionFollowups
@@ -116,6 +118,9 @@ def build(config: dict):
     if config.get('tick'):
         tick = float(config['tick'])
         serving_module.serving_tick_seconds = lambda: tick
+    if config['world'].get('pace_seconds'):
+        # Compressed time: the product's one scan pace (300 s) has no setting, so it is set here.
+        push_pace.SCAN_PACE_SECONDS = float(config['world']['pace_seconds'])
     faults = config.get('faults') or {}
     if faults.get('wake_settle'):
         commit_wake.SETTLE_SECONDS = float(faults['wake_settle'])

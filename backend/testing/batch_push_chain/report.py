@@ -40,15 +40,16 @@ def _triple(units: list[dict], start: str, end: str) -> str:
 
 def arm_table(arms: dict) -> list[str]:
     lines = [
-        'Seconds, median/90th/max. "on" accounts are the cohort (rules on in the new arm only); '
-        '"off" accounts have the rules off in both arms.',
+        'Seconds, median/90th/max. "on" accounts are the cohort (rule commit_wake on in the accounts and new '
+        'arms); "off" accounts never have it. Rule batch_scan_pace (both scans, every account) is on in the '
+        'new arm only.',
         f"{'class':7}{'group':6}{'arm':10}{'n':>4}  "
         + '  '.join(f'{name:>17}' for name, _, _ in SPANS)
         + '  commit flags',
     ]
     for kind in (*CLASSES, None):
         for admitted in (True, False):
-            for name in ('baseline', 'new'):
+            for name in arms:
                 units = cell(arms[name]['rows']['units'], kind, admitted)
                 flags: dict[str, int] = {}
                 for unit in units:
@@ -65,20 +66,19 @@ def arm_table(arms: dict) -> list[str]:
 
 def reads_table(arms: dict) -> list[str]:
     lines = ['Firestore reads billed to the two writing instances of each arm, over the same window:']
-    origins = sorted(set(arms['baseline']['reads']) | set(arms['new']['reads']))
+    origins = sorted({origin for arm in arms.values() for origin in arm['reads']})
     units = len(arms['baseline']['rows']['units'])
-    lines.append(f"{'origin':72}{'baseline':>10}{'new':>10}")
+    lines.append(f"{'origin':72}" + ''.join(f'{name:>10}' for name in arms))
     for origin in origins:
-        lines.append(
-            f"{origin:72}{arms['baseline']['reads'].get(origin, 0):>10.0f}{arms['new']['reads'].get(origin, 0):>10.0f}"
-        )
+        lines.append(f'{origin:72}' + ''.join(f"{arm['reads'].get(origin, 0):>10.0f}" for arm in arms.values()))
     totals = {name: sum(arms[name]['reads'].values()) for name in arms}
-    lines.append(f"{'all':72}{totals['baseline']:>10.0f}{totals['new']:>10.0f}")
-    change = (totals['new'] / totals['baseline'] - 1) * 100
-    lines.append(
-        f"per unit ({units} units, window {arms['new']['window_seconds']:.0f} s): "
-        f"baseline {totals['baseline'] / units:.1f}, new {totals['new'] / units:.1f} ({change:+.0f}%)"
+    lines.append(f"{'all':72}" + ''.join(f'{totals[name]:>10.0f}' for name in arms))
+    per_unit = ', '.join(
+        f'{name} {totals[name] / units:.1f}'
+        + ('' if name == 'baseline' else f" ({(totals[name] / totals['baseline'] - 1) * 100:+.0f}%)")
+        for name in arms
     )
+    lines.append(f"per unit ({units} units, window {arms['new']['window_seconds']:.0f} s): {per_unit}")
     return lines
 
 
@@ -121,7 +121,7 @@ def render(results: dict, timing: Timing, wall: float) -> str:
     arms = results.get('arms')
     if isinstance(arms, dict) and 'error' not in arms:
         lines += arm_table(arms) + [''] + reads_table(arms) + ['']
-        for name in ('baseline', 'new'):
+        for name in arms:
             lines.append(f'{name}: rows written by {paths(arms[name])}')
         seconds = {**arms['new']['phases'], **arms['new']['finish_seconds']}
         lines.append('arms, seconds: ' + ', '.join(f'{label} {value:.0f}' for label, value in seconds.items()))

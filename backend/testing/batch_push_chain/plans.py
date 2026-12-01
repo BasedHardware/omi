@@ -17,9 +17,12 @@ class Timing:
     """Durations of one mode, seconds.
 
     Set through the product's own settings: ``head_wait`` (BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS),
-    ``recent_window`` (BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS), ``stock_interval`` and
-    ``followup_interval`` (the two paced reads; 0 in a baseline world), ``idle_poll`` (the worker's
+    ``recent_window`` (BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS), ``idle_poll`` (the worker's
     empty-lane back-off ceiling, BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS).
+
+    ``stock_interval`` and ``followup_interval``: the pace of the two scans in a world where rule
+    batch_scan_pace is on. The product has one constant for both (``push_pace.SCAN_PACE_SECONDS``, 300 s);
+    a compressed world sets a shorter one on the instance directly.
 
     ``serving_tick`` is the pause between serving passes (BATCH_PIPELINE_SERVING_TICK_SECONDS; the
     product clamps it to 10 s or more). ``tick``, when set, is a shorter pause put on the instance's loop
@@ -59,15 +62,13 @@ class Timing:
     def pass_period(self) -> float:
         return float(self.serving_tick) if self.tick is None else self.tick
 
-    def settings(self, *, paced: bool) -> dict[str, str]:
+    def settings(self) -> dict[str, str]:
         return {
             'BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS': str(self.head_wait),
             'BATCH_PIPELINE_SERVING_TICK_SECONDS': str(self.serving_tick),
             'BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS': str(self.recent_window),
-            'BATCH_PIPELINE_PROJECTION_STOCK_DISCOVERY_INTERVAL_SECONDS': str(self.stock_interval if paced else 0),
-            'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS': str(
-                self.followup_interval if paced else 0
-            ),
+            # The follow-up setting stays unset, as in production: the rule alone paces both scans.
+            'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS': '0',
             'BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS': str(self.idle_poll),
             'BATCH_PIPELINE_WORKER_PIPELINE_DEPTH': str(self.flights),
             'BATCH_PIPELINE_PUBLISH_CONCURRENCY': str(self.publish),
