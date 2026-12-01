@@ -1218,14 +1218,22 @@ def test_later_revision_retains_settle_and_repeat_work_ceilings(state, monkeypat
 def test_python_sync_refuses_foreign_finalization_before_processing(pipeline, monkeypatch, claimed, engine):
     read = Mock(return_value={'id': 'c', 'finalization_engine': engine, 'finalization_owner_epoch': 1})
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', read)
+    admit = Mock(return_value=False)
+    monkeypatch.setattr(pipeline.go_finalization, 'admit_pending', admit)
     processor = Mock()
     monkeypatch.setattr(pipeline, 'process_conversation', processor)
     context = {} if claimed else None
     token = pipeline.PROCESS_CONTEXT.set(context)
     try:
-        with pytest.raises(pipeline.processing_hold.ProcessingDeferred, match='finalization_owned_elsewhere'):
+        expected = (
+            reprocess.FirstSummaryCallbackPending
+            if engine == 'pending'
+            else pipeline.processing_hold.ProcessingDeferred
+        )
+        with pytest.raises(expected):
             pipeline._reprocess_conversation_after_update('u', 'c', 'en')
     finally:
         pipeline.PROCESS_CONTEXT.reset(token)
     read.assert_called_once_with('u', 'c', include_transcript_decode_status=True)
+    assert admit.call_count == (1 if engine == 'pending' else 0)
     processor.assert_not_called()

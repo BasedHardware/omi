@@ -81,14 +81,31 @@ def _post(origin: str, audience: str, body: dict) -> int:
 
 def completed_revision(row: dict) -> bool:
     custody = row.get(CUSTODY_FIELD)
+    revision = row.get('sync_content_revision')
     return (
         row.get(ENGINE_FIELD) == 'go'
         and not row.get('deleted')
+        and type(revision) is int
+        and revision > 0
         and isinstance(custody, dict)
         and custody.get('status') == 'completed'
         and custody.get('fanout_status') == 'completed'
-        and custody.get('go_fanout_sync_revision') == row.get('sync_content_revision')
+        and custody.get('go_fanout_sync_revision') == revision
     )
+
+
+def release_for_python(uid: str, conversation_id: str, row: dict) -> None:
+    """Continue processing only after the current pending source is released."""
+    if row.get(ENGINE_FIELD) != 'pending':
+        from utils.sync.processing_hold import finalization_owner_deferral
+
+        raise finalization_owner_deferral()
+    if not admit_pending(uid, conversation_id, row):
+        from utils.enrichment.retry_reason import FirstSummaryCallbackPending
+
+        # A lost response can leave either a pending pin or a Go job.
+        # Keep a durable retry so the next delivery reads the owner again.
+        raise FirstSummaryCallbackPending('go finalization admission unresolved')
 
 
 def admit_pending(uid: str, conversation_id: str, row: dict) -> bool:

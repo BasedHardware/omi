@@ -1082,10 +1082,7 @@ def _reprocess_conversation_after_update(
     if conversation_data is not None and not python_owns_finalization(conversation_data):
         if go_finalization.completed_revision(conversation_data):
             return sync_result('no_op', deserialize_conversation(conversation_data))
-        if conversation_data.get('finalization_engine') != 'pending' or not go_finalization.admit_pending(
-            uid, conversation_id, conversation_data
-        ):
-            raise processing_hold.finalization_owner_deferral()
+        go_finalization.release_for_python(uid, conversation_id, conversation_data)
         conversation_data = conversations_db.get_conversation(
             uid, conversation_id, include_transcript_decode_status=True
         )
