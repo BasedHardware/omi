@@ -3,13 +3,11 @@
 from typing import Any
 
 from database import conversation_finalization_jobs as jobs_db
-from database import conversations as conversations_db
 from models.finalization_owner import CUSTODY_FIELD
 
 
-def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | None:
+def project(uid: str, conversation_id: str, conversation: dict[str, Any] | None) -> dict[str, Any] | None:
     """Return the authoritative, privacy-safe state for this conversation's job."""
-    conversation = conversations_db.get_conversation(uid, conversation_id)
     if not conversation:
         return None
     job_id = conversation.get('finalization_job_id')

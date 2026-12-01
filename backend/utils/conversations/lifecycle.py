@@ -41,7 +41,7 @@ from database import stuck_backfill as stuck_backfill_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation_enums import ConversationStatus
-from utils.conversations.finalization_status import get_finalization_status as get_finalization_status
+from utils.conversations import finalization_status
 from utils.sync import go_finalization
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
@@ -1308,6 +1308,11 @@ def request_finalization(
         logger.exception('listen finalization enqueue failed job=%s', intent['job_id'])
         return dict(intent) | {'route': 'queued'}
     return dict(intent) | {'route': 'cloud_tasks'}
+
+
+def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | None:
+    conversation = conversations_db.get_conversation(uid, conversation_id)
+    return finalization_status.project(uid, conversation_id, conversation)
 
 
 # The end that fired, typed for the ledger. A bare capture end (a socket
