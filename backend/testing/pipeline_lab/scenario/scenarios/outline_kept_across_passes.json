@@ -227,8 +227,8 @@
     "noop_writes": 37,
     "vendor_calls": {
       "stt": 0,
-      "llm": 45
+      "llm": 46
     },
-    "note": "Measured 2026-11-30 (1258 reads, 325 writes, 8 delete(s), 37 no-op, 0 STT, 45 LLM; caps about +10%, the LLM cap is the measured count). With the experiment off the same story takes 46 LLM calls, 1263 reads and 328 writes: the one repeated outline call and its attempt and save transactions. noop_writes=37 is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease until at the instant it was claimed, a lab-clock repeat as in the other scenarios."
+    "note": "Measured 2026-12-01 on main after #26858 (1269 reads, 329 writes, 8 delete(s), 37 no-op, 0 STT, 45 story LLM calls plus 1 AI-profile synthesis call, 46 total; caps about +10%, the LLM cap is the measured count). #26858 makes the lab run the detached profile refresh at its scripted trigger, so its one synthesis call is now counted; the same story without that harness change measured 45 LLM calls, 1260 reads and 325 writes. With the experiment off the same story takes 47 LLM calls (46 story + 1 profile), so the 46 cap still fails an off arm. noop_writes=37 is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease until at the instant it was claimed, a lab-clock repeat as in the other scenarios."
   }
 }
