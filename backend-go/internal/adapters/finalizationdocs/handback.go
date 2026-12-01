@@ -11,6 +11,7 @@ import (
 
 const handbackRevision = "handed_back_sync_revision"
 
+// HandbackFoldedSync gives Python custody of a completed folded job.
 func (s Store) HandbackFoldedSync(ctx context.Context, a queue.Admitting, intent finalization.Intent) error {
 	if !intent.FoldedSync() || intent.OwnerEpoch == math.MaxInt64 {
 		return finalization.ErrInvalid

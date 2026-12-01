@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
-
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
@@ -64,9 +62,17 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 		body := `{"wait":false,"targets":[]}`
 		if req.Step == "notes" {
 			if req.Conversation == "revision-race" {
-				_, err := bench.Raw.Doc("users/fixture-owner/conversations/revision-race").Update(r.Context(), []firestore.Update{{Path: "sync_content_revision", Value: int64(2)}})
-				if err != nil {
-					t.Error(err)
+				revisionDoc := bench.Raw.Doc("users/fixture-owner/conversations/revision-race")
+				snapshot, readErr := revisionDoc.Get(r.Context())
+				if readErr != nil {
+					t.Error(readErr)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				row := snapshot.Data()
+				row["sync_content_revision"] = int64(2)
+				if _, writeErr := revisionDoc.Set(r.Context(), row); writeErr != nil {
+					t.Error(writeErr)
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}

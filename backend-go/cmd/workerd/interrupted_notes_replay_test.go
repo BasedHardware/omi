@@ -51,7 +51,9 @@ func TestInterruptedNotesHandbackReplay(t *testing.T) {
 	gateway := httptest.NewServer(proxy)
 	t.Cleanup(gateway.Close)
 	reference := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"messages":[{"role":"system","text":"Fixture notes"},{"role":"user","text":"Original Go prompt"}]}`))
+		if _, writeErr := w.Write([]byte(`{"messages":[{"role":"system","text":"Fixture notes"},{"role":"user","text":"Original Go prompt"}]}`)); writeErr != nil {
+			t.Error(writeErr)
+		}
 	}))
 	t.Cleanup(reference.Close)
 
@@ -60,15 +62,19 @@ func TestInterruptedNotesHandbackReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = documents.Close() })
+	t.Cleanup(func() {
+		if closeErr := documents.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 	policy := queuetest.Policy()
 	policy.Workers, policy.MaxAttempts, policy.DeterministicMax = 1, 1, 1
 	h := queuetest.Open(t, policy, workerdKinds()...)
 	runtime := finalizationRuntime{docs: documents, family: &finalization.Service{Queue: h.Store, Integrations: syntheticEffects{}}}
-	if err := runtime.bindFinalizationGateway(llmgateway.Config{
+	if bindErr := runtime.bindFinalizationGateway(llmgateway.Config{
 		BaseURL: gateway.URL, ServiceToken: "test-gateway-service-token", Timeout: 10 * time.Second,
-	}, clk); err != nil {
-		t.Fatal(err)
+	}, clk); bindErr != nil {
+		t.Fatal(bindErr)
 	}
 	t.Cleanup(runtime.gateway.Close)
 	transport, err := httpx.New(reference.URL, 1, 5*time.Second, clk)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -21,6 +22,21 @@ type recoveredNotes struct {
 	operation notesOperation
 	text      string
 	committed bool
+}
+
+func (s *Service) clearNotesForMinimum(ctx context.Context, run *queue.Run, claim Claim, revision int64, pending recoveredNotes) error {
+	if run.Job().Step != StepNotes {
+		return nil
+	}
+	// A v2 lookup has established whether the old key is absent or committed.
+	if revision > pending.operation.SyncRevision && (pending.operation.Protocol == 2 || pending.committed) {
+		return s.deferNotes(ctx, run, claim, pending.operation.SyncRevision, ErrSourceChanged)
+	}
+	// A short-clip decision cannot erase an unconfirmed legacy submission.
+	if !pending.committed {
+		return queue.Classify(ErrCompletionAbsent, queue.Yield(CauseStore, time.Minute))
+	}
+	return clearNotesOperation(ctx, run)
 }
 
 func (s *Service) recoverNotes(ctx context.Context, run *queue.Run, claim Claim) (recoveredNotes, error) {

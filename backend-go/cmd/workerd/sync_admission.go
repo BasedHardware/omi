@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -152,6 +153,8 @@ func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(syncAdmissionResponse{JobID: intent.JobID, Revision: intent.Revision, Epoch: intent.OwnerEpoch})
+		if encodeErr := json.NewEncoder(w).Encode(syncAdmissionResponse{JobID: intent.JobID, Revision: intent.Revision, Epoch: intent.OwnerEpoch}); encodeErr != nil {
+			slog.Debug("could not send workerd sync admission result")
+		}
 	}
 }

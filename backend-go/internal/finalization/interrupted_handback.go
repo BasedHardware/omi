@@ -37,6 +37,7 @@ func ValidateNotesReceipt(text string) error {
 	return err
 }
 
+// InterruptedNotesHandback transfers custody after rechecking the settled receipt.
 type InterruptedNotesHandback interface {
 	TransferInterruptedNotes(context.Context, queue.Admitting, Intent, int64, NotesReceipt, CommittedNotesLookup) error
 }
