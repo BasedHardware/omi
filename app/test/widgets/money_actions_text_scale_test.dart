@@ -245,6 +245,7 @@ void main() {
       if (scale == 1.0) {
         // Default text fits as before: drawn at 1x, nothing to scroll.
         expect(offerScale, 1.0);
+        expect(tester.widget<Text>(find.byKey(const Key('trial_upsell_title'))).style?.height, isNull);
         final scroll = find.descendant(of: _sheetScroll, matching: find.byType(Scrollable));
         expect(tester.state<ScrollableState>(scroll).position.maxScrollExtent, 0);
       } else {
@@ -295,6 +296,12 @@ void main() {
         expect(_drawnScale(tester, find.byKey(const Key('trial_upsell_card_note'))), offerScale);
         expect(_drawnScale(tester, find.byKey(const Key('trial_upsell_title'))), greaterThanOrEqualTo(offerScale));
         _expectHeadingFirstLineShown(tester);
+        // At accessibility sizes the heading's lines are spaced apart, so a mark above the next line
+        // (Arabic tanween on iOS) stays out of the line shown whole above it.
+        if (_drawnScale(tester, find.byKey(const Key('trial_upsell_title'))) >= 1.6) {
+          expect(tester.widget<Text>(find.byKey(const Key('trial_upsell_title'))).style?.height,
+              greaterThanOrEqualTo(1.4));
+        }
 
         await tester.tap(find.byKey(const Key('trial_upsell_claim')));
         await tester.pumpAndSettle();

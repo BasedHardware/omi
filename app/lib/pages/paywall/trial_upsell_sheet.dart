@@ -127,7 +127,9 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
                     key: const Key('trial_upsell_scroll'),
                     padding: EdgeInsets.fromLTRB(OmiSpacing.md, gaps.titleTop, OmiSpacing.md, gaps.titleBottom),
                     child: Text(title,
-                        key: const Key('trial_upsell_title'), style: OmiType.title2, textAlign: TextAlign.center),
+                        key: const Key('trial_upsell_title'),
+                        style: _titleStyle(fit.title),
+                        textAlign: TextAlign.center),
                   ),
                 ),
               ),
@@ -193,10 +195,18 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
 
   static TextStyle get _termsStyle => OmiType.body.copyWith(color: OmiColors.textPrimary);
 
+  /// At accessibility sizes the title gets extra, evenly split line spacing: a mark above the next line
+  /// (Arabic tanween, Japanese fallback glyphs) otherwise reaches into the last whole line on show.
+  static TextStyle _titleStyle(TextScaler scaler) => scaler.scale(1) < _accessibilityScale
+      ? OmiType.title2
+      : OmiType.title2.copyWith(height: 1.4, leadingDistribution: TextLeadingDistribution.even);
+  static const double _accessibilityScale = 1.6;
+
   /// The whole title when it fits in [area], else as many of its whole lines as fit.
   static double _titleHeight(BuildContext context, BoxConstraints area, String title, _Gaps gaps) {
-    final painter = _layout(context, title, OmiType.title2, math.max(0, area.maxWidth - 2 * OmiSpacing.md),
-        MediaQuery.textScalerOf(context));
+    final scaler = MediaQuery.textScalerOf(context);
+    final painter =
+        _layout(context, title, _titleStyle(scaler), math.max(0, area.maxWidth - 2 * OmiSpacing.md), scaler);
     final lines = painter.computeLineMetrics();
     final whole = gaps.titleTop + painter.height + gaps.titleBottom;
     painter.dispose();
@@ -234,7 +244,7 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
     }
 
     double titleRoom(TextScaler scaler, _Gaps gaps) {
-      final painter = _layout(context, title, OmiType.title2, width, scaler);
+      final painter = _layout(context, title, _titleStyle(scaler), width, scaler);
       final lines = painter.computeLineMetrics();
       final firstLine = lines.isEmpty ? painter.height : lines.first.height;
       painter.dispose();
