@@ -20,7 +20,7 @@ def project(uid: str, conversation_id: str, conversation: dict[str, Any] | None)
     )
     if engine == 'go' and isinstance(custody, dict):
         job = custody if folded else None
-    elif engine == 'python' and folded:
+    elif engine == 'python' and isinstance(custody, dict) and folded:
         # Completed handback leaves the public pointer bound to the settled
         # Go receipt. The standalone Python job was never created.
         revision = conversation.get('finalization_revision')
