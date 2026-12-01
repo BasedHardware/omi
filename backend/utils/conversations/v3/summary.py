@@ -45,6 +45,9 @@ def summary_eligible(row):
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
         return False
+    if row.get('terminal_no_derived_effects'):
+        # A silent manual Finish row is terminal: its title is the empty state and it has no speech to summarize.
+        return False
     return not row.get('v3_derived') or (
         row.get('kind') not in {'media', 'background'}
         and (
