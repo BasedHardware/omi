@@ -8398,19 +8398,13 @@ class AppLocalizationsHr extends AppLocalizations {
   String get ifYouCancel => 'Ako otkazujete:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Više neće biti pristupa bez ograničenja na kraju vaše razdoblja naplate.';
+  String get cancelConsequenceNoAccess => 'Transkripcija u oblaku ograničena je na mjesečne sate besplatnog plana.';
 
   @override
-  String get cancelConsequenceBattery => '7x veća upotreba baterije (obrada na uređaju)';
+  String get cancelConsequenceBattery => 'Nakon besplatnih sati u oblaku možete transkribirati na podržanom telefonu.';
 
   @override
-  String get cancelConsequenceQuality => '30% niža kvaliteta prenosa (modeli na uređaju)';
-
-  @override
-  String get cancelConsequenceDelay => 'Kašnjenje obrade od 5-7 sekundi (modeli na uređaju)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nije moguće identificirati govornike.';
+  String get cancelConsequenceSpeakers => 'Ne može prepoznati druge ljude po glasu.';
 
   @override
   String get confirmAndCancel => 'Potvrdi i otkaži';
@@ -9305,19 +9299,6 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Kako koristiti Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Govorite u svoj Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Recite nekoliko riječi i gledajte kako se pojavljuju u stvarnom vremenu';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Odlično!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Počnite govoriti…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Postavite Omiju pitanje';
@@ -14421,12 +14402,15 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Dobili ste $days dana besplatno';
+    return 'Isprobajte Omi Pro besplatno $days dana';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dana Omi Pro na naš račun. Podsjetit ćemo vas prije naplate. Otkažite bilo kada.';
+  String get trialUpsellCardNote => 'Dodajte karticu za početak. Danas ne plaćate ništa.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Nakon $days dana počinje plaćeni plan po cijeni ispod, osim ako ranije ne otkažete. Otkažite u „Postavke > Plan i korištenje”.';
   }
 
   @override
@@ -16195,4 +16179,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Koristiš drugi uređaj? Pogledaj sve podržane uređaje';
+
+  @override
+  String get livePreviewLiveTextReason => 'Gledaj kako se tvoje riječi pojavljuju dok govoriš.';
 }

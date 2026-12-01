@@ -22,8 +22,7 @@ Future<bool> arePermissionsGranted() async {
 }
 
 /// Interstitial shown when onboarding was completed (from backend) but permissions haven't been
-/// granted on this device (fresh install). Same rows as the first-run step
-/// ([OnboardingPermissionsPanel]); Continue asks for whatever is still missing, then goes home.
+/// granted on this device (fresh install). Continue asks for the remaining permissions, then goes home.
 class PermissionsInterstitialPage extends StatefulWidget {
   const PermissionsInterstitialPage({super.key, this.source});
 

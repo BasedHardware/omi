@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "לא יהיה לך גישה unlimited בסוף תקופת החיוב שלך.",
+    "cancelConsequenceNoAccess": "תמלול בענן מוגבל לשעות החודשיות של התוכנית החינמית.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x יותר שימוש בסוללה (עיבוד התקן)",
+    "cancelConsequenceBattery": "אחרי שעות הענן החינמיות, אפשר לתמלל בטלפון נתמך.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% איכות תמלול נמוכה יותר (מודלים התקן)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "עיכוב עיבוד של 5-7 שניות (מודלים התקן)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "לא יכול לזהות דוברים.",
+    "cancelConsequenceSpeakers": "לא ניתן לזהות אנשים אחרים לפי הקול.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -10349,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "איך להשתמש ב-Omi",
-    "deviceOnboardingTranscriptionTitle": "דברו אל ה-Omi שלכם",
-    "deviceOnboardingTranscriptionSubtitle": "אמרו כמה מילים וצפו בהן מופיעות בזמן אמת",
-    "deviceOnboardingGoodJob": "כל הכבוד!",
-    "deviceOnboardingStartSpeaking": "התחילו לדבר…",
     "deviceOnboardingAskQuestionTitle": "שאלו את Omi שאלה",
     "deviceOnboardingAskQuestionSubtitle": "לחצו על הכפתור פעם אחת, אמרו את השאלה, ואז לחצו שוב כשתסיימו",
     "deviceOnboardingProcessingQuestion": "מעבד את השאלה שלכם…",
@@ -11783,8 +11771,9 @@
     "deviceOnboardingAskNowTitle": "שאל את השאלה שלך",
     "deviceOnboardingAskNowSubtitle": "אמור זאת בקול. Omi מקשיב.",
     "deviceOnboardingPressAgainHint": "סיימת? לחץ שוב על הכפתור כדי לשלוח.",
-    "trialUpsellTitle": "שודרגת ל‑{days} ימים חינם",
-    "trialUpsellBody": "{days} ימים של Omi Pro עלינו. נזכיר לך לפני כל חיוב. ביטול בכל עת.",
+    "trialUpsellTitle": "נסו את Omi Pro בחינם ל‑{days} ימים",
+    "trialUpsellCardNote": "כדי להתחיל, הוסיפו כרטיס. היום לא תשלמו כלום.",
+    "trialUpsellRenewalTerms": "אחרי {days} ימים התוכנית בתשלום מתחילה במחיר שלמטה, אלא אם תבטלו לפני כן. ביטול דרך הגדרות, ואז תוכנית ושימוש.",
     "trialUpsellClaim": "קבל ניסיון של {days} ימים",
     "settingsUpgradeTrialSubtitle": "התחל ניסיון חינם של {days} ימים",
     "pairingPowerOnTitle": "הפעל את ה‑Omi",
@@ -12390,5 +12379,6 @@
     "pairingHelpStillTitle": "עדיין לא מתחבר?",
     "pairingHelpKeepClose": "החזק את Omi ממש ליד הטלפון שלך, כשה-Bluetooth מופעל.",
     "pairingHelpRestart": "כבה את Omi והפעל אותו שוב, ואז נסה שוב.",
-    "pairingHelpOtherDevices": "משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים"
+    "pairingHelpOtherDevices": "משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים",
+    "livePreviewLiveTextReason": "ראה את המילים שלך מופיעות תוך כדי דיבור."
 }

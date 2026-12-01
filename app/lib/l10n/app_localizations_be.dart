@@ -8392,19 +8392,15 @@ class AppLocalizationsBe extends AppLocalizations {
   String get ifYouCancel => 'Калі вы адменяеце:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Больш няма неабмежаванага доступу ў канцы вашага расчётнага перыяду.';
+  String get cancelConsequenceNoAccess =>
+      'Воблачная транскрыпцыя абмежаваная штомесячнымі гадзінамі бясплатнага плана.';
 
   @override
-  String get cancelConsequenceBattery => '7x больш ўжывання батарэі (апрацоўка на прыстасаванні)';
+  String get cancelConsequenceBattery =>
+      'Пасля бясплатных воблачных гадзін вы можаце рабіць транскрыпцыю на падтрымліваемым тэлефоне.';
 
   @override
-  String get cancelConsequenceQuality => 'На 30% ніжэйшая якасць трансляцыі (мадэлі на прыстасаванні)';
-
-  @override
-  String get cancelConsequenceDelay => 'Затрымка на 5-7 секунд (мадэлі на прыстасаванні)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Не можа ідэнтыфіцыраць спікерыў.';
+  String get cancelConsequenceSpeakers => 'Немагчыма пазнаваць іншых людзей па голасе.';
 
   @override
   String get confirmAndCancel => 'Апаўнаміць і адмяніць';
@@ -9301,19 +9297,6 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Як карыстацца Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Скажыце нешта свайму Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Скажыце некалькі слоў і паглядзіце, як яны з\'яўляюцца ў рэальным часе';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Выдатна!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Пачніце гаварыць…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Задайце Omi пытанне';
@@ -14421,12 +14404,15 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Вам падоўжылі бясплатны перыяд да $days дзён';
+    return 'Паспрабуйце Omi Pro бясплатна $days дзён';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days дзён Omi Pro за наш кошт. Нагадаем перад спісаннем. Адмяніць можна ў любы момант.';
+  String get trialUpsellCardNote => 'Каб пачаць, дадайце картку. Сёння вы нічога не плаціце.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Праз $days дзён пачнецца платны план па цане ніжэй, калі вы не адменіце раней. Адмяніць можна ў «Параметры > План і выкарыстанне».';
   }
 
   @override
@@ -16194,4 +16180,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Карыстаецеся іншай прыладай? Паглядзіце ўсе прылады з падтрымкай';
+
+  @override
+  String get livePreviewLiveTextReason => 'Глядзіце, як вашы словы з\'яўляюцца падчас размовы.';
 }

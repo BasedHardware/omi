@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Hindi na may unlimited access sa pagtatapos ng iyong billing period.",
+    "cancelConsequenceNoAccess": "Limitado ang cloud transcription sa buwanang oras ng libreng plan.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x higit pang battery usage (on-device processing)",
+    "cancelConsequenceBattery": "Pagkatapos ng libreng cloud hours mo, puwede kang mag-transcribe sa suportadong phone.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% mas mababang transcription quality (on-device models)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 segundo processing delay (on-device models)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Hindi makakagawa ng identify sa mga speakers.",
+    "cancelConsequenceSpeakers": "Hindi makikilala ang ibang tao sa kanilang boses.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -10349,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Paano Gamitin ang Omi",
-    "deviceOnboardingTranscriptionTitle": "Magsalita sa Iyong Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Magsabi ng ilang salita at panoorin itong lumitaw nang real-time",
-    "deviceOnboardingGoodJob": "Magaling!",
-    "deviceOnboardingStartSpeaking": "Magsimulang magsalita…",
     "deviceOnboardingAskQuestionTitle": "Magtanong sa Omi",
     "deviceOnboardingAskQuestionSubtitle": "Pindutin ang button nang isang beses, sabihin ang iyong tanong, pagkatapos ay pindutin muli kapag tapos na",
     "deviceOnboardingProcessingQuestion": "Pinoproseso ang iyong tanong…",
@@ -11783,8 +11771,9 @@
     "deviceOnboardingAskNowTitle": "Itanong ang iyong tanong",
     "deviceOnboardingAskNowSubtitle": "Sabihin nang malakas. Nakikinig si Omi.",
     "deviceOnboardingPressAgainHint": "Tapos na? Pindutin muli ang button para ipadala.",
-    "trialUpsellTitle": "Na-upgrade ka sa {days} araw na libre",
-    "trialUpsellBody": "{days} araw ng Omi Pro, libre mula sa amin. Paalalahanan ka namin bago masingil. Kanselahin anumang oras.",
+    "trialUpsellTitle": "Subukan ang Omi Pro nang libre sa loob ng {days} araw",
+    "trialUpsellCardNote": "Magdagdag ng card para magsimula. Wala kang babayaran ngayon.",
+    "trialUpsellRenewalTerms": "Pagkalipas ng {days} araw, magsisimula ang bayad na plan sa presyo sa ibaba maliban kung magkansela ka bago noon. Magkansela sa Mga Setting > Plan & Paggamit.",
     "trialUpsellClaim": "Kunin ang {days}-araw na trial",
     "settingsUpgradeTrialSubtitle": "Simulan ang {days}-araw na libreng trial",
     "pairingPowerOnTitle": "I-on ang iyong Omi",
@@ -12390,5 +12379,6 @@
     "pairingHelpStillTitle": "Hindi pa rin makakonekta?",
     "pairingHelpKeepClose": "Ilagay ang Omi sa tabi mismo ng iyong telepono at tiyaking naka-on ang Bluetooth.",
     "pairingHelpRestart": "I-off at i-on ulit ang Omi, pagkatapos ay subukan ulit.",
-    "pairingHelpOtherDevices": "Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device"
+    "pairingHelpOtherDevices": "Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device",
+    "livePreviewLiveTextReason": "Kitang-kita ang iyong mga salita habang nagsasalita ka."
 }

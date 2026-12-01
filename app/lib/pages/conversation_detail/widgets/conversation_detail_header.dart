@@ -115,6 +115,7 @@ class ConversationDetailHeader extends StatelessWidget {
   }
 
   Widget _titleRow(BuildContext context, ConversationDetailProvider provider, ServerConversation conversation) {
+    final v3 = context.watch<ConversationsV3Provider?>();
     final titleStyle = OmiType.title1.copyWith(height: 1.15, letterSpacing: -0.4);
     if (conversation.discarded) return Text(context.l10n.discardedConversation, style: titleStyle);
     // The title field falls back to the recording date when an older status placeholder would
@@ -128,10 +129,13 @@ class ConversationDetailHeader extends StatelessWidget {
           style: titleStyle,
           // An empty display shows the hint: "Listening" while the conversation awaits its name
           // (always, with the reliability experiment title_at_end, until it ends).
-          displayText: (stored) => TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
-                  awaitsLiveTitle(conversation, title: stored)
-              ? ''
-              : presentableConversationTitle(conversation, title: stored),
+          displayText: (stored) {
+            final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
+                    awaitsLiveTitle(conversation, title: stored)
+                ? ''
+                : presentableConversationTitle(conversation, title: stored);
+            return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
+          },
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
@@ -145,7 +149,7 @@ class ConversationDetailHeader extends StatelessWidget {
 
   /// "Today 12:40 PM · 14m": when it started and how long it ran, the list row's length rule. A
   /// linked calendar event shows its logo and opens the event. A v3 conversation still in progress
-  /// shows "● Live · 11m" instead: the speech so far, the same length its Home row shows.
+  /// shows "● Live · 11m": the running length its Home row shows.
   Widget _whenChip(BuildContext context, ServerConversation conversation) {
     final live = !ended &&
         context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
@@ -164,9 +168,13 @@ class ConversationDetailHeader extends StatelessWidget {
         );
       }
 
-      // Experimental design: a running clock from the conversation's start, not the stored speech.
-      if (ExperimentalDesign.of(context) && conversation.startedAt != null) {
-        return LiveRunningLength(startedAt: conversation.startedAt, builder: tag);
+      if (ExperimentalDesign.of(context)) {
+        return LiveRunningLength.forConversation(
+          context,
+          conversation: conversation,
+          builder: (context, length) =>
+              tag(context, length.isEmpty ? conversationDurationLabel(conversation, context.l10n) : length),
+        );
       }
       return tag(context, conversationDurationLabel(conversation, context.l10n));
     }

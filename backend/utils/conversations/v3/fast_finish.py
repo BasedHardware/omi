@@ -42,12 +42,13 @@ from typing import Any, NamedTuple
 
 from prometheus_client import Counter, Histogram
 
+from config.backend_sync_workers import worker_budget
 from config.policy.batch import cohort_bucket
 from config.refactor_modes import default_on
 from config.rollout_cohorts import in_rollout_cohort
 from database import redis_db
 from utils.conversations.v3 import fast_finish_soniox
-from utils.executors import get_fast_finish_chunk_executor, get_fast_finish_io_executor
+from utils.executors import FAST_FINISH_CHUNK_WORKERS, get_fast_finish_chunk_executor, get_fast_finish_io_executor
 from utils.stt import pre_recorded
 from utils.stt.batch_language import MAX_PROBE_SECONDS
 from utils.stt.prerecorded_deadline import verification_stt_deadline
@@ -78,7 +79,7 @@ PASS_CHUNK_WINDOW = 4
 # short round) for short Finishes, and must fit three rounds inside the deadline: at most 36 chunks,
 # about 2 h 58 min. Up to about 59 minutes is one round.
 LONG_PASS_WINDOW = 12
-LONG_MAX_CHUNKS = 36
+LONG_MAX_CHUNKS = 3 * LONG_PASS_WINDOW
 # A failed chunk is sent once more only if this much of the deadline is left.
 RETRY_MIN_SECONDS = 10.0
 # A chunk's first request is sent only if this much of the deadline is left: with less it would almost
@@ -194,6 +195,8 @@ _FLAG_REASONS = (
     ('uses_custom_stt', 'custom_stt'),
 )
 SKIP_REASONS = (
+    'native_manual_stop',
+    'manual_end_marker_off',
     'mode_off',
     'already_started',
     'not_recording',
@@ -824,6 +827,11 @@ def pass_class(units: list) -> str:
     return 'long' if long_recording(units) else 'short'
 
 
+def _long_pass_window() -> int:
+    # Leave room for a full short round on the same worker, including in the split pool.
+    return min(LONG_PASS_WINDOW, worker_budget(FAST_FINISH_CHUNK_WORKERS) - PASS_CHUNK_WINDOW)
+
+
 def screen(uid: str, units: list) -> str | None:
     """The checks that need only the units, safe before a pass slot is taken; None passes.
 
@@ -838,7 +846,7 @@ def screen(uid: str, units: list) -> str | None:
         return None
     jobs = plan(units)
     # Refused before any spend: more chunks than three long rounds cannot meet the deadline.
-    if len(jobs) > LONG_MAX_CHUNKS:
+    if len(jobs) > min(LONG_MAX_CHUNKS, 3 * _long_pass_window()):
         return 'too_long'
     if not long_admitted(uid):
         return 'long_canary'
@@ -1135,7 +1143,7 @@ def _chunked_segments(
     sent; its result is never written.
     """
     CHUNKS.observe(len(jobs))
-    window = LONG_PASS_WINDOW if path == 'long' else PASS_CHUNK_WINDOW
+    window = _long_pass_window() if path == 'long' else PASS_CHUNK_WINDOW
     pool = get_fast_finish_chunk_executor()
     raw: list[list[dict]] = [[] for _ in jobs]
     in_flight: dict = {}

@@ -8446,19 +8446,14 @@ class AppLocalizationsTl extends AppLocalizations {
   String get ifYouCancel => 'Kung magcancel ka:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Hindi na may unlimited access sa pagtatapos ng iyong billing period.';
+  String get cancelConsequenceNoAccess => 'Limitado ang cloud transcription sa buwanang oras ng libreng plan.';
 
   @override
-  String get cancelConsequenceBattery => '7x higit pang battery usage (on-device processing)';
+  String get cancelConsequenceBattery =>
+      'Pagkatapos ng libreng cloud hours mo, puwede kang mag-transcribe sa suportadong phone.';
 
   @override
-  String get cancelConsequenceQuality => '30% mas mababang transcription quality (on-device models)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 segundo processing delay (on-device models)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Hindi makakagawa ng identify sa mga speakers.';
+  String get cancelConsequenceSpeakers => 'Hindi makikilala ang ibang tao sa kanilang boses.';
 
   @override
   String get confirmAndCancel => 'Kumpirmahin & Magcancel';
@@ -9358,19 +9353,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Paano Gamitin ang Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Magsalita sa Iyong Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Magsabi ng ilang salita at panoorin itong lumitaw nang real-time';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Magaling!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Magsimulang magsalita…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Magtanong sa Omi';
@@ -14501,12 +14483,15 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Na-upgrade ka sa $days araw na libre';
+    return 'Subukan ang Omi Pro nang libre sa loob ng $days araw';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days araw ng Omi Pro, libre mula sa amin. Paalalahanan ka namin bago masingil. Kanselahin anumang oras.';
+  String get trialUpsellCardNote => 'Magdagdag ng card para magsimula. Wala kang babayaran ngayon.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Pagkalipas ng $days araw, magsisimula ang bayad na plan sa presyo sa ibaba maliban kung magkansela ka bago noon. Magkansela sa Mga Setting > Plan & Paggamit.';
   }
 
   @override
@@ -16292,4 +16277,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device';
+
+  @override
+  String get livePreviewLiveTextReason => 'Kitang-kita ang iyong mga salita habang nagsasalita ka.';
 }

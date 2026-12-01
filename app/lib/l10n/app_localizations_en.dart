@@ -8363,19 +8363,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ifYouCancel => 'If you cancel:';
 
   @override
-  String get cancelConsequenceNoAccess => 'No longer have unlimited access at the end of your billing period.';
+  String get cancelConsequenceNoAccess => 'Cloud transcription is limited to the free plan\'s monthly hours.';
 
   @override
-  String get cancelConsequenceBattery => '7x more battery usage (on-device processing)';
+  String get cancelConsequenceBattery => 'After your free cloud hours, you can transcribe on a supported phone.';
 
   @override
-  String get cancelConsequenceQuality => '30% lower transcription quality (on-device models)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 second processing delay (on-device models)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Cannot identify speakers.';
+  String get cancelConsequenceSpeakers => 'Cannot recognize other people by voice.';
 
   @override
   String get confirmAndCancel => 'Confirm & Cancel';
@@ -9266,18 +9260,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'How to Use Your Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Speak into your Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Say a few words and watch them appear in real-time';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Good job!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Start speaking…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Ask Omi a question';
@@ -14369,12 +14351,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'You\'ve been upgraded to $days days free';
+    return 'Try Omi Pro free for $days days';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days days of Omi Pro, on us. We\'ll remind you before anything is charged. Cancel anytime.';
+  String get trialUpsellCardNote => 'Add a card to start. You pay nothing today.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'After $days days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.';
   }
 
   @override
@@ -16136,4 +16121,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+
+  @override
+  String get livePreviewLiveTextReason => 'See your words appear as you talk.';
 }

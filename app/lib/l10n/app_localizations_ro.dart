@@ -8410,19 +8410,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get ifYouCancel => 'Dacă anulezi:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Nu vei mai avea acces nelimitat la sfârșitul perioadei de facturare.';
+  String get cancelConsequenceNoAccess => 'Transcrierea în cloud este limitată la orele lunare ale planului gratuit.';
 
   @override
-  String get cancelConsequenceBattery => '7x mai mult consum de baterie (procesare pe dispozitiv)';
+  String get cancelConsequenceBattery => 'După orele gratuite în cloud, poți transcrie pe un telefon compatibil.';
 
   @override
-  String get cancelConsequenceQuality => '30% calitate mai scăzută a transcrierii (modele pe dispozitiv)';
-
-  @override
-  String get cancelConsequenceDelay => 'Întârziere de procesare de 5-7 secunde (modele pe dispozitiv)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nu poate identifica vorbitorii.';
+  String get cancelConsequenceSpeakers => 'Nu poate recunoaște alte persoane după voce.';
 
   @override
   String get confirmAndCancel => 'Confirmă și anulează';
@@ -9320,18 +9314,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Cum să folosești Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Vorbește în Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Spune câteva cuvinte și privește-le cum apar în timp real';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Bravo!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Începe să vorbești…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Pune-i o întrebare lui Omi';
@@ -14448,12 +14430,15 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Ai primit $days de zile gratuit';
+    return 'Încearcă Omi Pro gratuit $days de zile';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days de zile de Omi Pro din partea noastră. Te anunțăm înainte de orice plată. Anulezi oricând.';
+  String get trialUpsellCardNote => 'Adaugă un card ca să începi. Astăzi nu plătești nimic.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'După $days de zile începe planul plătit la prețul de mai jos, dacă nu anulezi înainte. Anulezi din Setări > Plan și utilizare.';
   }
 
   @override
@@ -16226,4 +16211,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Folosești alt dispozitiv? Vezi toate dispozitivele compatibile';
+
+  @override
+  String get livePreviewLiveTextReason => 'Vezi cum apar cuvintele tale în timp ce vorbești.';
 }

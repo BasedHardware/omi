@@ -8384,19 +8384,13 @@ class AppLocalizationsUr extends AppLocalizations {
   String get ifYouCancel => 'اگر آپ منسوخ کریں:';
 
   @override
-  String get cancelConsequenceNoAccess => 'آپ کے بلنگ دور کے آخر میں غیر محدود رسائی نہیں رہے گی۔';
+  String get cancelConsequenceNoAccess => 'کلاؤڈ ٹرانسکرپشن مفت پلان کے ماہانہ گھنٹوں تک محدود ہے۔';
 
   @override
-  String get cancelConsequenceBattery => '7x زیادہ بیٹری کا استعمال (آن ڈیوائس پروسیسنگ)';
+  String get cancelConsequenceBattery => 'مفت کلاؤڈ گھنٹوں کے بعد، آپ معاون فون پر ٹرانسکرائب کر سکتے ہیں۔';
 
   @override
-  String get cancelConsequenceQuality => '30% کم نقل کی معیار (آن ڈیوائس ماڈلز)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 سیکنڈ کی پروسیسنگ میں تاخیر (آن ڈیوائس ماڈلز)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'متحدثین کی نشاندہی نہیں کر سکتے۔';
+  String get cancelConsequenceSpeakers => 'دوسرے لوگوں کو آواز سے نہیں پہچان سکتا۔';
 
   @override
   String get confirmAndCancel => 'تصدیق اور منسوخ کریں';
@@ -9290,18 +9284,6 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Omi کیسے استعمال کریں';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'اپنے Omi سے بولیں';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'چند الفاظ کہیں اور انہیں فوری طور پر نمودار ہوتے دیکھیں';
-
-  @override
-  String get deviceOnboardingGoodJob => 'شاباش!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'بولنا شروع کریں…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Omi سے سوال پوچھیں';
@@ -14399,12 +14381,15 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'آپ کو $days دن مفت مل گئے';
+    return 'Omi Pro کو $days دن مفت آزمائیں';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days دن Omi Pro ہماری طرف سے۔ کسی بھی چارج سے پہلے یاد دلائیں گے۔ کبھی بھی منسوخ کریں۔';
+  String get trialUpsellCardNote => 'شروع کرنے کے لیے کارڈ شامل کریں۔ آج آپ کچھ ادا نہیں کریں گے۔';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days دن بعد، اگر آپ پہلے منسوخ نہ کریں تو نیچے دی گئی قیمت پر آپ کا ادا شدہ منصوبہ شروع ہو جائے گا۔ ترتیبات میں، پھر منصوبہ اور استعمال میں منسوخ کریں۔';
   }
 
   @override
@@ -16168,4 +16153,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'کوئی دوسرا آلہ استعمال کر رہے ہیں؟ تمام معاون آلات دیکھیں';
+
+  @override
+  String get livePreviewLiveTextReason => 'جب آپ بولتے ہیں تو اپنے الفاظ کو ظاہر ہوتے دیکھیں۔';
 }

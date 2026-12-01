@@ -811,7 +811,13 @@ FIELD_SITES = {
         ('ProjectionSession.write_receipt', 'state', "'ready'", ('state',)),
     ],
     'database/batch_pipeline_purge.py': [
-        ('_write_erased_result', 'projection_state', "'erased'", ('previous_segment_id', 'projection_state'))
+        ('_write_erased_result', 'projection_state', "'erased'", ('previous_segment_id', 'projection_state')),
+        (
+            'retire_recording_audio_job',
+            'state',
+            "'privacy_blocked'",
+            ('audio_erased_at', 'compute_admission_token', 'lease_until', 'merge_pending', 'next', 'state', 'token'),
+        ),
     ],
     'database/batch_pipeline_record_dead_letter.py': [
         (
@@ -3314,12 +3320,6 @@ FIELD_SITES = {
         )
     ],
     'utils/batch_pipeline/scheduler.py': [
-        (
-            'Scheduler._pull_shard.commit',
-            'state',
-            "'leased'",
-            ('attempt', 'lease_until', 'shared_gpu_key', 'state', 'token'),
-        ),
         ('Scheduler.complete.commit', 'state', "'result_ready'", ('ready_at', 'result', 'state')),
         ('Scheduler.defer.commit', 'state', "'retry'", ('attempt', 'available_at', 'lease_until', 'state', 'token')),
         (
@@ -3370,6 +3370,12 @@ FIELD_SITES = {
         ),
         # Shared by Scheduler.recover and the merge's stale-head promotion.
         ('requeue_due_retry', 'state', "'ready'", ('state',)),
+        (
+            'stage_ready_lease',
+            'state',
+            "'leased'",
+            ('attempt', 'lease_until', 'state', 'token'),
+        ),
     ],
     'utils/batch_pipeline/shadow_projection.py': [
         ('plan', 'status', "'empty'", ('parts', 'planned_writes', 'reads', 'status')),

@@ -10083,23 +10083,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "No longer have unlimited access at the end of your billing period.",
+    "cancelConsequenceNoAccess": "Cloud transcription is limited to the free plan's monthly hours.",
     "@cancelConsequenceNoAccess": {
-        "description": "Cancel consequence"
+        "description": "Cancel flow: after canceling, cloud transcription is capped at the free plan's monthly hours"
     },
-    "cancelConsequenceBattery": "7x more battery usage (on-device processing)",
+    "cancelConsequenceBattery": "After your free cloud hours, you can transcribe on a supported phone.",
     "@cancelConsequenceBattery": {
-        "description": "Cancel consequence"
+        "description": "Cancel flow: after the free monthly cloud hours, transcription is available on the phone if the phone supports it"
     },
-    "cancelConsequenceQuality": "30% lower transcription quality (on-device models)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 second processing delay (on-device models)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Cannot identify speakers.",
+    "cancelConsequenceSpeakers": "Cannot recognize other people by voice.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -11027,22 +11019,6 @@
     "deviceTutorial": "How to Use Your Omi",
     "@deviceTutorial": {
         "description": "Row label that opens the interactive Omi device tutorial (Settings and the connected-device page)"
-    },
-    "deviceOnboardingTranscriptionTitle": "Speak into your Omi",
-    "@deviceOnboardingTranscriptionTitle": {
-        "description": "Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo"
-    },
-    "deviceOnboardingTranscriptionSubtitle": "Say a few words and watch them appear in real-time",
-    "@deviceOnboardingTranscriptionSubtitle": {
-        "description": "Tutorial step 1 subtitle — explains that spoken words appear in real time"
-    },
-    "deviceOnboardingGoodJob": "Good job!",
-    "@deviceOnboardingGoodJob": {
-        "description": "Tutorial step 1 success message after the user speaks enough words"
-    },
-    "deviceOnboardingStartSpeaking": "Start speaking…",
-    "@deviceOnboardingStartSpeaking": {
-        "description": "Tutorial step 1 placeholder in the live transcript area before any speech is detected"
     },
     "deviceOnboardingAskQuestionTitle": "Ask Omi a question",
     "@deviceOnboardingAskQuestionTitle": {
@@ -17617,7 +17593,7 @@
     "@deviceOnboardingPressAgainHint": {
         "description": "Device walkthrough, Ask Omi step: PressAgainHint"
     },
-    "trialUpsellTitle": "You've been upgraded to {days} days free",
+    "trialUpsellTitle": "Try Omi Pro free for {days} days",
     "@trialUpsellTitle": {
         "description": "Pocket onboarding arm: trialUpsellTitle",
         "placeholders": {
@@ -17626,9 +17602,13 @@
             }
         }
     },
-    "trialUpsellBody": "{days} days of Omi Pro, on us. We'll remind you before anything is charged. Cancel anytime.",
-    "@trialUpsellBody": {
-        "description": "Pocket onboarding arm: trialUpsellBody",
+    "trialUpsellCardNote": "Add a card to start. You pay nothing today.",
+    "@trialUpsellCardNote": {
+        "description": "30-day trial offer sheet: card needed, nothing charged today. Scrolls with the title."
+    },
+    "trialUpsellRenewalTerms": "After {days} days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.",
+    "@trialUpsellRenewalTerms": {
+        "description": "30-day trial offer sheet: automatic paid renewal and where to cancel. Pinned directly above the price line and Claim button.",
         "placeholders": {
             "days": {
                 "type": "int"
@@ -19919,5 +19899,9 @@
     "pairingHelpOtherDevices": "Using another device? See all supported devices",
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
+    },
+    "livePreviewLiveTextReason": "See your words appear as you talk.",
+    "@livePreviewLiveTextReason": {
+        "description": "Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi."
     }
 }

@@ -24,7 +24,7 @@ from database import conversations_v3
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline import live
 from utils.conversations.v3 import fast_finish
-from utils.executors import get_fast_finish_chunk_executor
+from utils.executors import FAST_FINISH_CHUNK_WORKERS, MonitoredThreadPoolExecutor, get_fast_finish_chunk_executor
 from utils.stt import language_gate, pre_recorded, prerecorded_deadline
 
 UID = 'owner-uid-0000000000000000000'
@@ -534,6 +534,22 @@ def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
     assert results == {'long': 'written'}
 
 
+def test_split_pool_preserves_a_full_short_window_and_limits_long_rounds(monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('OMI_BACKEND_SYNC_WORKERS', '2')
+    monkeypatch.setenv('OMI_SYNC_WORKER_DIRECTORY', '/tmp/worker')
+    with MonitoredThreadPoolExecutor('test_fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS) as pool:
+        monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: pool)
+        long_unit, read = recording(2400)
+        release = threading.Event()
+        provider = Provider(hold=_gate(4, release))
+        assert run([long_unit], read, provider)[0] == 'written'
+        assert provider.peak == 4
+        assert pool._max_workers - provider.peak == fast_finish.PASS_CHUNK_WINDOW
+        oversized, _ = recording(4000)
+        assert fast_finish.screen(UID, [oversized]) == 'too_long'
+
+
 def test_two_long_passes_share_the_process_chunk_pool(monkeypatch):
     # Room under the daily cap for both reservations.
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS', '20000')
@@ -693,15 +709,15 @@ class _Store:
         return None  # the batch privacy fence allows
 
 
-def _admit(monkeypatch, units, *, hold=None):
+def _admit(monkeypatch, units, *, on_start=None):
     """Admission's hook with a fake pass; returns the started conversation ids, in order."""
     live._FAST_FINISH_STARTED.clear()
     started = []
 
     def fake_run(uid, cid, *args, **kwargs):
         started.append(cid)
-        if hold is not None:
-            hold.wait(5)
+        if on_start is not None:
+            on_start(cid)
         return 'written'
 
     monkeypatch.setattr(fast_finish, 'run', fake_run)
@@ -713,15 +729,13 @@ def _admit(monkeypatch, units, *, hold=None):
     return started
 
 
-def _admit_all(cids_units, release=None, before=None):
+def _admit_all(cids_units, before=None):
     async def admit():
         for cid, units in cids_units:
             await live._manual_finish_admitted(_Store(), UID, cid, row(), units, object(), b'k')
         if before is not None:
             await asyncio.sleep(0.05)
             before()
-        if release is not None:
-            release.set()
         await asyncio.gather(*list(live._FAST_FINISH_TASKS))
         await asyncio.sleep(0)
 
@@ -780,16 +794,34 @@ def test_a_refused_long_finish_is_counted_before_any_slot(monkeypatch, percent, 
     assert fast_finish.OUTCOMES.labels('busy')._value.get() == before['busy']
 
 
-def test_a_long_pass_never_takes_a_short_finish_slot(monkeypatch):
+async def test_a_long_pass_never_takes_a_short_finish_slot(monkeypatch):
     long_unit, _ = recording(1800)
     short_unit, _ = recording(200)
+    long_started = asyncio.Event()
     release = threading.Event()
-    started = _admit(monkeypatch, [long_unit], hold=release)
-    before = fast_finish.OUTCOMES.labels('busy')._value.get()
-    _admit_all([('long-1', [long_unit]), ('long-2', [long_unit]), ('short-1', [short_unit])], release)
-    # One long pass at a time; the other is busy; the short Finish ran beside the first.
-    assert sorted(started)[1:] == ['short-1'] and sorted(started)[0] in {'long-1', 'long-2'}
-    assert fast_finish.OUTCOMES.labels('busy')._value.get() == before + 1
+    loop = asyncio.get_running_loop()
+
+    def hold_first(cid):
+        if cid == 'long-1':
+            loop.call_soon_threadsafe(long_started.set)
+            assert release.wait(10), 'first long pass was never released'
+
+    started = _admit(monkeypatch, [long_unit], on_start=hold_first)
+    busy = fast_finish.OUTCOMES.labels('busy')
+    before = busy._value.get()
+    await live._manual_finish_admitted(_Store(), UID, 'long-1', row(), [long_unit], object(), b'k')
+    (first,) = live._FAST_FINISH_TASKS
+    try:
+        # The first pass now owns the long slot. Keep it occupied until both contenders finish.
+        await asyncio.wait_for(long_started.wait(), timeout=5)
+        await live._manual_finish_admitted(_Store(), UID, 'long-2', row(), [long_unit], object(), b'k')
+        await live._manual_finish_admitted(_Store(), UID, 'short-1', row(), [short_unit], object(), b'k')
+        await asyncio.gather(*(live._FAST_FINISH_TASKS - {first}))
+        assert started == ['long-1', 'short-1']
+        assert busy._value.get() == before + 1
+    finally:
+        release.set()
+        await first
 
 
 def test_a_short_finish_waits_briefly_for_a_slot_instead_of_answering_busy(monkeypatch):

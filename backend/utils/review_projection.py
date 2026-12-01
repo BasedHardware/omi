@@ -1,5 +1,7 @@
 """Post-commit search convergence for reversible Review conversation edits."""
 
+from database import transcript_multipart
+
 
 def sync_conversations(uid, edits, *, firestore_client):
     # Import lazily: unconfigured indexing returns before all provider I/O.
@@ -15,6 +17,7 @@ def sync_conversations(uid, edits, *, firestore_client):
         sync_conversation_index_after_write(uid, key, firestore_client=firestore_client)
 
 
+@transcript_multipart.bounded_read_attempt
 def sync_transcript_chunks(uid, conversation_id, *, firestore_client):
     """Rebuild only this conversation's transcript vectors from its projection."""
     from database import vector_db, conversations

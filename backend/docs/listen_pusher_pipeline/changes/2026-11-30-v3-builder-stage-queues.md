@@ -51,6 +51,10 @@ An enqueue that fails runs the stage in the task that tried and is counted
 are declared with `enabled: false` in `deploy/ops/prod.yaml` and `staging.yaml`, so nothing creates them until
 that line changes; until they exist an admitted account behaves as with the switch off.
 
+The memory sweep and claim check account deletion and conversation tombstones. The sweep falls back to the
+builder queue when the memory queue returns NotFound. The memory handler checks the deletion markers again
+before starting extraction and supplies the source fence for the canonical memory write.
+
 Metrics: `omi_conversations_v3_stage_handoffs_total{stage,mode}` and
 `omi_conversations_v3_memory_extractions_total{outcome}`.
 

@@ -8357,20 +8357,14 @@ class AppLocalizationsDa extends AppLocalizations {
   String get ifYouCancel => 'Hvis du annullerer:';
 
   @override
-  String get cancelConsequenceNoAccess =>
-      'Du vil ikke længere have ubegrænset adgang ved slutningen af din faktureringsperiode.';
+  String get cancelConsequenceNoAccess => 'Transskription i skyen er begrænset til gratisplanens månedlige timer.';
 
   @override
-  String get cancelConsequenceBattery => '7x mere batteriforbrug (behandling på enheden)';
+  String get cancelConsequenceBattery =>
+      'Når dine gratis timer i skyen er brugt, kan du transskribere på en understøttet telefon.';
 
   @override
-  String get cancelConsequenceQuality => '30% lavere transskriptionskvalitet (modeller på enheden)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekunders behandlingsforsinkelse (modeller på enheden)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kan ikke identificere talere.';
+  String get cancelConsequenceSpeakers => 'Kan ikke genkende andre personer på stemmen.';
 
   @override
   String get confirmAndCancel => 'Bekræft og annuller';
@@ -9263,18 +9257,6 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Sådan bruger du Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Tal til din Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Sig et par ord, og se dem dukke op i realtid';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Godt klaret!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Begynd at tale…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Stil Omi et spørgsmål';
@@ -14374,12 +14356,15 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Du har fået $days dage gratis';
+    return 'Prøv Omi Pro gratis i $days dage';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dage Omi Pro på os. Vi minder dig om det før betaling. Opsig når som helst.';
+  String get trialUpsellCardNote => 'Tilføj et kort for at starte. Du betaler intet i dag.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Efter $days dage starter dit betalte abonnement til prisen nedenfor, medmindre du opsiger før. Opsig under Indstillinger > Plan og forbrug.';
   }
 
   @override
@@ -16146,4 +16131,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Bruger du en anden enhed? Se alle understøttede enheder';
+
+  @override
+  String get livePreviewLiveTextReason => 'Se dine ord dukke op, mens du taler.';
 }

@@ -185,8 +185,6 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   Iterable<String> get locallyReceivedSegmentIds => const [];
   @override
-  bool get isPhoneMicBatchRecording => false;
-  @override
   String? get liveCaptureSource => 'omi';
   @override
   String? get activeRecordingId => null;
@@ -196,6 +194,10 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   bool get localPreviewAdmitted => true;
   @override
   bool get liveWordsShown => true;
+  @override
+  bool get livePreviewNeedsSetup => false;
+  @override
+  DateTime? get liveCaptureStartedAt => null;
   @override
   String? get verifiedLiveServerRecordingId => SharedPreferencesUtil().uid == ownerUid ? recordingId : null;
   @override

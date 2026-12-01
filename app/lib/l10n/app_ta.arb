@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "உங்கள் பிள் கொணை முடிவிற்கு வரும் வரை unlimited அணுகலை நீங்கள் இனி பெறமாட்டீர்கள்.",
+    "cancelConsequenceNoAccess": "கிளவுட் டிரான்ஸ்கிரிப்ஷன் இலவச திட்டத்தின் மாதாந்திர மணிநேரங்களுக்கு மட்டுமே.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7 மடங்கு அधिक பேட்டரி பயன்பாடு (சாதன செயல்பாட்டு)",
+    "cancelConsequenceBattery": "இலவச கிளவுட் மணிநேரங்களுக்குப் பிறகு, ஆதரிக்கப்படும் ஃபோனில் டிரான்ஸ்கிரைப் செய்யலாம்.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% குறைந்த மொழிபெயர்ப்பு தரம் (சாதன மாதிரிகள்)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 விநாடி செயல்பாட்டு தாமதம் (சாதன மாதிரிகள்)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "ஆவாஸ் பேசுபவர்களை அடையாளம் செய்ய முடியாது.",
+    "cancelConsequenceSpeakers": "மற்றவர்களைக் குரலால் அடையாளம் காண முடியாது.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -10349,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi ஐ எவ்வாறு பயன்படுத்துவது",
-    "deviceOnboardingTranscriptionTitle": "உங்கள் Omi-யிடம் பேசுங்கள்",
-    "deviceOnboardingTranscriptionSubtitle": "சில வார்த்தைகள் சொல்லி, அவை உடனடியாகத் தோன்றுவதைப் பாருங்கள்",
-    "deviceOnboardingGoodJob": "அருமை!",
-    "deviceOnboardingStartSpeaking": "பேசத் தொடங்குங்கள்…",
     "deviceOnboardingAskQuestionTitle": "Omi-யிடம் ஒரு கேள்வி கேளுங்கள்",
     "deviceOnboardingAskQuestionSubtitle": "பொத்தானை ஒருமுறை அழுத்தி, உங்கள் கேள்வியைச் சொல்லி, முடிந்ததும் மீண்டும் அழுத்துங்கள்",
     "deviceOnboardingProcessingQuestion": "உங்கள் கேள்வி செயலாக்கப்படுகிறது…",
@@ -11783,8 +11771,9 @@
     "deviceOnboardingAskNowTitle": "உங்கள் கேள்வியைக் கேளுங்கள்",
     "deviceOnboardingAskNowSubtitle": "சத்தமாகச் சொல்லுங்கள். Omi கேட்கிறது.",
     "deviceOnboardingPressAgainHint": "முடிந்ததா? அனுப்ப மீண்டும் பொத்தானை அழுத்துங்கள்.",
-    "trialUpsellTitle": "உங்களுக்கு {days} நாள் இலவசம்",
-    "trialUpsellBody": "{days} நாள் Omi Pro எங்கள் செலவில். கட்டணத்திற்கு முன் நினைவூட்டுவோம். எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.",
+    "trialUpsellTitle": "Omi Pro-வை {days} நாள் இலவசமாக முயற்சிக்கவும்",
+    "trialUpsellCardNote": "தொடங்க ஒரு கார்டைச் சேர்க்கவும். இன்று நீங்கள் எதுவும் செலுத்த வேண்டாம்.",
+    "trialUpsellRenewalTerms": "{days} நாட்களுக்குப் பிறகு, முன்பே ரத்து செய்யாவிட்டால் கீழே உள்ள விலையில் கட்டணத் திட்டம் தொடங்கும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யவும்.",
     "trialUpsellClaim": "{days} நாள் சோதனையைப் பெறுங்கள்",
     "settingsUpgradeTrialSubtitle": "{days} நாள் இலவச சோதனையைத் தொடங்குங்கள்",
     "pairingPowerOnTitle": "உங்கள் Omi-ஐ ஆன் செய்யுங்கள்",
@@ -12390,5 +12379,6 @@
     "pairingHelpStillTitle": "இன்னும் இணைக்கவில்லையா?",
     "pairingHelpKeepClose": "Bluetooth இயக்கத்தில் இருக்கும்படி, Omi-ஐ உங்கள் ஃபோனுக்கு மிக அருகில் வைக்கவும்.",
     "pairingHelpRestart": "Omi-ஐ ஆஃப் செய்து மீண்டும் ஆன் செய்து, பிறகு முயற்சிக்கவும்.",
-    "pairingHelpOtherDevices": "வேறு சாதனத்தைப் பயன்படுத்துகிறீர்களா? ஆதரிக்கப்படும் எல்லா சாதனங்களையும் பார்க்கவும்"
+    "pairingHelpOtherDevices": "வேறு சாதனத்தைப் பயன்படுத்துகிறீர்களா? ஆதரிக்கப்படும் எல்லா சாதனங்களையும் பார்க்கவும்",
+    "livePreviewLiveTextReason": "பேசும்போது உங்கள் சொற்கள் தோன்றுவதைப் பாருங்கள்."
 }

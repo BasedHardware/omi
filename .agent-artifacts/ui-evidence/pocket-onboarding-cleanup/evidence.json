@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-live-text-settings.png",
+      "platform": "mobile-ios",
+      "description": "Live-text recovery card for blocked iOS Speech Recognition",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-mobile-ios-home-live-timer.png",
+      "platform": "mobile-ios",
+      "description": "Home running timer for a locally verified capture",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "003-mobile-ios-detail-live-timer.png",
+      "platform": "mobile-ios",
+      "description": "Conversation detail running timer for the same capture",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

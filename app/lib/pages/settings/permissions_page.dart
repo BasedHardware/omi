@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -7,7 +8,9 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:omi/pages/episodes/live_preview_setup_row.dart' show openLivePreviewSettings;
 import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -23,6 +26,8 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
   bool _notificationsGranted = false;
   bool _locationGranted = false;
   bool _microphoneGranted = false;
+  LivePreviewPermission _speechPermission = LivePreviewPermission.unknown;
+  final _speechSetup = LivePreviewSetup.instance;
   bool _bluetoothGranted = false;
   bool _backgroundGranted = false;
 
@@ -51,6 +56,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
     final notifications = await Permission.notification.isGranted;
     final location = await Permission.location.isGranted;
     final microphone = await Permission.microphone.isGranted;
+    final speech = Platform.isIOS ? await _speechSetup.permission() : LivePreviewPermission.unknown;
     bool bluetooth;
     if (Platform.isIOS) {
       bluetooth = await Permission.bluetooth.isGranted;
@@ -67,6 +73,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
 
     if (mounted) {
       setState(() {
+        _speechPermission = speech;
         _notificationsGranted = notifications;
         _locationGranted = location;
         _microphoneGranted = microphone;
@@ -88,6 +95,16 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
       await _checkPermissions();
       PlatformManager.instance.analytics.permissionChanged(permission: name, granted: status.isGranted);
     }
+  }
+
+  Future<void> _handleSpeechTap() async {
+    if (_speechPermission == LivePreviewPermission.notDetermined) {
+      await _speechSetup.request();
+      await _checkPermissions();
+      return;
+    }
+    unawaited(_speechSetup.prepareAsset());
+    await openLivePreviewSettings(context, _speechSetup);
   }
 
   Future<void> _handleBluetoothTap() async {
@@ -183,6 +200,13 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
                       isGranted: _microphoneGranted,
                       onTap: () => _handlePermissionTap(Permission.microphone, _microphoneGranted, 'microphone'),
                     ),
+                    if (Platform.isIOS)
+                      _buildPermissionRow(
+                        icon: FontAwesomeIcons.solidClosedCaptioning,
+                        title: context.l10n.speechRecognition,
+                        isGranted: _speechPermission == LivePreviewPermission.authorized,
+                        onTap: _handleSpeechTap,
+                      ),
                     if (Platform.isAndroid)
                       _buildPermissionRow(
                         icon: FontAwesomeIcons.batteryFull,

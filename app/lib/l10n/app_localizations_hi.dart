@@ -8351,19 +8351,13 @@ class AppLocalizationsHi extends AppLocalizations {
   String get ifYouCancel => 'यदि आप रद्द करते हैं:';
 
   @override
-  String get cancelConsequenceNoAccess => 'आपके बिलिंग अवधि के अंत में अनलिमिटेड एक्सेस नहीं होगा।';
+  String get cancelConsequenceNoAccess => 'क्लाउड ट्रांसक्रिप्शन मुफ़्त प्लान के मासिक घंटों तक सीमित है।';
 
   @override
-  String get cancelConsequenceBattery => '7 गुना अधिक बैटरी उपयोग (डिवाइस पर प्रोसेसिंग)';
+  String get cancelConsequenceBattery => 'मुफ़्त क्लाउड घंटों के बाद, आप समर्थित फ़ोन पर ट्रांसक्राइब कर सकते हैं।';
 
   @override
-  String get cancelConsequenceQuality => '30% कम ट्रांसक्रिप्शन गुणवत्ता (डिवाइस पर मॉडल)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 सेकंड प्रोसेसिंग देरी (डिवाइस पर मॉडल)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'वक्ताओं की पहचान नहीं कर सकता।';
+  String get cancelConsequenceSpeakers => 'दूसरे लोगों को आवाज़ से पहचान नहीं सकता।';
 
   @override
   String get confirmAndCancel => 'पुष्टि करें और रद्द करें';
@@ -9256,18 +9250,6 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Omi का उपयोग कैसे करें';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'अपने Omi से बात करें';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'कुछ शब्द बोलें और उन्हें रियल-टाइम में दिखते हुए देखें';
-
-  @override
-  String get deviceOnboardingGoodJob => 'बहुत बढ़िया!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'बोलना शुरू करें…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Omi से कोई सवाल पूछें';
@@ -14370,12 +14352,15 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'आपको $days दिन मुफ़्त मिल गए';
+    return 'Omi Pro को $days दिन मुफ़्त आज़माएँ';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days दिन Omi Pro हमारी तरफ़ से। किसी भी शुल्क से पहले याद दिलाएँगे। कभी भी रद्द करें।';
+  String get trialUpsellCardNote => 'शुरू करने के लिए कार्ड जोड़ें। आज आपको कुछ नहीं देना है।';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days दिन बाद आपका पेड प्लान नीचे दी गई कीमत पर शुरू होगा, जब तक आप पहले रद्द न करें। सेटिंग्स > योजना और उपयोग में रद्द करें।';
   }
 
   @override
@@ -16138,4 +16123,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें';
+
+  @override
+  String get livePreviewLiveTextReason => 'बात करते समय अपने शब्दों को सामने आते देखें।';
 }

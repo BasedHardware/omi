@@ -593,6 +593,10 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     'BATCH_VENDOR_ROUTING_SHADOW_PERCENT': ('B', 'decisions computed and counted, routing unchanged; default 0'),
     'BATCH_VENDOR_ROUTE_TABLE': ('B', 'runtime RouteTable payload; unset serves BUILTIN_TABLE'),
     'BATCH_VENDOR_OVERFLOW_ENABLED': ('B', 'ops_kill, on unless false; false never moves a capable unit off GPU'),
+    'BATCH_VENDOR_OVERFLOW_PRIORITIES': (
+        'B',
+        'backend-sync immediate overflow priorities fresh|recent|deep; default fresh, always included',
+    ),
     'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS': (
         'B',
         'GPU wait after which a unit may move to a free vendor slot, any priority; 1200',

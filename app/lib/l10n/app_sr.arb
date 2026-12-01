@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Нећеш више имати неограничен приступ на крају твог периода наплате.",
+    "cancelConsequenceNoAccess": "Транскрипција у облаку ограничена је на месечне сате бесплатног плана.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7х више трошења батерије (обработка на уређају)",
+    "cancelConsequenceBattery": "Након бесплатних сати у облаку можете да транскрибујете на подржаном телефону.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% нижи квалитет трансцирпције (модели на уређају)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 секундна кашњења у обработци (модели на уређају)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Не могу препознати говорнике.",
+    "cancelConsequenceSpeakers": "Не може да препозна друге људе по гласу.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -10349,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Како да користите Omi",
-    "deviceOnboardingTranscriptionTitle": "Говорите у свој Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Изговорите неколико речи и гледајте како се појављују у реалном времену",
-    "deviceOnboardingGoodJob": "Браво!",
-    "deviceOnboardingStartSpeaking": "Почните да говорите…",
     "deviceOnboardingAskQuestionTitle": "Поставите Omi-ју питање",
     "deviceOnboardingAskQuestionSubtitle": "Притисните дугме једном, изговорите питање, па притисните поново када завршите",
     "deviceOnboardingProcessingQuestion": "Обрада вашег питања…",
@@ -11783,8 +11771,9 @@
     "deviceOnboardingAskNowTitle": "Postavite pitanje",
     "deviceOnboardingAskNowSubtitle": "Recite naglas. Omi sluša.",
     "deviceOnboardingPressAgainHint": "Gotovo? Pritisnite dugme ponovo da pošaljete.",
-    "trialUpsellTitle": "Dobili ste {days} dana besplatno",
-    "trialUpsellBody": "{days} dana Omi Pro na naš račun. Podsetićemo vas pre naplate. Otkažite bilo kada.",
+    "trialUpsellTitle": "Isprobajte Omi Pro besplatno {days} dana",
+    "trialUpsellCardNote": "Dodajte karticu da biste počeli. Danas ne plaćate ništa.",
+    "trialUpsellRenewalTerms": "Posle {days} dana počinje plaćeni plan po ceni ispod, osim ako ranije ne otkažete. Otkažite u „Подешавања > План и употреба“.",
     "trialUpsellClaim": "Preuzmi probu od {days} dana",
     "settingsUpgradeTrialSubtitle": "Započnite besplatnu probu od {days} dana",
     "pairingPowerOnTitle": "Uključite svoj Omi",
@@ -12390,5 +12379,6 @@
     "pairingHelpStillTitle": "Још увек се не повезује?",
     "pairingHelpKeepClose": "Држите Omi тик уз телефон, а Bluetooth нека буде укључен.",
     "pairingHelpRestart": "Искључите и поново укључите Omi, па покушајте поново.",
-    "pairingHelpOtherDevices": "Користите други уређај? Погледајте све подржане уређаје"
+    "pairingHelpOtherDevices": "Користите други уређај? Погледајте све подржане уређаје",
+    "livePreviewLiveTextReason": "Гледајте како се ваше речи појављују док говорите."
 }

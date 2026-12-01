@@ -35,6 +35,18 @@ def _pending_source(client, combo, trial):
     )
 
 
+def _settlement_held(client, combo, trial):
+    # A source held until a future settlement deadline: has_pending then looks for owed work in pending order.
+    client.queue_results(
+        [
+            client.snapshot(
+                f'users/{SHAPE_UID}/conversations/held',
+                {'v3_pending': True, 'v3_pending_since': FROZEN_LATER, 'v3_settle_until': FROZEN_LATER},
+            )
+        ]
+    )
+
+
 def _finish_source(client, combo, trial):
     client.queue_results(
         [
@@ -149,6 +161,12 @@ def entries():
         DriverEntry(
             'database.conversations_v3.clear_terminal_pending',
             base={'uid': SHAPE_UID, 'token': 'shape-token'},
+            neutrals={
+                'lease_row': (
+                    None,
+                    'the lease document the claim read; skips a fenced point-read transaction, no query',
+                ),
+            },
             setup=_pending_source,
             patchers=(
                 _transaction_without_rpc,
@@ -166,9 +184,56 @@ def entries():
                 'unlocked_page': (None, 'bounds indexed point reads; source and neighbor query shapes are unchanged'),
                 'unlocked_limit': (None, 'caps indexed point reads; adds no query shape'),
                 'lease_token': (None, 'names the lease the allowance charge must match; adds no query shape'),
+                'lease_state': (None, 'the lease document the claim read; replaces a point read, adds no query shape'),
+                'pending_page': (None, 'rows the terminal scan read with this same pending query; adds no query shape'),
+                'batch_gets': (False, 'batches indexed point reads of source rows; adds no query shape'),
+                'sibling_reads': (None, 'the pass allowance of held-sibling reads; adds no query shape'),
             },
             setup=_pending_source,
             patchers=(_decode,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._hold_for_pending_siblings',
+            base={
+                'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),
+                'recordings': {
+                    'held': {
+                        'id': 'held',
+                        'started_at': FROZEN_NOW,
+                        'finished_at': FROZEN_NOW + timedelta(seconds=120),
+                        'v3_settle_until': FROZEN_LATER,
+                        'sync_content_revision': 1,
+                        'client_device_id': 'ios_0123abcd',
+                        'claims': [],
+                    }
+                },
+                'unreadable': {},
+                'quarantined': frozenset(),
+                'budget': import_module('utils.conversations.v3').SiblingReads(),
+                'now': FROZEN_NOW,
+                'silence_gap': timedelta(seconds=300),
+                'lock_delay': timedelta(seconds=300),
+                'margin': timedelta(minutes=20),
+                'skip_terminal': False,
+            },
+            patchers=(_decode,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._pending_sibling',
+            base={
+                'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),
+                'recordings': {},
+                'unreadable': {},
+                'quarantined': frozenset(),
+                'budget': import_module('utils.conversations.v3').SiblingReads(deadline=float('inf')),
+                'device': 'ios_0123abcd',
+                'spans': [(FROZEN_NOW, FROZEN_NOW + timedelta(seconds=120))],
+                'left': FROZEN_NOW - timedelta(minutes=20),
+                'right': FROZEN_NOW + timedelta(minutes=22),
+                'silence_gap': timedelta(seconds=300),
+                'lock_delay': timedelta(seconds=300),
+                'skip_terminal': False,
+            },
         ),
         DriverEntry(
             'database.conversations_v3_finish_predecessors.attach',
@@ -322,7 +387,15 @@ def entries():
         DriverEntry(
             'utils.conversations.v3.service.has_pending',
             base={'uid': SHAPE_UID},
+            # FROZEN_NOW is before the held source's deadline (its owed-work read runs); None is the clock, after it.
+            domains={'deferred': [(), ('preview-source',)], 'now': [None, FROZEN_NOW]},
+            setup=_settlement_held,
+        ),
+        DriverEntry(
+            'utils.conversations.v3.service._has_owed_work',
+            base={'uid': SHAPE_UID, 'now': FROZEN_NOW},
             domains={'deferred': [(), ('preview-source',)]},
+            setup=_settlement_held,
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),

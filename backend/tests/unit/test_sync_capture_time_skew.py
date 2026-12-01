@@ -133,6 +133,39 @@ def test_retrieve_file_paths_v2_accepts_and_stages_within_tolerance_skew(tmp_pat
     assert _capture_time_counter('accepted_future_skew') == before + 1
 
 
+@pytest.mark.parametrize('failure', ['rejected_filename', 'partial_write'])
+def test_failed_staging_removes_only_this_requests_files(tmp_path, monkeypatch, failure):
+    monkeypatch.chdir(tmp_path)
+    first, second = _filename(-10), _filename(-20)
+    [other_path] = _retrieve_file_paths_v2([_Upload(first)], 'u1', 'other-job')
+    failed_directory = Path('syncing/u1/failed-job')
+    upload = _Upload(second)
+
+    if failure == 'partial_write':
+
+        class PartialRead(BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise OSError('synthetic read failure')
+                return super().read(1)
+
+        upload.file = PartialRead(b'xx')
+        expected_status = 500
+        expected_detail = 'Unable to stage sync file'
+    else:
+        upload.filename = 'invalid.mp3'
+        expected_status = 400
+        expected_detail = {'code': 'invalid_file', 'message': 'Invalid sync file format'}
+
+    with pytest.raises(HTTPException) as exc_info:
+        _retrieve_file_paths_v2([_Upload(first), upload], 'u1', 'failed-job')
+
+    assert exc_info.value.status_code == expected_status
+    assert exc_info.value.detail == expected_detail
+    assert not failed_directory.exists()
+    assert Path(other_path).read_bytes() == b'\x00' * 32
+
+
 @pytest.mark.parametrize(
     'filename,expected_outcome',
     [
@@ -274,6 +307,25 @@ def _assert_queued_response(response):
         'poll_after_ms': 3000,
         'lane': 'fresh',
     }
+
+
+def test_v2_successful_staging_keeps_local_audio_for_inline_job(client, monkeypatch):
+    _capture_allowance_dispatch(monkeypatch, 'inline')
+    monkeypatch.setattr(router, '_cleanup_files', pipeline._cleanup_files)
+
+    async def read_staged_input(_job_id, _uid, paths, *_args, **_kwargs):
+        return [Path(path).read_bytes() for path in paths]
+
+    monkeypatch.setattr(router, 'run_full_pipeline_background_async', read_staged_input)
+    response = _post_sync(client, _filename(0))
+
+    _assert_queued_response(response)
+    (pending_job,), _ = router.start_background_task.call_args
+
+    async def finish_job():
+        return await pending_job
+
+    assert client.portal.call(finish_job) == [b'\x00' * 32]
 
 
 @pytest.mark.parametrize('single_resolve_percentage', [None, 100, 0], ids=['default', 'explicit-on', 'rollback'])

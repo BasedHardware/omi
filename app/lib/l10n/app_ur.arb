@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "آپ کے بلنگ دور کے آخر میں غیر محدود رسائی نہیں رہے گی۔",
+    "cancelConsequenceNoAccess": "کلاؤڈ ٹرانسکرپشن مفت پلان کے ماہانہ گھنٹوں تک محدود ہے۔",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x زیادہ بیٹری کا استعمال (آن ڈیوائس پروسیسنگ)",
+    "cancelConsequenceBattery": "مفت کلاؤڈ گھنٹوں کے بعد، آپ معاون فون پر ٹرانسکرائب کر سکتے ہیں۔",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% کم نقل کی معیار (آن ڈیوائس ماڈلز)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 سیکنڈ کی پروسیسنگ میں تاخیر (آن ڈیوائس ماڈلز)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "متحدثین کی نشاندہی نہیں کر سکتے۔",
+    "cancelConsequenceSpeakers": "دوسرے لوگوں کو آواز سے نہیں پہچان سکتا۔",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -10349,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi کیسے استعمال کریں",
-    "deviceOnboardingTranscriptionTitle": "اپنے Omi سے بولیں",
-    "deviceOnboardingTranscriptionSubtitle": "چند الفاظ کہیں اور انہیں فوری طور پر نمودار ہوتے دیکھیں",
-    "deviceOnboardingGoodJob": "شاباش!",
-    "deviceOnboardingStartSpeaking": "بولنا شروع کریں…",
     "deviceOnboardingAskQuestionTitle": "Omi سے سوال پوچھیں",
     "deviceOnboardingAskQuestionSubtitle": "بٹن ایک بار دبائیں، اپنا سوال بولیں، اور مکمل ہونے پر دوبارہ دبائیں",
     "deviceOnboardingProcessingQuestion": "آپ کے سوال پر کارروائی ہو رہی ہے…",
@@ -11783,8 +11771,9 @@
     "deviceOnboardingAskNowTitle": "اپنا سوال پوچھیں",
     "deviceOnboardingAskNowSubtitle": "بلند آواز میں کہیں۔ Omi سن رہا ہے۔",
     "deviceOnboardingPressAgainHint": "ہو گیا؟ بھیجنے کے لیے بٹن دوبارہ دبائیں۔",
-    "trialUpsellTitle": "آپ کو {days} دن مفت مل گئے",
-    "trialUpsellBody": "{days} دن Omi Pro ہماری طرف سے۔ کسی بھی چارج سے پہلے یاد دلائیں گے۔ کبھی بھی منسوخ کریں۔",
+    "trialUpsellTitle": "Omi Pro کو {days} دن مفت آزمائیں",
+    "trialUpsellCardNote": "شروع کرنے کے لیے کارڈ شامل کریں۔ آج آپ کچھ ادا نہیں کریں گے۔",
+    "trialUpsellRenewalTerms": "{days} دن بعد، اگر آپ پہلے منسوخ نہ کریں تو نیچے دی گئی قیمت پر آپ کا ادا شدہ منصوبہ شروع ہو جائے گا۔ ترتیبات میں، پھر منصوبہ اور استعمال میں منسوخ کریں۔",
     "trialUpsellClaim": "میرا {days} دن کا ٹرائل لیں",
     "settingsUpgradeTrialSubtitle": "اپنا {days} دن کا مفت ٹرائل شروع کریں",
     "pairingPowerOnTitle": "اپنا Omi آن کریں",
@@ -12390,5 +12379,6 @@
     "pairingHelpStillTitle": "ابھی بھی کنیکٹ نہیں ہو رہا؟",
     "pairingHelpKeepClose": "Omi کو فون کے بالکل پاس رکھیں اور بلوٹوتھ آن رکھیں۔",
     "pairingHelpRestart": "Omi کو آف کرکے دوبارہ آن کریں، پھر دوبارہ کوشش کریں۔",
-    "pairingHelpOtherDevices": "کوئی دوسرا آلہ استعمال کر رہے ہیں؟ تمام معاون آلات دیکھیں"
+    "pairingHelpOtherDevices": "کوئی دوسرا آلہ استعمال کر رہے ہیں؟ تمام معاون آلات دیکھیں",
+    "livePreviewLiveTextReason": "جب آپ بولتے ہیں تو اپنے الفاظ کو ظاہر ہوتے دیکھیں۔"
 }

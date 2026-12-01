@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "v3_transcript_retirement_checkpoints",
+      "owner": "Goal: Pipeline / SCA-5779",
+      "unit": "one enabled v3 transcript retirement sweep invocation",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 288,
+      "basis": "planning-bound",
+      "source": "backend/database/transcript_part_retirement.py and backend/deploy/scheduler/jobs.yaml: one checkpoint document read in a single transaction attempt, at most one committed checkpoint write, and 288 scheduled invocations per 24 hours before dispatch retries. Disabled runs incur zero checkpoint operations. Related transcript_parts operations are charged separately: discovery returns at most eight markers per invocation and has a one-read minimum plus any index-entry charges. Each marker attempt batches three document reads (marker, parent, account deletion fence). Each edit that supersedes sealed parts adds one marker read per transaction attempt and one marker write on commit; unchanged sealed parts and tail-only edits add neither. Edit volume depends on the enabled cohort and is measured before widening.",
+      "reviewed": "2026-12-01"
+    },
+    {
       "collection": "maintenance",
       "owner": "SCA-4790 first-week closeout + SCA-4806 forced close",
       "unit": "one scheduled two-minute closeout tick",
@@ -394,6 +404,18 @@
     },
     {
       "site": "backend/database/batch_pipeline_purge.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin (SCA-3508 staged-audio clearance)",
+      "unit": "eligible recording-policy audio receipt in one admitted erasure slot",
+      "reads_per_unit_budget": 10,
+      "reads_per_day_budget": 57600,
+      "basis": "planning-bound",
+      "source": "One job point read and at most one ready predecessor lookup per transaction attempt, with five attempts budgeted. At four shared sweep slots/minute and 1,440 minutes/day, the existing release envelope plans up to 57,600 incremental job reads/day. Queue/control reads use the existing purge allocation; no scheduler hot-path reads. This is a planning envelope for one admitted workload, excluding restart bursts and additional workloads. Verify attribution before expanding.",
+      "reviewed": "2026-12-01"
+    },
+    {
+      "site": "backend/database/batch_pipeline_purge.py",
       "expression": "f'{namespace}_{ALLOWANCE_OWNERS}'",
       "collection_pattern": "batch_pipeline_*_allowance_holds",
       "owner": "Pipeline allowance parking (SCA-2195)",
@@ -487,6 +509,18 @@
       "basis": "planning-bound",
       "source": "SCA-5263: operator-invoked only, never on a serving path. Pages the existing allowance_held + owner_key + capture_at + segment_id index (the hold controller's allowance_page query) 100 rows at a time for one owner, capped at 20,000 rows, and point-reads each row's duration: at most 40,000 reads per invocation (2 per row); a parked backlog is tens of units. At most four capped invocations a day (status, dry run, apply, check).",
       "reviewed": "2026-11-28"
+    },
+    {
+      "site": "backend/database/batch_pipeline_language_decisions.py",
+      "expression": "f'{namespace}_{TABLE}'",
+      "collection_pattern": "batch_pipeline_*_language_decisions",
+      "owner": "Goal: Margin (sync intake LID decision reuse)",
+      "unit": "one sync upload with a conversation id that reaches the intake language probe",
+      "reads_per_unit_budget": 9,
+      "reads_per_day_budget": 600000,
+      "basis": "planning-bound",
+      "source": "Code bound: utils/batch_pipeline/language_decision_reuse.py reads one document by id (no query, no retry) at most once per upload, only when BATCH_LANGUAGE_DECISION_REUSE_ENABLED is on, the upload has a conversation id and its input language would be probed. At most one write attempt per upload, only after a fresh probe returns a confident unsupported-language audio_lid answer and no reusable decision was read: one batch store transaction (Store.run, contention-retried like other batch writes) that first runs the standard batch write fence (FirestoreTransaction.check_privacy; on a live walk the account_deletions marker, users/{uid}, the owner privacy authority row, and the deleted_conversations tombstone plus conversation row per source conversation, so 5 reads for one conversation and 7 with a capture-source conversation; the owner-memo levers can serve fewer), then re-reads this document and creates or replaces it only when it is absent, expired or no longer reusable. Unit worst case: 1 point read + 8 transactional reads = 9 per writing upload, 1 per reusing upload. Account and conversation erasure also page this collection through the existing owner_documents owner_key query (100-row pages; at most one row per conversation the owner uploaded in the last 7 days), only when a deletion runs. Planning envelope: the 2026-11-30 probe volume of about 1,167 audio-hours/day at up to 30 s per probe is about 140,000 probes/day, an upper bound on probing uploads (200,000 point reads/day rounded); write transactions are at most one per conversation per 7-day window once recorded, planned at up to 50,000/day x 8 = 400,000 reads. Total 600,000. Not a measurement; rebudget from the omi_batch_pipeline_language_decision_reuse_total readback (recorded + adopted + fenced + write_error = write transactions).",
+      "reviewed": "2026-11-30"
     }
   ],
   "exempt": [

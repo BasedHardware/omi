@@ -24,6 +24,7 @@ from diarizer.batch_pipeline_context import LeftContextIndex, capture_stream, st
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
     LONG_SPEECH_HANDOFF_SECONDS,
+    dispatch_overlap_enabled,
     long_speech_handoff_enabled,
     empty_asr_recovery_enabled,
     empty_asr_disposition_enabled,
@@ -38,6 +39,7 @@ from config.stt_provider_policy import PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline import leaf_timings
+from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
 from diarizer import asr_spend
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
@@ -397,6 +399,8 @@ class PipelineWorker:
             else None
         )
         self._decode_budget = DecodeBudget(PREFETCH_AHEAD_SECONDS)
+        # A packed segmentation must retain its original model batching.
+        self._lookahead = DispatchVad() if dispatch_overlap_enabled() and self.flight is None else None
 
     def _decode_context(self, item):
         try:
@@ -462,6 +466,46 @@ class PipelineWorker:
                 handle.close()
             raise
         return PreparedFlight(handles) if handles else None
+
+    def offer_vad(self, prepared, valid):
+        if self._lookahead:
+            self._lookahead.offer(prepared, valid)
+
+    def dispatch_vad_candidate(self):
+        return self._lookahead.candidate() if self._lookahead else None
+
+    def run_prepared_vad(self, candidate, pending, synchronize):
+        """Advance one queued lane at the existing exclusive GPU owner."""
+        lookahead = self._lookahead
+        if lookahead is None:
+            return None
+        handle = candidate.handles[0]
+        with handle.pin_ready() as decoded:
+            if decoded is None or pending.done() or lookahead.candidate() is not candidate:
+                return None
+            samples = decoded[0]
+            actual = len(samples) / SAMPLE_RATE
+            if not 0 < actual <= min(self.config.max_unit_seconds, MAX_LOOKAHEAD_AUDIO_SECONDS):
+                return None
+            if abs(actual - handle.item.duration_seconds) > 0.1:
+                return None
+            spans = None
+            try:
+                spans = list(self.timings.call('dispatch_vad', self.vad, samples))
+            except Exception as exc:
+                if is_fatal_cuda_error(exc):
+                    self._fatal(exc)
+                # The owning flight classifies an ordinary VAD failure on its
+                # normal attempt. No synthetic silence or failure is cached.
+            finally:
+                try:
+                    synchronize()
+                except Exception as exc:
+                    self._fatal(exc)
+            ready_at = time.monotonic()
+            if spans is not None:
+                lookahead.save(candidate, spans)
+            return ready_at
 
     def _fatal(self, exc):
         self._unavailable = True
@@ -611,11 +655,8 @@ class PipelineWorker:
             raise ValueError('pull must contain at most 32 distinct conversations')
         if not all(within_unit_ceiling(item.duration_seconds, self.config.max_unit_seconds) for item in items):
             raise ValueError('conversation requires a dedicated batch GPU or a smaller admitted unit')
-        if self.config.pool_kind == 'shared_live' and sum(i.duration_seconds for i in items) > 120:
-            raise ValueError('shared-live pull exceeds 120 audio seconds; yield between pulls')
-        if self.config.pool_kind == 'shared_live' and any(i.unit_kind != 'capture_span' for i in items):
-            raise ValueError('shared-live requires explicitly admitted capture spans, never conversation units')
         with self._lock, leaf_timings.active(self.timings):
+            prepared_vad = self._lookahead.consume(prepared) if self._lookahead else None
             if self._unavailable:
                 raise FatalGpuError('GPU chain unavailable; restart required')
             pending, group, seconds = [], [], 0
@@ -624,12 +665,23 @@ class PipelineWorker:
             try:
                 for item in items:
                     if group and seconds + item.duration_seconds > 7200:
-                        pending.append(self._process(group, authorize_dispatch=authorize_dispatch, prepared=prepared))
-                        prepared = None
+                        pending.append(
+                            self._process(
+                                group,
+                                authorize_dispatch=authorize_dispatch,
+                                prepared=prepared,
+                                prepared_vad=prepared_vad,
+                            )
+                        )
+                        prepared = prepared_vad = None
                         group, seconds = [], 0
                     group.append(item)
                     seconds += item.duration_seconds
-                pending.append(self._process(group, authorize_dispatch=authorize_dispatch, prepared=prepared))
+                pending.append(
+                    self._process(
+                        group, authorize_dispatch=authorize_dispatch, prepared=prepared, prepared_vad=prepared_vad
+                    )
+                )
             except BaseException:
                 # A later group's fatal failure must drain earlier writes too.
                 for receipt in pending:
@@ -646,7 +698,7 @@ class PipelineWorker:
                 [future for receipt in pending for future in receipt.futures],
             )
 
-    def _process(self, items, *, authorize_dispatch=None, prepared=None) -> PendingResults:
+    def _process(self, items, *, authorize_dispatch=None, prepared=None, prepared_vad=None) -> PendingResults:
         states: dict[str, dict[str, Any]] = {}
         windows, failed, results = [], set(), []
         failure_records = []
@@ -678,6 +730,8 @@ class PipelineWorker:
             try:
                 decisions = authorize_dispatch(required) or {}
                 return {segment_id: decisions.get(segment_id, '') for segment_id in required}
+            except FatalGpuError:
+                raise
             except Exception:
                 return {segment_id: '' for segment_id in required}
 
@@ -872,8 +926,8 @@ class PipelineWorker:
                 try:
                     duration = len(samples) / SAMPLE_RATE
                     silence = None
-                    spans = None
-                    pyannote_observed = False
+                    spans = prepared_vad if prepared is not None and prepared.item is item else None
+                    pyannote_observed = spans is not None
                     if item.segment_id in flight_excluded and worker_validation_disposition_enabled():
                         # Excluded from the packed pass by the frozen language:
                         # the independent strict VAD decides speech vs silence

@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "మీ బిల్లింగ్ కాలం చివరిలో అన్‌లిమిటెడ్ ప్రవేశకు చేరుకోలేరు.",
+    "cancelConsequenceNoAccess": "క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ ఉచిత ప్లాన్ నెలవారీ గంటలకే పరిమితం.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x మరిన్ని బ్యాటరీ ఉపయోగం (ఆన్-పరికరం ప్రక్రియ)",
+    "cancelConsequenceBattery": "ఉచిత క్లౌడ్ గంటల తర్వాత, మీరు మద్దతు ఉన్న ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేయవచ్చు.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% తక్కువ ట్రాన్‌స్క్రిప్షన్ గుణం (ఆన్-పరికరం నమూనాలు)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 రెండవ ప్రక్రియ ఆలస్యం (ఆన్-పరికరం నమూనాలు)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "స్పీకర్‌లను గుర్తించలేరు.",
+    "cancelConsequenceSpeakers": "ఇతరులను గొంతు ద్వారా గుర్తించలేదు.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -10349,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi ని ఎలా ఉపయోగించాలి",
-    "deviceOnboardingTranscriptionTitle": "మీ Omiతో మాట్లాడండి",
-    "deviceOnboardingTranscriptionSubtitle": "కొన్ని మాటలు చెప్పి, అవి తక్షణమే కనిపించడం చూడండి",
-    "deviceOnboardingGoodJob": "శభాష్!",
-    "deviceOnboardingStartSpeaking": "మాట్లాడటం ప్రారంభించండి…",
     "deviceOnboardingAskQuestionTitle": "Omiని ఒక ప్రశ్న అడగండి",
     "deviceOnboardingAskQuestionSubtitle": "బటన్‌ను ఒకసారి నొక్కి, మీ ప్రశ్న అడిగి, పూర్తయ్యాక మళ్లీ నొక్కండి",
     "deviceOnboardingProcessingQuestion": "మీ ప్రశ్నను ప్రాసెస్ చేస్తోంది…",
@@ -11783,8 +11771,9 @@
     "deviceOnboardingAskNowTitle": "మీ ప్రశ్న అడగండి",
     "deviceOnboardingAskNowSubtitle": "బిగ్గరగా చెప్పండి. Omi వింటోంది.",
     "deviceOnboardingPressAgainHint": "పూర్తయిందా? పంపడానికి బటన్ మళ్లీ నొక్కండి.",
-    "trialUpsellTitle": "మీకు {days} రోజులు ఉచితం",
-    "trialUpsellBody": "{days} రోజుల Omi Pro మా తరఫున. ఛార్జ్‌కు ముందు గుర్తు చేస్తాం. ఎప్పుడైనా రద్దు చేయండి.",
+    "trialUpsellTitle": "Omi Proను {days} రోజులు ఉచితంగా ప్రయత్నించండి",
+    "trialUpsellCardNote": "ప్రారంభించడానికి కార్డ్ జోడించండి. ఈరోజు మీరు ఏమీ చెల్లించరు.",
+    "trialUpsellRenewalTerms": "{days} రోజుల తర్వాత, ముందే రద్దు చేయకపోతే కింది ధరకు చెల్లింపు ప్లాన్ మొదలవుతుంది. సెట్టింగ్‌లు > ప్లాన్ & ఉపయోగం లో రద్దు చేయండి.",
     "trialUpsellClaim": "{days} రోజుల ట్రయల్ పొందండి",
     "settingsUpgradeTrialSubtitle": "మీ {days} రోజుల ఉచిత ట్రయల్ ప్రారంభించండి",
     "pairingPowerOnTitle": "మీ Omi ఆన్ చేయండి",
@@ -12390,5 +12379,6 @@
     "pairingHelpStillTitle": "ఇంకా కనెక్ట్ కావడం లేదా?",
     "pairingHelpKeepClose": "బ్లూటూత్ ఆన్‌లో ఉంచి, Omiని మీ ఫోన్ పక్కనే ఉంచండి.",
     "pairingHelpRestart": "Omiని ఆఫ్ చేసి మళ్లీ ఆన్ చేయండి, ఆపై మరోసారి ప్రయత్నించండి.",
-    "pairingHelpOtherDevices": "మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి"
+    "pairingHelpOtherDevices": "మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి",
+    "livePreviewLiveTextReason": "మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి."
 }
