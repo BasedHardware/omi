@@ -149,6 +149,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
         hold = original[processing_hold.FIELD]
         assert hold[processing_hold.GO_CANDIDATE] and 'finalization_engine' not in original
         requests = []
+        admissions = []
 
         def post(_origin, _audience, body):
             # Observe both writes together at the HTTP boundary. The real Go
@@ -167,10 +168,11 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
             entered.setattr(callback, 'time', SimpleNamespace(time=lambda: clock[0]))
             entered.setattr(callback.capture_end_db, 'proven', lambda *args: False)
             entered.setattr(go_finalization, '_post', post)
+            entered.setattr(go_finalization, 'record_admission', lambda *args: admissions.append(args))
             token = PROCESS_CONTEXT.set(context)
             try:
                 assert callback.enrich_conversation(uid, row.id, 'en') is None
-                assert context['defer_reason'] == 'quiet_wait' and not requests
+                assert context['defer_reason'] == 'quiet_wait' and not requests and not admissions
                 assert row.get().to_dict() == original
                 clock[0] = quiet_at
                 with pytest.raises(FirstSummaryCallbackPending):
@@ -178,6 +180,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
             finally:
                 PROCESS_CONTEXT.reset(token)
         assert requests == [dict(owner=uid, conversation=row.id, pending_epoch=1, source_revision=1)]
+        assert admissions == [('go', 'admitted')]
     else:
         assert assigned['finalization_engine'] == 'pending'
 

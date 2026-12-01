@@ -12,7 +12,7 @@ from database._client import get_data_plane_firestore_client
 from database.conversation_effect_fence import require_active_account
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from utils.byok import has_byok_keys
-from utils.rollout.go_finalization_admission import go_finalization_decision
+from utils.rollout.go_finalization_admission import go_finalization_decision, record_admission
 from utils.sync import processing_hold
 from utils.sync.worker_client import identity_token
 
@@ -104,6 +104,7 @@ def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
         uid, conversation_id, row.get('sync_content_revision'), None, go_hold=row[processing_hold.FIELD]
     ):
         raise FirstSummaryCallbackPending('Go hold completion snapshot changed')
+    record_admission('go', 'admitted')
     release_for_python(uid, conversation_id, {**row, ENGINE_FIELD: 'pending', EPOCH_FIELD: 1})
     # A definitive refusal released the pin. Retry using the new Python epoch.
     raise FirstSummaryCallbackPending('Go hold admission declined')
