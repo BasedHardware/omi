@@ -650,6 +650,17 @@ def _select_intake_route(
     return decision.route, provider, deferred
 
 
+def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
+    if not intake_context or not intake_context.get('end_id'):
+        return {}
+    return {
+        'end_checkpoint': {
+            'end_id': intake_context['end_id'],
+            'end_through_s': intake_context.get('audio_end_seconds'),
+        }
+    }
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -1254,6 +1265,7 @@ async def accept_upload(
                 'total_files': len(paths),
                 'total_audio_seconds': sum(item.duration_seconds for item in items),
                 'lane': lane,
+                **_end_checkpoint_metadata(intake_context),
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
                 **context_fields(intake_context),

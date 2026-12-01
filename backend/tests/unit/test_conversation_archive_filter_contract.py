@@ -159,7 +159,7 @@ def conversations_db():
     # Load the pure policy/registry before the fixture closes the utils import path.
     import config.dream_agent  # noqa: F401
     from utils.conversations import summary_delivery, lifecycle_clocks, home_titles, transcribing_hold, llm_input_dedupe
-    from utils.conversations import terminal_settled
+    from utils.conversations import end_checkpoint_receipt, terminal_settled
     from utils.conversations import v3 as conversations_v3_package
     from utils.conversations.v3 import metrics as conversations_v3_metrics
     from utils import summary_quality
@@ -260,6 +260,7 @@ def conversations_db():
         # Archive reads do not execute notes writes; retain the module-level pure seams.
         "utils.summary_quality": summary_quality,
         "utils.conversations.llm_input_dedupe": llm_input_dedupe,
+        "utils.conversations.end_checkpoint_receipt": end_checkpoint_receipt,
         "utils.home_feed.projection": home_feed_projection,
         "utils.conversations": utils_conversations,
         "utils.conversations.summary_delivery": summary_delivery,

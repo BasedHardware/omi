@@ -1042,5 +1042,9 @@
   "backend/utils/batch_pipeline/live.py:get_conversation": {
     "policy": "both",
     "reason": "Record admission's manual-finish first transcript re-reads one owner-scoped recording, decoded, to decide whether it still has no transcript before any provider call and again before the provisional write; recording-layer access by its capture owner."
+  },
+  "backend/utils/conversations/end_checkpoint.py:get_conversation": {
+    "policy": "both",
+    "reason": "End checkpoint finalization metadata: reads only whether the in-progress conversation already holds transcript segments, to choose which conversation a batch End waits on; no model or derived work."
   }
 }
