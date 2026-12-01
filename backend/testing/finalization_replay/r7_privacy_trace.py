@@ -25,14 +25,21 @@ class PrivacySources:
             ]
 
 
-def privacy_call_site():
+def privacy_call_site(*, write=False):
+    write_probe = sys.modules.get('database.firestore_write_probe') if write else None
     frame = sys._getframe(1)
     while frame:
         module = frame.f_globals.get('__name__', '')
-        if module.startswith(('database.', 'utils.', 'routers.', 'llm_gateway.')) and module not in {
-            'database.firestore_document_probe',
-            'database.privacy_check_metrics',
-        }:
+        if (
+            module.startswith(('database.', 'utils.', 'routers.', 'llm_gateway.'))
+            and module
+            not in {
+                'database.firestore_document_probe',
+                'database.firestore_write_probe',
+                'database.privacy_check_metrics',
+            }
+            and not (write_probe and write_probe._is_write_plumbing(module, frame.f_code.co_name))
+        ):
             return f'{module}::{frame.f_code.co_qualname}'
         frame = frame.f_back
     return ''
@@ -52,16 +59,16 @@ def observe_python(metrics, state_type):
             return invoke(state, method, read_methods, call, client, *args, **kwargs)
         trace = sources[state.case['name']]
         request = metrics._request(args, kwargs)
-        site = privacy_call_site()
-        trace.record('reads', site, metrics.batch_privacy_read_count(path, method, request))
+        if reads := metrics.batch_privacy_read_count(path, method, request):
+            trace.record('reads', privacy_call_site(), reads)
         result = invoke(state, method, read_methods, call, client, *args, **kwargs)
         if method in {'commit', 'batch_write'}:
             for write in metrics._writes(request):
                 if metrics._matches_document_path(path, metrics._write_document_name(write)):
-                    trace.record('deletes' if metrics._delete_write(write) else 'writes', site)
+                    trace.record('deletes' if metrics._delete_write(write) else 'writes', privacy_call_site(write=True))
         elif method in {'create_document', 'update_document', 'delete_document'}:
             if metrics._matches_document_path(path, metrics.direct_write_document_name(method, request)):
-                trace.record('deletes' if method == 'delete_document' else 'writes', site)
+                trace.record('deletes' if method == 'delete_document' else 'writes', privacy_call_site(write=True))
         return result
 
     def capture_trace(state):
