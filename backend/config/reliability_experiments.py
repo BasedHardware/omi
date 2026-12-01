@@ -155,7 +155,10 @@ EXPERIMENTS = {
         'gets no grant on renewal, so its audio never also arrives as phone files. (2) mobile_batch_admission '
         'carries server_batch_only, true or false, on every renewal, so a phone can keep pendant audio off a '
         'batch-only socket and resume at once if the session turns live (the app half of this experiment). Off, '
-        'the grant ignores how the session is transcribed and the renewal carries no session mode.'
+        'the grant ignores how the session is transcribed and the renewal carries no session mode. Needs '
+        'end_open_conversation for the same account: a batch session then has no socket audio, so the baseline '
+        'End, which finalizes the socket\'s recording row, closes nothing and the conversation stays open until '
+        'the silence rule.'
     ),
     STAGE_QUEUES_FLAG_KEY: (
         'A rollout switch, not a behaviour change: it only chooses where the next stage of an account\'s '

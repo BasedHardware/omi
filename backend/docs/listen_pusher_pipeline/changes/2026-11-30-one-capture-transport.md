@@ -45,6 +45,13 @@ with no connection still arrives later as files and is transcribed in batch.
   timeout the held frames are sent, as for an unanswered preview request.
 - The app half needs a server that states the mode on renewal to follow a mid-session change; against an
   older server it uses the mode `ready` gave for the life of the socket.
+- End needs `end_open_conversation` on the same account. A batch session then has no socket audio, so the
+  baseline End, which finalizes the socket's recording row, closes nothing and the conversation stays open
+  until the silence rule. On a local stack running this change, End did not close a conversation fed only
+  by files within three minutes without that experiment, and closed it in two seconds with it.
+- Stored text then depends on the phone's upload queue alone. Uploads are serial, so new files wait behind
+  older ones, including safety copies stamped with a recording row that the server keeps refusing. With the
+  experiment off the socket carries the same audio at once and hides that wait.
 
 **Rollout.** Off for every account until a rule admits it. Rollback is deactivating the rule: the backend
 decides per session start and the app per packet, and nothing is migrated.
@@ -58,4 +65,15 @@ safety copy, hold until the first answer, live sessions unchanged, renewal turns
 safety copies). On a local stack, a scripted phone that kept a batch-only socket silent and uploaded phone
 files got every file accepted, one batch unit per stretch of audio, a working End and a new conversation for
 later speech; the same script streaming and uploading copies reproduced two batch units for the same audio.
+
+On a test iPhone with a pendant and a person speaking, against a local stack whose server did not have this
+change (the app took the session mode from `ready`): with the experiment off every second of pendant audio
+was sent on the socket and also uploaded as safety copies, and about nine tenths of the capture time ended
+up in two batch units. With it on, no pendant audio was sent on the socket for 50 minutes, two socket
+reconnects included; every packet went into untagged safety copies, which the server accepted; 0.3% of the
+capture time was held by two units; live words kept showing on the open conversation. New files reached the
+server a median of about 100 seconds after capture and some much later (a few seconds with the experiment
+off), because that phone's queue also held a large backlog of older files. An End tapped on the phone was
+recorded by the server; that it closed the conversation was not confirmed on the phone when this was
+written, because the local stack was still working through that backlog.
 Not run on a phone with a pendant.
