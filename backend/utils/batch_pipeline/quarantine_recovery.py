@@ -11,7 +11,7 @@ import logging
 import threading
 import time
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Gauge, Histogram
 from google.api_core.exceptions import NotFound
 
 from utils.batch_pipeline.admission import admitted_as_byok
@@ -20,7 +20,9 @@ from config.stt_cap_dispatch import offline_admission_enabled as cap_enabled
 from utils.observability.stt_cap_dispatch import record_audio
 from utils.observability.fallback import record_fallback
 from config.batch_pipeline import (
+    recovery_catchup_window_seconds,
     recovery_dispatch_batch_size,
+    recovery_fresh_window_seconds,
     recovery_wake_lease_seconds,
     empty_asr_disposition_enabled,
     recovery_policy_refresh_enabled,
@@ -29,6 +31,7 @@ from config.batch_pipeline import (
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
+from config.reliability_experiments import RECOVERY_FRESH_DISPATCH_FLAG_KEY, enabled as experiment_enabled
 from config.batch_pipeline_empty_asr import (
     language_guarded_empty_close_enabled,
     safety_net_enabled,
@@ -48,6 +51,7 @@ from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import (
     RecoveryStore,
     recovery_candidates,
+    fresh_recovery_candidates,
     cancel_fenced_recovery,
     has_words_receipt,
     MISSING_RESULT_DWELL_SECONDS,
@@ -105,6 +109,60 @@ SECOND_PROVIDER_CALLS = Counter(
     ['provider', 'outcome'],
 )
 
+# The catch-up page takes this share of a window pass.
+CATCHUP_SHARE_DIVISOR = 8
+# Window pages read in one pass while rows of owners the rule does not admit fill them.
+WINDOW_PAGES_PER_PASS = 4
+# Window units the pass could not hand over (recovery off for the unit, fenced, an error) are left
+# to the sweep for this long instead of being tried again on every pass. Bounded; oldest leave first.
+FRESH_SKIP_LIMIT = 4096
+FRESH_SKIP_SECONDS = 1800
+HANDED_OVER = frozenset({'queued', 'pending', 'recovered', 'reconciled'})
+DISPATCH_OUTCOMES = HANDED_OVER | {'held', 'disabled', 'cancelled', 'failed_held', 'result_held'}
+# Prefix omi_batch_pipeline_ so the sync-fleet keep-list already retains both series.
+DISPATCHES = Counter(
+    'omi_batch_pipeline_recovery_dispatch_total',
+    'Quarantine recovery sweep candidates by discovery lane and dispatch outcome',
+    ['lane', 'outcome'],
+)
+REFUSED_TO_DISPATCH = Histogram(
+    'omi_batch_pipeline_recovery_refused_to_dispatch_seconds',
+    'Worker refusal to the first recovery task of a unit, by whether the fresh pass is on for the owner',
+    ['fresh'],
+    buckets=(5, 15, 30, 60, 120, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400),
+)
+
+
+WINDOW_OLDEST_WAIT = Gauge(
+    'omi_batch_pipeline_recovery_window_oldest_wait_seconds',
+    'Admission age of the oldest refused unit the last window pass found waiting, 0 when none (leader only)',
+    ['lane'],
+)
+
+
+def count_dispatch(lane, outcome) -> None:
+    # Telemetry only: it must never change a dispatch outcome.
+    try:
+        DISPATCHES.labels(lane, outcome if outcome in DISPATCH_OUTCOMES else 'other').inc()
+    except Exception:
+        pass
+
+
+def fresh_dispatch_on(owner_id) -> bool:
+    return bool(recovery_fresh_window_seconds()) and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
+
+
+def observe_first_dispatch(job, owner_id, now) -> None:
+    # Telemetry only: it must never change a dispatch outcome.
+    try:
+        refused_at = job.get('quarantined_at')
+        if isinstance(refused_at, (int, float)) and not isinstance(refused_at, bool):
+            REFUSED_TO_DISPATCH.labels('on' if fresh_dispatch_on(owner_id) else 'off').observe(
+                max(0.0, now - refused_at)
+            )
+    except Exception:
+        pass
+
 
 def log_failure(failure):
     # Called only outside a provider exception handler; never chain its context.
@@ -153,6 +211,13 @@ class QuarantineRecovery:
         self.second_stt = second_stt
         self.protocol = RecoveryStore(store)
         self._candidate_after: str | None = None
+        self._window_after: dict[str, dict | None] = {'fresh': None, 'catchup': None}
+        self._fresh_skip: dict[str, float] = {}
+        # Candidates of one window pass are handed over side by side (Serving.dispatch_fresh_recovery).
+        self._fresh_lock = threading.Lock()
+        # The window pass has its own lock: it runs beside the sweep, and the fences of dispatch
+        # (prepare, the wake claim's compare-and-set) already keep two dispatchers of one unit apart.
+        self._window_sweeping = threading.Lock()
         # The serving pass and the dispatch loop share this instance.
         self._sweeping = threading.Lock()
 
@@ -793,6 +858,8 @@ class QuarantineRecovery:
                 except Exception:
                     pass
             raise
+        if seq == 1:
+            observe_first_dispatch(job, owner_id, self.clock())
         return 'queued'
 
     def delivered(self, segment_id, outcome, task_name=None):
@@ -837,6 +904,7 @@ class QuarantineRecovery:
                 )
                 outcome = 'held'
             counts[outcome] = counts.get(outcome, 0) + 1
+            count_dispatch('walk', outcome)
             try:
                 logger.info('event=batch_quarantine_recovery outcome=%s', outcome)
             except Exception:
@@ -847,3 +915,131 @@ class QuarantineRecovery:
             # for a whole pass.
             self._candidate_after = None
         return counts
+
+    # -- Window pass: lately refused units first. Runs beside the sweep above, never inside it. --
+
+    def begin_window_pass(self) -> bool:
+        """False while another window pass of this instance is dispatching."""
+        return self._window_sweeping.acquire(blocking=False)
+
+    def end_window_pass(self) -> None:
+        self._window_sweeping.release()
+
+    @staticmethod
+    def tally(outcomes):
+        counts = {}
+        for outcome in outcomes:
+            counts[outcome] = counts.get(outcome, 0) + 1
+        return counts
+
+    def _window_candidates(self, lane, window, budget):
+        """Refused units of admitted owners inside ``window`` that no recovery intent was prepared for.
+
+        A hint beside the sweep: any failure here leaves every unit to the sweep.
+        """
+        if not window:
+            self._window_after[lane] = None
+            WINDOW_OLDEST_WAIT.labels(lane).set(0)
+            return []
+        now = self.clock()
+        with self._fresh_lock:
+            for segment_id in [key for key, until in self._fresh_skip.items() if until <= now]:
+                self._fresh_skip.pop(segment_id, None)
+            skipped = set(self._fresh_skip)
+        admitted, oldest = [], None
+        # Rows of owners the rule does not admit stay in the window; read on past them, bounded.
+        for _ in range(WINDOW_PAGES_PER_PASS):
+            try:
+                rows = fresh_recovery_candidates(
+                    self.store.client,
+                    self.store.namespace,
+                    now - window,
+                    limit=budget,
+                    after=self._window_after[lane],
+                )
+            except Exception as error:
+                self._window_after[lane] = None
+                logger.warning(
+                    'event=batch_quarantine_recovery action=%s_page outcome=retry exception_type=%s',
+                    lane,
+                    type(error).__name__,
+                )
+                break
+            full = len(rows) >= min(budget, 64)
+            for index, (segment_id, owner_id, enqueued_at) in enumerate(rows):
+                if len(admitted) >= budget:
+                    # The pass is full: the next one continues right after the last row taken.
+                    rows, full = rows[:index], True
+                    break
+                if (
+                    owner_id
+                    and segment_id not in skipped
+                    and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
+                ):
+                    admitted.append((segment_id, owner_id))
+                    oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
+            # A full page continues from its last row; a short one reached the newest unit, so the
+            # next pass starts again at the window's oldest edge and finds what was refused since.
+            self._window_after[lane] = {'at': rows[-1][2], 'id': rows[-1][0]} if full and rows else None
+            if not full or len(admitted) >= budget:
+                break
+        try:
+            # How long the oldest unit this pass found has been on the server; 0 when it found none.
+            WINDOW_OLDEST_WAIT.labels(lane).set(max(0.0, now - oldest) if oldest is not None else 0)
+        except Exception:
+            pass
+        return admitted
+
+    def plan_windows(self):
+        """One window pass's candidates as ``(segment_id, owner_id, lane)``; advances the window cursors.
+
+        Empty unless the fresh window is set. The catch-up page takes an eighth of a pass, so old
+        stock cannot fill the recovery queue ahead of new units.
+        """
+        budget = recovery_dispatch_batch_size()
+        window = recovery_fresh_window_seconds()
+        fresh = self._window_candidates('fresh', window, budget)
+        catchup = self._window_candidates(
+            'catchup', recovery_catchup_window_seconds(window) if window else 0, max(1, budget // CATCHUP_SHARE_DIVISOR)
+        )
+        planned, taken = [], set()
+        for lane, rows in (('fresh', fresh), ('catchup', catchup)):
+            for segment_id, owner_id in rows:
+                if segment_id not in taken:
+                    taken.add(segment_id)
+                    planned.append((segment_id, owner_id, lane))
+        return planned
+
+    def dispatch_candidate(self, candidate):
+        """Hand one window candidate to recovery, as the sweep would. Never raises: an error leaves the unit held."""
+        segment_id, owner_id, lane = candidate
+        try:
+            _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+            task = kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id) if policy else False
+            outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
+        except Exception as error:
+            logger.warning(
+                'event=batch_quarantine_recovery action=dispatch outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
+            outcome = 'held'
+        try:
+            logger.info('event=batch_quarantine_recovery outcome=%s', outcome)
+        except Exception:
+            pass
+        count_dispatch(lane, outcome)
+        if outcome not in HANDED_OVER:
+            with self._fresh_lock:
+                while len(self._fresh_skip) >= FRESH_SKIP_LIMIT:
+                    self._fresh_skip.pop(next(iter(self._fresh_skip)), None)
+                self._fresh_skip[segment_id] = self.clock() + FRESH_SKIP_SECONDS
+        return outcome
+
+    def window_pass(self):
+        """Sequential window pass (tests, tools); serving hands the candidates over side by side."""
+        if not self.begin_window_pass():
+            return {}
+        try:
+            return self.tally([self.dispatch_candidate(candidate) for candidate in self.plan_windows()])
+        finally:
+            self.end_window_pass()

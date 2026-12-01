@@ -500,6 +500,55 @@ def recovery_dispatch_interval_seconds() -> float:
     return value if 1 <= value <= RECOVERY_DISPATCH_INTERVAL_MAX else RECOVERY_DISPATCH_INTERVAL_DEFAULT
 
 
+RECOVERY_FRESH_WINDOW_MIN = 60
+RECOVERY_FRESH_WINDOW_MAX = 21600
+
+
+def recovery_fresh_window_seconds() -> int:
+    """Default off (0): the dispatch sweep only walks quarantined units in document order.
+
+    A value of 60..21600 turns on the sweep's first pass: units admitted within that many
+    seconds that a worker refused and that no recovery intent has been prepared for are
+    read oldest first (the existing state / recovery_state / enqueued_at index) and
+    handed to recovery by a pass of their own, beside the document-order sweep, which is
+    not changed. The pass only acts on
+    owners admitted by the ``recovery_fresh_dispatch`` rule. Unset, ``0``, ``off``,
+    malformed or out-of-range values keep the pass off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if RECOVERY_FRESH_WINDOW_MIN <= value <= RECOVERY_FRESH_WINDOW_MAX else 0
+
+
+def recovery_catchup_window_seconds(fresh_window: int) -> int:
+    """Default off (0). Only read while the fresh window is on.
+
+    A horizon longer than the fresh window, up to the held expiry, adds a second, paced page to the
+    window pass: the oldest units admitted inside that window that still wait for a
+    recovery intent, an eighth of a pass at a time. It drains stock the fresh window no
+    longer covers in age order instead of leaving it to the document-order walk. Seven
+    days is where a held unit expires. Malformed or out-of-range values keep it off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if 0 < fresh_window < value <= HELD_DEAD_LETTER_SECONDS else 0
+
+
+# Window candidates handed to recovery side by side in one pass. Each hand-off is the same fenced
+# prepare / wake claim / task create as the sweep's; only the waiting on those calls overlaps.
+RECOVERY_WINDOW_DISPATCH_WORKERS = 4
+
+
 SERVING_METRICS_MIN_REFRESH_DEFAULT = 30.0
 SERVING_METRICS_MIN_REFRESH_MAX = 60.0
 

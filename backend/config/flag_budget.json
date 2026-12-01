@@ -413,8 +413,18 @@
     "BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-14",
+      "reason": "Paced drain of the held stock the fresh window does not cover; set only while the recovery queue and the builder have room, then removed"
+    },
     "BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS": {
       "seeded": "2026-10-25"
+    },
+    "BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-14",
+      "reason": "Worker refusals outran the document-order recovery walk on 2026-11-30 (three quarters of its candidates never handed over, median wait 14 h); a window bound cannot be a constant while it is ramped"
     },
     "BATCH_PIPELINE_RECOVERY_TASKS_QUEUE": {
       "seeded": "2026-10-25"
