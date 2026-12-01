@@ -60,6 +60,9 @@ Measured in the pipeline lab on one automatic conversation, switch on against of
 memory claim and its finish) and 6 more reads per summarised conversation, the same model calls. A grouping pass
 that writes no summary reads and writes nothing more than before.
 
+A reconcile deadline yield refunds the pending notes attempt while the same summary lease still
+owns that attempt. Cloud Tasks can then retry the summary without spending its failure allowance.
+
 ## Evidence
 
 Unit tests: `tests/unit/test_conversations_v3_stage_queues.py`, `tests/unit/test_pipeline_lab_stage_queues.py`.
