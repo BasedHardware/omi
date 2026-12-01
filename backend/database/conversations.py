@@ -2893,10 +2893,8 @@ def get_conversations_without_photos(
     compact = [None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row) for row in rows]
     missing = [row for row, value in zip(rows, compact) if value is None]
     if missing:
-        # Older and unsupported rows use the legacy reader. For a mixed page,
-        # fetch only those documents and require the revision we paged over.
-        if len(missing) == len(rows):
-            return full_page_fallback('input_missing')
+        # Hydrate only the selected rows without compact evidence, even when
+        # every row needs hydration. Require the revision we paged over.
         try:
             snapshots = budgeted_get_all(
                 db, [collection.document(row['_home_list_snapshot_id']) for row in missing], budget

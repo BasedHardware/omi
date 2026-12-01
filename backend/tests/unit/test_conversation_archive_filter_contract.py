@@ -670,3 +670,15 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
     assert second[1]['transcript_segments'] == segments
     assert firestore.bulk_reads == [['older']]
     assert page['storage_rows'] == 2
+
+    for existing in firestore.rows:
+        existing.pop(list_transcript.FIELD, None)
+    firestore.queries.clear()
+    firestore.bulk_reads.clear()
+    older_page = module.get_conversations_without_photos(list_fields_only=True, offset=2, cursor_page=page, **request)
+    assert [r['id'] for r in older_page] == ['deferred', 'older']
+    assert all(r['transcript_segments'] == segments for r in older_page)
+    assert len(firestore.queries) == 1
+    assert firestore.bulk_reads == [['deferred', 'older']]
+    assert page['storage_rows'] == 2
+    fallback.assert_not_called()
