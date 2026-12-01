@@ -1241,7 +1241,6 @@ def extract_memories(
     conversation: Conversation,
     *,
     effect_source: ConversationEffectSource | None = None,
-    before_transcript_model_invoke: Callable[[], None] | None = None,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
@@ -1300,8 +1299,6 @@ def extract_memories(
             extraction_kwargs = {}
             if effect_source is not None:
                 extraction_kwargs["effect_source"] = effect_source
-            if before_transcript_model_invoke is not None:
-                extraction_kwargs["before_transcript_model_invoke"] = before_transcript_model_invoke
             if parity_capture.enabled:
                 extraction_kwargs["parity_capture"] = parity_capture
             result = _extract_memories_inner(uid, conversation, **extraction_kwargs)
@@ -1720,7 +1717,6 @@ def _extract_memories_canonical(
     db_client: Any,
     parity_capture: SurfaceParityCapture | None = None,
     effect_source: ConversationEffectSource | None = None,
-    before_transcript_model_invoke: Callable[[], None] | None = None,
 ) -> ConversationMemoryExtractionResult:
     """Universal canonical extraction with one atomic source replacement."""
     from config.sync_reprocess import dedupe_enabled
@@ -2177,7 +2173,6 @@ def _extract_memories_inner(
     *,
     parity_capture: SurfaceParityCapture | None = None,
     effect_source: ConversationEffectSource | None = None,
-    before_transcript_model_invoke: Callable[[], None] | None = None,
 ) -> ConversationMemoryExtractionResult:
     db_client = _memory_extraction_client(effect_source)
     memory_service = MemoryService(db_client=db_client)
@@ -2187,7 +2182,6 @@ def _extract_memories_inner(
         conversation,
         db_client=db_client,
         parity_capture=parity_capture,
-        before_transcript_model_invoke=before_transcript_model_invoke,
         **({"effect_source": effect_source} if effect_source is not None else {}),
     )
 

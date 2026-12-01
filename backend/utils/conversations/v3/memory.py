@@ -51,12 +51,7 @@ def _extract(uid, cid, row):
     )
     # The same usage scope the summary pass runs its derived effects under.
     with funded_processing.processing_usage_scope(uid):
-        extract_memories(
-            uid,
-            conversation,
-            effect_source=effect_source,
-            before_transcript_model_invoke=partial(writers.require_memory_source_active, uid, cid),
-        )
+        extract_memories(uid, conversation, effect_source=effect_source)
 
 
 async def extract(uid, cid):
