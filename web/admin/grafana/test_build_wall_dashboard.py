@@ -180,8 +180,8 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(legacy_cost_panel(), pinned["Cost vs revenue"])
         board = load("omi-tv-v2")
         margin = dict(next(p for p in board["panels"] if p["title"] == "Margin by plan"))
-        margin.pop("id"), margin.pop("gridPos")
-        self.assertEqual(margin, pinned["Margin by plan"])
+        margin.pop("id"), margin.pop("gridPos"), margin.pop("description")
+        self.assertEqual(margin, {k: v for k, v in pinned["Margin by plan"].items() if k != "description"})
         # Rollback help text is exactly the pre-ledger text (review r2 P2): each
         # description is a hidden variable whose legacy branch is the pinned
         # panel's description, byte for byte.
@@ -477,8 +477,8 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual((money["custom.lineWidth"], money["custom.fillOpacity"], money["custom.axisPlacement"]),
                          (0, 0, "hidden"))
         self.assertNotIn("min", free)  # Free keeps its own centred, data-fitted axis
-        for phrase in ("Allocated estimate", "cost-active user-days", "speech seconds", "point-in-time snapshot",
-                       "~3 days back"):
+        for phrase in ("cost-active user-days", "both cost totals", "reconcile to the ledger",
+                       "unattributed amount", "Each plan's share is an estimate"):
             self.assertIn(phrase, panel["description"])
         # It closes the Revenue column; its data-through text stays in the API
         # (frames.marginStatus), not as a tiny line on the wall (David 2026-11-06).

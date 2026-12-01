@@ -10,7 +10,7 @@ import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
-import 'guided_voice_render_test.dart' show loadFonts;
+import '../helpers/real_fonts.dart';
 
 // The trial paywall laid out with the real SF Pro metrics an iPhone uses, not the square test glyphs:
 // long Restore labels keep their full size at the default text size, and a small phone at the first

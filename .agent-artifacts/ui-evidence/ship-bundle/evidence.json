@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-onboarding-consent-promises.png",
+      "platform": "mobile-ios",
+      "description": "Consent step with the four plain privacy promises (Encrypted, Open source, Delete anytime, Not used for training) and a small 'Use a Different Account'.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-onboarding-permission-priming.png",
+      "platform": "mobile-ios",
+      "description": "One permission per screen: notification priming before the system prompt.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-onboarding-turn-on-omi.png",
+      "platform": "mobile-ios",
+      "description": "Turn on your Omi: press illustration before the iOS pairing sheet.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-onboarding-ios-pairing-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Pairing through Apple's AccessorySetupKit sheet (iOS 18+).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-onboarding-first-conversation.png",
+      "platform": "mobile-ios",
+      "description": "First conversation: free talk with hints, live transcript and voice-learning progress (device mic, phone fallback).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-voice-profile-page.png",
+      "platform": "mobile-ios",
+      "description": "The single voice-teaching page from Settings and the Home card, same view as onboarding.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-player-expanded-playing.png",
+      "platform": "mobile-ios",
+      "description": "Transcript player: the bar expands to two rows only while playing (back 15 s, pause, forward 15 s, tap-to-cycle speed).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-player-sliced-recording.png",
+      "platform": "mobile-ios",
+      "description": "A 32 s conversation cut from a longer recording: the waveform now spans the conversation, not the whole recording file.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-speaker-naming-voice-clips.png",
+      "platform": "mobile-ios",
+      "description": "Speaker naming with talk time and short voice clips to name people by voice.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-keep-audio-on-phone.png",
+      "platform": "mobile-ios",
+      "description": "New 'Keep audio on phone' setting: Last 7 days (up to 2 GB) or Always; new installs default to 7 days.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-on-the-way-not-uploading.png",
+      "platform": "mobile-ios",
+      "description": "Upload failures read as a real problem ('Uploads aren't going through ... safe on this phone'), never as catching up.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-device-catching-up-transfer.png",
+      "platform": "mobile-ios",
+      "description": "'Catching up' only while audio is moving off the pendant.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -256,11 +256,64 @@
         "twilio"
       ]
     },
+    "cursor": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "cursor"
+      ]
+    },
+    "windsurf": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "windsurf",
+        "codeium"
+      ]
+    },
+    "replit": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "replit"
+      ]
+    },
+    "cline": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "cline"
+      ]
+    },
+    "conductor": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "conductor"
+      ]
+    },
+    "opencode": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "opencode",
+        "open code"
+      ]
+    },
+    "codex": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "openai codex",
+        "codex"
+      ]
+    },
     "cognition": {
       "category": "saas",
       "annual": false,
       "aliases": [
-        "cognition"
+        "cognition",
+        "devin"
       ]
     },
     "ashby": {

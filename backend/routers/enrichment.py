@@ -278,6 +278,16 @@ def maintain(now: float) -> dict[str, int]:
         logger.error('event=provider_stt_held_sweep outcome=error exception_type=%s', type(error).__name__)
         counts['provider_stt_held_errors'] = 1
     try:
+        # Bootstrap for GPU-capacity overflow: the pump otherwise runs after provider deliveries, so
+        # with idle vendors this is what first fills their free slots (paced fleet-wide; never raises).
+        from utils.batch_pipeline.overflow_pump import maybe_pump
+
+        moved = maybe_pump().moved
+        if moved:
+            counts['provider_stt_overflow_moved'] = moved
+    except Exception as error:
+        logger.error('event=provider_stt_overflow_pump outcome=error exception_type=%s', type(error).__name__)
+    try:
         summary = summary_debt_repair.tick(now=now)
     except Exception as error:
         logger.error('event=summary_debt_repair outcome=error exception_type=%s', type(error).__name__)
