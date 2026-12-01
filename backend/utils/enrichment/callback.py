@@ -64,19 +64,11 @@ def enrich_conversation(
     from utils.sync import go_finalization
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
-    conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
+    force = user_selected or first_week_forced
+    conversation_data, go_completed = go_finalization.callback_source(uid, conversation_id, force=force)
     context = PROCESS_CONTEXT.get()
-    if conversation_data is not None and not python_owns_finalization(conversation_data):
-        if go_finalization.completed_revision(conversation_data):
-            if context is not None and not user_selected and not first_week_forced and REPAIR_CONTEXT.get() is None:
-                context['completed_go_revision'] = True
-            return sync_result('no_op', deserialize_conversation(conversation_data))
-        go_finalization.release_for_python(uid, conversation_id, conversation_data)
-        conversation_data = conversations_db.get_conversation(
-            uid, conversation_id, include_transcript_decode_status=True
-        )
-        if conversation_data is not None and not python_owns_finalization(conversation_data):
-            raise processing_hold.finalization_owner_deferral()
+    if go_completed and conversation_data is not None:
+        return sync_result('no_op', deserialize_conversation(conversation_data))
     if conversation_data and conversation_data.get('deleted') and conversation_data.get('sync_merged_into'):
         if context is not None:
             try:
@@ -137,9 +129,7 @@ def enrich_conversation(
         return sync_defer(context, 'open_live_target')
 
     # An ordinary retry for a settled Go revision has no new notes debt.
-    if go_finalization.completed_notes_for_current_revision(
-        uid, conversation_id, conversation_data, force=user_selected or first_week_forced
-    ):
+    if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
         return sync_result('no_op', deserialize_conversation(conversation_data))
 
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
@@ -173,7 +163,7 @@ def enrich_conversation(
                 raise SyncConversationPersistenceFenced('hold completion snapshot changed')
             context['hold_skipped'] = True
             return sync_result('no_op')
-        if hold_enabled and not user_selected and not first_week_forced and REPAIR_CONTEXT.get() is None:
+        if hold_enabled and not force and REPAIR_CONTEXT.get() is None:
             go_finalization.admit_ready_hold(uid, conversation_id, conversation_data)
         context['hold_snapshot'] = processing_hold.content_snapshot(conversation_data)
 
@@ -275,9 +265,7 @@ def enrich_conversation(
                 # sync_update means a previous enrichment, sync_intake or absence does not.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
             )
-    except (NotesHandbackUnavailable, ConversationEffectFenced) as error:
-        raise processing_hold.finalization_owner_deferral() from error
-    except FinalizationOwnedElsewhere as error:
+    except (NotesHandbackUnavailable, ConversationEffectFenced, FinalizationOwnedElsewhere) as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:
         if context is not None:

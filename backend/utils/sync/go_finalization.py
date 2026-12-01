@@ -13,7 +13,13 @@ import httpx
 from database import users as users_db
 from database._client import get_data_plane_firestore_client
 from database.conversation_effect_fence import require_active_account
-from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD, completed_go_handback
+from models.finalization_owner import (
+    CUSTODY_FIELD,
+    ENGINE_FIELD,
+    EPOCH_FIELD,
+    completed_go_handback,
+    python_owns_finalization,
+)
 from utils.byok import has_byok_keys
 from utils.rollout.go_finalization_admission import go_finalization_decision, record_admission
 from utils.sync import processing_hold
@@ -160,6 +166,26 @@ def completed_revision(row: dict) -> bool:
         and custody.get('fanout_status') == 'completed'
         and custody.get('go_fanout_sync_revision') == revision
     )
+
+
+def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dict | None, bool]:
+    """Return the current callback source and whether Go completed its revision."""
+    from database import conversations
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT, REPAIR_CONTEXT
+
+    row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
+    if row is None or python_owns_finalization(row):
+        return row, False
+    if completed_revision(row):
+        context = PROCESS_CONTEXT.get()
+        if context is not None and not force and REPAIR_CONTEXT.get() is None:
+            context['completed_go_revision'] = True
+        return row, True
+    release_for_python(uid, conversation_id, row)
+    row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
+    if row is not None and not python_owns_finalization(row):
+        raise processing_hold.finalization_owner_deferral()
+    return row, False
 
 
 def completed_notes_for_current_revision(uid: str, conversation_id: str, row: dict, *, force: bool = False) -> bool:
