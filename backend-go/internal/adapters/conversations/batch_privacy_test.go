@@ -53,6 +53,7 @@ func TestOrdinarySyncRotatesBatchPrivacyToken(t *testing.T) {
 }
 
 func TestOrdinarySyncRechecksTheBatchLaneBeforeWritingPrivacyDefaults(t *testing.T) {
+	t.Parallel()
 	for _, lane := range []string{"batch_live_v1", "batch_sync_v1"} {
 		t.Run(lane, func(t *testing.T) {
 			t.Parallel()
