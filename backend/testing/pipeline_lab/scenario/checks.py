@@ -194,6 +194,20 @@ def _paging_result(paging: Optional[Mapping[str, Any]]) -> tuple[bool, str]:
     return (not problems), (summary + ('; ' + ', '.join(problems) if problems else ''))
 
 
+def _recording_facts(check: Check, facts: Mapping[str, Any]) -> dict[str, Any]:
+    """What the run knows about one recording for the fields the check names: its fast-finish outcome and,
+    with STT routing on, what routing decided for it (``None`` for a field routing did not answer)."""
+    route = (facts.get('stt_routes') or {}).get(check.recording) or {}
+    known = {
+        'fast_finish': (facts.get('fast_finish') or {}).get(check.recording, 'none'),
+        'route': route.get('route'),
+        'route_reason': route.get('reason'),
+        'lid_probes': route.get('lid_probes'),
+        'gpu_refused': route.get('gpu_refused'),
+    }
+    return {key: known[key] for key in check.fields} if check.fields else {'fast_finish': known['fast_finish']}
+
+
 def evaluate(
     check: Check,
     snapshot: Sequence[Mapping[str, Any]],
@@ -206,9 +220,10 @@ def evaluate(
         ok, detail, _ = budgets.evaluate_budget(key, cap, facts.get('ops'))
         return CheckResult(check, ok, detail)
     if check.recording is not None:
-        have = (facts.get('fast_finish') or {}).get(check.recording, 'none')
-        want = check.fields.get('fast_finish')
-        return CheckResult(check, have == want, f'fast_finish={have!r}' + ('' if have == want else f' (want {want!r})'))
+        have = _recording_facts(check, facts)
+        wrong = {key: want for key, want in check.fields.items() if have.get(key) != want}
+        detail = ', '.join(f'{key}={have.get(key)!r}' for key in check.fields)
+        return CheckResult(check, not wrong, detail + (f' (want {wrong})' if wrong else ''))
     if check.finish_response is not None:
         taps = list(facts.get('finish_taps') or [])
         if len(taps) < check.finish_response:
@@ -240,8 +255,6 @@ def evaluate(
     if label is None:
         return CheckResult(check, False, 'the Finish cut no recording')
     holders = [c for c in live if label in c['recordings']]
-    if not holders:
-        return CheckResult(check, False, f'no conversation holds {label}')
     fields = dict(check.fields)
     if 'holders' in fields:
         want = fields.pop('holders')
@@ -249,6 +262,8 @@ def evaluate(
             return CheckResult(check, False, f'holders={len(holders)} (want {want})')
         if not fields:
             return CheckResult(check, True, f'{label} in {len(holders)} conversation(s)')
+    if not holders:
+        return CheckResult(check, False, f'no conversation holds {label}')
     misses = {c['handle']: _matches(c, fields) for c in holders}
     good = [handle for handle, miss in misses.items() if not miss]
     if good:
@@ -310,10 +325,7 @@ def actual_of(
     if check.budget is not None:
         return {'budget': check.budget[0], 'count': budgets.measured(facts.get('ops') or {}, check.budget[0])}
     if check.recording is not None:
-        return {
-            'recording': check.recording,
-            'fast_finish': (facts.get('fast_finish') or {}).get(check.recording, 'none'),
-        }
+        return {'recording': check.recording, **_recording_facts(check, facts)}
     if check.finish_response is not None:
         taps = list(facts.get('finish_taps') or [])
         return {'tap': taps[check.finish_response - 1] if len(taps) >= check.finish_response else None}

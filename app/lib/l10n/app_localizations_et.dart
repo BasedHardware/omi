@@ -8364,19 +8364,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get ifYouCancel => 'Kui tühistate:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Arveldusperioodi lõpus ei ole teil enam piiramatut juurdepääsu.';
+  String get cancelConsequenceNoAccess => 'Pilvetranskriptsioon on piiratud tasuta paketi kuutundidega.';
 
   @override
-  String get cancelConsequenceBattery => '7x suurem akukasutus (seadmes töötlemine)';
+  String get cancelConsequenceBattery => 'Pärast tasuta pilvetunde saad transkribeerida toetatud telefonis.';
 
   @override
-  String get cancelConsequenceQuality => '30% madalam transkriptsiooni kvaliteet (seadme mudelid)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundit töötlemisviivitust (seadme mudelid)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Ei suuda kõnelejaid tuvastada.';
+  String get cancelConsequenceSpeakers => 'Ei tunne teisi inimesi hääle järgi ära.';
 
   @override
   String get confirmAndCancel => 'Kinnita ja tühista';
@@ -14378,12 +14372,15 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Said $days päeva tasuta';
+    return 'Proovi Omi Pro\'d tasuta $days päeva';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days päeva Omi Pro meie kulul. Tuletame enne tasu võtmist meelde. Tühista igal ajal.';
+  String get trialUpsellCardNote => 'Alustamiseks lisa kaart. Täna sa midagi ei maksa.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days päeva pärast algab tasuline pakett allpool toodud hinnaga, kui sa enne ei tühista. Tühista: Seaded > Plaan ja kasutus.';
   }
 
   @override

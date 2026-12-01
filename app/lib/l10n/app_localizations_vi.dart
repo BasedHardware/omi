@@ -8372,19 +8372,14 @@ class AppLocalizationsVi extends AppLocalizations {
   String get ifYouCancel => 'Nếu bạn hủy:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Không còn truy cập không giới hạn khi kết thúc kỳ thanh toán.';
+  String get cancelConsequenceNoAccess => 'Chép lời trên đám mây bị giới hạn trong số giờ hằng tháng của gói miễn phí.';
 
   @override
-  String get cancelConsequenceBattery => 'Tiêu thụ pin gấp 7 lần (xử lý trên thiết bị)';
+  String get cancelConsequenceBattery =>
+      'Sau khi hết giờ đám mây miễn phí, bạn có thể chép lời trên điện thoại được hỗ trợ.';
 
   @override
-  String get cancelConsequenceQuality => 'Chất lượng phiên âm thấp hơn 30% (mô hình trên thiết bị)';
-
-  @override
-  String get cancelConsequenceDelay => 'Độ trễ xử lý 5-7 giây (mô hình trên thiết bị)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Không thể nhận dạng người nói.';
+  String get cancelConsequenceSpeakers => 'Không thể nhận ra người khác qua giọng nói.';
 
   @override
   String get confirmAndCancel => 'Xác nhận và hủy';
@@ -14385,12 +14380,15 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Bạn được nâng lên $days ngày miễn phí';
+    return 'Dùng thử Omi Pro miễn phí $days ngày';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days ngày Omi Pro miễn phí. Chúng tôi sẽ nhắc trước khi tính phí. Hủy bất cứ lúc nào.';
+  String get trialUpsellCardNote => 'Thêm thẻ để bắt đầu. Hôm nay bạn không phải trả gì.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Sau $days ngày, gói trả phí sẽ bắt đầu với giá bên dưới, trừ khi bạn hủy trước. Hủy trong Cài đặt > Gói & Mức sử dụng.';
   }
 
   @override

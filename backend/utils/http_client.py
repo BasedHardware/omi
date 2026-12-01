@@ -42,6 +42,11 @@ def _is_unsafe_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     mapped = getattr(ip, 'ipv4_mapped', None)
     if mapped is not None:
         ip = mapped
+    # 6to4 (2002::/16) and Teredo (2001::/32) embed an IPv4 target; judge that
+    # address too instead of relying on the runtime's is_private table.
+    embedded = getattr(ip, 'sixtofour', None) or (getattr(ip, 'teredo', None) or (None, None))[1]
+    if embedded is not None and _is_unsafe_ip(embedded):
+        return True
     if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NETWORK:
         return True
     return (
@@ -157,6 +162,43 @@ def safe_request_target(url: str) -> tuple[str, dict]:
     for anything private/loopback/link-local/reserved/unresolvable."""
     resolved_ip = assert_public_http_url(url)
     return pin_to_resolved_ip(url, resolved_ip)
+
+
+PINNED_FALLBACK_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout)
+
+
+async def safe_request_targets_async(url: str) -> list[tuple[str, dict]]:
+    """`safe_request_targets` with the blocking DNS lookup off the event loop."""
+    from utils.executors import db_executor, run_blocking
+
+    return await run_blocking(db_executor, safe_request_targets, url)
+
+
+async def pinned_request(
+    client: httpx.AsyncClient, method: str, url: str, *, headers: dict | None = None, **kwargs
+) -> httpx.Response:
+    """Request a developer-controlled URL (MCP server, chat tool, OAuth endpoint).
+
+    Raises UnsafeWebhookURLError when any resolved address is non-public. Otherwise
+    tries each checked address in order (falling through only on connect failures),
+    keeping the original Host and TLS SNI; redirects are never followed, since a
+    redirect could leave the checked address.
+    """
+    last_error: Exception | None = None
+    for pinned_url, pin in await safe_request_targets_async(url):
+        try:
+            return await client.request(
+                method,
+                pinned_url,
+                headers={**(headers or {}), **pin['headers']},
+                extensions=pin['extensions'],
+                follow_redirects=False,
+                **kwargs,
+            )
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
 
 
 def safe_request_targets(url: str) -> list[tuple[str, dict]]:

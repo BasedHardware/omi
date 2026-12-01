@@ -56,6 +56,10 @@ import 'package:omi/utils/platform/platform_manager.dart';
 // larger and its sync is active; counters isolate the remaining page scan.
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   @override
   BtDevice? get connectedDevice => null;
 

@@ -8389,19 +8389,13 @@ class AppLocalizationsSl extends AppLocalizations {
   String get ifYouCancel => 'Če prekličeš:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Na koncu obdobja zaračunavanja ne boš več imel neomejenega dostopa.';
+  String get cancelConsequenceNoAccess => 'Prepis v oblaku je omejen na mesečne ure brezplačnega paketa.';
 
   @override
-  String get cancelConsequenceBattery => '7-krat večja poraba baterije (obdelava na napravi)';
+  String get cancelConsequenceBattery => 'Po brezplačnih urah v oblaku lahko prepisujete na podprtem telefonu.';
 
   @override
-  String get cancelConsequenceQuality => '30 % nižja kakovost prepisovanja (modeli na napravi)';
-
-  @override
-  String get cancelConsequenceDelay => 'Zakasnitev obdelave 5-7 sekund (modeli na napravi)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Ne moreš prepoznati govorcev.';
+  String get cancelConsequenceSpeakers => 'Ne more prepoznati drugih ljudi po glasu.';
 
   @override
   String get confirmAndCancel => 'Potrdi in prekliči';
@@ -14412,12 +14406,15 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Dobil si $days dni brezplačno';
+    return 'Preizkusi Omi Pro brezplačno $days dni';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dni Omi Pro na naš račun. Opomnimo te pred plačilom. Prekliči kadarkoli.';
+  String get trialUpsellCardNote => 'Za začetek dodaj kartico. Danes ne plačaš nič.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Po $days dneh se začne plačljivi načrt po spodnji ceni, razen če prej prekličeš. Prekliči v »Nastavitve > Načrt in uporaba«.';
   }
 
   @override

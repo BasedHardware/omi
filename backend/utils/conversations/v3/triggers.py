@@ -8,8 +8,15 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from google.api_core.exceptions import NotFound
+
 from config import reliability_experiments
-from config.conversations_v3 import SPEECH_LANDED_FIELD, conversations_v3_enabled, v3_intake_held_out
+from config.conversations_v3 import (
+    SPEECH_LANDED_FIELD,
+    conversations_v3_enabled,
+    settle_older_enabled,
+    v3_intake_held_out,
+)
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
@@ -100,7 +107,11 @@ def queue(kind=None):
     return base + handoff.SUFFIXES[kind] if kind else base
 
 
-def enqueue(uid, *, at=None, manual_end_id=None, native_manual_ready=None, native_rearm=False, wake_key=None):
+def enqueue(
+    uid, *, at=None, manual_end_id=None, native_manual_ready=None, native_rearm=False, wake_key=None, settlement=False
+):
+    if settlement and not settle_older_enabled(uid):
+        return  # #26771 is off for this owner: no settlement wake is dispatched, as on main
     # A fractional silence deadline must have elapsed when reconcile runs.
     # Truncating can wake it early and defer a finished group for another minute.
     scheduled = math.ceil(at.timestamp()) if at is not None else int(datetime.now(timezone.utc).timestamp())
@@ -118,6 +129,11 @@ def enqueue(uid, *, at=None, manual_end_id=None, native_manual_ready=None, nativ
         # A live task may already have completed in this minute. Its retained
         # Cloud Tasks name must not swallow the user's later explicit close.
         task_id += '-end-' + hashlib.sha256(manual_end_id.encode()).hexdigest()[:32]
+    elif settlement:
+        # A normal wake in this minute can run before the deadline. Coalesce settlement wakes
+        # only at the same delivery second, including across repeated builder passes.
+        task_id = f'{prefix}-settle-{scheduled}'
+        payload['trigger'] = 'settlement_deadline'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]
@@ -144,6 +160,7 @@ def enqueue(uid, *, at=None, manual_end_id=None, native_manual_ready=None, nativ
         and at is None
         and not manual_end_id
         and native_manual_ready is None
+        and not settlement
         and not wake_key
         and reliability_experiments.enabled('instant_live_text', uid)
     ):
@@ -157,8 +174,8 @@ def enqueue(uid, *, at=None, manual_end_id=None, native_manual_ready=None, nativ
             logger.info('event=v3_wake action=late_follow_up outcome=enqueued')
 
 
-def _stage_task_id(stage, uid, cid, stamp):
-    slot = int(datetime.now(timezone.utc).timestamp()) // STAGE_NAME_SLOT_SECONDS
+def _stage_task_id(stage, uid, cid, stamp, *, slot_seconds=STAGE_NAME_SLOT_SECONDS):
+    slot = int(datetime.now(timezone.utc).timestamp()) // slot_seconds
     owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
     conversation = hashlib.sha256(cid.encode()).hexdigest()[:16]
     return f'conversations-v3-{stage}-{owner}-{conversation}-{stamp}-{slot}'
@@ -191,20 +208,44 @@ def enqueue_summary(uid, row, *, user_ended=False):
     )
 
 
-def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None):
+def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None, redrive=False):
     """One task that extracts one conversation's memories. Raises when the task cannot be created.
 
     Its own route: a revision that predates the split cannot do this stage, so it answers 404 and the
     queue retries the task on a revision that can. ``retry_at`` schedules a later try for an extraction
     that could not be started on the memory queue and did not finish in the caller's task; it goes to
-    the builder queue, which always exists.
+    the builder queue, which always exists. The sweep uses a separate name so an exhausted delivery's
+    retained task name cannot suppress redrive. If the memory queue is missing, the sweep sends the
+    same named task to the builder queue.
     """
     stamp = f'{str(content_hash or "")[:16] or "none"}-{int(attempts or 0)}'
+    url = task_base() + MEMORY_PATH
+    payload = {'uid': uid, 'cid': cid}
+    if redrive:
+        task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp + '-redrive', slot_seconds=600)
+        try:
+            created = enqueue_named_task(queue(handoff.MEMORY), url, task_id, payload)
+        except NotFound:
+            created = enqueue_named_task(queue(), url, task_id, payload)
+            if created:
+                record_fallback(
+                    component='conversations_v3',
+                    from_mode='stage_queue',
+                    to_mode='builder_queue',
+                    reason='enqueue_failed',
+                    outcome='recovered',
+                )
+                metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redrive_fallback').inc())
+            return created
+        if created:
+            metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redriven').inc())
+        return created
+    task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry')
     return enqueue_named_task(
         queue(handoff.MEMORY if retry_at is None else None),
-        task_base() + MEMORY_PATH,
-        _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry'),
-        {'uid': uid, 'cid': cid},
+        url,
+        task_id,
+        payload,
         **({} if retry_at is None else {'schedule_at': math.ceil(retry_at.timestamp())}),
     )
 

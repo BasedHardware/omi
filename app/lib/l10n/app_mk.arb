@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Нема да го имаш неограничениот пристап на крајот на твојот период на плаќање.",
+    "cancelConsequenceNoAccess": "Транскрипцијата во облак е ограничена на месечните часови од бесплатниот план.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x повеќе потрошување на батерија (обработка на уредот)",
+    "cancelConsequenceBattery": "По бесплатните часови во облак, можете да транскрибирате на поддржан телефон.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% пониска квалитет на транскрипција (модели на уредот)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 секунда задержување при обработка (модели на уредот)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Не може да ги идентификува говорниците.",
+    "cancelConsequenceSpeakers": "Не може да препознае други луѓе по гласот.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -11783,8 +11775,9 @@
     "deviceOnboardingAskNowTitle": "Постави го прашањето",
     "deviceOnboardingAskNowSubtitle": "Кажете го гласно. Omi слуша.",
     "deviceOnboardingPressAgainHint": "Готово? Притиснете го копчето повторно за да испратите.",
-    "trialUpsellTitle": "Добивте {days} дена бесплатно",
-    "trialUpsellBody": "{days} дена Omi Pro на наша сметка. Ќе ве потсетиме пред наплата. Откажете кога сакате.",
+    "trialUpsellTitle": "Пробајте го Omi Pro бесплатно {days} дена",
+    "trialUpsellCardNote": "Додајте картичка за да започнете. Денес не плаќате ништо.",
+    "trialUpsellRenewalTerms": "По {days} дена почнува платениот план по цената подолу, освен ако не откажете претходно. Откажете во „Поставки > План и користење“.",
     "trialUpsellClaim": "Земи проба од {days} дена",
     "settingsUpgradeTrialSubtitle": "Започнете бесплатна проба од {days} дена",
     "pairingPowerOnTitle": "Вклучете го Omi",

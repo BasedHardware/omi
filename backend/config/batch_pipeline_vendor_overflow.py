@@ -13,6 +13,7 @@ Read per call, never snapshotted at import. Malformed or out-of-range numbers ke
 import math
 import os
 
+from config.batch_pipeline import Priority
 from config.refactor_switches import default_on as rollout_default_on
 
 ENTER_SECONDS_DEFAULT = 1200.0
@@ -23,11 +24,25 @@ MIN_READY_UNITS_MAX = 100000
 
 
 def overflow_enabled() -> bool:
-    """Vendor overflow kill switch (unset is on). False keeps every capable unit on GPU (the pump stops)."""
+    """Vendor overflow kill switch (unset is on). False stops deferred and Sync admission overflow."""
     return rollout_default_on(
         'BATCH_VENDOR_OVERFLOW_ENABLED',
         os.getenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true').strip().lower() != 'false',
     )
+
+
+def overflow_priorities() -> frozenset[int]:
+    """Priorities eligible for vendor overflow; malformed lists keep FRESH only.
+
+    FRESH is always included. Read at admission so expanding beyond FRESH requires an explicit config.
+    """
+    default = frozenset({int(Priority.FRESH)})
+    names = {priority.name.lower(): int(priority) for priority in Priority}
+    tokens = os.getenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', '').strip().lower().split(',')
+    tokens = [token.strip() for token in tokens]
+    if any(token not in names for token in tokens):
+        return default
+    return default | frozenset(names[token] for token in tokens)
 
 
 def legacy_capacity_fallback_enabled() -> bool:

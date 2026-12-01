@@ -209,7 +209,8 @@ from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
-from utils.conversations.v3 import summary_wake as v3_summary_wake
+from utils.conversations.v3 import end_title as v3_end_title
+from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3.finish import finish_live_window
@@ -764,7 +765,7 @@ def process_in_progress_conversation(
         if response is None or getattr(response.conversation, 'tile_state', None) != 'writing':
             v3_manual_cuts.wake(uid, cut_id)
         if response is not None:
-            return response
+            return v3_end_title.answer(uid, cut_id, response, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
         raise HTTPException(status_code=404, detail="Conversation in progress not found")
     v3_manual_cuts.wake(uid, cut_id)
 
@@ -777,9 +778,10 @@ def process_in_progress_conversation(
         # (upload mode), but the cut above is stored. Answer with the conversation it ended, or mark the End
         # accepted when none has landed yet, instead of "this recording is still in progress". With no
         # stored cut (off, not on v3, or the store failed) this returns the baseline answer untouched.
-        return v3_end_answer.answer(
+        answered = v3_end_answer.answer(
             uid, cut_id, finalized, request.live_conversation_id if request else None, response=response
         )
+        return v3_end_title.answer(uid, cut_id, answered, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
 
     conversation = deserialize_conversation(conversation)
 
@@ -3516,6 +3518,7 @@ async def wait_for_conversation_summary(
     # Experiment fast_end_feedback. For an account it is off for, the path answers as an unknown route does.
     await reliability_experiments.warm(uid)
     if not v3_summary_wake.enabled(uid):
+        v3_metrics.observe_summary_wait(until, 'off')
         raise HTTPException(status_code=404, detail='Not Found')
 
     def read_visible():
@@ -3531,9 +3534,12 @@ async def wait_for_conversation_summary(
 
     _, state = await v3_summary_wake.wait(uid, conversation_id, read, disconnected, until=until)
     response.headers['X-Omi-Summary-Wait'] = state
-    return await run_blocking(
+    detail = await run_blocking(
         db_executor, lambda: get_conversation_by_id(conversation_id, None, None, uid, False, None, None, None)
     )
+    # A summary wait can expire with an outline on the row. The header still describes the row.
+    v3_metrics.observe_summary_wait(until, 'timeout' if until == 'summary' and state == 'outline' else state)
+    return detail
 
 
 @router.get(

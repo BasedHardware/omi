@@ -489,7 +489,9 @@ def observe_request_rejection(
 
 def observe_accounting_event(event: AccountingEvent, *, delivery: str) -> None:
     """Observe accounting delivery without user, request, or model labels."""
-    delivery_label = delivery if delivery in {'written', 'duplicate', 'failed', 'dropped'} else 'unknown'
+    delivery_label = (
+        delivery if delivery in {'written', 'duplicate', 'failed', 'dropped', 'account_deleted'} else 'unknown'
+    )
     ACCOUNTING_EVENTS_TOTAL.labels(
         api_surface=_bounded(event.api_surface),
         provider=_bounded(event.provider),

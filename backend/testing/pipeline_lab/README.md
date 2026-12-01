@@ -194,7 +194,8 @@ answered: `outcome`, `titled`, `has_notes`, `discarded`, `recordings`), `queue` 
 loopback counts: `created`, `ran`, `retries`, `refused`, `dropped`) or `home_paging` (`visible_once`:
 Home paged to its end shows every visible conversation once). Each row is optionally checked at an instant
 (`at`; its verdict evidence is what that instant saw: `result.json` `checkpoints` keep each one's facts) and
-named (`label`). Every field of one row must hold for the same conversation.
+named (`label`). Use `holders: 0` to check that no conversation owns the recording at that instant.
+Use an empty `speech` list to script audio that resolves without words.
 `expected_failure: {"reason", "checks": [labels], "strict": true}` marks a known bug; the fix PR deletes it.
 
 **Queues, switches and failures.** By default a loopback queue has no limit, a task takes no time and a failed
@@ -445,6 +446,7 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `finish_next_opens_before_close` | a pendant pause: the next recording opens before the current one closes, then Finish | SCA-4385 class |
 | `finish_after_second_close` | A closes, B closes two minutes later, then Finish must finish B, not A's still-live window | #26288, SCA-4434 |
 | `reconnect_successor_lands_late` | a reconnect mid-speech: the next recording's transcript lands 11 minutes later and joins the open conversation, with no notes before it lands | #26749 |
+| `sync_files_after_newer_speech` | device sync uploads an older talk as two files. The newer card locks between arrivals, and the older talk stays off Home until its extended deadline | v3 device-sync split |
 | `finish_on_visible_conversation` | Finish on a closed conversation already on Home: a 404, and Home keeps its title and notes | #26241, #26242 |
 | `finish_double_tap` | two Finish taps: one conversation, one fast-finish STT call | #26208 |
 | `finish_no_closed_recording` | Finish with nothing to finish does not cut the next recording | #26288 |
@@ -455,6 +457,7 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `speaker_owner_and_person_finish` | real voices (public LibriSpeech): the owner and an enrolled person, Finish while capturing; owner and person named, attribution high (`receipts: processed`) | speaker scenarios |
 | `speaker_owner_absent` | an enrolled person and a stranger, the owner silent: no word labelled as the owner, the person named, the stranger unnamed (`receipts: processed`) | speaker scenarios |
 | `speaker_partial_final_pass_keeps_voices` | three voices with short turns; the final pass ends partial (diarizer-gap words) and the conversation stays `resolved` on the resolver's voice ids | `BATCH_FINAL_PASS_KEEP_RESOLVED_ON_PARTIAL_ENABLED` |
+| `stt_route_declared_unsupported_language_vendor`, `stt_route_declared_unsupported_language_gpu_refused` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. Rule on: the vendor has the upload from admission, no probe. Rule off: one probe, refused on the GPU (the lab pins the route, not the recovery wait). Synthetic audio, inputs and language answer | `declared_unsupported_language_route` |
 
 Turning a production incident into a scenario: [scenario/IMPORTER.md](scenario/IMPORTER.md).
 
@@ -465,11 +468,26 @@ differently transcribe identically. With `OMI_PIPELINE_LAB_STT_ROUTING=product` 
 `stt_routing/routing.py` routes each recording with production's own decisions under that arm's env
 (production profile, then scenario env, then arm env): `batch_admission_language`, the sampled LID
 (`probe_wav` + `LanguageDecision.parakeet_safe`) and `get_prerecorded_service` for the legacy path. The
-recording then plays the cassette of the engine chosen. Capacity fallback and legacy modes other than `on`
-are not modelled (see the module's table).
+recording then plays the cassette of the engine chosen. Capacity fallback is not modelled (see the module's
+table).
 
-- `OMI_PIPELINE_LAB_STT_ROUTING_INPUTS`: a private JSON file with the user fields routing reads and each
-  label's conversation fields (`{"user", "conversations", "default_conversation"}`).
+- `OMI_PIPELINE_LAB_STT_ROUTING_INPUTS`: a JSON file with the user fields routing reads, each label's
+  conversation fields and the owner's legacy sync mode (`{"user", "conversations", "default_conversation",
+  "legacy_sync"}`). Real inputs are private (a path outside Git); a committed scenario names a synthetic file
+  under `scenario/fixtures/stt_routing/`, relative to `backend/`.
+- `legacy_sync` is `on` by default. With `draining` or `dark` nothing is refused to legacy: the upload is
+  admitted and routed once from its declared language, as intake does. A known language Parakeet cannot serve
+  goes to the vendor when it is admitted (`route_reason` `vendor:unsupported_language`, no probe). Anything
+  else goes to the GPU; a `multi` upload there is probed once and, when the frozen verdict is not Parakeet's,
+  the worker refuses it and a vendor transcribes it only after recovery (`gpu_refused:unsupported_language`).
+  The refusal and the recovery are a label on the route: the lab does not model how long they take, so the
+  words still land at the scripted `transcript_at`. The experiment `declared_unsupported_language_route` is
+  read from the arm's `OMI_RELIABILITY_EXPERIMENTS`.
+- A `recording` expectation can pin what routing decided: `route`, `route_reason`, `lid_probes`,
+  `gpu_refused` (see `scenario/spec.py`). Scenarios `stt_route_declared_unsupported_language_vendor` and
+  `stt_route_declared_unsupported_language_gpu_refused` are the experiment on and off for one upload.
+- A committed synthetic LID answer for committed synthetic audio lives under `scenario/fixtures/lid/`
+  (`<sha256 of the probe WAV>.json`); it is read when the lab root has no recorded answer for that probe.
 - `OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`: JSON mapping a route (`parakeet`, `multilingual`) to the cassette pin
   that stands in for it, e.g. `parakeet_local` for production's GPU Parakeet.
 - Legacy uploads keep each fixed piece's selected provider, model, and language. A route mapping supplies the
@@ -483,7 +501,8 @@ are not modelled (see the module's table).
   in production) are classified locally by `stt_routing/self_lid.py` under `OMI_PIPELINE_LAB_MLX_PYTHON` (a
   venv with `mlx-whisper`) and cached under `<lab root>/self_lid/`. Every engine's cassettes are recorded
   beforehand, one pinned `record-*` pass per engine.
-- Metric `stt_routing` (`stt_routing/compare_metrics.py`): recordings and audio per route, LID probes, and with
+- Metric `stt_routing` (`stt_routing/compare_metrics.py`): recordings and audio per route, LID probes,
+  recordings a GPU worker refuses and recordings sent to the vendor at admission, and with
   `OMI_PIPELINE_LAB_STT_REFERENCE` (a private per-audio reference, never an arm's own detector) the
   unsupported-language speech each arm sent to Parakeet.
 
@@ -652,6 +671,15 @@ FS_PORT=8296 REDIS_PORT=6392 SMOKE_MODULE=testing.pipeline_lab.v3.smoke \
 
 `test_pipeline_lab_integration_e2e.py` drives the CLI end to end on a synthetic snapshot with
 the fake engine; the smoke runs the real product chain against a Firestore emulator.
+
+For concurrent day replays on one emulator stack, export a different
+`OMI_PIPELINE_LAB_PROJECT_ID` (beginning with `demo-`) and
+`OMI_PIPELINE_LAB_REDIS_DB` in each replay process. Both processes can use the
+same Firestore and Redis ports. Each replay resets its lab user's state before
+seeding the day, so reserve each project and database until its replay exits.
+For a base/head timing comparison, launch each command from its own revision's
+`backend/`: the launcher supplies the lab harness and `--ref` selects the
+product code.
 
 ## Runbook: replay a real day (lead, on the lab host)
 

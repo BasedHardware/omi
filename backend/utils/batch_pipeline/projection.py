@@ -42,7 +42,7 @@ from database.batch_pipeline_projection import ProjectionBlocked, ProjectionRepl
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim
-from utils.batch_pipeline import capture_latency, frame_outcomes
+from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE as PROJECTION_HEAD_BLOCK_TYPE
 from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_SINCE
 from database.batch_pipeline_projection_protocol import normalized_binding
@@ -1270,6 +1270,7 @@ class Projector:
                         receipt = receipt_box[0]
                         record_labels(assigned[2])
                         capture_latency.observe(item, binding.owner_id, self.clock(), job)
+                        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the
@@ -1477,7 +1478,22 @@ class Projector:
         recovered: str | None = None,
         limit: int = OWNER_CHAIN_LIMIT,
         budget_seconds: float = OWNER_CHAIN_SECONDS,
+        origin: str = 'other',
     ) -> list[str]:
+        """The follow-ups of ``walk_owner``: what every caller but a counted wake needs."""
+        return self.walk_owner(
+            owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds, origin=origin
+        ).followups
+
+    def walk_owner(
+        self,
+        owner_id: str,
+        *,
+        recovered: str | None = None,
+        limit: int = OWNER_CHAIN_LIMIT,
+        budget_seconds: float = OWNER_CHAIN_SECONDS,
+        origin: str = 'other',
+    ) -> Walk:
         """Walk one owner's result log forward from its projection watermark.
 
         A recovered unit commits at the log tail, behind successors the global
@@ -1489,8 +1505,14 @@ class Projector:
         plus their contents' persisted, not-yet-ready siblings, grouped by
         content with the ``recovered`` unit's content first. With the owner
         drain on, an owner the wake left unfinished is handed to the drain.
+
+        ``origin`` names what asked for the walk on the commit-to-text series
+        (``commit_to_text.PATHS``). The whole ``Walk`` is returned so a caller
+        can tell a busy owner claim (``stop == 'claim_busy'``) from a chain
+        with nothing left to write.
         """
-        walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds)
+        with commit_to_text.walk_origin(origin):
+            walk = self._walk(owner_id, recovered=recovered, limit=limit, budget_seconds=budget_seconds)
         if walk.more and owner_drain_enabled():
             self.request_drain(owner_id, reason='targeted_wake')
         logger.info(
@@ -1499,16 +1521,17 @@ class Projector:
             len(walk.followups),
             walk.stop or 'end',
         )
-        return walk.followups
+        return walk
 
     def drain_step(self, owner_id: str, budget_seconds: float, *, prefetch=None) -> Walk:
         """One bounded, claim-holding step of the owner drain (blocking).
 
         ``prefetch`` is the drain turn's read-ahead, kept across its steps.
         """
-        return self._walk(
-            owner_id, recovered=None, limit=OWNER_DRAIN_STEP_ROWS, budget_seconds=budget_seconds, prefetch=prefetch
-        )
+        with commit_to_text.walk_origin('drain'):
+            return self._walk(
+                owner_id, recovered=None, limit=OWNER_DRAIN_STEP_ROWS, budget_seconds=budget_seconds, prefetch=prefetch
+            )
 
     def chain_prefetch(self, owner_id: str):
         """A read-ahead for one owner's chain, or None when switched off."""
@@ -1771,6 +1794,8 @@ class Projector:
         followups = list(dict.fromkeys(sid for group in ordered + list(groups.values()) for sid in group))
         return Walk(followups, advanced, more, stop, blocked_head, tuple(eager_followups))
 
+    # Every row this pass writes itself, on its page or on a chain it walks, is the scan's.
+    @commit_to_text.walk_origin('sweep')
     def sweep(self, limit: int | None = None) -> dict[str, int]:
         """Bounded durable-log recovery; no in-memory callback is an outbox."""
         from database.batch_pipeline_privacy import BatchPrivacyBlocked

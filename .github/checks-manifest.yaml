@@ -214,7 +214,7 @@ checks:
     reason: "#13663: the Redis-stored transcript segment buffer must be parsed with ast.literal_eval, never eval(), so a non-literal stored value cannot execute as code"
   - id: plugin-oauth-error-params-escaped-tests
     command: ["python3", "plugins/test_oauth_error_params_escaped.py"]
-    triggers: ["plugins/test_oauth_error_params_escaped.py", "plugins/omi-dropbox-app/**", "plugins/omi-notion-app/**", "plugins/omi-ms365-app/**"]
+    triggers: ["plugins/test_oauth_error_params_escaped.py", "plugins/omi-dropbox-app/**", "plugins/omi-notion-app/**"]
     lanes: ["local", "ci"]
     reason: "OAuth callback error params were rendered raw into HTML on dropbox/ms365/notion"
   - id: whoop-measurements-tests
@@ -229,7 +229,7 @@ checks:
     reason: "#15118: guard weekly summary uncalculated scores and sanitize date parameters"
   - id: plugin-remaining-apps-uid-reflection-tests
     command: ["python3", "plugins/test_uid_reflection_remaining_apps.py"]
-    triggers: ["plugins/omi-dropbox-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-hive-app/**", "plugins/omi-ms365-app/**", "plugins/omi-shipbob-app/**", "plugins/omi-shopify-app/**", "plugins/omi-linear-app/**", "plugins/test_uid_reflection_remaining_apps.py", ".github/checks-manifest.yaml"]
+    triggers: ["plugins/omi-dropbox-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-hive-app/**", "plugins/omi-linear-app/**", "plugins/test_uid_reflection_remaining_apps.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the client-controlled uid query param was reflected raw into HTML form actions, hrefs, hidden input values, and redirect URLs across the remaining plugin apps; a quote broke the attribute (reflected XSS) and a bare & or # corrupted the next hop"
   - id: gcal-null-params-tests
@@ -282,16 +282,6 @@ checks:
     triggers: ["plugins/omi-linear-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#13920: tool_list_my_issues and tool_list_recent_issues interpolated limit and team into GraphQL text, so null/string/over-cap limits produced malformed queries and crafted team keys could inject GraphQL; limits must be coerced and inputs bound as variables"
-  - id: ms365-calendar-pagination-tests
-    command: ["python3", "plugins/omi-ms365-app/test_calendar_pagination.py"]
-    triggers: ["plugins/omi-ms365-app/**"]
-    lanes: ["local", "ci"]
-    reason: "list_upcoming read one calendarView page and ignored @odata.nextLink, so a window with more than 50 events silently dropped every later event"
-  - id: ms365-services-hardening-tests
-    command: ["python3", "plugins/omi-ms365-app/test_services_hardening.py"]
-    triggers: ["plugins/omi-ms365-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "Graph null collections and HTTP-date Retry-After crashed mail/teams/sharepoint/calendar tools (#14247)"
   - id: file-tools-sanitization-tests
     command: ["python3", "backend/tests/unit/test_file_tools_sanitization.py"]
     triggers: ["backend/utils/retrieval/tools/file_tools.py", "backend/tests/unit/test_file_tools_sanitization.py", ".github/checks-manifest.yaml"]
@@ -973,22 +963,16 @@ checks:
     reason: "CV1 DFU stale iOS bonds surface as CB error 14; native reconnect must classify pairing_lost reliably"
   - id: ios-native-probe-compile
     command: ["python3", "app/ios/test/phone_mic_probe/build.py", "--check"]
-    triggers: ["app/ios/Runner/PhoneMic/**", "app/ios/test/phone_mic_probe/**", "app/ios/test/audio_interruption_driver/**", "app/lib/services/devices/models.dart", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/test/phone_mic_probe/**", "app/ios/test/audio_interruption_driver/**", "app/lib/services/devices/models.dart", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "the native diagnostic app must compile with real UIKit/CoreBluetooth dependencies even when agents have no iPhone or signing identity"
-  - id: ios-phone-mic-lifecycle-replay
-    command: ["ruby", "app/ios/test/phone_mic_lifecycle_replay_test.rb"]
-    triggers: ["app/ios/Runner/PhoneMic/**", "app/ios/test/phone_mic_lifecycle_replay_test.*", "app/ios/test/phone_mic_probe/**", "app/test/fixtures/phone_mic_native_events/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    platforms: ["macos"]
-    reason: "native capture changes must preserve foreground continuity, interruption recovery, and stale-frame rejection without requiring a physical iPhone"
   - id: ios-batch-audio-energy
     command: ["ruby", "app/ios/test/batch_audio_energy_test.rb"]
-    triggers: ["app/ios/Runner/Batch/BaseBatchAudioWriter.swift", "app/ios/Runner/Batch/BatchAudioWriter.swift", "app/ios/Runner/PhoneMic/PhoneMicBatchAudioWriter.swift", "app/ios/test/batch_audio_energy_test.*", "app/test/fixtures/capture_policy.json", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/Runner/Batch/BaseBatchAudioWriter.swift", "app/ios/Runner/Batch/BatchAudioWriter.swift", "app/ios/test/batch_audio_energy_test.*", "app/test/fixtures/capture_policy.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
-    reason: "c04b703719 writes each native batch frame in two calls; 370b1045a0 rereads saved phone location each append; exercise those production writers while preserving frame durability and metadata freshness"
+    reason: "c04b703719 writes each native batch frame in two calls; exercise the production writer while preserving frame durability and metadata freshness"
   - id: deferred-work-markers
     command: ["python3", ".github/scripts/deferred-work-marker-count.py", "--changed-files", "{changed_files}", "--base", "{base}", "--check-new"]
     triggers: ["all"]
@@ -1309,6 +1293,11 @@ checks:
     triggers: [".github/workflows/desktop-windows-ci.yml", ".github/scripts/test_desktop_windows_ci_contract.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR #11447: Linux Electron package smoke retries transient postinstall downloads without masking persistent failures"
+  - id: firestore-schema-queue-tests
+    command: ["python3", ".github/scripts/test_firestore_schema_queue.py"]
+    triggers: [".github/workflows/gcp_firestore_indexes.yml", ".github/scripts/check-deployment-concurrency.py", ".github/scripts/test_firestore_schema_queue.py", "backend/scripts/firestore_workflow_policy.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-2225: push reconcile 43613610960 held the production schema queue for three hours ahead of the release owner's pinned dispatch; local validation must not reserve writer concurrency, and all schema writers must retain matching noncancelling environment locks"
   - id: main-push-ci-economy-contract
     command: ["python3", ".github/scripts/test_main_push_ci_economy.py"]
     triggers: [".github/workflows/backend-checks.yml", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-checks.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/workflows/repo-checks.yml", ".github/workflows/web-checks.yml", ".github/workflows/gcp_backend.yml", ".github/workflows/gcp_firestore_indexes.yml", ".github/workflows/main_nightly_full.yml", ".github/workflows/release-eligibility.yml", ".github/scripts/test_main_push_ci_economy.py", ".github/checks-manifest.yaml"]
@@ -1424,6 +1413,12 @@ checks:
     triggers: [".github/workflows/desktop-swift-ci.yml", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", "scripts/pre_push_ci_prediction.py", ".github/scripts/test_desktop_manifest_routes.py"]
     lanes: ["local", "ci"]
     reason: "#9843 Ticket 02: macOS-only manifest checks must have an executable CI route"
+  - id: checkout-currency-format
+    command: ["python3", "backend/scripts/generate_checkout_currency_format.py", "--check"]
+    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "PR #26074 review: on Node 26 (ICU 78) the shared Checkout display table renders HUF, COP, IDR, PKR and RSD differently, so an unpinned regeneration would silently change the app's price strings and the server's table validation"
   - id: desktop-swift-generated-dtos
     command: ["python3", "backend/scripts/generate_swift_openapi_types.py", "--check"]
     triggers: ["desktop/macos/Desktop/Sources/Generated/**/*.generated.swift", "docs/api-reference/app-client-openapi.json", "backend/scripts/generate_swift_openapi_types.py"]
@@ -1801,11 +1796,6 @@ checks:
     triggers: ["plugins/db.py", "plugins/test_db.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "eval in get_upsert_segment_to_transcript_plugin executed arbitrary python code from Redis transcript buffer; literal_eval prevents code execution"
-  - id: plugin-mentor-session-auth-tests
-    command: ["bash", "scripts/run-plugin-mentor-session-auth-tests.sh"]
-    triggers: ["plugins/basic/mentor.py", "plugins/basic/mentor_webhook_auth.py", "plugins/test_mentor_session_auth.py", "scripts/run-plugin-mentor-session-auth-tests.sh", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "POST /mentor trusted client session_id for the shared Redis transcript buffer without auth, so callers could read or poison another user's buffer"
   - id: plugin-sdk-model-tests
     command: ["bash", "scripts/run-plugin-sdk-tests.sh"]
     triggers: ["plugins/omi-plugin-sdk/**", "scripts/run-plugin-sdk-tests.sh", ".github/checks-manifest.yaml"]
@@ -1921,16 +1911,6 @@ checks:
     triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "twitter_api_request returns None on a failed token refresh or request exception; the chat tools called .get on it, so users saw \"'NoneType' object has no attribute 'get'\", and unlike/delete guarded with `if result and` so a failed call still reported the tweet as unliked or deleted"
-  - id: ms365-tool-dispatch-tests
-    command: ["python3", "plugins/omi-ms365-app/test_tool_dispatch.py"]
-    triggers: ["plugins/omi-ms365-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "the ms365 dispatcher read tool parameters from body.args, which the Omi backend never sends, so every tool with a required parameter answered HTTP 400 and optional parameters were dropped; the suite drives the real dispatcher with the backend's flat envelope"
-  - id: ms365-input-coercion-tests
-    command: ["python3", "plugins/omi-ms365-app/test_input_coercion.py"]
-    triggers: ["plugins/omi-ms365-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#15116: normalize recipient inputs and safely coerce date range parameters"
   - id: wikipedia-request-boundary-tests
     command: ["python3", "plugins/omi-wikipedia-app/test_request_boundary.py"]
     triggers: ["plugins/omi-wikipedia-app/**", ".github/checks-manifest.yaml"]
@@ -1946,31 +1926,11 @@ checks:
     triggers: ["plugins/omi-crossref-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#14523: resolver URLs with encoded DOI path characters, query strings, or fragments must normalize to one validated DOI before Crossref lookup"
-  - id: shipbob-create-wro-disambiguation-tests
-    command: ["python3", "plugins/omi-shipbob-app/test_create_wro_disambiguation.py"]
-    triggers: ["plugins/omi-shipbob-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#13997: create_wro and get_inventory returned the first item whose name contained the caller's or was contained by it, so a receiving order could be opened against a different SKU than the one named and still report success; the suite existed on main with no lane running it"
   - id: open-library-robustness-tests
     command: ["python3", "plugins/omi-open-library-app/test_robustness_and_null_guards.py"]
     triggers: ["plugins/omi-open-library-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "guard null author and publisher collections against TypeError, handle string list metadata, disallow boolean limits, and reject non-dict payloads"
-  - id: shopify-app-limit-input-tests
-    command: ["python3", "plugins/omi-shopify-app/test_limit_inputs.py"]
-    triggers: ["plugins/omi-shopify-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#13946: ensure omitted or malformed limit inputs are coerced safely without TypeError"
-  - id: shopify-robustness-and-null-guards-tests
-    command: ["python3", "plugins/omi-shopify-app/test_robustness_and_null_guards.py"]
-    triggers: ["plugins/omi-shopify-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#15122: guard null analytics metrics, list error responses, and discount code attributes against unhandled TypeError and AttributeError"
-  - id: shopify-error-handling-tests
-    command: ["python3", "plugins/omi-shopify-app/test_error_handling.py"]
-    triggers: ["plugins/omi-shopify-app/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "the shared shopify_api_request helper and all six chat-tool handlers returned str(e) verbatim, reflecting internal socket errors, filesystem paths and provider details to the OMI backend and chat clients; the suite drives the real handlers against raising seams and asserts no exception text reaches a response"
   - id: hive-app-tests
     command: ["python3", "plugins/omi-hive-app/test_main.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
@@ -2046,11 +2006,6 @@ checks:
     triggers: ["plugins/composio/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Composio's backend routes (/api/omi/facts, /api/omi/facts/batch, /api/notion/blocks, /api/notion/page) take uid from the request and create memories in Omi with the app's integration key or read the user's Notion workspace with their stored OAuth token; the shared-secret guard must fail closed when unconfigured and reject missing/wrong tokens"
-  - id: chatgpt-plugin-tests
-    command: ["python3", "plugins/chatgpt/test_main.py"]
-    triggers: ["plugins/chatgpt/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "ChatGPT plugin must return timezone-aware UTC ISO timestamps in /stats and properly validate and redirect user IDs"
   - id: openfoodfacts-app-tests
     command: ["python3", "plugins/omi-openfoodfacts-app/test_main.py"]
     triggers: ["plugins/omi-openfoodfacts-app/**", ".github/checks-manifest.yaml"]
