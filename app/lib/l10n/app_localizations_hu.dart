@@ -9317,18 +9317,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceTutorial => 'Az Omi használata';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Beszélj az Omihoz';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Mondj néhány szót, és nézd, ahogy valós időben megjelennek';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Szép munka!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Kezdj el beszélni…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Tegyél fel kérdést az Ominak';
 
   @override
@@ -16216,4 +16204,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Másik eszközt használsz? Nézd meg az összes támogatott eszközt';
+
+  @override
+  String get livePreviewLiveTextReason => 'Nézd, ahogy a szavaid megjelennek beszéd közben.';
 }

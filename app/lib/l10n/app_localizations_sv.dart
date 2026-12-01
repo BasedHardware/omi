@@ -9280,18 +9280,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceTutorial => 'Så använder du Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Prata in i din Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Säg några ord och se dem visas i realtid';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Bra jobbat!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Börja prata…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Ställ en fråga till Omi';
 
   @override
@@ -16164,4 +16152,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Använder du en annan enhet? Se alla enheter som stöds';
+
+  @override
+  String get livePreviewLiveTextReason => 'Se dina ord visas medan du pratar.';
 }

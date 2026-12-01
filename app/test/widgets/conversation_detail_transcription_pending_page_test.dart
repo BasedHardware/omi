@@ -197,6 +197,10 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get liveWordsShown => true;
   @override
+  bool get livePreviewNeedsSetup => false;
+  @override
+  DateTime? get liveCaptureStartedAt => null;
+  @override
   String? get verifiedLiveServerRecordingId => SharedPreferencesUtil().uid == ownerUid ? recordingId : null;
   @override
   bool hasClosedServerRecording(String recordingId) => false;

@@ -10349,10 +10349,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi ಅನ್ನು ಹೇಗೆ ಬಳಸುವುದು",
-    "deviceOnboardingTranscriptionTitle": "ನಿಮ್ಮ Omi ಜೊತೆ ಮಾತನಾಡಿ",
-    "deviceOnboardingTranscriptionSubtitle": "ಕೆಲವು ಪದಗಳನ್ನು ಹೇಳಿ, ಅವು ತಕ್ಷಣವೇ ಕಾಣಿಸುವುದನ್ನು ನೋಡಿ",
-    "deviceOnboardingGoodJob": "ಭೇಷ್‌!",
-    "deviceOnboardingStartSpeaking": "ಮಾತನಾಡಲು ಆರಂಭಿಸಿ…",
     "deviceOnboardingAskQuestionTitle": "Omi ಗೆ ಪ್ರಶ್ನೆ ಕೇಳಿ",
     "deviceOnboardingAskQuestionSubtitle": "ಬಟನ್ ಒಮ್ಮೆ ಒತ್ತಿ, ನಿಮ್ಮ ಪ್ರಶ್ನೆ ಕೇಳಿ, ಮುಗಿದ ಮೇಲೆ ಮತ್ತೆ ಒತ್ತಿ",
     "deviceOnboardingProcessingQuestion": "ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ…",
@@ -12390,5 +12386,6 @@
     "pairingHelpStillTitle": "ಇನ್ನೂ ಸಂಪರ್ಕವಾಗುತ್ತಿಲ್ಲವೇ?",
     "pairingHelpKeepClose": "Bluetooth ಆನ್ ಮಾಡಿ, Omi ಅನ್ನು ನಿಮ್ಮ ಫೋನ್‌ನ ಪಕ್ಕದಲ್ಲೇ ಇಡಿ.",
     "pairingHelpRestart": "Omi ಅನ್ನು ಆಫ್ ಮಾಡಿ ಮತ್ತೆ ಆನ್ ಮಾಡಿ, ನಂತರ ಮತ್ತೊಮ್ಮೆ ಪ್ರಯತ್ನಿಸಿ.",
-    "pairingHelpOtherDevices": "ಬೇರೆ ಸಾಧನ ಬಳಸುತ್ತಿದ್ದೀರಾ? ಬೆಂಬಲಿತ ಸಾಧನಗಳ ಪಟ್ಟಿಯನ್ನು ನೋಡಿ"
+    "pairingHelpOtherDevices": "ಬೇರೆ ಸಾಧನ ಬಳಸುತ್ತಿದ್ದೀರಾ? ಬೆಂಬಲಿತ ಸಾಧನಗಳ ಪಟ್ಟಿಯನ್ನು ನೋಡಿ",
+    "livePreviewLiveTextReason": "ನೀವು ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಪದಗಳು ಕಾಣಿಸಿಕೊಳ್ಳುವುದನ್ನು ನೋಡಿ."
 }

@@ -10349,10 +10349,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Kako koristiti Omi",
-    "deviceOnboardingTranscriptionTitle": "Govori u svoj Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Izgovori nekoliko riječi i gledaj kako se pojavljuju u stvarnom vremenu",
-    "deviceOnboardingGoodJob": "Odlično!",
-    "deviceOnboardingStartSpeaking": "Počni govoriti…",
     "deviceOnboardingAskQuestionTitle": "Postavi Omiju pitanje",
     "deviceOnboardingAskQuestionSubtitle": "Pritisni dugme jednom, izgovori pitanje, pa pritisni ponovo kad završiš",
     "deviceOnboardingProcessingQuestion": "Obrađujem tvoje pitanje…",
@@ -12390,5 +12386,6 @@
     "pairingHelpStillTitle": "Još se ne povezuje?",
     "pairingHelpKeepClose": "Držite Omi odmah pored telefona i uključite Bluetooth.",
     "pairingHelpRestart": "Isključite pa ponovo uključite Omi, a zatim pokušajte ponovo.",
-    "pairingHelpOtherDevices": "Koristite drugi uređaj? Pogledajte sve podržane uređaje"
+    "pairingHelpOtherDevices": "Koristite drugi uređaj? Pogledajte sve podržane uređaje",
+    "livePreviewLiveTextReason": "Gledajte kako se vaše riječi pojavljuju dok govorite."
 }

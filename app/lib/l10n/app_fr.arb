@@ -3018,10 +3018,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Comment utiliser Omi",
-    "deviceOnboardingTranscriptionTitle": "Parlez à votre Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Dites quelques mots et regardez-les apparaître en temps réel",
-    "deviceOnboardingGoodJob": "Bravo !",
-    "deviceOnboardingStartSpeaking": "Commencez à parler…",
     "deviceOnboardingAskQuestionTitle": "Posez une question à Omi",
     "deviceOnboardingAskQuestionSubtitle": "Appuyez une fois sur le bouton, posez votre question, puis appuyez à nouveau une fois terminé",
     "deviceOnboardingProcessingQuestion": "Traitement de votre question…",
@@ -4913,5 +4909,6 @@
     "pairingHelpStillTitle": "Toujours pas de connexion ?",
     "pairingHelpKeepClose": "Gardez Omi juste à côté de votre téléphone, avec le Bluetooth activé.",
     "pairingHelpRestart": "Éteignez Omi, rallumez-le, puis réessayez.",
-    "pairingHelpOtherDevices": "Vous utilisez un autre appareil ? Voir tous les appareils compatibles"
+    "pairingHelpOtherDevices": "Vous utilisez un autre appareil ? Voir tous les appareils compatibles",
+    "livePreviewLiveTextReason": "Voyez vos mots apparaître pendant que vous parlez."
 }

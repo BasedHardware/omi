@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -168,7 +170,7 @@ class _NoEngine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final canOpenSpeechSettings = reason == LivePreviewReason.speechPermissionDenied;
+    final canOpenSpeechSettings = !Platform.isIOS && reason == LivePreviewReason.speechPermissionDenied;
     // Where the transcript will start: not an error, not a setup prompt.
     return Center(
       key: const Key('live_preview_no_engine'),

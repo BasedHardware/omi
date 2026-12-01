@@ -9360,19 +9360,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceTutorial => 'Paano Gamitin ang Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Magsalita sa Iyong Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Magsabi ng ilang salita at panoorin itong lumitaw nang real-time';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Magaling!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Magsimulang magsalita…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Magtanong sa Omi';
 
   @override
@@ -16292,4 +16279,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device';
+
+  @override
+  String get livePreviewLiveTextReason => 'Kitang-kita ang iyong mga salita habang nagsasalita ka.';
 }

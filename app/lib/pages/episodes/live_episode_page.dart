@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -18,6 +19,7 @@ import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.d
 import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
+import 'package:omi/pages/episodes/live_preview_setup_row.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/episode_content.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
@@ -449,6 +451,13 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     return _episodePage(context, episodes, listening, hasCapture, canPause);
   }
 
+  Widget _previewSetupRow(BuildContext context) {
+    if (!Platform.isIOS || _handedOver != null) return const SizedBox.shrink();
+    final active =
+        !_finishing && _held == null && context.select<CaptureProvider, bool>((c) => c.livePreviewNeedsSetup);
+    return LivePreviewSetupRow(active: active);
+  }
+
   // --------------------------------------------------------------------------- episodes off
 
   Widget _legacyPage(BuildContext context, _LegacyShell shell) {
@@ -469,6 +478,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const _V3LiveTitle(),
+          _previewSetupRow(context),
           Expanded(
             child: LiveTranscriptView(
               topConversationId: widget.topConversationId,
@@ -598,6 +608,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                     const _V3LiveTitle(padded: false),
                     const SizedBox(height: 14),
                     _liveTag(context),
+                    _previewSetupRow(context),
                   ],
                 ),
               ),
@@ -792,6 +803,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                   maxScaleFactor: 2,
                   child: _header(context, episode, now, listening: listening),
                 ),
+                _previewSetupRow(context),
                 ConversationDetailTabs(controller: _tabs, onTap: (_) {}, showVisibility: false),
               ],
             ),

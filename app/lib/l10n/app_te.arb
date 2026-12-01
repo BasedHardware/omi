@@ -10349,10 +10349,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi ని ఎలా ఉపయోగించాలి",
-    "deviceOnboardingTranscriptionTitle": "మీ Omiతో మాట్లాడండి",
-    "deviceOnboardingTranscriptionSubtitle": "కొన్ని మాటలు చెప్పి, అవి తక్షణమే కనిపించడం చూడండి",
-    "deviceOnboardingGoodJob": "శభాష్!",
-    "deviceOnboardingStartSpeaking": "మాట్లాడటం ప్రారంభించండి…",
     "deviceOnboardingAskQuestionTitle": "Omiని ఒక ప్రశ్న అడగండి",
     "deviceOnboardingAskQuestionSubtitle": "బటన్‌ను ఒకసారి నొక్కి, మీ ప్రశ్న అడిగి, పూర్తయ్యాక మళ్లీ నొక్కండి",
     "deviceOnboardingProcessingQuestion": "మీ ప్రశ్నను ప్రాసెస్ చేస్తోంది…",
@@ -12390,5 +12386,6 @@
     "pairingHelpStillTitle": "ఇంకా కనెక్ట్ కావడం లేదా?",
     "pairingHelpKeepClose": "బ్లూటూత్ ఆన్‌లో ఉంచి, Omiని మీ ఫోన్ పక్కనే ఉంచండి.",
     "pairingHelpRestart": "Omiని ఆఫ్ చేసి మళ్లీ ఆన్ చేయండి, ఆపై మరోసారి ప్రయత్నించండి.",
-    "pairingHelpOtherDevices": "మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి"
+    "pairingHelpOtherDevices": "మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి",
+    "livePreviewLiveTextReason": "మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి."
 }

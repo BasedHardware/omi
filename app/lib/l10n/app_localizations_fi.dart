@@ -9278,18 +9278,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceTutorial => 'Näin käytät Omia';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Puhu Omi-laitteeseesi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Sano muutama sana ja katso, miten ne ilmestyvät reaaliajassa';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Hienosti!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Ala puhua…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Esitä Omille kysymys';
 
   @override
@@ -16164,4 +16152,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Käytätkö toista laitetta? Katso kaikki tuetut laitteet';
+
+  @override
+  String get livePreviewLiveTextReason => 'Katso sanasi ilmestyvän puhuessasi.';
 }

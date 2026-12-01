@@ -1,5 +1,7 @@
 # Pre-registration: mobile first-run onboarding A/B/C (`onboarding-variant`)
 
+**Archived.** Pocket is the mobile first-run flow after sign-in and consent. The other arms and the Reid prototype deployment were retired. This record preserves the original experiment design.
+
 **Question.** Which first-run onboarding gets more new mobile readers to finish onboarding and to
 pay: today's steps, a device-first onboarding, or one that ends in a first real conversation?
 

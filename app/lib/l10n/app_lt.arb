@@ -2983,10 +2983,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Kaip naudoti Omi",
-    "deviceOnboardingTranscriptionTitle": "Kalbėkite į Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Pasakykite kelis žodžius ir stebėkite, kaip jie atsiranda realiuoju laiku",
-    "deviceOnboardingGoodJob": "Šaunu!",
-    "deviceOnboardingStartSpeaking": "Pradėkite kalbėti…",
     "deviceOnboardingAskQuestionTitle": "Užduokite Omi klausimą",
     "deviceOnboardingAskQuestionSubtitle": "Vieną kartą paspauskite mygtuką, užduokite klausimą ir baigę paspauskite dar kartą",
     "deviceOnboardingProcessingQuestion": "Apdorojamas jūsų klausimas…",
@@ -4878,5 +4874,6 @@
     "pairingHelpStillTitle": "Vis dar nepavyksta prijungti?",
     "pairingHelpKeepClose": "Įjunkite Bluetooth ir laikykite Omi visai šalia telefono.",
     "pairingHelpRestart": "Išjunkite ir vėl įjunkite Omi, tada bandykite dar kartą.",
-    "pairingHelpOtherDevices": "Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius"
+    "pairingHelpOtherDevices": "Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius",
+    "livePreviewLiveTextReason": "Stebėkite, kaip jūsų žodžiai pasirodo kalbant."
 }

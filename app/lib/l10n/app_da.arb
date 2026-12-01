@@ -3016,10 +3016,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Sådan bruger du Omi",
-    "deviceOnboardingTranscriptionTitle": "Tal til din Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Sig et par ord, og se dem dukke op i realtid",
-    "deviceOnboardingGoodJob": "Godt klaret!",
-    "deviceOnboardingStartSpeaking": "Begynd at tale…",
     "deviceOnboardingAskQuestionTitle": "Stil Omi et spørgsmål",
     "deviceOnboardingAskQuestionSubtitle": "Tryk én gang på knappen, stil dit spørgsmål, og tryk igen, når du er færdig",
     "deviceOnboardingProcessingQuestion": "Behandler dit spørgsmål…",
@@ -4920,5 +4916,6 @@
     "pairingHelpStillTitle": "Forbinder den stadig ikke?",
     "pairingHelpKeepClose": "Hold Omi lige ved siden af din telefon, og slå Bluetooth til.",
     "pairingHelpRestart": "Sluk Omi, og tænd den igen. Prøv derefter igen.",
-    "pairingHelpOtherDevices": "Bruger du en anden enhed? Se alle understøttede enheder"
+    "pairingHelpOtherDevices": "Bruger du en anden enhed? Se alle understøttede enheder",
+    "livePreviewLiveTextReason": "Se dine ord dukke op, mens du taler."
 }

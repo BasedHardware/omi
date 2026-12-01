@@ -67,7 +67,7 @@ enum ActivationStart {
   busy,
 }
 
-/// The recording behind first run's "Tell Omi about your day" steps and the voice profile page
+/// The recording behind first run's "Omi is already listening" step and the voice profile page
 /// (`TeachVoiceView`).
 ///
 /// Uses the app's own capture pipeline, so the dictation becomes a real conversation that is first
@@ -375,6 +375,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       _startIndex = _capture.segments.length;
       _listeningSince = DateTime.now();
       _listening = true;
+      // omi-perf-allow: unselected-provider-listener -- Transcript segments can update in place during the short voice lesson.
       _capture.addListener(_onCapture);
       _preview = _capture.livePreview?..addListener(_onCapture);
       _preview?.setScreenCapture(true, language: _language);
@@ -498,6 +499,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       }
     }
 
+    // omi-perf-allow: unselected-provider-listener -- Waits for the new matching conversation only until finish settles.
     _conversations.addListener(watch);
     try {
       if (_phoneStarted) {
@@ -565,9 +567,11 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   Future<void> _stopPhone() async {
     if (!_phoneStarted) return;
     _phoneStarted = false;
-    try {
-      await _capture.stopStreamRecording(resumeHandedOffPendant: true);
-    } catch (_) {}
+    // Cancellation still hands the pendant back even if stopping the phone fails.
+    await _capture.stopStreamRecording(resumeHandedOffPendant: true).catchError((Object error) {
+      Logger.warning('Voice enrollment could not stop phone capture: ${error.runtimeType}');
+      return false;
+    });
   }
 }
 

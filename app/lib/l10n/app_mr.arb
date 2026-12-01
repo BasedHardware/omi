@@ -10349,10 +10349,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi कसे वापरावे",
-    "deviceOnboardingTranscriptionTitle": "तुमच्या Omi शी बोला",
-    "deviceOnboardingTranscriptionSubtitle": "काही शब्द बोला आणि ते रिअल-टाइममध्ये दिसताना पाहा",
-    "deviceOnboardingGoodJob": "छान!",
-    "deviceOnboardingStartSpeaking": "बोलायला सुरुवात करा…",
     "deviceOnboardingAskQuestionTitle": "Omi ला प्रश्न विचारा",
     "deviceOnboardingAskQuestionSubtitle": "बटण एकदा दाबा, तुमचा प्रश्न बोला, आणि झाल्यावर पुन्हा दाबा",
     "deviceOnboardingProcessingQuestion": "तुमचा प्रश्न प्रोसेस होत आहे…",
@@ -12390,5 +12386,6 @@
     "pairingHelpStillTitle": "अजूनही कनेक्ट होत नाही?",
     "pairingHelpKeepClose": "Bluetooth सुरू ठेवा आणि Omi फोनच्या अगदी जवळ ठेवा.",
     "pairingHelpRestart": "Omi बंद करून पुन्हा सुरू करा, मग पुन्हा प्रयत्न करा.",
-    "pairingHelpOtherDevices": "दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा"
+    "pairingHelpOtherDevices": "दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा",
+    "livePreviewLiveTextReason": "तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा."
 }
