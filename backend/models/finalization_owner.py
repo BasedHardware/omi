@@ -56,8 +56,10 @@ class HandedBackNotes:
 
     @classmethod
     def from_row(cls, uid: str, conversation_id: str, row: dict) -> 'HandedBackNotes':
-        custody = row.get('go_finalization_custody')
-        receipt = custody.get('interrupted_notes_receipt') if isinstance(custody, dict) else None
+        custody = row.get(CUSTODY_FIELD)
+        if not isinstance(custody, dict):
+            raise NotesHandbackUnavailable('missing Go custody')
+        receipt = custody.get('interrupted_notes_receipt')
         if not isinstance(receipt, dict):
             raise NotesHandbackUnavailable('missing notes handback receipt')
         job_id = receipt.get('job_id')
@@ -79,9 +81,16 @@ class HandedBackNotes:
             or not job_id
             or job_id != row.get('finalization_job_id')
             or job_id != custody.get('job_id')
-            or any(type(value) is not int or value <= 0 for value in (submitted, source, revision, epoch, prior_epoch))
+            or type(submitted) is not int
+            or submitted <= 0
+            or type(source) is not int
             or source < submitted
+            or type(revision) is not int
+            or revision <= 0
             or revision != custody.get('finalization_revision')
+            or type(epoch) is not int
+            or type(prior_epoch) is not int
+            or prior_epoch <= 0
             or epoch != prior_epoch + 1
             or not isinstance(created, datetime)
             or created.tzinfo is None

@@ -111,7 +111,7 @@ def admit_pending(uid: str, conversation_id: str, row: dict) -> bool:
     ref = user.collection('conversations').document(conversation_id)
 
     @firestore.transactional
-    def release(tx):
+    def release(tx: firestore.Transaction) -> bool:
         require_active_account(tx, client, uid)
         if user.collection('deleted_conversations').document(conversation_id).get(transaction=tx).exists:
             return False
