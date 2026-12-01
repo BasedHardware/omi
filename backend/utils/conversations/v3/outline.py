@@ -853,10 +853,12 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             kept.append(group)
             continue
         deadline = max([landing_deadline, *held])
-        # Fixed at the stretch's first hold from its first landing and kept while it waits: a later file appended to
-        # the same recording moves its landing clock, never this cap.
+        # From the stretch's first landing, kept while it waits: a file appended to a recording moves its landing
+        # clock, so the first arrival (``arrival_at``, kept across appends) counts too, and the cap stored at the
+        # first hold never moves.
         caps = [cap for rid in rids if (cap := instant(by_id[rid].get(policy.SETTLE_CAP_FIELD))) is not None]
-        cap = min(caps) if caps else shifted(min(landings, default=end), policy.SETTLE_PENDING_UNIT_CAP)
+        arrivals = [due for rid in rids if (due := instant(by_id[rid].get('arrival_at'))) is not None]
+        cap = min(caps) if caps else shifted(min([*landings, *arrivals], default=end), policy.SETTLE_PENDING_UNIT_CAP)
 
         def hold(until, recheck=None):
             for rid in rids:
@@ -879,15 +881,24 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         # Past its deadline, a file of the same talk the device already uploaded may still be in transcription or
         # projection (it can take minutes longer than the lock delay): wait for it, looked at again each recheck,
         # never past the cap. Once it lands, its landing moves the deadline as any landing does.
+        # A look stored by an earlier pass that is still ahead holds until then without a new look (the loader reads
+        # nothing before it), so other wakes of the owner add neither reads nor wakes.
+        looks = [
+            look
+            for rid in rids
+            if (look := instant(by_id[rid].get(policy.SETTLE_RECHECK_FIELD))) is not None
+            and look == instant(by_id[rid].get(policy.SETTLE_UNTIL_FIELD))
+            and look > now
+        ]
         recheck = shifted(now, policy.SETTLE_PENDING_UNIT_RECHECK)
         if (
             cap is not None
             and recheck is not None
             and now < cap
-            and any(by_id[rid].get(PENDING_UNIT) for rid in rids)
+            and (looks or any(by_id[rid].get(PENDING_UNIT) for rid in rids))
             and not _audio_covers(members, end, cover_until)
         ):
-            due = min(recheck, cap)
+            due = min(looks) if looks else min(recheck, cap)
             hold(due, due)
             continue
         kept.append(group)

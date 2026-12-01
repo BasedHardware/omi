@@ -407,11 +407,11 @@
       "expression": "f'batch_pipeline_{stage}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
       "owner": "Conversations v3 builder, older-stretch settlement (#26771 follow-up)",
-      "unit": "builder pass that holds an older device-sync stretch for an owner on CONVERSATIONS_V3_SETTLE_OLDER_OWNERS (every load attempt of the pass shares one allowance)",
-      "reads_per_unit_budget": 32,
-      "reads_per_day_budget": 1600000,
+      "unit": "held older device-sync stretch, for owners on CONVERSATIONS_V3_SETTLE_OLDER_OWNERS",
+      "reads_per_unit_budget": 352,
+      "reads_per_day_budget": 1200000,
       "basis": "planning-bound",
-      "source": "#26927: each lookup asks for at most PENDING_UNIT_PAGE=16 units of one owner, filtered by state, owner_key and a ~40-minute capture window on the existing (state, owner_key, capture_at, segment_id) index, and is charged in full before it is sent against the pass's SiblingReads allowance (32 documents, 10 s), which the held-sibling lookup and every load retry of the pass share; an empty query bills one read. Off for owners not on the allowlist (empty by default; one test account today). Worst case at full rollout: about 3,150 held stretches/day (#26771 note) x 15 one-minute looks x 32 = 1.51M reads/day; a capture window usually holds 1-3 units.",
+      "source": "#26927: a held stretch is looked up only once its landing deadline passes and then at most once a minute while a unit stays pending (a stored look still ahead skips the read on every other pass), until its cap 15 minutes after its first landing: at most 11 looks. Each look reads the windows before and after the stretch (its own span excluded) on the existing (state, owner_key, capture_at, segment_id) index in pages of 16, charged before they are sent against the pass's 32-document SiblingReads allowance (shared with the held-sibling lookup and every load retry): at most 32 reads a look, 352 a stretch; usually 2 (two empty or one-row windows). Daily reads scale with held stretches: the #26771 note sampled about 3,150 a day at full rollout (a planning estimate, not a ceiling), i.e. ~6,300 reads typical and 1.11M worst case. Off for owners not on the allowlist (one test account today).",
       "reviewed": "2026-12-01"
     },
     {

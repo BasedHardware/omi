@@ -51,27 +51,34 @@ def unit(state, capture_at, seconds=120, device=DEVICE, **updates):
         'capture_at': at(capture_at).timestamp(),
         'duration_seconds': seconds,
         'projection_binding': {'client_device_id': device, 'source': 'omi', 'is_locked': False},
+        'segment_id': f'{device}-{capture_at}-{state}',
         **updates,
     }
 
 
 class Units:
-    """The owner's batch units, as ``_admitted_units`` queries them (state, owner, capture window, limit)."""
+    """The owner's batch units, as ``_admitted_units`` queries them: state, owner, capture window, cursor, limit."""
 
     def __init__(self, monkeypatch):
-        self.rows, self.reads, self.limits = [], 0, []
+        self.rows, self.reads, self.limits, self.billed = [], 0, [], 0
         monkeypatch.setattr(store, '_admitted_units', self.read)
 
-    def read(self, client, uid, left, right, *, limit, timeout):
+    def read(self, client, uid, left, right, *, limit, timeout, after=None):
         self.reads += 1
         self.limits.append(limit)
         states = {*store.PENDING_UNIT_STATES, 'committed'}
-        found = [
-            dict(r)
-            for r in self.rows
-            if r['state'] in states and isinstance(r['capture_at'], float) and left <= r['capture_at'] <= right
-        ]
-        return sorted(found, key=lambda r: r['capture_at'])[:limit]
+        found = sorted(
+            (
+                dict(r)
+                for r in self.rows
+                if r['state'] in states and isinstance(r['capture_at'], float) and left <= r['capture_at'] < right
+            ),
+            key=lambda r: (r['capture_at'], r['segment_id']),
+        )
+        if after is not None:
+            found = [r for r in found if (r['capture_at'], r['segment_id']) > tuple(after)]
+        self.billed += max(1, len(found[:limit]))
+        return found[:limit]
 
 
 def mark(recordings, now, budget=None):
@@ -208,7 +215,9 @@ async def test_a_failed_lookup_restores_the_landing_deadline(strict, monkeypatch
         assert not cards(strict, 'f1')
         await run(F2_LANDED + 300)
     else:
-        await run(F1_DEADLINE + 30)  # before the stored look: released on the landing deadline already passed
+        await run(F1_DEADLINE + 30)  # before the stored look: held to it, with no read
+        assert not cards(strict, 'f1')
+        await run(F1_DEADLINE + 60)  # the look fails: released on the landing deadline already passed
     (card,) = cards(strict, 'f1')
     assert card['started_at'] == at(0)
 
@@ -254,14 +263,13 @@ def test_unrelated_units_cannot_hide_the_next_file_behind_the_page_limit(monkeyp
 
 def test_one_allowance_bounds_every_load_attempt_of_a_pass(monkeypatch):
     units = Units(monkeypatch)
+    units.rows = [unit('committed', 120 + 10 * i, device='ios_other', delivered_at=1.0) for i in range(40)]
     budget = SiblingReads()
     for _ in range(5):  # the load ladder's retries in one pass
         mark({'f1': held_f1()}, F1_DEADLINE, budget)
-    assert sum(units.limits) <= SiblingReads().left + 4 * store.PENDING_UNIT_PAGE
-    assert budget.left >= 0
-    spent = SiblingReads(left=0)
+    assert units.billed <= SiblingReads().left and budget.left >= 0
     reads = units.reads
-    mark({'f1': held_f1()}, F1_DEADLINE, spent)
+    mark({'f1': held_f1()}, F1_DEADLINE, SiblingReads(left=0))
     assert units.reads == reads
 
 
@@ -338,7 +346,7 @@ def test_the_builder_load_keeps_holding_through_speech_assignment(monkeypatch, f
     units = Units(monkeypatch)
     units.rows = [unit('committed', 0, delivered_at=at(F1_LANDED).timestamp()), f2]
     recordings = load_held(monkeypatch)
-    assert units.reads == 1
+    assert units.reads == 2  # the windows before and after the stretch
     assert bool(recordings['f1'].get(outline.PENDING_UNIT)) is marked
 
 
@@ -363,3 +371,75 @@ async def test_a_pending_unit_hold_wakes_the_builder_at_its_next_look(monkeypatc
         custom_timing=False, silence_gap=LOCK, lock_delay=LOCK, now=now,
     )  # fmt: skip
     assert woken == [{'at': now + policy.SETTLE_PENDING_UNIT_RECHECK, 'settlement': True}]
+
+
+def test_more_than_a_page_of_in_window_units_cannot_hide_the_next_file(monkeypatch):
+    units = Units(monkeypatch)
+    # 20 delivered units of another device inside the window after F1 (and 20 of F1's own talk inside its span),
+    # then F2, committed and not yet assigned: the lookup pages on within the pass allowance.
+    units.rows = (
+        [unit('committed', 120 + 5 * i, device='ios_other', delivered_at=1.0) for i in range(20)]
+        + [unit('committed', 5 * i, delivered_at=1.0) for i in range(20)]
+        + [unit('committed', 230)]
+    )
+    recordings = mark({'f1': held_f1()}, F1_DEADLINE)
+    assert recordings['f1'].get(outline.PENDING_UNIT) is True
+    assert units.billed <= SiblingReads().left
+
+
+def test_the_cap_counts_from_the_first_arrival_when_a_file_appended_before_the_first_pass():
+    # F1 arrived at F1_LANDED; F2 appended to the same recording 2 minutes later, before any builder pass held it:
+    # its landing clock is F2's, its first arrival is F1's.
+    newer = talk('live', at(2402), 90, at(NEWER_LANDED))
+    f1 = synced('f1', at(0), 240, at(F1_LANDED + 120), arrival_at=at(F1_LANDED))
+    outline.stretches([f1, newer], at(F1_LANDED + 130), lock_delay=LOCK, settle_on_landing=True, settle_older=True)
+    assert f1[outline.SETTLE_CAP] == at(CAP)
+
+
+@pytest.mark.asyncio
+async def test_other_wakes_before_the_stored_look_add_no_reads_or_wakes(strict, monkeypatch):
+    from utils.conversations.v3 import service
+
+    units = Units(monkeypatch)
+    run = await older_talk_held(strict, monkeypatch, units)
+    await run(F1_DEADLINE)
+    reads, look = units.reads, strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD]
+    assert look == at(F1_DEADLINE + 60)
+    woken = []
+    original = service._wake_settlement
+
+    async def wake(uid, due):
+        woken.append(due)
+        return await original(uid, due)
+
+    monkeypatch.setattr(service, '_wake_settlement', wake)
+    for seconds in (F1_DEADLINE + 10, F1_DEADLINE + 20, F1_DEADLINE + 45):  # ordinary triggers and continuations
+        await run(seconds)
+        assert not cards(strict, 'f1')
+        assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == look
+    assert units.reads == reads and set(woken) <= {look}
+    await run(F1_DEADLINE + 60)
+    assert units.reads > reads
+
+
+@pytest.mark.asyncio
+async def test_the_next_file_landing_between_the_recording_and_job_reads_still_joins_the_talk(strict, monkeypatch):
+    units = Units(monkeypatch)
+    run = await older_talk_held(strict, monkeypatch, units)
+
+    def racing(uid, **kwargs):
+        # The builder reads F1's recording; F2 then lands on it and is acknowledged; then the builder reads the jobs.
+        rows = [(key[3], row) for key, row in strict.rows.items() if len(key) == 4 and key[2] == 'conversations']
+        recordings = {rid: {**deepcopy(row), '_v3_revision': 1} for rid, row in rows if row.get('recording')}
+        existing = {rid: {**deepcopy(row), '_v3_revision': 1} for rid, row in rows if row.get('v3_derived')}
+        append(strict, 240, F2_LANDED)
+        units.rows[-1].update(state='committed', delivered_at=at(F2_LANDED).timestamp())
+        mark(recordings, F2_LANDED)
+        return recordings, existing, []
+
+    assert await reconcile_at(strict, monkeypatch, at(F2_LANDED), loader=racing) == 'committed'
+    assert not cards(strict, 'f1')
+    await run(F2_LANDED + 1)
+    await run(F2_LANDED + 300)
+    (card,) = cards(strict, 'f1')
+    assert card['started_at'] == at(0) and card['finished_at'] > at(220)

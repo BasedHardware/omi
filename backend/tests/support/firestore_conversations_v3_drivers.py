@@ -236,12 +236,30 @@ def entries():
                         'sync_content_revision': 1,
                         'client_device_id': 'ios_0123abcd',
                         'claims': [],
+                        'v3_speech_landed_at': FROZEN_NOW - timedelta(hours=1),
                     }
                 },
                 'budget': import_module('utils.conversations.v3').SiblingReads(),
                 'now': FROZEN_NOW,
                 'silence_gap': timedelta(seconds=300),
                 'lock_delay': timedelta(seconds=300),
+            },
+            patchers=(_prod_stage,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._pending_unit_in',
+            base={
+                'uid': SHAPE_UID,
+                'budget': import_module('utils.conversations.v3').SiblingReads(),
+                'windows': (
+                    (FROZEN_NOW - timedelta(minutes=35), FROZEN_NOW),
+                    (FROZEN_NOW + timedelta(seconds=110), FROZEN_NOW + timedelta(seconds=420)),
+                ),
+                'rows': [{'client_device_id': 'ios_0123abcd', 'source': 'omi'}],
+                'left': FROZEN_NOW,
+                'right': FROZEN_NOW + timedelta(seconds=120),
+                'now': FROZEN_NOW,
+                'silence_gap': timedelta(seconds=300),
             },
             patchers=(_prod_stage,),
         ),
@@ -254,6 +272,7 @@ def entries():
                 'limit': 16,
                 'timeout': 3.0,
             },
+            domains={'after': [None, (FROZEN_NOW.timestamp(), 'shape-segment')]},
             patchers=(_prod_stage,),
         ),
         DriverEntry(

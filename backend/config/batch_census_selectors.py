@@ -141,15 +141,17 @@ EXCEPTIONS: dict[str, SelectorException] = {
     ),
     'database.conversations_v3._admitted_units': SelectorException(
         'Conversations v3 builder',
-        'Not a recurring selector: one owner\'s units captured in a ~40-minute window around an older device-sync '
-        'stretch the builder holds, read to see whether the next file of that talk is still being transcribed or '
-        'projected (#26927). The state filter only narrows the page; every row is judged by its own fields',
+        'Not a recurring selector: one owner\'s units captured in the windows just before and after an older '
+        'device-sync stretch the builder holds (its own span excluded), read to see whether the next file of that '
+        'talk is still being transcribed or projected (#26927). The state filter only narrows the page; every row is '
+        'judged by its own fields',
         16,
-        'a builder pass that holds such a stretch, for owners on CONVERSATIONS_V3_SETTLE_OLDER_OWNERS: at most one '
-        'look a minute per held stretch, at most 15 minutes after its first landing',
+        'only once a held stretch\'s landing deadline has passed and then at most once a minute (a stored look still '
+        'ahead skips the read), for at most 15 minutes after its first landing, for owners on '
+        'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS; pages share the pass\'s 32-document SiblingReads allowance',
         date(2027, 3, 1),
         'Remove with the older-stretch settlement allowlist once a landing receipt carries the pending successor',
-        '6b91a31b02b8c3a6438271b7c4a428b6cb2eddc1d4e251940466d65fcf92663e',
+        '7a6ddd4696fa0559bf7996cd05557d425a8058bd3508c399f73ecd95dedd0c17',
     ),
     'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
         'Goal: Pipeline',
