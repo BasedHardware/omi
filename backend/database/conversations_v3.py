@@ -340,13 +340,13 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
 
 
 def speech_moved(recording, current):
-    """True when a loaded source recording changed only by receiving more speech."""
+    """Permit append races except on exact-input plans, including sealed silent Finish cards."""
     fence = recording.get('_v3_fence')
     return bool(
         fence is not None
         and current
         and not recording.get('_v3_derive')
-        # A live re-derive replans sealed sources only; any change during its pass is a conflict.
+        and not (recording.get('v3_manual_end') and not recording.get('transcript_segments'))
         and not recording.get('_v3_rederive_live')
         and not recording.get('deleted')
         and not recording.get('sync_merged_into')
@@ -1660,20 +1660,13 @@ def commit_projection(
             raise Conflict('lease_lost')
         # Firestore requires every read before every write, including tombstones.
         inputs = {**recordings, **existing}
-        # A Home card for a silent Finish is valid only for the exact observed empty source.
-        silent_sources = {
-            rid
-            for row in batch_rows
-            if row.get('manual_end') and row.get('terminal_no_derived_effects')
-            for rid in row.get('v3_recording_ids', ())
-        }
         watch.phase('documents')
         for rid, snapshot in _projection_snapshots(client, coll, tx, list(inputs), batch_reads=batch_reads):
             row = inputs[rid]
             current = snapshot.to_dict() or {} if snapshot.exists else None
             watch.saw(rid, snapshot, current)
             if not snapshot.exists or snapshot.update_time != row['_v3_revision']:
-                if rid in silent_sources or rid in existing or rid not in recordings or not speech_moved(row, current):
+                if rid in existing or rid not in recordings or not speech_moved(row, current):
                     watch.raced(rid, row, snapshot, current)
                     raise Conflict('source_changed')
                 batch_moved.add(rid)
