@@ -958,10 +958,10 @@ class ProjectionStore:
                 and silent_count == len(binding.segment_ids)
                 and receipts
                 and all(
-                    not any(
+                    receipt.get('conversation_id') in (None, target)
+                    and not any(
                         receipt.get(key)
                         for key in (
-                            'conversation_id',
                             'disposition',
                             'privacy_reason',
                             'size_rollover_outputs',
@@ -1229,7 +1229,10 @@ class ProjectionStore:
                 (native_manual_candidate or native_silent_finish)
                 and target
                 and upload_revision is not None
-                and ((set(new + updated) == {target} and seconds > 0) or (native_silent_finish and seconds == 0))
+                and (
+                    (set(new + updated) == {target} and seconds > 0)
+                    or (native_silent_finish and seconds == 0 and set(new + updated) <= {target})
+                )
             ):
                 ready_patch = native_finish.ready_patch(
                     conversation_rows.get(target) or {}, upload_revision, sealed_at, now
@@ -1346,7 +1349,7 @@ class ProjectionStore:
         window_id = row.get(FINISH_WINDOW_FIELD)
         upload_revision = session.job.get('record_input_upload_revision')
         if (
-            (not silent and row.get(native_finish.NATIVE_MANUAL_STOP))
+            row.get(native_finish.NATIVE_MANUAL_STOP)
             or not (window_id or row.get(FINISH_RECORDING_FIELD))
             or not row.get('v3_manual_end_requested')
             or row.get('v3_manual_end')

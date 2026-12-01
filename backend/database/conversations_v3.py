@@ -1660,13 +1660,20 @@ def commit_projection(
             raise Conflict('lease_lost')
         # Firestore requires every read before every write, including tombstones.
         inputs = {**recordings, **existing}
+        # A Home card for a silent Finish is valid only for the exact observed empty source.
+        silent_sources = {
+            rid
+            for row in batch_rows
+            if row.get('manual_end') and row.get('terminal_no_derived_effects')
+            for rid in row.get('v3_recording_ids', ())
+        }
         watch.phase('documents')
         for rid, snapshot in _projection_snapshots(client, coll, tx, list(inputs), batch_reads=batch_reads):
             row = inputs[rid]
             current = snapshot.to_dict() or {} if snapshot.exists else None
             watch.saw(rid, snapshot, current)
             if not snapshot.exists or snapshot.update_time != row['_v3_revision']:
-                if rid in existing or rid not in recordings or not speech_moved(row, current):
+                if rid in silent_sources or rid in existing or rid not in recordings or not speech_moved(row, current):
                     watch.raced(rid, row, snapshot, current)
                     raise Conflict('source_changed')
                 batch_moved.add(rid)

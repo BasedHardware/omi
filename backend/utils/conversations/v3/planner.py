@@ -572,7 +572,7 @@ def windows(
                     and entry.get('resumes_previous')
                     and not oversize
                     and not prior.get('manual_end')
-                    and not candidate.get('manual_end')
+                    and not (candidate['manual_end'] and len(result) == first_result)
                     and prior['kind'] == candidate['kind']
                     and prior.get('people') == candidate.get('people')
                     and max(timedelta(0), part[0]['start'] - max(line['end'] for line in prior['lines'])) < silence_gap

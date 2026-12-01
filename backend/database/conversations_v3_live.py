@@ -736,7 +736,11 @@ def _finish_capture(
         if row.get('v3_manual_end'):
             return 'already_cut', response_row
         if row.get('v3_manual_end_requested') is False:
-            return 'already_empty', response_row
+            # Older builds settled a silent Finish without creating its Home row.
+            # Only promote it on retry if the current native ledger still proves emptiness.
+            state = state or (_native_projection_state(client, tx, uid, cid) if server_batch.owned(row) else None)
+            if state != 'empty':
+                return 'already_empty', response_row
     elif row.get('v3_manual_end') or row.get('v3_manual_end_requested'):
         return 'recording_ineligible', None
 
