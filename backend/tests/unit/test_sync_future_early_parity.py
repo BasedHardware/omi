@@ -114,6 +114,11 @@ def test_early_upload_job_and_context_documents_equal_main(
     baseline.WorkItem = main_module('backend/utils/batch_pipeline/contracts.py', monkeypatch).WorkItem
     records = []
     for module, endpoint in [(baseline, main_endpoint()), (intake, router.sync_local_files_v2)]:
+        # The replay pins the UUID for document parity. Give each service its
+        # own writable filesystem so both requests own a fresh staging directory.
+        service_directory = tmp_path / ('baseline' if module is baseline else 'candidate')
+        service_directory.mkdir()
+        monkeypatch.chdir(service_directory)
         store = MemoryStore()
         store.namespace = 'batch_pipeline_dev'
         contexts = []

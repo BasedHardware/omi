@@ -9,7 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_summary_first_open_gating_enabled,
 )
-from database import transcript_multipart
+from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
 
 from database import conversations_v3_processing as writers
@@ -33,6 +33,8 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_backfill_bound,
+    multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
@@ -43,6 +45,7 @@ from config.conversations_v3 import (
     live_title_enabled,
     manual_end_home_visible_enabled,
     max_window_seconds,
+    settle_older_enabled,
     settle_on_landing_enabled,
     size_quarantine_enabled,
     size_quarantine_filters,
@@ -61,6 +64,7 @@ from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import (
     Conflict,
+    SiblingReads,
     UnlockedPage,
     outline,
     planner,
@@ -79,6 +83,7 @@ from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_scrip
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
 from utils.executors import run_blocking, db_executor, llm_executor, postprocess_executor, storage_executor
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -391,11 +396,12 @@ def _within(options, ceiling):
     return pending <= ceiling[0] and unlocked <= ceiling[1] and pending + unlocked <= ceiling[2]
 
 
-async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=None):
+async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None):
     """Reduce pending seeds without clipping any selected source's ownership closure.
 
     ``seed_ceiling`` is the retry after a commit-time locked-closure batch cap: only the ladder's attempts
-    within that (pending, unlocked, total) ceiling run."""
+    within that (pending, unlocked, total) ceiling run. Every attempt shares the pass's ``sibling_reads``."""
+    sibling_reads = sibling_reads or SiblingReads()
     if parked in store.BOUNDED_RETRY_REASONS:
         # Spend a legacy park's one early attempt under this lease before any paid work.
         await run_blocking(db_executor, store.mark_bounded_attempt, uid, token)
@@ -420,7 +426,9 @@ async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=
     for index, options in enumerate(attempts):
         try:
             extra = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
-            result = await run_blocking(db_executor, store.load, uid, **options, **extra, lease_token=token)
+            result = await run_blocking(
+                db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
+            )
         except Conflict as error:
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
                 raise
@@ -733,6 +741,18 @@ async def _after_projection(
         # A held manual-end cut applies when its wait ends, even if no transcript lands.
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
         await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
+    settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
+    unscheduled = False  # a settlement wake that could not be created: the pass reports more work
+    if settling and not derive:
+        # An older stretch left out while its speech settles is planned when its wait ends.
+        metrics.safe_metric(lambda: metrics.settle_older().inc())
+        # Each held row keeps its own wake, whichever page later loads it (a one-source wake may load another).
+        for due in sorted({due for due in settling if due > now}):
+            unscheduled |= not await _wake_settlement(uid, due)
+        if any(due <= now for due in settling):
+            # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
+            # wake's own name, retried while the builder is busy.
+            unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
@@ -749,6 +769,28 @@ async def _after_projection(
         for row in rows:
             if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
                 await _maybe_publish_live_title(uid, key, token, row)
+    return unscheduled
+
+
+SETTLEMENT_WAKE_ATTEMPTS = 3
+
+
+async def _wake_settlement(uid, at):
+    """Create the settlement wake at ``at`` (idempotent by name), with a short backoff; False if it never was."""
+    failure = 'none'
+    for attempt in range(SETTLEMENT_WAKE_ATTEMPTS):
+        try:
+            await run_blocking(db_executor, enqueue, uid, at=at, settlement=True)
+            return True
+        except Exception as error:
+            failure = type(error).__name__
+            if attempt + 1 < SETTLEMENT_WAKE_ATTEMPTS:
+                await asyncio.sleep(0.2 * 2**attempt)
+    logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', failure)
+    record_fallback(
+        component='other', from_mode='dispatch', to_mode='none', reason='enqueue_failed', outcome='degraded'
+    )
+    return False
 
 
 async def _plan_projection(
@@ -782,7 +824,12 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
-    multipart = not derive and multipart_transcript_write_enabled()
+    multipart = (
+        not derive
+        and multipart_transcript_write_enabled(uid)
+        and not any(multipart_backfill_bound(row) for row in existing.values())
+        and not any(multipart_backfill_bound(row) for row in recordings.values())
+    )
     size_cap = transcript_size_cap_enabled() and not multipart
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
@@ -1228,6 +1275,7 @@ async def reconcile(
     lane=handoff.BACKGROUND,
     _pass=0,
     _seed_ceiling=None,
+    _sibling_reads=None,
 ):
     """One builder pass. ``derive`` is one planned backfill partition ([since, until), one owner).
 
@@ -1248,6 +1296,9 @@ async def reconcile(
     parked = None
     moved = set()
     deferred: dict[str, datetime] = {}
+    # One held-sibling read allowance for the whole pass: every load attempt and its batch-cap retry share it.
+    sibling_reads = _sibling_reads or SiblingReads()
+    settlement_unscheduled = False
     if not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
@@ -1309,7 +1360,7 @@ async def reconcile(
         elif not on_open and bounded_pending_enabled():
             unlocked_page = UnlockedPage()
             recordings, existing, cached, bounded_pending_limit = await _load_live_batch(
-                uid, token, parked, unlocked_page, _seed_ceiling
+                uid, token, parked, unlocked_page, _seed_ceiling, sibling_reads
             )
         else:
             recordings, existing, cached = await run_blocking(
@@ -1345,6 +1396,7 @@ async def reconcile(
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
+        continuity = capture_continuity_enabled() and not derive if historical_timing is None else False
         if historical_timing is not None:
             groups = historical_stretches(eligible, now, since=since, until=until, internal_end=internal_end)
         else:
@@ -1363,7 +1415,8 @@ async def reconcile(
                 max_window=timedelta(seconds=max_window_seconds()),
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
-                continuity=capture_continuity_enabled() and not derive,
+                continuity=continuity,
+                settle_older=not (derive or on_open) and settle_older_enabled(uid),
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
@@ -1536,6 +1589,9 @@ async def reconcile(
             cap_starts = {group['lines'][0]['start'] for group in groups if group['after_window_cap']}
             new_cap_starts = {row['started_at'] for row in rows if row['id'] not in existing} & cap_starts
             metrics.safe_metric(lambda: metrics.WINDOW_CAP_CUTS.inc(len(new_cap_starts)))
+            metrics.safe_metric(
+                lambda: _observe_settled_speech_gaps(groups, rows, existing, recordings, continuity=continuity)
+            )
         report.update(
             sources=len(eligible),
             windows=len(rows),
@@ -1546,7 +1602,7 @@ async def reconcile(
             notes_queued=sum(1 for row in rows if row.get('v3_backfill_process_pending')),
             home_visible=sum(1 for row in rows if not row.get('home_hidden')),
         )
-        await _after_projection(
+        settlement_unscheduled = await _after_projection(
             uid,
             key,
             token,
@@ -1640,6 +1696,7 @@ async def reconcile(
             lane=lane,
             _pass=_pass,
             _seed_ceiling=smaller_seeds,
+            _sibling_reads=sibling_reads,
         )
     if blocked is not None:
         if not derive and not on_open:
@@ -1666,6 +1723,8 @@ async def reconcile(
         if skip
         else await run_blocking(db_executor, has_pending, uid)
     )
+    # A held row whose settlement wake could not be created keeps the chain going until a pass creates it.
+    pending = pending or settlement_unscheduled
     if pending and _pass < 2:
         return await reconcile(uid, background=background, lane=lane, _pass=_pass + 1)
     if pending:
@@ -1697,6 +1756,27 @@ async def _maybe_publish_live_title(uid, key, token, row):
                 component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded'
             )
         )
+
+
+def _observe_settled_speech_gaps(groups, rows, existing, recordings, *, continuity):
+    # A stretch can produce several topic/size windows plus continuations routed after them, so no
+    # single row stands for it. It settles in the pass where every planned window is locked and at
+    # least one of its stored rows was still open (or none was stored yet). A replan, replay or late
+    # append to an already settled stretch finds every stored row locked and observes nothing.
+    by_stretch = {}
+    for row in rows:
+        if planner.STRETCH_FIELD in row:
+            by_stretch.setdefault(row[planner.STRETCH_FIELD], []).append(row)
+    for group in groups:
+        own = by_stretch.get(planner.stretch_key(group))
+        if not group['finished'] or not own:
+            continue
+        if any(row.get('backfilled') or planner.is_unlocked(row) for row in own):
+            continue
+        priors = [existing[row['id']] for row in own if existing.get(row['id']) is not None]
+        if priors and not any(planner.is_unlocked(prior) for prior in priors):
+            continue
+        metrics.observe_speech_gaps(outline.speech_gaps(group['lines'], recordings, continuity=continuity))
 
 
 def _commit(
@@ -2029,7 +2109,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         metrics.safe_metric(
             lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
         )
-    metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc)))
+    metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     memory_args: dict[str, Any] = {'memory_hash': writers.processing_hash(row)} if memory_owed else {}
     word_floor_outcomes = None
     if not (passive or manual or row.get('backfilled') or row.get('v3_rewrites')) and any(
@@ -2200,6 +2280,11 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    if multipart_transcript_reclamation_enabled():
+        try:
+            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
+        except Exception as error:
+            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
     from utils.conversations.v3 import memory
 
     await memory.redrive_pending(client, now)
@@ -2405,7 +2490,9 @@ async def measure_legacy_users():
     return {'active_legacy_users': count, 'measured_at': datetime.now(timezone.utc).isoformat()}
 
 
-def has_pending(uid: str, deferred: Collection[str] = ()) -> bool:
+def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:
+    if settle_older_enabled(uid):
+        return _has_owed_work(uid, deferred, now or datetime.now(timezone.utc))
     # One beyond the deferred sources is enough to find any newly owed work.
     pending = (
         store.user_conversations(store.get_firestore_client(), uid)
@@ -2415,3 +2502,69 @@ def has_pending(uid: str, deferred: Collection[str] = ()) -> bool:
         .stream()
     )
     return any(doc.id not in deferred for doc in pending)
+
+
+PENDING_ORDER_SECONDS = 3.0
+
+
+def _has_owed_work(uid: str, deferred: Collection[str], now: datetime) -> bool:
+    """``has_pending`` for an owner whose older stretches settle on landing (#26771).
+
+    A source held until a settlement deadline still ahead is not owed yet (its settlement wake plans it), so held
+    sources on other pages cannot keep the pass chain going. Owed work is answered the moment it is read: a later
+    failure of the same read cannot lose it."""
+    coll = store.user_conversations(store.get_firestore_client(), uid)
+    held_seen = False
+    for doc in (
+        coll.where(filter=FieldFilter('v3_pending', '==', True))
+        .select(['v3_pending', 'v3_pending_since', policy.SETTLE_UNTIL_FIELD])  # up to 65 for a full quarantine
+        .limit(len(deferred) + 1)
+        .stream()
+    ):
+        if doc.id in deferred:
+            continue
+        if not _settling(doc.to_dict() or {}, now):
+            return True
+        held_seen = True
+    if not held_seen:
+        return False
+    # Only sources held until a future settlement deadline showed up: look for owed work ahead of them in pending
+    # order. This read only narrows main's answer, so without it (a failure, its short timeout) main's answer stands.
+    held = []
+    try:
+        for doc in (
+            coll.where(filter=FieldFilter('v3_pending', '==', True))
+            .order_by('v3_pending_since')
+            .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
+            .limit(len(deferred) + 1)
+            .stream(retry=FIRESTORE_NO_RETRY, timeout=PENDING_ORDER_SECONDS)
+        ):
+            row = doc.to_dict() or {}
+            if doc.id in deferred:
+                continue
+            if not _settling(row, now):
+                return True
+            if (due := outline.instant(row.get(policy.SETTLE_UNTIL_FIELD))) is not None:
+                held.append(due)
+    except Exception as error:
+        logger.warning('event=v3_pending_order outcome=unread exception_type=%s', type(error).__name__)
+        return True
+    # The earliest held source off this pass's page keeps its wake, even when the pass that held it could not create
+    # it: its settlement task is (re)created here, idempotent by name, and until that succeeds the chain goes on.
+    if held:
+        try:
+            enqueue(uid, at=min(held), settlement=True)
+        except Exception as error:
+            logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', type(error).__name__)
+            record_fallback(
+                component='other', from_mode='dispatch', to_mode='none', reason='enqueue_failed', outcome='degraded'
+            )
+            return True
+    return False
+
+
+def _settling(row, now):
+    """Held by an older stretch until a settlement deadline still ahead (``v3_settle_until``, its pending stamp). A
+    stamp that is not a valid instant is no hold: the source counts as owed work, as on main."""
+    until, since = outline.instant(row.get(policy.SETTLE_UNTIL_FIELD)), outline.instant(row.get('v3_pending_since'))
+    return until is not None and until > now and since is not None and since > now

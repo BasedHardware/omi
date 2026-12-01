@@ -800,6 +800,7 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_record_dead_letter.py',
     'database/batch_pipeline_record_lease_recovery.py',
     'database/batch_pipeline_recovery.py',
+    'database/batch_pipeline_purge.py',
     'database/batch_pipeline_projection_release.py',
     'database/batch_pipeline_speech_redrive.py',
     'database/batch_pipeline_terminal_empty.py',

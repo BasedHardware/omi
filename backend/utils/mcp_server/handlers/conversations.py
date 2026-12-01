@@ -253,7 +253,8 @@ def fetch_conversation_for_detail(
 
 
 def require_available_transcript(conversation: Dict[str, Any]) -> None:
-    if conversation.get('_mcp_transcript_unavailable'):
+    deadline = conversation.get('_mcp_multipart_read_deadline')
+    if conversation.get('_mcp_transcript_unavailable') or (deadline is not None and deadline.expired()):
         raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603, http_status=503)
 
 
@@ -450,10 +451,14 @@ def get_conversation_by_id(
     if conversation.get('is_locked', False):
         raise ToolExecutionError("A paid plan is required to access this conversation.", code=-32002)
 
+    if (
+        has_cursor
+        and revision != conversation.get('_mcp_multipart_revision')
+        and ('_mcp_multipart_revision' in conversation or not conversation.get('_mcp_transcript_unavailable'))
+    ):
+        raise ToolExecutionError('Transcript changed. Discard previous pages and restart without cursor.', code=-32602)
     if view == 'outline' or not filters['summary_only']:
         require_available_transcript(conversation)
-    if has_cursor and revision != conversation.get('_mcp_multipart_revision'):
-        raise ToolExecutionError('Transcript changed. Discard previous pages and restart without cursor.', code=-32602)
 
     total = len(detail_views.readable_segments(conversation.get('transcript_segments')))
     fmt = filters.get('format', 'segments')
