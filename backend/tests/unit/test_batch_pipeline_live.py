@@ -1094,7 +1094,9 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     monkeypatch.setattr(live, 'read_reference', lambda *args, **kwargs: b'\x01\x00' * 16000)
     manifests = []
 
-    def stage(item, body):
+    def stage(item, body, *, record_origin, record_lane_owner):
+        assert record_origin is True
+        assert record_lane_owner == 'batch_live_v1'
         manifests.append(json.loads(body[len(MAGIC) :]))
         assert body.startswith(MAGIC) and len(body) < 2000
         uri = 'gs://synthetic-manifest/audio#1'
@@ -1136,6 +1138,8 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     assert unit_reads
     assert result == {'outcome': 'batch', 'job_id': 'bp_' + content}
     job = store.rows['jobs', segment]
+    assert job['record_origin'] is True
+    assert job['record_lane_owner'] == 'batch_live_v1'
     if current.get('record_upload_revision') == 9:
         assert job['record_input_upload_revision'] == 9
     else:
@@ -1289,19 +1293,6 @@ def test_record_replacement_preserves_discard_until_restore_metadata_commits():
         current, incoming, {'start': 100, 'end': 110}, obligations=({'registration_origin': 'restore'},)
     )
     assert replaced['discarded'] is True, 'record replacement cleared discard without a restore metadata commit'
-
-
-def test_late_record_transcript_has_durable_episode_read_recovery_marker(monkeypatch):
-    before = datetime.now(timezone.utc)
-    result, _ = replace_record(recording(), incoming(), {'start': 100, 'end': 102})
-    assert before <= result['episode_transcript_updated_at'] <= datetime.now(timezone.utc)
-    from database.conversations import _prepare_conversation_for_write
-
-    encoded = _prepare_conversation_for_write(result, 'synthetic', 'standard', allow_offload=False)
-    assert encoded['episode_transcript_updated_at'] == result['episode_transcript_updated_at']
-    monkeypatch.setenv('EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED', 'false')
-    result, _ = replace_record(recording(), incoming(), {'start': 100, 'end': 102})
-    assert 'episode_transcript_updated_at' not in result
 
 
 @pytest.mark.parametrize('whole_native_record', [True, False])

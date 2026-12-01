@@ -447,6 +447,87 @@ def duplicate_world(world, monkeypatch):
     job_ref.delete()
 
 
+@pytest.mark.asyncio
+async def test_positioned_upload_commits_and_replays_before_handoff(duplicate_world, monkeypatch, tmp_path):
+    from hashlib import sha256
+    from utils.batch_pipeline import record_wal_duplicate as proof
+    from utils.batch_pipeline.record_wal_alignment import Packet
+    from utils.batch_pipeline.record_wal_positions import observe_upload
+    from utils.sync.content_id import compute_sync_content_id
+
+    case = duplicate_world
+    request = case.request('scope')
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    # The fence qualifies; an explicit cohort enables settlement (review F3).
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', '100')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'fixture')
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
+    path = tmp_path / 'audio_fixture_opus_16000_1_fs320_1700000000.bin'
+    raw = b'\xf8\x00'
+    path.write_bytes(struct.pack('<I', len(raw)) + raw)
+    device = sha256(b'pendant').hexdigest()
+    root = '00000000-0000-4000-8000-000000000001'
+    track = (root, 1)
+    audio = Packet(sha256(raw).hexdigest(), 960, 0, 2, (*track, 0))
+    witness = Packet('c' * 64, 960, 960, 2, (*track, 1), (device, '7', 30, 0, (1,)))
+    inventory = proof.Inventory([[audio, witness]], {(0, 0)}, [], ('socket',), ('generations',))
+    read = Mock(return_value=inventory)
+    monkeypatch.setattr(proof, '_inventory', read)
+    monkeypatch.setattr(proof, '_recheck', Mock())
+    unexpected = AsyncMock(side_effect=AssertionError('settled original reached handoff'))
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', unexpected)
+    args = dict(
+        uid=request.uid,
+        conversation_id=case.cid,
+        content_id=compute_sync_content_id(request.uid, [str(path)]),
+        paths=[str(path)],
+        source='omi',
+        client_device_id=request.device,
+        loaded_conversation=case.conversation.get().to_dict(),
+        capture_claims={},
+    )
+    position = dict(
+        kind='drain',
+        device=device,
+        ring='7',
+        seq=30,
+        offset=0,
+        counts=[1],
+        samples_per_frame=320,
+        sha256=sha256(path.read_bytes()).hexdigest(),
+    )
+    header = json.dumps(
+        {
+            'version': 1,
+            'files': [
+                dict(name=path.name, position=position, rate_hz=16000, codec='opus', channel='mono', frame_count=1)
+            ],
+        }
+    )
+    first = await observe_upload(live_upload.registered_record_response, header, [path.name], **args)
+    assert json.loads(first.body)['status'] == 'completed'
+    monkeypatch.setenv('RECORD_WAL_SOURCE_POSITIONS_ENABLED', 'false')
+    for replay_header in (header, None):
+        replay = await observe_upload(live_upload.registered_record_response, replay_header, [path.name], **args)
+        assert replay.body == first.body
+    # A different original has no receipt. With the switch off, both forms
+    # must reach the original registered-upload path with the same arguments.
+    path.write_bytes(struct.pack('<I', 2) + b'\xf8\x01')
+    args['content_id'] = compute_sync_content_id(request.uid, [str(path)])
+    fallback = AsyncMock(return_value=live_upload.JSONResponse({'status': 'processing'}))
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', fallback)
+    monkeypatch.setattr(record_wal_sample, 'observe', AsyncMock())
+    for fresh_header in (header, None):
+        response = await observe_upload(live_upload.registered_record_response, fresh_header, [path.name], **args)
+        assert response is fallback.return_value
+    assert fallback.await_count == 2
+    assert fallback.await_args_list[0] == fallback.await_args_list[1]
+    read.assert_called_once()
+    unexpected.assert_not_awaited()
+
+
 @pytest.mark.parametrize('privacy_shadow', (False, True))
 def test_duplicate_cas_replay_while_disabled_and_rebundle(duplicate_world, monkeypatch, privacy_shadow):
     from config.record_wal_duplicate import mode
@@ -617,6 +698,88 @@ def test_duplicate_terminal_receipt_is_purged_with_its_erased_owner(duplicate_wo
     )
     assert duplicate.terminal_status(case.store, request.uid, case.canonical) == (False, None)
     marker.delete()
+
+
+@pytest.mark.parametrize('order', ('settle_then_purge', 'purge_then_settle'))
+def test_v3_audio_purge_invalidates_duplicate_custody_against_settlement(duplicate_world, order):
+    """A released recording's purge outranks duplicate custody on both sides of the race."""
+    from config.record_wal_duplicate import SETTLED_FIELD, has_retained_custody
+    from database import conversations_v3
+    from database import record_wal_duplicate as duplicate
+
+    case = duplicate_world
+    request = case.request('v3-purge')
+    candidate = case.attempt(request, files=case.files)
+    authority = {'expected': candidate.scope, 'files': case.files, 'placements': ['a', 'b'], 'commit': True}
+    case.conversation.update({'recording': True, 'claims': [], 'v3_audio_purge_pending': True})
+    if order == 'settle_then_purge':
+        assert case.attempt(request, **authority)
+        assert case.conversation.get().to_dict()[SETTLED_FIELD] is True
+    claim = conversations_v3.claim_audio_purge(request.uid, case.cid, firestore_client=case.store.client)
+    assert claim and claim.custody_invalidated is (order == 'settle_then_purge')
+    row = case.conversation.get().to_dict()
+    assert row['deleted'] is True and not has_retained_custody(row)
+    if order == 'purge_then_settle':
+        # The claim's tombstone and deleted row refuse a settlement prepared before it.
+        with pytest.raises(BatchPrivacyBlocked):
+            case.attempt(request, **authority)
+        assert not has_retained_custody(case.conversation.get().to_dict())
+        assert claim.intakes == 'none'
+    else:
+        assert claim.intakes == 'inline'
+        purge.purge_batch_owner(
+            request.uid,
+            conversation_id=case.cid,
+            namespaces=(case.store.namespace,),
+            firestore_client=case.store.client,
+            delete_uri=Mock(side_effect=AssertionError('metadata-only witness has no object URI')),
+        )
+    case.user.collection('deleted_conversations').document(case.cid).delete()
+    assert duplicate.terminal_status(case.store, request.uid, case.canonical) == (False, None)
+
+
+def test_v3_audio_purge_claim_erases_retained_donors_and_successor_lineage():
+    """Donor intents, donor custody and the successor's lineage move in the claim's one commit."""
+    from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+    from database import conversations_v3
+
+    project = os.environ.get('GOOGLE_CLOUD_PROJECT', '')
+    assert project.startswith('demo-'), 'emulator proofs require a demo project'
+    client = firestore.Client(project=project, credentials=AnonymousCredentials())
+    uid = 'synthetic-purge-' + uuid4().hex
+    user = client.collection('users').document(uid)
+    rows = user.collection('conversations')
+    pending = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
+    rows.document('r').set(
+        {
+            **pending,
+            SETTLED_FIELD: True,
+            RETAINED_DONORS_FIELD: ['d1', 'd2'],
+            'sync_merged_from': ['d1', 'd2'],
+            MERGE_TARGET_FIELD: 'successor',
+        }
+    )
+    for donor in ('d1', 'd2'):
+        rows.document(donor).set({'deleted': True, SETTLED_FIELD: True, MERGE_TARGET_FIELD: 'r'})
+    rows.document('successor').set({RETAINED_DONORS_FIELD: ['other', 'r'], 'sync_merged_from': ['other', 'r']})
+    try:
+        claim = conversations_v3.claim_audio_purge(uid, 'r', firestore_client=client)
+        assert claim.custody_invalidated and claim.intakes == 'inline' and claim.donor_ids == ('d1', 'd2')
+        row = rows.document('r').get().to_dict()
+        assert not {SETTLED_FIELD, RETAINED_DONORS_FIELD, MERGE_TARGET_FIELD} & set(row)
+        assert row[conversations_v3.AUDIO_PURGE_DONORS_FIELD] == ['d1', 'd2']
+        for donor in ('d1', 'd2'):
+            assert user.collection('deleted_conversations').document(donor).get().exists
+            assert not {SETTLED_FIELD, MERGE_TARGET_FIELD} & set(rows.document(donor).get().to_dict())
+        successor = rows.document('successor').get().to_dict()
+        assert successor[RETAINED_DONORS_FIELD] == successor['sync_merged_from'] == ['other']
+        # A retry after a failed erase keeps every donor owed.
+        again = conversations_v3.claim_audio_purge(uid, 'r', firestore_client=client)
+        assert again.donor_ids == ('d1', 'd2') and again.intakes == 'inline' and not again.custody_invalidated
+    finally:
+        for collection in ('conversations', 'deleted_conversations'):
+            for snapshot in user.collection(collection).stream():
+                snapshot.reference.delete()
 
 
 @pytest.mark.parametrize('race', ('revision', 'tombstone', 'merge_removal'))

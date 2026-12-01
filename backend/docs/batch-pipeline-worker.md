@@ -272,7 +272,16 @@ is measured where it executes, not at the later consuming wait. `pump_cycle` con
 whole pass; `worker_flight` contains worker leaves and CUDA synchronization.
 Do not add parent and child sums. Model leaves measure host-observed wall time,
 not isolated CUDA kernel occupancy. Unattributed worker time includes validation,
-packing and policy callbacks. No owner, segment, URI, or exception labels exist.
+packing and policy callbacks. Four contiguous phases split each GPU chain group:
+`chain_vad_phase` (decode wait, VAD, windows), `chain_asr_phase` (left context,
+admission, ASR, word clocks), `chain_assemble_phase` (word assembly, padded retry,
+silence disposition, single-speaker triage) and `chain_diarize_phase` (diarization
+and persist hand-off). Leaves that run on the chain thread inside a phase are
+`prefetch_wait`, `vad`, `windows` (VAD phase), `asr` (ASR phase), `asr_recovery`
+(assemble phase) and `diarize`/`flight_diarize` (diarize phase); a phase minus
+only those is host work that still holds the GPU lock. `fetch_decode` and
+IO-pool `persist` run off the chain thread and may outlast the phase, so never
+subtract them from a phase. `prefetch_wait` is the chain's wait on an IO-pool decode. No owner, segment, URI, or exception labels exist.
 Divide a stage's rate of `_sum` by the worker-scoped leased-event rate for an
 amortized seconds-per-leased-job view; use its `_count` for per-call means.
 
@@ -321,12 +330,16 @@ maximum per class across identical worker samplers, then sums the classes.
 Absent/stale/partial data stays unavailable; never replace it with zero or sum
 the same global queue once per replica.
 
-Production values hold a six-worker on-demand GPU floor (David, 2026-11-20;
-four from 11-01, three before) so batch keeps GPUs through vendor outages and
-L4 stockouts; the node pool minimum matches it and workers roll in place with
-`maxSurge: 0`. See `docs/runbooks/batch-vendor-routing-capacity.md`.
+Production values hold a twelve-worker on-demand GPU floor (2026-12-01; six
+from 11-20, four from 11-01, three before) so batch keeps GPUs through vendor
+outages and L4 stockouts and starts the weekday peak with its nodes standing;
+the node pool minimum matches it and workers roll in place with
+`maxSurge: 0`. Twelve is also the pool's current maximum (it was lowered after
+the 3 -> 16 step described below), so the HPA may ask for up to 16 but the
+fleet stays at twelve until the operator raises that maximum; the step to
+make the ceiling reachable today is 12 -> 16 or higher. See `docs/runbooks/batch-vendor-routing-capacity.md`.
 The qualified cutover shape (lead f05065, 10-28) is a single OD-pinned HPA,
-now at min6/max16: every replica pins to
+now at min12/max16: every replica pins to
 `batch-pipeline-pool`, so the guaranteed floor and scale-out never depend on
 Spot (persistent L4 Spot stockout; Spot L4 bills above on-demand). The latent
 balanced-pool machinery stays available for non-production explicit-budget
@@ -352,8 +365,8 @@ starved 35 minutes in the existing 24h replay. At the historical 4/16 bounds,
 the replacement had 3h fixture mean/max 4.34/5 with zero hot minutes and 24h
 mean/max 6.37/15 with zero starvation and backlog dominance. The historical
 current-volume step model had a worst wait of 3.35 minutes and caught up in
-10 minutes. At the production 6/16 bounds, the 3h fixture has mean/max 6.0/6
-with zero hot minutes. These are fixture/model results, not production throughput or
+10 minutes. The 3h fixture has mean/max 6.0/6 at the earlier 6/16 bounds and
+12.0/12 at the production 12/16 bounds, with zero hot minutes. These are fixture/model results, not production throughput or
 p95 qualification. The [search frontier](batch-pipeline-hpa-frontier.md) records
 the grid, rejected candidates, model limitations, and reproducible command.
 
@@ -364,13 +377,13 @@ volume, watch one shed cycle plus 24h, and decide capacity before streaming
 retirement raises batch volume. Keep the 1800s stabilization and one pod per
 600s stockout policy; the older replay does not faithfully enforce that period.
 The chain metric and adapter stay unchanged. Kill switch: restore targets
-32/0.5 with the same min 6/max 16 and downscale policy, or roll back the Helm
+32/0.5 with the same min 12/max 16 and downscale policy, or roll back the Helm
 release after checking its saved values/image. No new environment setting.
 
 For this HPA retune's regression, the lead restores targets 32/0.5 with the HPA
-on, min 6/max 16 and the existing downscale policy. For a separate whole-worker
+on, min 12/max 16 and the existing downscale policy. For a separate whole-worker
 qualification failure, the lead restores the privately captured known-good
-image/runtime bindings while preserving the ruling floor of six Ready
+image/runtime bindings while preserving the production floor of twelve Ready
 on-demand workers. Capture release values/manifest before either operation;
 keep the image pinned and the 1500s SIGTERM drain intact. Verify the single OD
 deployment/image, HPA budget and count classes. Production has no Spot companion.

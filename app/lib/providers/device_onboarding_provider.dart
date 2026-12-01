@@ -57,8 +57,9 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   Timer? _hintTimer;
   bool _disposed = false;
 
-  void startOnboarding() {
-    currentStep = transcriptionStep;
+  /// [startStep] lets first run begin at the button lessons: it already showed live transcription.
+  void startOnboarding({int startStep = transcriptionStep}) {
+    currentStep = startStep.clamp(transcriptionStep, allSetStep);
     isOnboardingActive = true;
     _resetOnboardingState();
     notifyListeners();

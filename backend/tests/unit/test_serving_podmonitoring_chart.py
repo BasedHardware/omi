@@ -104,9 +104,6 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
                 'omi_fallback_total',
                 'omi_stt_cost_routing_ignored_deaths_total',
                 'omi_firestore_billed_reads_by_origin_total',
-                'omi_episode_compose_seconds_bucket',
-                'omi_episode_compose_seconds_sum',
-                'omi_episode_compose_seconds_count',
             }
         )
         for name in names:
@@ -125,6 +122,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'privacy_session_cycle_operations_bucket',
             'omi_firestore_billed_reads_by_caller_total',
             'omi_firestore_caller_label_overflow_total',
+            'omi_firestore_billed_writes_by_caller_total',
+            'omi_firestore_billed_writes_by_origin_total',
             'omi_batch_pipeline_completed_audio_seconds_total',
             'omi_audio_pcm_storage_total',
             'omi_audio_pcm_storage_seconds_bucket',
@@ -134,6 +133,19 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_stt_cost_routing_snapshot_timestamp_seconds',
         ):
             assert re.fullmatch(expression, name), name
+        for name in (
+            'omi_conversations_v3_end_or_landing_to_summary_seconds_bucket',
+            'omi_conversations_v3_end_to_summary_by_arm_seconds_bucket',
+            'omi_conversations_v3_finish_to_visible_by_arm_seconds_bucket',
+            'omi_conversations_v3_end_to_done_shown_seconds_bucket',
+            'omi_conversations_v3_speech_gap_seconds_bucket',
+            'omi_conversations_v3_group_max_speech_gap_seconds_count',
+            'omi_conversations_v3_summary_wait_total',
+            'omi_conversations_v3_fast_finish_skipped_total',
+            'omi_batch_pipeline_admitted_to_text_by_priority_seconds_count',
+        ):
+            # These diagnostic families get the lower-cost 120s production scrape.
+            assert not re.fullmatch(bulk_endpoint['metricRelabeling'][0]['regex'], name), name
         # All application metrics referenced by a GMP page retain 15s resolution.
         from scripts.alert_backtest import metric_names
 

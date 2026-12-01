@@ -57,7 +57,7 @@ async def test_processing_registration_uses_persisted_discard_result(
         return True
 
     async def run(executor, function, *args, **kwargs):
-        if function is finalizer.process_with_episode_budget:
+        if function is finalizer.process_conversation:
             conversation.status = ConversationStatus.completed
             conversation.discarded = processed_discarded
             durable.update(status='completed', discarded=processed_discarded)
@@ -175,7 +175,7 @@ async def test_discarded_server_batch_fast_path_terminalizes_once_without_regist
     assert finalizer.register_recording not in calls
     assert finalizer.lifecycle_service.delete_empty_recording_conversation not in calls
     assert finalizer.lifecycle_service.complete_server_batch_capture not in calls
-    assert finalizer.process_with_episode_budget not in calls
+    assert finalizer.process_conversation not in calls
     assert row == retained
     assert [record.getMessage() for record in caplog.records if 'outcome=discarded' in record.getMessage()] == [
         'event=server_batch_finalization outcome=discarded'
@@ -219,7 +219,7 @@ async def test_silent_discard_keeps_processing_fence_without_registration(harnes
     monkeypatch.setattr(finalizer, 'run_blocking', run)
     assert await _finalize(ProcessingTrigger.SILENT_BACKFILL) is finalizer.ConversationFinalizationDisposition.fenced
     assert finalizer.register_recording not in calls
-    assert finalizer.process_with_episode_budget not in calls
+    assert finalizer.process_conversation not in calls
     assert finalizer.lifecycle_service.claim_finalization_fanout not in calls
 
 
@@ -259,7 +259,7 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
 
     async def run(executor, function, *args, **kwargs):
         nonlocal attempt
-        if function is finalizer.process_with_episode_budget:
+        if function is finalizer.process_conversation:
             conversation.status = ConversationStatus.completed
             if attempt == 0:
                 conversation.discarded = True
@@ -298,8 +298,6 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
         if function is finalizer.ensure_conversation_keyframe_job:
             return False
         if function is finalizer.complete_explicit:
-            return None
-        if function is finalizer._episode_after_finalization:
             return None
         if function is finalizer.lifecycle_service.complete_finalization_fanout:
             calls.append(function)

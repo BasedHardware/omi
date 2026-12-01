@@ -1,14 +1,13 @@
 """A request-scoped wall-clock deadline for the synchronous from-segments ingest.
 
-The route must answer a retryable error inside the client's own 30 s HTTP pool
-deadline instead of holding the request for the notes agent's full recovery
-budget (agentic 120 s, then one-shot 180 s). The route sets the deadline; the
-auth dependency bounds its in-flight calls by it and the notes step caps its own
-deadlines to whatever remains. Unset — every other caller — changes nothing.
+The route bounds auth, intake and its processing wait with one deadline.
+Enrichment uses the remaining budget in inline mode. Continued processing can
+run with its own budget after the HTTP waiter returns a retryable error.
+Other callers leave the deadline unset.
 
 The deadline is a contextvar, so it reaches the synchronous auth dependency and
-the handler through the threadpool context copy FastAPI makes for each, and the
-``asyncio.run`` the notes step opens copies it again. It is stored as one
+the handler through context copies. The inline notes loop and the async
+continuation both inherit the processing deadline. It is stored as one
 absolute monotonic instant, so every step derives its own relative timeout from
 the same deadline instead of restarting a fresh budget.
 """
@@ -18,13 +17,19 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
-from concurrent.futures import TimeoutError as FuturesTimeoutError
+from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from typing import Any, AsyncIterator, Callable, Coroutine, TypeVar
 
 # The client's own HTTP pool gives up at 30 s per attempt; answering a retryable
 # error before that is what makes the retry useful. Leave headroom for response
 # serialization and the middleware.
 FROM_SEGMENTS_REQUEST_BUDGET_SECONDS = 25.0
+# A user reprocess runs the whole summary pipeline synchronously, and the mobile
+# client's own request pool gives up at 180 s (``reprocessRequestTimeout`` in
+# app/lib/backend/http/api/conversations.dart). Answer the typed retryable error
+# before that. The headroom covers the failure-settlement write, attention
+# settlement, response serialization and the transport.
+REPROCESS_REQUEST_BUDGET_SECONDS = 165.0
 # A spent budget must still produce a deadline the notes loop accepts (> 0).
 MINIMUM_DEADLINE_SECONDS = 0.05
 
@@ -65,6 +70,29 @@ def request_deadline_remaining_seconds() -> float | None:
 def request_deadline_exceeded() -> bool:
     remaining = request_deadline_remaining_seconds()
     return remaining is not None and remaining <= 0.0
+
+
+def require_request_budget() -> None:
+    if request_deadline_exceeded():
+        raise RequestDeadlineExceeded('request budget spent before the next step')
+
+
+def future_result_within_request_deadline(future: Future[T]) -> T:
+    """Wait for a worker only while the current request budget remains."""
+    remaining = request_deadline_remaining_seconds()
+    if remaining is None:
+        return future.result()
+    if remaining <= 0.0:
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker')
+
+    try:
+        return future.result(timeout=remaining)
+    except FuturesTimeoutError as error:
+        # A worker can itself raise TimeoutError. If it completed at the same
+        # instant the wait expired, preserve that result or exception.
+        if future.done():
+            return future.result()
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker') from error
 
 
 async def await_within_request_deadline(awaitable_factory: Callable[[], Coroutine[Any, Any, T]]) -> T:

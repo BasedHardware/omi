@@ -1,20 +1,66 @@
 """Static-label v3 rollout and builder meters."""
 
+import logging
+from collections.abc import Callable
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from threading import Lock
+
 from prometheus_client import Counter, Histogram, Gauge
 
-RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder outcomes', ['outcome'])
+from config import reliability_experiments
+from database.firestore_write_probe import count_committed_writes, probe_enabled, probe_installed
+from utils.conversations.v3 import policy
+from utils.conversations.v3.finish_stamp import FINISH_STAMP_PATHS
+
+logger = logging.getLogger(__name__)
+
+# Equal to config.conversations_v3.SPEECH_LANDED_FIELD (pinned by a unit test). Not imported: that module
+# reaches database.conversations, and the batch GPU worker imports this module through the write probe.
+SPEECH_LANDED_FIELD = 'v3_speech_landed_at'
+_metric_warning_lock = Lock()
+_metric_warning_logged = False
+
+
+def safe_metric(fn: Callable[[], None]) -> None:
+    """Treat telemetry as best effort, including its own warning log."""
+    global _metric_warning_logged
+    try:
+        fn()
+    except Exception as error:
+        with _metric_warning_lock:
+            if _metric_warning_logged:
+                return
+            _metric_warning_logged = True
+        try:
+            logger.warning('v3 reconcile telemetry failed exception_type=%s', type(error).__name__)
+        except Exception:
+            pass
+
+
+RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
 BLOCKED = Counter(
     'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
 )
 RACES = Counter(
     'omi_conversations_v3_races_total',
-    'Retryable reconcile races answered with a coalesced follow-up wake instead of a task retry',
+    'Retryable reconcile outcomes answered with a coalesced wake or a task retry',
     ['reason'],
 )
 CREATED_DELIVERIES = Counter(
     'omi_conversations_v3_created_deliveries_total',
     'Conversation-created integration deliveries for derived conversations',
     ['outcome'],
+)
+MEMORY_EXTRACTIONS = Counter(
+    'omi_conversations_v3_memory_extractions_total',
+    'Memory extractions owed by a summary pass that ran as their own stage, by outcome',
+    ['outcome'],
+)
+STAGE_HANDOFFS = Counter(
+    'omi_conversations_v3_stage_handoffs_total',
+    'How a conversation stage was started after the one before it: enqueued to its queue or run in the same task',
+    ['stage', 'mode'],
 )
 WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
@@ -38,7 +84,7 @@ for outcome in ('visible', 'hidden'):
 
 FINISH_NO_POINTER = Counter(
     'omi_conversations_v3_finish_no_pointer_total',
-    'Finish outcomes after both existing in-progress recording lookups miss',
+    'No-pointer Finish API outcomes, whole-record batch resolution, and first settlement',
     ['outcome'],
 )
 for outcome in (
@@ -50,13 +96,79 @@ for outcome in (
     'already_requested',
     'request_conflict',
     'no_live_window',
+    'disabled',
+    'owner_not_enabled',
+    'recording_lookup_capped',
+    'window_lookup_capped',
+    'recording_ambiguous',
+    'recording_ineligible',
+    'recording_requested',
+    'recording_cut',
+    'named_recording_cut',
+    'named_recording_requested',
+    'newer_recording_cut',
+    'newer_recording_requested',
+    'newer_already_cut',
+    'newer_already_requested',
+    'newer_resolved_empty',
+    'newer_consumed',
+    'newer_recording_ineligible',
+    'newer_dual_cut',
+    'newer_dual_requested',
+    'newer_dual_consumed',
+    'newer_dual_already_cut',
+    'newer_dual_already_requested',
+    'newer_dual_already_empty',
+    'newer_dual_resolved_empty',
+    'named_not_finishable',
+    'named_superseded',
+    'already_visible',
     'no_recording',
     'batch_disabled',
     'batch_unavailable',
     'consumed',
+    'whole_record_consumed',
+    'whole_record_resolved_empty',
+    'whole_record_redirected',
     'settled',
 ):
     FINISH_NO_POINTER.labels(outcome)
+
+# A newer capture the live-window Finish selected but whose recording-scoped Finish declined (it wrote nothing), so the
+# window tail took the cut and answered. FINISH_NO_POINTER counts that answer as the tail's outcome.
+FINISH_NEWER_DECLINED_REASONS = ('already_empty', 'batch_unavailable', 'batch_disabled', 'recording_ineligible')
+FINISH_NEWER_DECLINED = Counter(
+    'omi_conversations_v3_finish_newer_declined_total',
+    'Live-window Finish newer captures that declined the cut, so the window tail answered, by decline reason',
+    ['reason'],
+)
+for reason in FINISH_NEWER_DECLINED_REASONS:
+    FINISH_NEWER_DECLINED.labels(reason)
+
+SUMMARY_SECONDS_BUCKETS = (5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600)
+FINISH_SECONDS_BUCKETS = SUMMARY_SECONDS_BUCKETS[:-1]
+
+
+# One sample per eligible Finish at its first visible Home settlement. Stale stamps are dropped.
+FINISH_TO_VISIBLE = Histogram(
+    'omi_conversations_v3_finish_to_visible_seconds',
+    'Finish request to first settlement as a visible Home card, by Finish path',
+    ['path'],
+    buckets=FINISH_SECONDS_BUCKETS,
+)
+FINISH_TO_VISIBLE_BY_ARM = Histogram(
+    'omi_conversations_v3_finish_to_visible_by_arm_seconds',
+    'Finish request to first visible Home settlement, by Finish path and fast_end_feedback arm',
+    ['path', 'arm'],
+    buckets=FINISH_SECONDS_BUCKETS,
+)
+for path in FINISH_STAMP_PATHS:
+    FINISH_TO_VISIBLE.labels(path)
+
+
+def fast_end_feedback_arm(uid):
+    return 'on' if reliability_experiments.enabled(reliability_experiments.FAST_END_FEEDBACK_FLAG_KEY, uid) else 'off'
+
 
 BATCH_MANUAL_END = Counter(
     'omi_conversations_v3_batch_manual_end_total',
@@ -66,7 +178,150 @@ BATCH_MANUAL_END = Counter(
 for outcome in ('promoted', 'fast_finish', 'multi_unit_deferred', 'not_promoted', 'error'):
     BATCH_MANUAL_END.labels(outcome)
 
-SUMMARY_LATENCY = Histogram('omi_conversations_v3_end_to_summary_seconds', 'End to stored summary')
+FINISH_HELD = Counter(
+    'omi_conversations_v3_finish_held_total',
+    'Builder passes that kept a manual-end cut open while its own or a preceding batch transcript was pending',
+)
+
+# One sample per first stored summary: the conversation's end (the End a person pressed, else its last
+# speech, so an automatic close includes the silence that closed it) to the summary write. Rewrites and
+# backfilled rows are not observed: their end is old by construction.
+SUMMARY_LATENCY_ENDS = ('manual', 'auto')
+SUMMARY_LATENCY = Histogram(
+    'omi_conversations_v3_end_to_summary_seconds',
+    'Conversation end to its first stored summary, by how the conversation ended',
+    ['end'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+SUMMARY_LATENCY_BY_ARM = Histogram(
+    'omi_conversations_v3_end_to_summary_by_arm_seconds',
+    'Legacy end-to-summary processing latency by end and fast_end_feedback arm',
+    ['end', 'arm'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+SERVER_TO_SUMMARY = Histogram(
+    'omi_conversations_v3_end_or_landing_to_summary_seconds',
+    'Later of conversation end and transcript landing to the first stored summary',
+    ['end'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+END_TO_DONE = Histogram(
+    'omi_conversations_v3_end_to_done_shown_seconds',
+    'Conversation end to the first committed done tile with a summary, by end and display path',
+    ['end', 'path'],
+    buckets=SUMMARY_SECONDS_BUCKETS,
+)
+SUMMARY_WAIT = Counter(
+    'omi_conversations_v3_summary_wait_total',
+    'Summary wait route answers by requested stage and response state',
+    ['until', 'result'],
+)
+for end in SUMMARY_LATENCY_ENDS:
+    SUMMARY_LATENCY.labels(end)
+
+
+def summary_latency_eligible(row):
+    return not (row.get('backfilled') or row.get('v3_rewrites'))
+
+
+def observe_summary_latency(row, manual, now, uid=None):
+    if not summary_latency_eligible(row):
+        return
+    end = 'manual' if manual else 'auto'
+    seconds = max(0, (now - row['finished_at']).total_seconds())
+    SUMMARY_LATENCY.labels(end).observe(seconds)
+    SUMMARY_LATENCY_BY_ARM.labels(end, fast_end_feedback_arm(uid)).observe(seconds)
+
+
+# An outline's overview also sets summary_output_present. The real notes write owns its own
+# receipt, so a retry before v3_notes_written is set cannot count the same summary again.
+FIRST_SUMMARY_STORED_FIELD = 'v3_first_summary_stored'
+# A retry can put an early-done tile back into writing before normal processing settles.
+EARLY_DONE_FIELD = 'v3_summary_shown_early'
+
+
+def first_summary_store(row):
+    return bool(
+        row.get('v3_derived')
+        and summary_latency_eligible(row)
+        and not (
+            row.get('v3_notes_written')
+            or row.get('summary_completed_at')
+            or row.get(FIRST_SUMMARY_STORED_FIELD)
+            or row.get(EARLY_DONE_FIELD)
+        )
+    )
+
+
+def has_committed_summary(row):
+    return bool(row.get(FIRST_SUMMARY_STORED_FIELD) or row.get('summary_completed_at'))
+
+
+def first_summary_display(row):
+    return bool(
+        row.get('v3_derived')
+        and summary_latency_eligible(row)
+        and row.get('tile_state') != 'done'
+        and not (row.get('v3_notes_written') or row.get(EARLY_DONE_FIELD))
+    )
+
+
+def _end_clock(row):
+    finished = row.get('finished_at')
+    if row.get('manual_end'):
+        # The owner cut carries the app End instant. A recording-scoped Finish has its request
+        # stamp when available. Older manual-end rows only have the speech-derived end.
+        return (
+            'manual',
+            policy.capture_clock(row.get('v3_manual_cut_at')) or policy.finish_requested_at(row) or finished,
+        )
+    return 'auto', finished
+
+
+def observe_server_to_summary(row, now):
+    end, ended_at = _end_clock(row)
+    landed_at = row.get(SPEECH_LANDED_FIELD)
+    # A source transcript transaction stamps this clock, and the builder carries the latest stamp from
+    # the sources used by this window. Pending/admission stamps on the summary row can be written after
+    # grouping and would hide that time. Older projections without a landing stamp do not enter this series.
+    if isinstance(ended_at, datetime) and isinstance(landed_at, datetime):
+        SERVER_TO_SUMMARY.labels(end).observe(max(0, (now - max(ended_at, landed_at)).total_seconds()))
+
+
+def observe_end_to_done(row, path):
+    end, ended_at = _end_clock(row)
+    if isinstance(ended_at, datetime):
+        END_TO_DONE.labels(end, path).observe(max(0, (datetime.now(timezone.utc) - ended_at).total_seconds()))
+
+
+def observe_summary_wait(until, result):
+    if until in ('outline', 'summary') and result in ('ready', 'outline', 'timeout', 'off'):
+        safe_metric(lambda: SUMMARY_WAIT.labels(until, result).inc())
+
+
+# The max gives each settled group one sample. At the candidate thresholds, use the last
+# representable smaller gap (datetime has microsecond resolution) to count gap >= threshold.
+SPEECH_GAP_BUCKETS = (0, 30, 60, 90, 119.999999, 179.999999, 239.999999, 300, 450, 600, 1800)
+SPEECH_GAP = Histogram(
+    'omi_conversations_v3_speech_gap_seconds',
+    'Positive gaps between consecutive speech intervals within settled builder groups',
+    buckets=SPEECH_GAP_BUCKETS,
+)
+MAX_SPEECH_GAP = Histogram(
+    'omi_conversations_v3_group_max_speech_gap_seconds',
+    'Largest speech gap per settled builder group, zero for groups without a gap',
+    buckets=SPEECH_GAP_BUCKETS,
+)
+
+
+def observe_speech_gaps(gaps):
+    largest = 0.0
+    for gap in gaps:
+        SPEECH_GAP.observe(gap)
+        largest = max(largest, gap)
+    MAX_SPEECH_GAP.observe(largest)
+
+
 SUMMARY_WRITES = Counter('omi_conversations_v3_summary_writes_total', 'First writes and late rewrites', ['kind'])
 WORD_FLOOR_COMPLETIONS = Counter(
     'omi_conversations_v3_word_floor_completions_total',
@@ -88,7 +343,6 @@ EPISODE_CALLS = Counter(
     'Episode calls during v3 migration',
     ['endpoint', 'app_channel', 'app_version', 'v3'],
 )
-EPISODE_COMPOSES = Counter('omi_episode_composes_total', 'Episode composition attempts', ['v3'])
 
 UNCERTAIN_SHOWN = Counter(
     "omi_conversations_v3_uncertain_recognition_shown_total",
@@ -110,3 +364,63 @@ def terminal_failure(reason):
 def observe_word_floor(legacy_below: bool, script_aware_below: bool) -> None:
     for method, below in (('legacy', legacy_below), ('script_aware', script_aware_below)):
         WORD_FLOOR_COMPLETIONS.labels(method, 'below' if below else 'met').inc()
+
+
+AUDIO_PURGES = Counter(
+    'omi_conversations_v3_audio_purges_total',
+    'Released-recording audio purge steps: custody invalidated, held, intake purge pending or failed, audio erased',
+    ['outcome'],
+)
+for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'erased'):
+    AUDIO_PURGES.labels(outcome)
+
+
+PROJECTION_ROWS = Histogram(
+    'omi_conversations_v3_projection_rows',
+    'Distinct conversation rows written or skipped per completed projection or pending mark, for nonzero outcomes',
+    ['caller', 'outcome'],
+    buckets=(0, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 90, 130),
+)
+
+
+def projection_writes(caller, written, skipped):
+    if written:
+        safe_metric(lambda: PROJECTION_ROWS.labels(caller, 'written').observe(written))
+    if skipped:
+        safe_metric(lambda: PROJECTION_ROWS.labels(caller, 'skipped').observe(skipped))
+
+
+EQUALITY_UNAVAILABLE = Counter(
+    'omi_conversations_v3_equality_unavailable_total',
+    'Comparisons that could not establish equality and fell back to a write',
+)
+
+
+RECONCILE_BILLED_WRITES = Histogram(
+    'omi_conversations_v3_reconcile_billed_writes',
+    'Confirmed Firestore writes per builder pass chain including leases and commit-hook writes',
+    ['caller'],
+    buckets=(0, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 90, 130),
+)
+
+
+RECONCILE_PROBE_MISSING = Counter(
+    'omi_conversations_v3_reconcile_probe_missing_total',
+    'Builder pass chains without an installed Firestore write probe when enabled',
+)
+
+
+@contextmanager
+def measure_reconcile_writes(caller):
+    if not probe_enabled():
+        yield
+        return
+    if not probe_installed():
+        safe_metric(lambda: RECONCILE_PROBE_MISSING.inc())
+        yield
+        return
+    with count_committed_writes() as writes:
+        try:
+            yield
+        finally:
+            safe_metric(lambda: RECONCILE_BILLED_WRITES.labels(caller).observe(writes.total))

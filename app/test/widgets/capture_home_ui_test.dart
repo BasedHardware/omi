@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -18,6 +19,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
 import 'package:omi/pages/conversations/widgets/processing_capture.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -31,6 +33,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
+import 'package:omi/widgets/footer_glass.dart';
 
 enum _Live { idle, idleDeviceConnected, pendant, pendantPaused, pendantBatch, phone, phoneAfterPendant }
 
@@ -213,6 +216,12 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   // The header chip also watches these; no battery makes the connected pill glyph-only.
   @override
   int get batteryLevel => 0;
+
+  @override
+  int get displayBatteryLevel => batteryLevel;
+
+  @override
+  bool get batteryReadingStuck => false;
   @override
   bool get isCharging => false;
   void drop() {
@@ -738,6 +747,18 @@ void main() {
       expect(find.bySemanticsLabel(en.stopRecording), findsOneWidget);
       expect(find.bySemanticsLabel(en.moreWaysToRecord), findsNothing);
     });
+
+    testWidgets('experimental design: same size, labels and long-press options on a frosted circle', (tester) async {
+      ExperimentalDesign.debugOverride = true;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      await pump(tester, const HomeRecordButton(), capture: _Capture(_Live.idle));
+      expect(find.byType(FooterGlassSurface), findsOneWidget);
+      expect(tester.getSize(find.byType(HomeRecordButton)), const Size(62, 62));
+      expect(find.bySemanticsLabel(en.startRecording), findsOneWidget);
+      await pump(tester, const HomeRecordButton(), capture: _Capture(_Live.phone));
+      expect(find.bySemanticsLabel(en.stopRecording), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('battery glyph', () {
@@ -753,6 +774,40 @@ void main() {
   });
 
   group('Transcribe Later (batch) card controls', () {
+    testWidgets('Home uses a standard row and puts its controls in a sheet', (tester) async {
+      final capture = _Capture(_Live.phone, batch: true);
+      await pump(
+        tester,
+        const ConversationCaptureWidget(showsCall: true, homeRowForTranscribeLater: true),
+        capture: capture,
+      );
+
+      expect(find.byType(HomeRowShell), findsOneWidget);
+      expect(find.byType(LiveCaptureCard), findsNothing);
+      expect(tester.getSize(find.byType(HomeRowShell)).height, 80);
+      expect(find.text('2:05  ·  ${en.transcribeLaterTitle}'), findsOneWidget);
+      expect(find.text(en.pause), findsNothing);
+      expect(find.text(en.newRecording), findsNothing);
+      expect(find.text(en.stop), findsNothing);
+
+      await tester.tap(find.byKey(const Key('home_live_controls')));
+      await tester.pumpAndSettle();
+      expect(find.text(en.transcribeLaterTitle), findsOneWidget);
+      expect(find.text(en.pause), findsOneWidget);
+      expect(find.text(en.newRecording), findsOneWidget);
+      expect(find.text(en.stop), findsOneWidget);
+
+      await tester.tap(find.text(en.pause));
+      await tester.pumpAndSettle();
+      expect(capture.offlineMuteToggles, 1);
+      expect(find.text(en.transcribeLaterTitle), findsNothing);
+      expect(find.text(en.paused), findsOneWidget);
+      expect(find.textContaining(en.transcribeLaterPaused), findsOneWidget);
+      await tester.tap(find.byKey(const Key('home_live_controls')));
+      await tester.pumpAndSettle();
+      expect(find.text(en.resume), findsOneWidget);
+    });
+
     testWidgets('tapping Pause in batch mode transitions button to Resume, clears spinner, and freezes elapsed timer',
         (tester) async {
       final capture = _Capture(_Live.pendantBatch, batch: true);

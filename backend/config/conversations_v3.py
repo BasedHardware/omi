@@ -1,10 +1,48 @@
 """Per-owner admission. Downstream work follows the stored recording marker."""
 
+import logging
 import os
 
-from config.rollout_cohorts import in_rollout_cohort, parse_cohort, valid_uid
+from config.refactor_modes import default_off, default_on
+from config.rollout_cohorts import (
+    V3_HOLDOUT_COHORT,
+    RolloutCohortUnavailable,
+    cohort_admits,
+    in_rollout_cohort,
+    parse_cohort,
+    valid_uid,
+)
 from utils.conversations.v3 import client_capability
-from utils.episodes import client_gate
+from utils.conversations import beta_client_marker
+from utils.observability.fallback import record_fallback
+
+logger = logging.getLogger(__name__)
+
+
+def v3_intake_held_out(uid: str) -> bool:
+    """Owner is in the ``conversations-v3-holdout`` cohort: their NEW captures keep legacy intake.
+
+    Ask only after ``conversations_v3_enabled`` admitted the owner, and only where new intake is
+    decided (``triggers.mark_new``, manual cuts, Home's read mode, ``/live`` with no active window).
+    Stage admission itself never consults it, so Finish, ``/live`` and builders still reach existing
+    v3 work. ``CONVERSATIONS_V3_HOLDOUT=off`` skips the read. Unknown membership admits (fails open)
+    and is counted: failing closed would move every owner's new captures to legacy during a
+    membership-store outage, and a cold cache can therefore still admit a held-out owner.
+    """
+    if not default_on('CONVERSATIONS_V3_HOLDOUT'):
+        return False
+    try:
+        return in_rollout_cohort(uid, V3_HOLDOUT_COHORT)
+    except RolloutCohortUnavailable:
+        record_fallback(
+            component='feature_flags',
+            from_mode='v3_holdout',
+            to_mode='admitted',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return False
 
 
 def conversations_v3_enabled(uid: str) -> bool:
@@ -13,19 +51,76 @@ def conversations_v3_enabled(uid: str) -> bool:
     Neither admits an owner whose apps all predate v3: those builds show the raw recording a capture
     ends with as a blank card that 404s (utils/conversations/v3/client_capability.py). The episodes
     marker alone is not proof: code before #25500 also wrote it for store-channel episode callers.
+    New-intake callers also ask ``v3_intake_held_out`` after this returns True.
     """
     if not uid or os.getenv('CONVERSATIONS_V3', '').strip().lower() == 'off':
         return False
     stage = os.getenv('CONVERSATIONS_V3_STAGE', 'beta').strip().lower()
-    if stage == 'beta' and client_gate.client_seen_cached(uid) and client_capability.capable_cached(uid):
+    if stage == 'beta' and beta_client_marker.client_seen_cached(uid) and client_capability.capable_cached(uid):
         return True
     if stage == 'all' and client_capability.capable_cached(uid):
         return True
     return in_rollout_cohort(uid, 'conversations-v3')
 
 
+def skip_unchanged_writes_enabled() -> bool:
+    return default_on('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES')
+
+
+def bounded_pending_enabled() -> bool:
+    return default_on('CONVERSATIONS_V3_BOUNDED_PENDING')
+
+
+def commit_lease_renewal_enabled() -> bool:
+    """Default on: a multi-batch projection commit renews the pass's lease before each later batch."""
+    return default_on('CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL')
+
+
+def transcript_size_cap_enabled() -> bool:
+    return default_on('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP')
+
+
+def multipart_backfill_bound(row: dict) -> bool:
+    """Exclude ambiguous lineage and directly undo-removable copies from multipart publication."""
+    return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
+
+
+def multipart_transcript_write_enabled(uid: str) -> bool:
+    return default_off('CONVERSATIONS_V3_MULTIPART_WRITES') and cohort_admits(
+        uid, os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT')
+    )
+
+
+def multipart_transcript_reclamation_enabled() -> bool:
+    """Requires explicit activation after bounded readers are serving and drained."""
+    cohort = parse_cohort(os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'))
+    return (
+        bool(cohort and (cohort[0] or cohort[1]))
+        and default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
+        and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
+    )
+
+
+def size_quarantine_enabled() -> bool:
+    """A one-seed pass Firestore rejects for size sets the seed and the pending sources its rejected commit
+    writes aside, so the rest of the backlog drains."""
+    return default_on('CONVERSATIONS_V3_SIZE_QUARANTINE')
+
+
+def size_quarantine_filters() -> bool:
+    """Whether live seeding skips held ids: load filters only on a bounded (UnlockedPage) pass, which needs
+    CONVERSATIONS_V3_BOUNDED_PENDING. The sweep and the pass chain skip held ids under exactly this condition."""
+    return size_quarantine_enabled() and bounded_pending_enabled()
+
+
 def finish_no_pointer_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_FINISH_NO_POINTER', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
+
+
+def finish_newer_capture_enabled() -> bool:
+    """Default on. A live-window Finish cuts a capture that sealed after the window's last speech and
+    no window holds yet. Off cuts the window tail as before and skips the recent-capture read."""
+    return os.getenv('CONVERSATIONS_V3_FINISH_NEWER_CAPTURE', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 
 
 def live_recap_enabled(uid: str) -> bool:
@@ -77,14 +172,45 @@ def manual_end_home_visible_enabled() -> bool:
     }
 
 
+def capture_continuity_enabled() -> bool:
+    """Default on. A stream gap inside one capture origin is not silence, and a manual-end cut waits
+    (bounded) for the batch transcript of its own or a preceding sealed recording. Off restores the
+    previous cut and gap rules and skips the predecessor read."""
+    return os.getenv('CONVERSATIONS_V3_CAPTURE_CONTINUITY', 'on').strip().lower() not in {
+        'off',
+        'false',
+        '0',
+        'no',
+    }
+
+
+def absorb_late_speech_enabled() -> bool:
+    """Default on. Late speech that the outline plans into the same conversation as a published card, before
+    or inside it, joins that card (one notes rewrite under ``planner.late_rewrite``) instead of becoming a
+    card of its own. Off restores separate late cards."""
+    return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
+
+
+def sitdown_at_default_enabled() -> bool:
+    """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
+    default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one
+    card. Off restores hard topic boundaries at the default gap."""
+    return default_on('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT')
+
+
 def stretch_cohesion_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_STRETCH_COHESION', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
+
+
+def settle_on_landing_enabled(*, custom_timing: bool, cohesion: bool, derive: bool) -> bool:
+    return custom_timing or (cohesion and not derive and default_on('CONVERSATIONS_V3_SETTLE_ON_LANDING'))
 
 
 DEFAULT_BOUNDARY_SECONDS = 300
 DEFAULT_MAX_WINDOW_SECONDS = 10800
 HISTORICAL_SITDOWN_TIMING = (900, 3600)
-# Stamped by the transaction that makes new recording speech visible; custom lock timing counts from it.
+# Stamped by the transaction that makes new recording speech visible. Live stretch cohesion settles from it
+# (default timing under CONVERSATIONS_V3_SETTLE_ON_LANDING, custom timing always).
 SPEECH_LANDED_FIELD = 'v3_speech_landed_at'
 
 
