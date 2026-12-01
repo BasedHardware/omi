@@ -26,7 +26,7 @@ from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.process_conversation import process_conversation
-from utils.sync import processing_hold, bridge_pending, bridge, go_finalization
+from utils.sync import processing_hold, bridge_pending, bridge
 from database import capture_end as capture_end_db
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.smart_merge_policy import refresh_owed
@@ -61,7 +61,7 @@ def enrich_conversation(
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
     from database.conversation_effect_fence import ConversationEffectFenced
-    from utils.conversations.interrupted_notes import resume_interrupted_notes
+    from utils.sync import go_finalization
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
@@ -253,7 +253,7 @@ def enrich_conversation(
     already_visible_finalized = already_sync_processed and not was_discarded
     started = time.monotonic()
     try:
-        with resume_interrupted_notes(uid, conversation_id, conversation_data):
+        with go_finalization.notes_for_processing(uid, conversation_id, conversation_data):
             processed_conversation = process_conversation(
                 uid=uid,
                 language_code=language or 'en',

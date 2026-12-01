@@ -154,7 +154,15 @@ def test_enrichment_handback_requires_the_interrupted_notes_receipt(rows, client
     from models.finalization_owner import NotesHandbackUnavailable
     from utils.conversations import interrupted_notes
 
-    source = world.add('c', 0, 10, finalization_engine='python', finalization_owner_epoch=3, sync_content_revision=3)
+    source = world.add(
+        'c',
+        0,
+        10,
+        finalization_engine='python',
+        finalization_owner_epoch=3,
+        sync_content_revision=3,
+        go_finalization_custody={'interrupted_notes_receipt': {}},
+    )
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: source)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)

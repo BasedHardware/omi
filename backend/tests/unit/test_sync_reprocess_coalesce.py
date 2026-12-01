@@ -1216,10 +1216,12 @@ def test_later_revision_retains_settle_and_repeat_work_ceilings(state, monkeypat
 @pytest.mark.parametrize('claimed', [False, True])
 @pytest.mark.parametrize('engine', ['pending', 'go'])
 def test_python_sync_refuses_foreign_finalization_before_processing(pipeline, monkeypatch, claimed, engine):
+    from utils.sync import go_finalization
+
     read = Mock(return_value={'id': 'c', 'finalization_engine': engine, 'finalization_owner_epoch': 1})
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', read)
     admit = Mock(return_value=False)
-    monkeypatch.setattr(pipeline.go_finalization, 'admit_pending', admit)
+    monkeypatch.setattr(go_finalization, 'admit_pending', admit)
     processor = Mock()
     monkeypatch.setattr(pipeline, 'process_conversation', processor)
     context = {} if claimed else None

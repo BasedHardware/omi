@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from functools import cache
 import os
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 
 from google.auth.exceptions import GoogleAuthError
@@ -17,6 +18,15 @@ from utils.byok import has_byok_keys
 from utils.rollout.go_finalization_admission import go_finalization_decision, record_admission
 from utils.sync import processing_hold
 from utils.sync.worker_client import identity_token
+
+
+def notes_for_processing(uid: str, conversation_id: str, row: dict):
+    custody = row.get(CUSTODY_FIELD)
+    if isinstance(custody, dict) and 'interrupted_notes_receipt' in custody:
+        from utils.conversations.interrupted_notes import resume_interrupted_notes
+
+        return resume_interrupted_notes(uid, conversation_id, row)
+    return nullcontext()
 
 
 def _control_endpoint() -> tuple[str, str] | None:
