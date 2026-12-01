@@ -776,15 +776,17 @@ def test_outbox_mark_uses_the_stored_stamp_or_original_creation_time(monkeypatch
     monkeypatch.setenv('ENRICHMENT_TASKS_HANDLER_URL', 'https://worker.example/v2/enrichment/run')
     monkeypatch.setenv('ENRICHMENT_TASKS_OIDC_AUDIENCE', 'https://worker.example/v2/enrichment/run')
     monkeypatch.setenv('ENRICHMENT_TASKS_INVOKER_SA', 'worker@example.iam.gserviceaccount.com')
-    monkeypatch.setattr(
-        users_db,
-        'first_week_stamp_for',
-        lambda _uid, created_at, **kwargs: guarantee.first_week_stamp(PAID, created_at, interval='monthly'),
+    lookup = Mock(
+        side_effect=lambda _uid, created_at, **kwargs: guarantee.first_week_stamp(PAID, created_at, interval='monthly'),
     )
+    monkeypatch.setattr(users_db, 'first_week_stamp_for', lookup)
+    stored = guarantee.first_week_stamp(PAID, PAID + HOUR, interval='monthly')
     metadata = {
         'new': {'created_at': PAID + HOUR},
         'old': {'created_at': PAID - 1},
         'historical': {'created_at': PAID + HOUR, 'processing_tier': 'historical'},
+        'closed': {'created_at': PAID + HOUR},
+        'stored': {'created_at': PAID + HOUR, 'first_week_summary': stored},
     }
     monkeypatch.setattr(outbox, '_conversation_scheduling_metadata', lambda _uid, cid: metadata[cid])
     rows = {}
@@ -799,10 +801,16 @@ def test_outbox_mark_uses_the_stored_stamp_or_original_creation_time(monkeypatch
     outbox.mark('uid', 'new', 'en', now=PAID + HOUR)
     outbox.mark('uid', 'old', 'en', now=PAID + HOUR)
     outbox.mark('uid', 'historical', 'en', now=PAID + HOUR)
+    after_window = PAID + HOUR + guarantee.first_week_window_seconds()
+    outbox.mark('uid', 'closed', 'en', now=after_window)
+    outbox.mark('uid', 'stored', 'en', now=after_window)
 
     assert rows[outbox.key('uid', 'new')]['first_week_summary']['paid_since'] == PAID
     assert 'first_week_summary' not in rows[outbox.key('uid', 'old')]
     assert 'first_week_summary' not in rows[outbox.key('uid', 'historical')]
+    assert 'first_week_summary' not in rows[outbox.key('uid', 'closed')]
+    assert rows[outbox.key('uid', 'stored')]['first_week_summary'] == stored
+    assert [call.args for call in lookup.call_args_list] == [('uid', PAID + HOUR), ('uid', PAID - 1)]
 
 
 def test_outbox_mark_retries_when_required_metadata_is_unavailable(monkeypatch):

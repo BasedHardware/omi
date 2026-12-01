@@ -36,6 +36,7 @@ from config.summary_guarantee import (
     first_summary_pending,
     first_week_enabled,
     first_week_open,
+    first_week_window_can_open,
     preserves_admitted,
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
@@ -479,7 +480,7 @@ def mark(
             )
             raise RuntimeError('first-week conversation metadata read failed; retry the outbox mark') from error
         else:
-            first_week = _first_week_for_obligation(uid, metadata=metadata)
+            first_week = _first_week_for_obligation(uid, metadata=metadata, now=current)
             initial_recent = _recent_conversation(uid, conversation_id, current, metadata=metadata)
     update = mark_update(
         uid,
@@ -719,7 +720,7 @@ def _deadline_seconds(row: Row) -> int:
     return deadline_seconds()
 
 
-def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any]) -> dict[str, Any] | None:
+def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any], now: float) -> dict[str, Any] | None:
     if not first_week_enabled():
         return None
     if metadata.get('processing_tier') == 'historical':
@@ -728,9 +729,10 @@ def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any]) -> dict[st
     if isinstance(stored_stamp, dict):
         return dict(stored_stamp)
     created_at = metadata.get('created_at') or metadata.get('started_at')
-    if created_at is None:
+    if not first_week_window_can_open(created_at, now=now):
         return None
-    return users_db.first_week_stamp_for(uid, created_at)
+    stamp = users_db.first_week_stamp_for(uid, created_at)
+    return stamp if first_week_open({'first_week_summary': stamp}, now=now) else None
 
 
 def summary_policy_for(row: Row) -> bool:

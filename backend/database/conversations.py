@@ -18,7 +18,7 @@ from utils.conversations.v3 import metrics as v3_metrics
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
-from config.summary_guarantee import first_week_enabled, first_week_open, first_week_window_seconds
+from config.summary_guarantee import first_week_enabled, first_week_open, first_week_window_can_open
 import copy
 import hashlib
 import json
@@ -415,8 +415,7 @@ def _first_week_for_write(
         return None
     # A qualifying paid start cannot be later than the conversation's creation.
     # Once even that latest possible window has closed, skip the subscription read.
-    window = first_week_window_seconds()
-    if window <= 0 or created_at + window <= time():
+    if not first_week_window_can_open(created_at, now=time()):
         return None
     stamp = users_db.first_week_stamp_for(uid, created_at)
     if stamp and not first_week_open({'first_week_summary': stamp}, now=time()):
