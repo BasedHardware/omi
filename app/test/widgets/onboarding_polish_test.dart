@@ -19,8 +19,6 @@ import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
-import 'package:omi/pages/onboarding/complete_screen.dart';
-import 'package:omi/pages/onboarding/wrapper.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
@@ -62,10 +60,7 @@ Widget host(Widget child, {double scale = 1, TargetPlatform platform = TargetPla
 Widget survey() => Stack(children: [
       Positioned.fill(child: Image.asset(Assets.images.onboardingBg1.path, fit: BoxFit.cover)),
       OnboardingStepLayout(
-          reserveHeader: false,
-          onBack: () {},
-          progress: const OnboardingProgressDots(current: 2, total: 5),
-          child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true)),
+          reserveHeader: false, onBack: () {}, child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true)),
     ]);
 
 class PairingProvider extends BaseProvider with MessageNotifierMixin implements OnboardingProvider {
@@ -303,28 +298,6 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('device-first step: Connect is the primary at the bottom inset, store and skip sit under it',
-      (tester) async {
-    viewport(tester);
-    final l10n = AppLocalizationsEn();
-    await tester.pumpWidget(host(OnboardingCompleteScreen(onComplete: () {}, emit: (_) {}, setProperty: (_, __) {})));
-    expect(find.text(l10n.firstCaptureConnectTitle), findsOneWidget);
-    expect(find.text(l10n.firstCaptureConnect), findsOneWidget);
-    expect(find.text(l10n.firstCaptureNoDevice), findsOneWidget);
-    expect(find.text(l10n.firstCaptureSkip), findsOneWidget);
-    final connect = tester.getRect(find.byKey(const Key('first_capture_omi')));
-    final shop = tester.getRect(find.byKey(const Key('first_capture_shop')));
-    final skip = tester.getRect(find.byKey(const Key('onboarding_complete_start')));
-    expect(connect.bottom, lessThan(shop.top));
-    expect(shop.bottom, lessThan(skip.top));
-    expect(skip.bottom, closeTo(802, 1));
-    expect(tester.takeException(), isNull);
-    await tester
-        .pumpWidget(host(OnboardingCompleteScreen(onComplete: () {}, emit: (_) {}, setProperty: (_, __) {}), scale: 2));
-    expect(find.byKey(const Key('onboarding_complete_start')).hitTestable(), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('all twelve survey choices fit above Continue at 393x852; large text scrolls', (tester) async {
     viewport(tester);
     await tester.runAsync(() => loadFonts());
@@ -401,13 +374,11 @@ void main() {
         await tester.runAsync(() async {
           final image = tester.element(find.byKey(boundary)).renderObject! as RenderRepaintBoundary;
           final png = await (await image.toImage(pixelRatio: 3)).toByteData(format: ui.ImageByteFormat.png);
-          final ordinal = name == 'device-first'
-              ? 1
-              : name.startsWith('connect-')
-                  ? Reason.values.indexWhere((reason) => name == 'connect-${reason.wireName}') +
-                      (platform == TargetPlatform.iOS ? 2 : 12)
-                  : ['find-us', 'find-us-large', 'find-us-large-end'].indexOf(name) +
-                      (platform == TargetPlatform.iOS ? 9 : 19);
+          final ordinal = name.startsWith('connect-')
+              ? Reason.values.indexWhere((reason) => name == 'connect-${reason.wireName}') +
+                  (platform == TargetPlatform.iOS ? 2 : 12)
+              : ['find-us', 'find-us-large', 'find-us-large-end'].indexOf(name) +
+                  (platform == TargetPlatform.iOS ? 9 : 19);
           final filename = '${ordinal.toString().padLeft(3, '0')}-mobile-$tag-${name.replaceAll('_', '-')}.png';
           final file = File('../.agent-artifacts/ui-evidence/onb-polish/$filename');
           file.parent.createSync(recursive: true);
@@ -415,10 +386,6 @@ void main() {
         });
       }
 
-      if (platform == TargetPlatform.iOS) {
-        await render(
-            'device-first', OnboardingCompleteScreen(onComplete: () {}, emit: (_) {}, setProperty: (_, __) {}));
-      }
       for (final reason in Reason.values) {
         final pairing = PairingProvider()..pairingFailureReason = reason;
         await render('connect-${reason.wireName}', connect(pairing));

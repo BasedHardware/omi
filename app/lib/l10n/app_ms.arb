@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Cara Menggunakan Omi",
-    "deviceOnboardingTranscriptionTitle": "Bercakap dengan Omi Anda",
-    "deviceOnboardingTranscriptionSubtitle": "Sebut beberapa patah perkataan dan lihat ia muncul secara langsung",
-    "deviceOnboardingGoodJob": "Syabas!",
-    "deviceOnboardingStartSpeaking": "Mula bercakap…",
     "deviceOnboardingAskQuestionTitle": "Tanya Omi Satu Soalan",
     "deviceOnboardingAskQuestionSubtitle": "Tekan butang sekali, sebut soalan anda, kemudian tekan sekali lagi apabila selesai",
     "deviceOnboardingProcessingQuestion": "Memproses soalan anda…",
@@ -4877,5 +4873,6 @@
     "pairingHelpStillTitle": "Masih tidak dapat menyambung?",
     "pairingHelpKeepClose": "Hidupkan Bluetooth dan letakkan Omi betul-betul di sebelah telefon.",
     "pairingHelpRestart": "Matikan dan hidupkan semula Omi, kemudian cuba lagi.",
-    "pairingHelpOtherDevices": "Menggunakan peranti lain? Lihat semua peranti yang disokong"
+    "pairingHelpOtherDevices": "Menggunakan peranti lain? Lihat semua peranti yang disokong",
+    "livePreviewLiveTextReason": "Lihat perkataan anda muncul semasa anda bercakap."
 }

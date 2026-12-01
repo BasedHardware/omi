@@ -4,6 +4,14 @@ Internal testing guidance for app contributors — moved out of the public docs
 (docs.omi.me) because it churns with the app. Verify against the current code
 before relying on it; the owning tests are the source of truth.
 
+## Mobile first-run onboarding
+
+After sign-in and consent, [Pocket](../lib/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart)
+owns the permission screens, pairing, and the first conversation. Its first
+conversation uses the shared voice enrollment view below. The separate pendant
+tour starts with a button lesson and is also available from Device Settings.
+Returning users with missing permissions use the permissions interstitial.
+
 ## Testing mobile voice enrollment
 
 Onboarding, Home's "Teach Omi your voice" card and Settings > Voice Profile
@@ -15,8 +23,7 @@ becomes a conversation and its audio the voice sample. Run the regressions from
 flutter test test/widgets/teach_voice_view_test.dart
 ```
 
-For device verification, use the dev flavor and dev backend. Check talking,
-Skip, and the phone-microphone ask on the onboarding step and from Settings.
+For device verification, use the dev flavor and dev backend. Check talking, Skip, and the Connect Device prompt on the onboarding step and from Settings.
 Continue is a navigation event: verify the conversation on Home and the upload
 result (`GET /v3/speech-profile`) separately.
 
