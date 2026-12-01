@@ -1246,7 +1246,13 @@ _add(
     )
 )
 _add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
-_add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
+_add(
+    DriverEntry(
+        'database.transcript_part_retirement.sweep_due_parts',
+        base={'now': T0},
+        neutrals={'progress': (None, 'Emulator exercises continuation with a real timestamp and document key.')},
+    )
+)
 
 _add(
     DriverEntry(
