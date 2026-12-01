@@ -12,16 +12,13 @@ import SwiftUI
 @MainActor
 extension AppState {
   func toggleTranscription() {
-    if isTranscribing {
-      AssistantSettings.shared.audioRecordingMode = .off
-    } else {
-      let selected = AssistantSettings.shared.audioRecordingMode
-      let requested: AssistantSettings.AudioRecordingMode = selected == .off ? .onlyMeetings : selected
-      if !AudioCaptureService.checkPermission() {
-        requestMicrophonePermission()
-      }
-      AssistantSettings.shared.audioRecordingMode = requested
+    // Direction follows the visible capture state (callers render their
+    // on/off chrome from `isTranscribing`); only the restored mode changes.
+    let enabled = !isTranscribing
+    if enabled && !AudioCaptureService.checkPermission() {
+      requestMicrophonePermission()
     }
+    AssistantSettings.shared.setAudioRecordingEnabled(enabled)
   }
 
   /// Starts transcription. `userInitiated` is false on automatic paths (launch,

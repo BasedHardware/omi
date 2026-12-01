@@ -2558,6 +2558,7 @@ class AuthService {
     // it from the server within ~200ms of sign-in. Instead, onboarding force-starts
     // monitoring regardless of this setting.
     UserDefaults.standard.removeObject(forKey: AssistantSettings.audioRecordingModeDefaultsKey)
+    UserDefaults.standard.removeObject(forKey: AssistantSettings.lastEnabledAudioRecordingModeDefaultsKey)
 
     if acceptedAccountDeletion {
       UserDefaults.standard.removeObject(forKey: .acceptedAccountDeletionOwnerId)
