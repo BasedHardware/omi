@@ -283,7 +283,7 @@ class Serving:
                 'event=batch_projection action=owner_chain outcome=retry exception_type=%s', error_type(error)
             )
             return Walk([], [], stop='error')
-        return Walk([], [])
+        return Walk([], [], stop='chain_off')
 
     def _reconcile_owner(self, owner_id: str, recovered: str | None) -> list[str]:
         # The settled job remains result_ready/merge_pending until the fenced
