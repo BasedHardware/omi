@@ -17,7 +17,7 @@ tasks:
     description: "Condition CoachCardEngine guidance and all CoachCommitmentExtractor construction paths (chat observer, finalized meeting, explicit retry) on profile data. Snapshot profile at session start; retain it for stop extraction. No new model protocol or provider. Test prompt inclusion, empty-profile behavior, unchanged evidence-backed ownership and no persona text as a citable source."
     verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests|PrivateCoachValidationTests|PrivateCoachModelSelectionTests'"
     risk: P1
-    status: failing
+    status: passing
     allure:
       severity: high
       categories: ["unit", "inference", "regression"]

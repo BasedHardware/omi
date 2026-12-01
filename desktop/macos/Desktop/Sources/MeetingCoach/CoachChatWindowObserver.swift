@@ -132,7 +132,8 @@ final class CoachChatWindowObserver: ObservableObject {
   /// One capture, OCR, and extraction. Returns whether watching continues.
   func pass(generation: Int, now: Date = Date()) async -> Bool {
     guard fence.isCurrent(generation), let currentSource = source else { return false }
-    let extractor = activeExtractor
+    var extractor = activeExtractor
+    extractor.persona = makeExtractor().persona
     let result = await capture(currentSource)
     guard fence.isCurrent(generation) else { return false }
     let text: String

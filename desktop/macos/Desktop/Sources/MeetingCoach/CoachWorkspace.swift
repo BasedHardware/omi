@@ -83,6 +83,7 @@ final class CoachWorkspace: ObservableObject {
   private var coach: CoachCardEngine?
   private(set) var activeSessionModel: (any CoachModel)?
   private(set) var activeSessionProvider: CoachModelProvider?
+  private(set) var activeSessionPersona: String?
   private var recapGeneration: [String: Int] = [:]
   private var recapTasks: [String: Task<CoachRecap?, Never>] = [:]
   private let codex = CoachCodexClient()
@@ -106,13 +107,20 @@ final class CoachWorkspace: ObservableObject {
         LocalServerCoachModel(
           baseURL: loadedSettings.baseURL, modelName: loadedSettings.modelName, httpClient: httpClient)
       }
-    self.chatObserver = CoachChatWindowObserver(store: store, extractor: CoachCommitmentExtractor(model: initialModel))
+    let initialPersona = (try? store.persona()) ?? CoachPersona()
+    let initialPersonaSummary = initialPersona.promptSummary
+    self.chatObserver = CoachChatWindowObserver(
+      store: store,
+      extractor: CoachCommitmentExtractor(model: initialModel, persona: initialPersonaSummary)
+    )
     chatObserver.makeExtractor = { [weak self] in
-      CoachCommitmentExtractor(model: self?.resolveModel() ?? initialModel)
+      CoachCommitmentExtractor(
+        model: self?.resolveModel() ?? initialModel,
+        persona: self?.persona.promptSummary ?? initialPersonaSummary
+      )
     }
     chatObserver.onProposals = { [weak self] in self?.reload() }
     interruptedCount = (try? store.markActiveMeetingsInterrupted()) ?? 0
-    let initialPersona = (try? store.persona()) ?? CoachPersona()
     persona = initialPersona
     personaDraft = initialPersona
     personaProposals = (try? store.proposals()) ?? []
@@ -264,8 +272,10 @@ final class CoachWorkspace: ObservableObject {
     }
     let pinnedModel = resolveModel()
     let pinnedProvider = modelSettings.provider
+    let pinnedPersona = persona.promptSummary
     activeSessionModel = pinnedModel
     activeSessionProvider = pinnedProvider
+    activeSessionPersona = pinnedPersona
     session = .starting
     Task { [weak self] in
       guard let self else { return }
@@ -274,7 +284,8 @@ final class CoachWorkspace: ObservableObject {
         let meeting = try store.createMeeting(
           style: style, goal: goal, examples: examples, microphone: microphone, systemAudio: systemAudio)
         let coach = makeCardEngine(
-          style: style, goal: goal, examples: examples, model: pinnedModel, provider: pinnedProvider
+          style: style, goal: goal, examples: examples, persona: pinnedPersona, model: pinnedModel,
+          provider: pinnedProvider
         ) { [weak self] card in
           self?.cards.show(card)
         }
@@ -324,6 +335,7 @@ final class CoachWorkspace: ObservableObject {
     style: CoachSessionStyle,
     goal: String,
     examples: String,
+    persona: String? = nil,
     model: (any CoachModel)? = nil,
     provider: CoachModelProvider? = nil,
     now: @escaping () -> Date = Date.init,
@@ -331,10 +343,13 @@ final class CoachWorkspace: ObservableObject {
   ) -> CoachCardEngine {
     let sessionModel = model ?? activeSessionModel ?? resolveModel()
     let sessionProvider = provider ?? activeSessionProvider ?? modelSettings.provider
+    let sessionPersona = persona ?? activeSessionPersona ?? self.persona.promptSummary
     activeSessionModel = sessionModel
     activeSessionProvider = sessionProvider
+    activeSessionPersona = sessionPersona
     let engine = CoachCardEngine(
-      model: sessionModel, style: style, goal: goal, examples: examples, now: now, onCard: onCard)
+      model: sessionModel, style: style, goal: goal, examples: examples, persona: sessionPersona, now: now,
+      onCard: onCard)
     engine.onFailure = { [weak self] error in
       self?.notice = CoachModelError.failureMessage(for: error, provider: sessionProvider, operation: .cards)
     }
@@ -360,6 +375,7 @@ final class CoachWorkspace: ObservableObject {
   func finishActiveSessionForExtraction(meetingId: String) -> Task<CoachExtractionState, Never>? {
     let pinnedModel = activeSessionModel
     let pinnedProvider = activeSessionProvider
+    let pinnedPersona = activeSessionPersona ?? persona.promptSummary
     try? store.endMeeting(id: meetingId)
     clearSession()
     expandedMeetingId = meetingId
@@ -377,7 +393,10 @@ final class CoachWorkspace: ObservableObject {
     } else {
       recapGen = 0
     }
-    let run = CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: selectedModel))
+    let run = CoachMeetingExtraction(
+      store: store,
+      extractor: CoachCommitmentExtractor(model: selectedModel, persona: pinnedPersona)
+    )
     let generator = CoachRecapGenerator(model: selectedModel)
     let store = store
     return Task { @MainActor [weak self] in
@@ -407,6 +426,7 @@ final class CoachWorkspace: ObservableObject {
     coach = nil
     activeSessionModel = nil
     activeSessionProvider = nil
+    activeSessionPersona = nil
     activeMeetingId = nil
     session = .idle
   }
@@ -423,7 +443,11 @@ final class CoachWorkspace: ObservableObject {
     extracting.insert(meetingId)
     let selectedProvider = pinnedProvider ?? modelSettings.provider
     let selectedModel = pinnedModel ?? resolveModel()
-    let run = CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: selectedModel))
+    let selectedPersona = persona.promptSummary
+    let run = CoachMeetingExtraction(
+      store: store,
+      extractor: CoachCommitmentExtractor(model: selectedModel, persona: selectedPersona)
+    )
     return Task {
       let outcome = await run.runWithError(meetingId: meetingId)
       if outcome.state == .failed {

@@ -1933,7 +1933,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
     XCTAssertEqual(initial.personaDraft, CoachPersona())
     XCTAssertNil(initial.personaValidationError)
 
-    // 1. Save all four bounded fields (including an exact 512-character boundary value) and verify relaunch restores them.
     let exact512 = String(repeating: "k", count: CoachPersona.maxFieldCharacters)
     let savedAt = Date(timeIntervalSince1970: 1_750_000_000)
     let profile = CoachPersona(
@@ -1957,7 +1956,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
     XCTAssertEqual(relaunched.persona, initial.persona)
     XCTAssertEqual(relaunched.personaDraft, initial.persona)
 
-    // 2. A 513-character value in any field is rejected, reports a visible error, keeps the saved profile intact, and preserves the editable draft.
     let tooLong513 = String(repeating: "x", count: CoachPersona.maxFieldCharacters + 1)
     for field in CoachPersonaField.allCases {
       var invalidDraft = relaunched.persona
@@ -1972,7 +1970,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
     }
     XCTAssertThrowsError(try self.store.savePersona(CoachPersona(role: tooLong513)))
 
-    // 3. Failed storage persistence reports a visible error and retains the user's edited draft without losing it.
     var unsavedDraft = initial.persona
     unsavedDraft.goals = "Migrate staging to Argo CD this quarter."
     relaunched.personaDraft = unsavedDraft
@@ -1983,7 +1980,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
     XCTAssertEqual(relaunched.personaDraft.goals, "Migrate staging to Argo CD this quarter.")
     XCTAssertEqual(relaunched.persona, initial.persona)
 
-    // 4. Empty profile is valid and saves cleanly after reopening.
     opened = try CoachStore(directory: directory)
     let reopenedAgain = CoachWorkspace(store: try self.store, model: ScriptedCoachModel([]))
     XCTAssertTrue(reopenedAgain.setPersona(CoachPersona()))
@@ -1997,14 +1993,15 @@ final class PrivateCoachPersonaTests: XCTestCase {
     let turn = CoachSegment(
       id: "seg-1",
       meetingId: "m-1",
+      seq: 1,
       channel: .system,
-      startedAt: now,
-      endedAt: now.addingTimeInterval(2),
+      startOffset: 0,
+      endOffset: 2,
       text: "Review the Terraform state lock tomorrow and Dana will update the Helm chart.",
-      kind: .speech
+      kind: .speech,
+      committedAt: now
     )
 
-    // 1. Empty persona produces byte-identical prompts for CoachCardEngine and CoachCommitmentExtractor.
     let emptyEngine = CoachCardEngine(
       model: ScriptedCoachModel([]),
       style: .meeting,
@@ -2064,7 +2061,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
     XCTAssertTrue(conditionedExtractPrompt.contains("Role: Staff SRE"))
     XCTAssertFalse(conditionedExtractPrompt.contains("<<<SOURCE id=USER_PROFILE>>>"))
 
-    // 2. Persona is never a citable source for guidance cards or commitments, and never guesses task ownership.
     XCTAssertNil(
       CoachCardEngine.validate(
         CoachCardDraft(kind: "reply", text: "Ask about Terraform state", sourceIds: ["USER_PROFILE"]),
@@ -2074,7 +2070,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
     )
     let validatedItems = CoachCommitmentExtractor.validate(
       CoachCommitmentDraft(items: [
-        // Citing USER_PROFILE as evidenceId must be rejected.
         .init(
           evidenceId: "USER_PROFILE",
           quote: "Staff SRE",
@@ -2082,7 +2077,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
           owner: "me",
           dueDate: ""
         ),
-        // Quoting persona text absent from source turn must be rejected.
         .init(
           evidenceId: turn.id,
           quote: "Zero-downtime deploys",
@@ -2090,7 +2084,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
           owner: "me",
           dueDate: ""
         ),
-        // Guessing persona role/stack as owner when absent from source turn clears owner to unassigned.
         .init(
           evidenceId: turn.id,
           quote: "Review the Terraform state lock tomorrow",
@@ -2098,7 +2091,6 @@ final class PrivateCoachPersonaTests: XCTestCase {
           owner: "Staff SRE",
           dueDate: "tomorrow"
         ),
-        // Evidence-backed named owner in the source turn remains intact.
         .init(
           evidenceId: turn.id,
           quote: "Dana will update the Helm chart",
@@ -2119,43 +2111,36 @@ final class PrivateCoachPersonaTests: XCTestCase {
     XCTAssertEqual(validatedItems[1].title, "Update Helm chart")
     XCTAssertEqual(validatedItems[1].owner, "Dana")
 
-    // 3. Session-start snapshot isolation across card engine, stop extraction, explicit retry, and chat observer.
+    let meeting = try store.createMeeting(
+      style: .meeting, goal: "Deploy", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let liveSegment = try store.insertSegment(
+      meetingId: meeting.id,
+      id: "seg-live-1",
+      channel: .system,
+      start: 0,
+      end: 2,
+      text: "We should check the Terraform state lock before applying.",
+      kind: .speech,
+      now: now
+    )
     let model = ScriptedCoachModel([
-      // 1) Live card engine call (uses session-start snapshot personaA)
-      json(["kind": "reply", "text": "Mention the state lock.", "sourceIds": ["seg-live"]]),
-      // 2) Stop-session commitment extraction (retains session-start snapshot personaA)
       json(["items": []]),
-      // 3) Stop-session recap generation
       json([
         "summary": "Reviewed Terraform state lock.",
-        "citations": ["seg-live"],
+        "citations": [liveSegment.id],
         "decisions": [],
         "openQuestions": [],
       ]),
-      // 4) Stop-session persona learning (if run) or explicit retry
       json(["items": []]),
-      // 5) Explicit retry / chat observer
       json(["items": []]),
     ])
     let workspace = CoachWorkspace(store: store, model: model)
     XCTAssertTrue(workspace.setPersona(personaA, now: now))
-
-    let meeting = try store.createMeeting(
-      style: .meeting, goal: "Deploy", examples: "", microphone: true, systemAudio: true, now: now
-    )
-    let liveSegment = try store.appendSegment(
-      meetingId: meeting.id,
-      channel: .system,
-      startedAt: now,
-      endedAt: now.addingTimeInterval(2),
-      text: "We should check the Terraform state lock before applying.",
-      kind: .speech
-    )
     let cardEngine = workspace.makeCardEngine(
       style: .meeting, goal: "Deploy", examples: "", model: model, provider: .appleFoundationModels, now: { now }
     ) { _ in }
 
-    // Edit and save persona mid-session to personaB.
     let personaB = CoachPersona(
       role: "Platform Architect",
       stack: "Argo CD, Eksctl",
@@ -2164,24 +2149,33 @@ final class PrivateCoachPersonaTests: XCTestCase {
     )
     XCTAssertTrue(workspace.setPersona(personaB, now: now.addingTimeInterval(5)))
 
-    // Active card engine must still use personaA snapshot.
     XCTAssertTrue(cardEngine.prompt(for: [liveSegment]).contains("Role: Staff SRE"))
     XCTAssertFalse(cardEngine.prompt(for: [liveSegment]).contains("Platform Architect"))
 
-    // Stop-session extraction must retain personaA snapshot even though workspace.persona is now personaB.
-    let stopState = await workspace.finishActiveSessionForExtraction(meetingId: meeting.id)?.value
+    let stopTask = try XCTUnwrap(workspace.finishActiveSessionForExtraction(meetingId: meeting.id))
+    let stopState = await stopTask.value
     XCTAssertEqual(stopState, .processed)
-    let stopExtractPrompt = try XCTUnwrap(model.prompts.first(where: { $0.contains("Extract explicit commitments") }))
+    let firstPrompts = model.prompts.filter { $0.contains("You find explicit commitments") }
+    let stopExtractPrompt = try XCTUnwrap(firstPrompts.first)
     XCTAssertTrue(stopExtractPrompt.contains("Role: Staff SRE"))
     XCTAssertFalse(stopExtractPrompt.contains("Platform Architect"))
 
-    // Explicit retry uses the latest saved personaB.
-    let retryState = await workspace.extract(meetingId: meeting.id)?.value
+    _ = try store.insertSegment(
+      meetingId: meeting.id,
+      id: "seg-live-2",
+      channel: .system,
+      start: 2,
+      end: 4,
+      text: "I will verify the Argo CD rollout tomorrow.",
+      kind: .speech,
+      now: now.addingTimeInterval(6)
+    )
+    let retryTask = try XCTUnwrap(workspace.extract(meetingId: meeting.id))
+    let retryState = await retryTask.value
     XCTAssertEqual(retryState, .processed)
-    let retryExtractPrompt = try XCTUnwrap(model.prompts.last(where: { $0.contains("Extract explicit commitments") }))
+    let allExtractPrompts = model.prompts.filter { $0.contains("You find explicit commitments") }
+    let retryExtractPrompt = try XCTUnwrap(allExtractPrompts.last)
     XCTAssertTrue(retryExtractPrompt.contains("Role: Platform Architect"))
-
-    // Chat observer makeExtractor uses the latest saved personaB.
     let chatExtractor = workspace.chatObserver.makeExtractor()
     let chatPrompt = chatExtractor.prompt(
       evidence: [CoachEvidence(id: "c1", label: "Slack: #infra", text: "I will rotate the webhook key today.")],

@@ -35,6 +35,7 @@ final class CoachCardEngine {
   private let style: CoachSessionStyle
   private let goal: String
   private let examples: String
+  private let persona: String
   private let now: () -> Date
   private let onCard: @MainActor (CoachCard) -> Void
 
@@ -48,12 +49,14 @@ final class CoachCardEngine {
 
   init(
     model: any CoachModel, style: CoachSessionStyle, goal: String, examples: String,
+    persona: String = "",
     now: @escaping () -> Date = Date.init, onCard: @escaping @MainActor (CoachCard) -> Void
   ) {
     self.model = model
     self.style = style
     self.goal = goal
     self.examples = examples
+    self.persona = persona.trimmingCharacters(in: .whitespacesAndNewlines)
     self.now = now
     self.onCard = onCard
   }
@@ -128,18 +131,26 @@ final class CoachCardEngine {
     return CoachCard(id: UUID().uuidString, kind: kind, text: text, sourceIds: cited, createdAt: date)
   }
 
-  private func prompt(for shown: [CoachSegment]) -> String {
+  func prompt(for shown: [CoachSegment]) -> String {
     let role =
       switch style {
       case .meeting: "You help the user participate well in a live meeting."
       case .interview: "You help the user answer well in a live interview."
       }
     let sources = shown.map { CoachPrompt.fenced($0.id, $0.channel.title, $0.text) }.joined(separator: "\n")
+    let profileBlock =
+      persona.isEmpty
+      ? ""
+      : """
+
+      User profile context (background context only, never a citable source):
+      \(CoachPrompt.fencedProfile(persona))
+      """
     return """
       \(role)
       \(CoachPrompt.untrustedRule)
       The user's goal: \(goal.isEmpty ? "not given" : goal)
-      Examples of what good help looks like: \(examples.isEmpty ? "not given" : examples)
+      Examples of what good help looks like: \(examples.isEmpty ? "not given" : examples)\(profileBlock)
       Microphone is the user. System audio is whatever the Mac plays, usually the other people.
 
       Latest turns, oldest first:

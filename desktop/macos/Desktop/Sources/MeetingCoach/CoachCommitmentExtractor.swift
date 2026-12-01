@@ -28,6 +28,7 @@ struct CoachCommitmentExtractor: Sendable {
   static let maxItemsPerBatch = 5
 
   let model: any CoachModel
+  var persona: String = ""
   var calendar: Calendar = .current
 
   func extract(
@@ -35,33 +36,57 @@ struct CoachCommitmentExtractor: Sendable {
   ) async throws -> [CoachProposal] {
     guard !evidence.isEmpty else { return [] }
     let draft = try await model.generate(
-      CoachCommitmentDraft.self, prompt: prompt(evidence, priorCandidates: priorCandidates, now: now),
+      CoachCommitmentDraft.self, prompt: prompt(evidence: evidence, priorCandidates: priorCandidates, now: now),
       schema: Self.schema)
-    return Self.validate(draft, evidence: evidence, priorCandidates: priorCandidates, calendar: calendar, now: now)
+    return Self.validate(
+      draft, evidence: evidence, priorCandidates: priorCandidates, persona: persona, calendar: calendar, now: now)
+  }
+
+  static func validate(
+    _ draft: CoachCommitmentDraft, against evidence: [CoachEvidence],
+    priorCandidates: [CoachPriorCandidate] = [], persona: String = "",
+    now: Date, calendar: Calendar = .current
+  ) -> [CoachProposal] {
+    validate(
+      draft, evidence: evidence, priorCandidates: priorCandidates, persona: persona, calendar: calendar, now: now)
   }
 
   static func validate(
     _ draft: CoachCommitmentDraft, evidence: [CoachEvidence],
-    priorCandidates: [CoachPriorCandidate] = [], calendar: Calendar, now: Date
+    priorCandidates: [CoachPriorCandidate] = [], persona: String = "",
+    calendar: Calendar, now: Date
   ) -> [CoachProposal] {
     let byId = Dictionary(lastWriteWins: evidence.map { ($0.id, $0) })
     let knownPriorIds = Set(priorCandidates.map(\.id))
+    let trimmedPersona = persona.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedPersona = CoachText.normalized(trimmedPersona)
     var seen = Set<String>()
     var proposals: [CoachProposal] = []
     for item in draft.items.prefix(maxItemsPerBatch) {
       guard let source = byId[item.evidenceId] else { continue }
       let quote = item.quote.trimmingCharacters(in: .whitespacesAndNewlines)
       let fingerprint = CoachText.normalized(quote)
-      guard !fingerprint.isEmpty, CoachText.normalized(source.text).contains(fingerprint) else { continue }
+      let normalizedSource = CoachText.normalized(source.text)
+      guard !fingerprint.isEmpty, normalizedSource.contains(fingerprint) else { continue }
       let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !title.isEmpty, seen.insert(fingerprint).inserted else { continue }
       let dueDate = deadline(in: source.text, quote: quote, proposed: item.dueDate, calendar: calendar, now: now)
       let rawDup = item.duplicateOfId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let canonicalId = (!rawDup.isEmpty && knownPriorIds.contains(rawDup)) ? rawDup : nil
+      let rawOwner = item.owner.trimmingCharacters(in: .whitespacesAndNewlines)
+      let owner: String
+      if !rawOwner.isEmpty, rawOwner.lowercased() != "me", !normalizedPersona.isEmpty {
+        let normalizedOwner = CoachText.normalized(rawOwner)
+        let inSource = !normalizedOwner.isEmpty && normalizedSource.contains(normalizedOwner)
+        let inPersona = !normalizedOwner.isEmpty && normalizedPersona.contains(normalizedOwner)
+        owner = (!inSource && inPersona) ? "" : rawOwner
+      } else {
+        owner = rawOwner
+      }
       proposals.append(
         CoachProposal(
           evidenceId: source.id, quote: quote, title: title,
-          owner: item.owner.trimmingCharacters(in: .whitespacesAndNewlines), dueDate: dueDate,
+          owner: owner, dueDate: dueDate,
           canonicalCandidateId: canonicalId))
     }
     return proposals
@@ -108,8 +133,23 @@ struct CoachCommitmentExtractor: Sendable {
     return nil
   }
 
-  private func prompt(_ evidence: [CoachEvidence], priorCandidates: [CoachPriorCandidate], now: Date) -> String {
+  func prompt(_ evidence: [CoachEvidence], priorCandidates: [CoachPriorCandidate] = [], now: Date) -> String {
+    prompt(evidence: evidence, priorCandidates: priorCandidates, now: now)
+  }
+
+  func prompt(evidence: [CoachEvidence], priorCandidates: [CoachPriorCandidate] = [], now: Date) -> String {
     let sources = evidence.map { CoachPrompt.fenced($0.id, $0.label, $0.text) }.joined(separator: "\n")
+    let trimmedPersona = persona.trimmingCharacters(in: .whitespacesAndNewlines)
+    let profileBlock: String
+    if trimmedPersona.isEmpty {
+      profileBlock = ""
+    } else {
+      profileBlock = """
+
+        User profile context (background context only, never a citable source or task owner unless stated in a SOURCE):
+        \(CoachPrompt.fencedProfile(trimmedPersona))
+        """
+    }
     let priorBlock: String
     if priorCandidates.isEmpty {
       priorBlock = ""
@@ -128,7 +168,7 @@ struct CoachCommitmentExtractor: Sendable {
     return """
       You find explicit commitments: someone agreeing or being asked to do a specific thing.
       \(CoachPrompt.untrustedRule)
-      \(CoachPrompt.todayLine(now, calendar: calendar))
+      \(CoachPrompt.todayLine(now, calendar: calendar))\(profileBlock)
 
       \(sources)\(priorBlock)
 
