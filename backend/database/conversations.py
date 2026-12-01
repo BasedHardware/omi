@@ -567,6 +567,7 @@ def encode_conversation_for_write(
     level: str = 'standard',
     *,
     conversation_state: Optional[Mapping[str, Any]] = None,
+    allow_offload: bool = True,
 ) -> Dict[str, Any]:
     """Encode a conversation exactly as the write path stores it.
 
@@ -574,7 +575,9 @@ def encode_conversation_for_write(
     document with a plain ``transcript_segments`` list is a state production
     never writes, and seeding one hides encoding-aware guard bugs.
     """
-    return _prepare_conversation_for_write(conversation_data, uid, level, conversation_state=conversation_state)
+    return _prepare_conversation_for_write(
+        conversation_data, uid, level, conversation_state=conversation_state, allow_offload=allow_offload
+    )
 
 
 def _offload_processing_transcript(uid: str, data: dict, current: Optional[Mapping[str, Any]] = None) -> None:
@@ -799,7 +802,8 @@ def prepare_conversation_for_read(
         data.pop(field, None)
     if isinstance(data.get('transcript_segments'), dict):
         try:
-            data['transcript_segments'] = decode_transcript_segments_blob(uid, data['transcript_segments'], True)
+            with transcript_multipart.use_document_budget(read_budget):
+                data['transcript_segments'] = decode_transcript_segments_blob(uid, data['transcript_segments'], True)
         except transcript_pointer.TranscriptBlobAbsent:
             return None
         except TranscriptSegmentsDecodeError:
@@ -3247,6 +3251,23 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
         raise transcript_multipart.InvalidMultipartTranscript('multipart updates require a transcript transaction')
 
+    if changes_transcript:
+        update_data = dict(update_data)
+        update_data.pop('manual_speaker_assignments', None)
+        update_data.pop('manual_speaker_assignments_compressed', None)
+        if current.get('has_transcript_corrections'):
+            update_data.pop('transcript_segments')
+            update_data.pop('transcript_segments_compressed', None)
+        elif current.get('manual_speaker_assignments') is not None:
+            receipt = decode_manual_speaker_assignments(
+                uid, current['manual_speaker_assignments'], bool(current.get('manual_speaker_assignments_compressed'))
+            )
+            if receipt:
+                segments = _decode_transcript_segments_strict(
+                    uid, update_data['transcript_segments'], bool(update_data.get('transcript_segments_compressed'))
+                )
+                update_data['transcript_segments'] = apply_manual_assignments(segments, receipt)
+
     if expected_audio_files is not None and audio_files_revision(
         doc_snapshot.to_dict().get('audio_files') or []
     ) != audio_files_revision(expected_audio_files):
@@ -3265,8 +3286,6 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     prepared_data = _prepare_conversation_for_write(
         update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
     )
-    if changes_transcript:
-        _reapply_current_manual_assignments(uid, prepared_data, current)
     guard_match_score_size(prepared_data, doc_snapshot.to_dict(), getattr(doc_ref, 'path', None))
     # A created_at move can carry an unstamped row above an owner's Home index cutoff, so it
     # restamps (from the fenced snapshot) like a change to either source flag. Callers that
@@ -3743,6 +3762,16 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
                 return False
             payload = {'data_protection_level': target_level}
             had_match_scores = match_scores.FIELD in current
+            raw = current.get('transcript_segments')
+            if transcript_multipart.is_multipart(raw):
+                manifest = transcript_multipart.Manifest.parse(raw)
+                live = transcript_part_retirement.live_ids(raw, cid=doc_snapshot.id)
+                if not manifest.uses_encrypted_codec() or current.get(
+                    transcript_part_retirement.TRACKED_FIELD
+                ) != transcript_part_retirement.live_fingerprint(live):
+                    raise transcript_multipart.InvalidMultipartTranscript(
+                        'multipart transcript protection cannot be verified for migration'
+                    )
             if 'transcript_segments' in current and not isinstance(current['transcript_segments'], dict):
                 payload['transcript_segments'] = _decode_transcript_segments_strict(
                     uid, current['transcript_segments'], bool(current.get('transcript_segments_compressed'))
@@ -5303,12 +5332,24 @@ def materialize_translation(
             preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
             conversation_id=conversation_id,
             conversation_state=current,
+            allow_offload=not transcript_multipart.is_multipart(current.get('transcript_segments')),
         )
         payload['translation_materializations'] = _protect_json_value(metadata, uid, 'enhanced')
         payload['translation_materializations_compressed'] = True
         if reservation is not None and not reservation_is_current(reservation):
             return None
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction,
+            doc_ref,
+            uid,
+            current,
+            segments,
+            payload,
+            firestore_client=client,
+        )
         guard_match_score_size(payload, current, getattr(doc_ref, 'path', None))
+        if replacement is not None:
+            replacement.stage(transaction, doc_ref)
         transaction.update(doc_ref, payload)
         return {
             **selected,
@@ -5318,7 +5359,11 @@ def materialize_translation(
 
     try:
         return run_preloaded_transactional(client, _write)
-    except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+    except (
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
         return None
 
 
@@ -5958,8 +6003,21 @@ def promote_final_pass_if_current(
             preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
             conversation_id=conversation_id,
             conversation_state=current,
+            allow_offload=not transcript_multipart.is_multipart(current.get('transcript_segments')),
+        )
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction,
+            parent,
+            uid,
+            current,
+            patch['transcript_segments'],
+            prepared,
+            firestore_client=client,
+            deletion=deleting,
         )
         guard_match_score_size(prepared, current, getattr(parent, 'path', None))
+        if replacement is not None:
+            replacement.stage(transaction, parent)
         transaction.update(parent, prepared)
         return True
 

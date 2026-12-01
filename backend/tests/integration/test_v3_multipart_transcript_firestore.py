@@ -637,6 +637,164 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
         transcript_pointer.clear_memo()
 
 
+def test_multipart_standard_storage_survives_protection_migration_and_final_pass(
+    store, monkeypatch, measure_operations
+):
+    from database import conversations, conversations_v3, conversations_v3_leases, transcript_multipart
+    from database import owner_identity_availability, speaker_resolution_updates, transcript_part_retirement
+    from database import transcript_pointer
+    from models.transcript_segment import TranscriptSegment
+    from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    card = conversations_v3.user_conversations(client, uid).document('multipart-final-pass')
+    segments = [
+        TranscriptSegment(
+            id=f'turn-{start}',
+            start=start,
+            end=start + 1,
+            text=turn(start, noise_bytes=110_000)['text'],
+            is_user=False,
+        )
+        for start in range(0, 100, 10)
+    ]
+    started = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    row = {
+        'id': card.id,
+        'status': 'completed',
+        'v3_derived': True,
+        'created_at': started,
+        'started_at': started,
+        'finished_at': started + timedelta(seconds=91),
+        'data_protection_level': 'standard',
+        'transcript_segments': [segment.model_dump() for segment in segments],
+        'v3_recording_ids': [],
+        '_v3_claims': {},
+    }
+    token = conversations_v3_leases.acquire(uid, 'builder', firestore_client=client)
+    assert token
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'db', client)
+    monkeypatch.setattr(conversations, 'authoritative_for', lambda _uid: True)
+    monkeypatch.setattr(conversations, 'invalidate_people_stats_cache', lambda _uid: None)
+    assert conversations_v3.commit_projection(uid, token, {}, {}, [row], [], firestore_client=client) == set()
+
+    manifest = card.get().get('transcript_segments')
+    parts = card.collection(transcript_multipart.COLLECTION)
+    assert manifest['body_codec'] == transcript_multipart.ENCRYPTED_BODY_CODEC
+    assert isinstance(manifest['tail'], str)
+    assert len(manifest['parts']) == len(segments) - 1
+    assert all(isinstance(parts.document(key).get().get('blob'), str) for key in manifest['parts'])
+    try:
+        snapshot = card.get().to_dict()
+
+        def read_with_budget(max_documents):
+            budget = ListReadBudget(deadline_monotonic=float('inf'), max_documents=max_documents)
+            return conversations.prepare_conversation_for_read(snapshot, uid, read_budget=budget), budget.docs_scanned
+
+        def under_budget():
+            with pytest.raises(ListReadBudgetExhausted, match='documents'):
+                read_with_budget(len(manifest['parts']) - 1)
+            return Operations(0, 0)
+
+        assert measure_operations(under_budget) == Operations(0, 0)
+
+        def exact_budget():
+            readable, reads = read_with_budget(len(manifest['parts']))
+            assert [s['id'] for s in readable['transcript_segments']] == [s.id for s in segments]
+            return Operations(reads, 0)
+
+        assert measure_operations(exact_budget) == Operations(len(manifest['parts']), 0)
+        old_shape = {key: value for key, value in manifest.items() if key != 'body_codec'}
+        card.update({'transcript_segments': old_shape})
+        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='protection cannot be verified'):
+            conversations.migrate_conversations_level_batch(uid, [card.id], 'enhanced')
+        assert card.get().get('data_protection_level') == 'standard'
+        card.update({'transcript_segments': manifest})
+
+        conversations.migrate_conversations_level_batch(uid, [card.id], 'enhanced')
+        migrated = card.get()
+        assert migrated.get('data_protection_level') == 'enhanced'
+        assert migrated.get('transcript_segments') == manifest
+        assert not parts.document(transcript_part_retirement.MARKER_ID).get().exists
+        expected = conversations.firestore_revision_datetime(migrated.update_time)
+        full_rewrite = [
+            segment.model_copy(update={'speaker_id': 7, 'speaker_label_source': 'auto'}) for segment in segments
+        ]
+        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='edit exceeds its write budget'):
+            conversations.promote_final_pass_if_current(
+                uid, card.id, full_rewrite, expected_updated_at=expected, clock_offset=0, firestore_client=client
+            )
+        assert card.get().update_time == migrated.update_time
+        assert not parts.document(transcript_part_retirement.MARKER_ID).get().exists
+
+        proposed = [full_rewrite[0], *segments[1:]]
+        assert conversations.promote_final_pass_if_current(
+            uid, card.id, proposed, expected_updated_at=expected, clock_offset=0, firestore_client=client
+        )
+        current = card.get()
+        replacement = current.get('transcript_segments')
+        marker = parts.document(transcript_part_retirement.MARKER_ID).get()
+        assert marker.update_time == current.update_time
+        assert set(marker.get('parts')) == {manifest['parts'][0]}
+        assert replacement['parts'][1:] == manifest['parts'][1:]
+        assert replacement['tail'] == manifest['tail']
+        assert parts.document(replacement['parts'][0]).get().update_time == current.update_time
+        decoded = conversations.decode_transcript_segments_verified(uid, replacement, True)
+        assert [(s['id'], s['text'], s['speaker_id']) for s in decoded] == [
+            (segment.id, segment.text, segment.speaker_id) for segment in proposed
+        ]
+        assert not conversations.promote_final_pass_if_current(
+            uid, card.id, proposed, expected_updated_at=expected, clock_offset=0, firestore_client=client
+        )
+        assert card.get().update_time == current.update_time
+        assert parts.document(transcript_part_retirement.MARKER_ID).get().update_time == marker.update_time
+
+        monkeypatch.setattr(speaker_resolution_updates, 'get_firestore_client', lambda: client)
+        monkeypatch.setattr(owner_identity_availability, 'observe_safely', lambda *_: None)
+        edit = [decoded[0], {**decoded[1], 'speaker_id': 8}, *decoded[2:]]
+        assert speaker_resolution_updates.persist_speaker_resolution_if_current(
+            uid,
+            {'id': card.id, 'transcript_segments': edit},
+            expected_updated_at=conversations.firestore_revision_datetime(current.update_time),
+        )
+        repaired = card.get()
+        after_repair = repaired.get('transcript_segments')
+        marker = parts.document(transcript_part_retirement.MARKER_ID).get()
+        assert marker.update_time == repaired.update_time
+        assert set(marker.get('parts')) == set(manifest['parts'][:2])
+        assert after_repair['parts'][0] == replacement['parts'][0]
+        assert after_repair['parts'][1] != replacement['parts'][1]
+        assert after_repair['parts'][2:] == replacement['parts'][2:]
+        assert after_repair['tail'] == replacement['tail']
+        assert conversations.decode_transcript_segments_verified(uid, after_repair, True)[1]['speaker_id'] == 8
+
+        target = segments[2]
+        assert (
+            conversations.materialize_translation(
+                uid, card.id, target.id, 'wrong source', 'fr', 'Translated synthetic speech', firestore_client=client
+            )
+            is None
+        )
+        assert card.get().update_time == repaired.update_time
+        translated = conversations.materialize_translation(
+            uid, card.id, target.id, target.text, 'fr', 'Translated synthetic speech', firestore_client=client
+        )
+        assert translated['translations'] == [{'lang': 'fr', 'text': 'Translated synthetic speech'}]
+        localized = card.get()
+        marker = parts.document(transcript_part_retirement.MARKER_ID).get()
+        assert marker.update_time == localized.update_time
+        manifest_after_translation = localized.get('transcript_segments')
+        assert set(marker.get('parts')) == set(manifest['parts'][:3])
+        assert manifest_after_translation['parts'][:2] == after_repair['parts'][:2]
+        assert manifest_after_translation['parts'][3:] == after_repair['parts'][3:]
+        assert manifest_after_translation['tail'] == after_repair['tail']
+    finally:
+        transcript_pointer.clear_memo()
+
+
 def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store, measure_operations):
     from database import transcript_multipart, transcript_part_retirement as retirement
     from database.account_deletion_marker import account_deletion_document

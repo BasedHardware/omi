@@ -30,6 +30,7 @@ from prometheus_client import Counter
 
 from utils import encryption
 from ._client import db, get_firestore_client
+from database import transcript_multipart
 from .conversations import conversations_collection, is_soft_deleted, prepare_conversation_for_read
 from .firestore_retry import FIRESTORE_NO_RETRY
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
@@ -408,6 +409,7 @@ _CONTENT_WINDOW_FIELDS = [
 ]
 
 
+@transcript_multipart.bounded_read_attempt
 def get_conversation_content_window_fields(
     uid: str, conversation_id: str, *, rpc_timeout: Optional[float] = None
 ) -> Dict[str, Any] | None:

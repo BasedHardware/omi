@@ -46,7 +46,8 @@ def live_ids(value: Any, *, cid: str | None = None) -> frozenset[str]:
 
 
 def live_fingerprint(ids: frozenset[str]) -> str:
-    return sha256(''.join(sorted(ids)).encode()).hexdigest()
+    identity = sha256(''.join(sorted(ids)).encode()).hexdigest()
+    return f'{transcript_multipart.ENCRYPTED_BODY_CODEC}:{identity}'
 
 
 def superseded(prior: Any, following: Any) -> frozenset[str]:
@@ -103,7 +104,7 @@ class Replacement:
             tx.set(*self.marker_update)
 
 
-def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_client) -> Replacement | None:
+def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_client, deletion=None) -> Replacement | None:
     """Plan a direct edit with the same manifest and retirement fence as v3 publication."""
     old = prior.get('transcript_segments')
     if not transcript_multipart.is_multipart(old) or 'transcript_segments' not in payload:
@@ -114,7 +115,11 @@ def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_clien
     if prior.get(TRACKED_FIELD) != live_fingerprint(previous):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript lineage unavailable')
 
-    deletion = account_deletion_document(uid, firestore_client=firestore_client).get(transaction=tx)
+    marker = account_deletion_document(uid, firestore_client=firestore_client)
+    if deletion is None:
+        deletion = marker.get(transaction=tx)
+    elif deletion.reference.path != marker.path:
+        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript account fence does not match owner')
     if account_deletion_marker_blocks_access(
         marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
     ):
