@@ -171,6 +171,42 @@ There is no automatic rollback, bypass or rollback below the release's source
 floor. Helm history is unchanged; future chart deployments still require their
 own config-diff admission and must not accidentally restore chart defaults.
 
+## Repin a dormant T4 fallback
+
+Use the canonical workflow with `mode=worker-t4-repin` to update just the
+fallback Deployment's `worker` image to the primary's existing qualified
+digest. This path is production-only on the merged `main` workflow and
+uses the shared prod-train lock and existing Release and environment
+approvals. It requires a merged runtime source SHA containing the v2
+provider backlog gate from #25469 and verifies that digest's source tree.
+It refuses if T4 has autoscaling, nonzero desired or observed replicas, or
+any matching Pods, including terminating ones.
+
+Before dispatch, keep the provider release gate closed. Record the primary
+digest and source and review the complete committer inventory, including
+fallbacks and in-flight GPU work, as required by the
+[provider backlog runbook](../listen_pusher_pipeline/changes/2026-11-14-backlog-release-meter.md).
+Then use the merged workflow helper to refresh the namespace baseline:
+
+```bash
+python3 .github/scripts/worker_image_only.py inventory > worker-baseline.json
+gh workflow run gcp_diarizer.yml --ref main \
+  -f environment=prod -f service=batch-pipeline-worker -f mode=worker-t4-repin \
+  -f branch="$PRIMARY_MERGED_SOURCE_SHA" -f image_digest="$PRIMARY_WORKER_DIGEST" \
+  -F worker_dry_run=true -f worker_live_baseline="$(cat worker-baseline.json)"
+```
+
+After an approved, successful server rehearsal, refresh and review the
+baseline again and dispatch with `worker_dry_run=false`. The workflow checks
+server admission again, patches only the T4 image with UID/resourceVersion
+and prior-image tests, waits for its rollout to be observed, and verifies that
+T4 is still dormant, the primary and siblings are unchanged, and the worker
+health report passes. Keep the printed image receipt in the release packet.
+There is no T4 rollback below the v2 floor in this mode. If verification
+fails, leave T4 dormant and keep the gate closed until Release reconciles the
+live state. Reverify all eligible committers and their effective gate settings
+before a separately approved provider release activation.
+
 Offline verification:
 
 ```bash
