@@ -260,11 +260,13 @@ class ProjectionStore:
         self._mirror(binding)
         return receipt
 
-    def check(self, session):
+    def check(self, session, *, precheck=False):
         @firestore.transactional
         def read(transaction):
             session.prepare(
-                transaction, lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id)
+                transaction,
+                lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id),
+                precheck=precheck,
             )
 
         self.run(read, policy=session.policy)
