@@ -2259,7 +2259,8 @@ final class PrivateCoachPersonaTests: XCTestCase {
       role: "Senior SRE",
       stack: "Kubernetes, Flannel",
       responsibilities: "Cluster networking",
-      goals: "15-minute rollbacks"
+      goals: "15-minute rollbacks",
+      updatedAt: now
     )
     let tooLongProposed = String(repeating: "z", count: CoachPersona.maxFieldCharacters + 1)
     let http = SequencedCoachHTTPClient()

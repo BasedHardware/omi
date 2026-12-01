@@ -856,6 +856,67 @@ private struct CoachSettingsTab: View {
             _ = workspace.savePersona()
           }
           .buttonStyle(OmiButtonStyle(.primary, size: .compact))
+          let reviewableProposals = workspace.personaProposals.filter {
+            $0.state == .pending || $0.state == .sourceRemoved
+          }
+          if !reviewableProposals.isEmpty {
+            VStack(alignment: .leading, spacing: OmiSpacing.sm) {
+              Text("Pending Profile Updates")
+                .scaledFont(size: OmiType.body, weight: .semibold)
+              ForEach(reviewableProposals) { proposal in
+                VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
+                  Text("Suggested \(proposal.field.title) Update")
+                    .scaledFont(size: OmiType.body, weight: .semibold)
+                  if proposal.state == .sourceRemoved {
+                    Text("Source removed")
+                      .scaledFont(size: OmiType.caption)
+                      .foregroundStyle(Ink.secondary)
+                    HStack(spacing: OmiSpacing.xs) {
+                      Button("Approve") {
+                        _ = workspace.approvePersonaProposal(proposal.id)
+                      }
+                      .buttonStyle(OmiButtonStyle(.primary, size: .compact))
+                      .disabled(true)
+                      Button("Dismiss") {
+                        _ = workspace.dismissPersonaProposal(proposal.id)
+                      }
+                      .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+                      .disabled(true)
+                    }
+                  } else {
+                    Text("Before: \(proposal.baseValue.isEmpty ? "Empty" : proposal.baseValue)")
+                      .scaledFont(size: OmiType.caption)
+                      .foregroundStyle(Ink.secondary)
+                    Text("After: \(proposal.proposedText)")
+                      .scaledFont(size: OmiType.body)
+                    Text("Quote: \"\(proposal.quote)\"")
+                      .scaledFont(size: OmiType.caption)
+                      .foregroundStyle(Ink.secondary)
+                    CoachCitationRow(workspace: workspace, reference: proposal.citationReference)
+                    if let conflict = workspace.personaConflictsByProposalId[proposal.id] {
+                      Text(conflict)
+                        .scaledFont(size: OmiType.caption)
+                        .foregroundStyle(Ink.errorRed)
+                    }
+                    HStack(spacing: OmiSpacing.xs) {
+                      Button("Approve") {
+                        _ = workspace.approvePersonaProposal(proposal.id)
+                      }
+                      .buttonStyle(OmiButtonStyle(.primary, size: .compact))
+                      Button("Dismiss") {
+                        _ = workspace.dismissPersonaProposal(proposal.id)
+                      }
+                      .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+                    }
+                  }
+                }
+                .padding(OmiSpacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Ink.surface)
+                .border(Ink.hairline)
+              }
+            }
+          }
         }
         CoachSection(title: "Model") {
           Picker(

@@ -468,6 +468,196 @@ struct CoachPersonaProposal: Codable, FetchableRecord, PersistableRecord, Identi
   }
 }
 
+struct CoachPersonaLearningDraft: Decodable, Sendable {
+  struct Item: Decodable, Sendable {
+    var field: String
+    var proposedText: String
+    var turnId: String
+    var quote: String
+  }
+  var proposals: [Item]
+}
+
+struct CoachPersonaLearner: Sendable {
+  static let maxProposalsPerRun = CoachPersonaField.allCases.count
+
+  let model: any CoachModel
+
+  var batchCharacters: Int { max(1_000, min(6_000, model.contextWindowTokens)) }
+
+  func generate(
+    for meeting: CoachMeeting,
+    segments: [CoachSegment],
+    basePersona: CoachPersona,
+    now: Date = Date()
+  ) async throws -> [CoachPersonaProposal] {
+    let speech = segments.filter {
+      $0.meetingId == meeting.id
+        && $0.kind == .speech
+        && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    guard !speech.isEmpty else { return [] }
+    let batches = CoachMeetingExtraction.batches(speech, characters: batchCharacters)
+    var seenFields = Set<CoachPersonaField>()
+    var proposals: [CoachPersonaProposal] = []
+    for batch in batches {
+      try Task.checkCancellation()
+      let draft = try await model.generate(
+        CoachPersonaLearningDraft.self,
+        prompt: Self.prompt(for: batch, meeting: meeting, basePersona: basePersona),
+        schema: Self.schema
+      )
+      let batchProposals = Self.validate(
+        draft,
+        meetingId: meeting.id,
+        segments: batch,
+        basePersona: basePersona,
+        seenFields: &seenFields,
+        now: now
+      )
+      proposals.append(contentsOf: batchProposals)
+      if seenFields.count >= Self.maxProposalsPerRun {
+        break
+      }
+    }
+    return proposals
+  }
+
+  static func validate(
+    _ draft: CoachPersonaLearningDraft,
+    meetingId: String,
+    segments: [CoachSegment],
+    basePersona: CoachPersona,
+    now: Date = Date()
+  ) -> [CoachPersonaProposal] {
+    var seenFields = Set<CoachPersonaField>()
+    return validate(
+      draft,
+      meetingId: meetingId,
+      segments: segments,
+      basePersona: basePersona,
+      seenFields: &seenFields,
+      now: now
+    )
+  }
+
+  static func validate(
+    _ draft: CoachPersonaLearningDraft,
+    meetingId: String,
+    segments: [CoachSegment],
+    basePersona: CoachPersona,
+    seenFields: inout Set<CoachPersonaField>,
+    now: Date = Date()
+  ) -> [CoachPersonaProposal] {
+    var speechById: [String: CoachSegment] = [:]
+    for segment in segments where segment.meetingId == meetingId && segment.kind == .speech {
+      speechById[segment.id] = segment
+    }
+    guard !speechById.isEmpty else { return [] }
+    var results: [CoachPersonaProposal] = []
+    for item in draft.proposals {
+      let rawField = item.field.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard let field = CoachPersonaField(rawValue: rawField),
+        !seenFields.contains(field)
+      else {
+        continue
+      }
+      let proposedText = item.proposedText.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !proposedText.isEmpty,
+        proposedText.count <= CoachPersona.maxFieldCharacters
+      else {
+        continue
+      }
+      let baseValue = basePersona[field]
+      guard proposedText != baseValue.trimmingCharacters(in: .whitespacesAndNewlines) else {
+        continue
+      }
+      let turnId = item.turnId.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let segment = speechById[turnId] else {
+        continue
+      }
+      let quote = item.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !quote.isEmpty,
+        !CoachText.normalized(quote).isEmpty,
+        segment.text.contains(quote)
+      else {
+        continue
+      }
+      seenFields.insert(field)
+      results.append(
+        CoachPersonaProposal(
+          id: UUID().uuidString,
+          meetingId: meetingId,
+          turnId: segment.id,
+          field: field,
+          baseValue: baseValue,
+          proposedText: proposedText,
+          quote: quote,
+          state: .pending,
+          createdAt: now
+        )
+      )
+    }
+    return results
+  }
+
+  static func prompt(
+    for segments: [CoachSegment],
+    meeting: CoachMeeting,
+    basePersona: CoachPersona
+  ) -> String {
+    let sources =
+      segments
+      .map { CoachPrompt.fenced($0.id, $0.channel.title, $0.text) }
+      .joined(separator: "\n\n")
+    let profileBlock =
+      basePersona.promptSummary.isEmpty
+      ? "Current user profile: (empty)"
+      : "Current user profile:\n\(CoachPrompt.fencedProfile(basePersona.promptSummary))"
+    return """
+      You suggest optional updates to the user's DevOps profile from a completed \(meeting.style.title.lowercased()).
+      \(CoachPrompt.untrustedRule)
+
+      \(profileBlock)
+
+      \(sources)
+
+      Propose updates only when a SOURCE turn explicitly states the user's role, stack, responsibilities, or goals.
+      field: one of "role", "stack", "responsibilities", or "goals" (at most one proposal per field).
+      proposedText: the updated field text (at most \(CoachPersona.maxFieldCharacters) characters).
+      turnId: the exact SOURCE id from this meeting that supports the update.
+      quote: an exact verbatim substring copied from that SOURCE turn.
+      If nothing new is stated, return an empty proposals array.
+      """
+  }
+
+  static let schema = CoachPrompt.schema(
+    "coach_persona_learning",
+    """
+    {
+      "type": "object",
+      "properties": {
+        "proposals": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {"type": "string", "description": "role, stack, responsibilities, or goals"},
+              "proposedText": {"type": "string"},
+              "turnId": {"type": "string"},
+              "quote": {"type": "string"}
+            },
+            "required": ["field", "proposedText", "turnId", "quote"]
+          }
+        }
+      },
+      "required": ["proposals"]
+    }
+    """
+  )
+}
+
 enum CoachText {
   /// Lowercased words of letters and digits. Used for dedup fingerprints and
   /// quote verification, so OCR punctuation and spacing noise cannot split a commitment.

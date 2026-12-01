@@ -1077,6 +1077,51 @@ final class CoachStore: Sendable {
   }
 
   @discardableResult
+  func savePersonaProposals(
+    _ proposals: [CoachPersonaProposal],
+    meetingId: String,
+    isCurrent: () -> Bool = { true }
+  ) throws -> [CoachPersonaProposal] {
+    guard !proposals.isEmpty else { return [] }
+    return try dbQueue.write { db in
+      guard isCurrent() else { return [] }
+      guard try CoachMeeting.fetchOne(db, key: meetingId) != nil else { return [] }
+      var saved: [CoachPersonaProposal] = []
+      var seenFields = Set<CoachPersonaField>()
+      for proposal in proposals {
+        guard proposal.meetingId == meetingId,
+          !seenFields.contains(proposal.field)
+        else {
+          continue
+        }
+        let proposedText = proposal.proposedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let quote = proposal.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !proposedText.isEmpty,
+          proposedText.count <= CoachPersona.maxFieldCharacters,
+          !quote.isEmpty,
+          let segment = try CoachSegment.fetchOne(db, key: proposal.turnId),
+          segment.meetingId == meetingId,
+          segment.kind == .speech,
+          segment.text.contains(quote)
+        else {
+          continue
+        }
+        seenFields.insert(proposal.field)
+        try db.execute(
+          sql: "DELETE FROM persona_proposal WHERE meetingId = ? AND field = ? AND state = ?",
+          arguments: [meetingId, proposal.field.rawValue, CoachPersonaProposalState.pending.rawValue]
+        )
+        var record = proposal
+        record.proposedText = proposedText
+        record.quote = quote
+        record.state = .pending
+        saved.append(try record.inserted(db))
+      }
+      return saved
+    }
+  }
+
+  @discardableResult
   func updateProposal(
     id: String,
     state newState: CoachPersonaProposalState,
@@ -1115,6 +1160,7 @@ final class CoachStore: Sendable {
           ) ?? 0
         guard speechStillExists > 0 else {
           proposal.state = .sourceRemoved
+          proposal.baseValue = ""
           proposal.proposedText = ""
           proposal.quote = ""
           try proposal.update(db)

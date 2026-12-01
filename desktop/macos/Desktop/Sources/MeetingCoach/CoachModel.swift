@@ -27,6 +27,7 @@ enum CoachModelOperation: Sendable {
   case chat
   case watcher
   case recap
+  case personaLearning
 }
 
 enum CoachModelError: LocalizedError, Equatable, Sendable {
@@ -86,6 +87,8 @@ enum CoachModelError: LocalizedError, Equatable, Sendable {
       return "Apple Intelligence could not suggest a coaching card."
     case (.appleFoundationModels, .recap):
       return "Apple Intelligence could not generate a recap."
+    case (.appleFoundationModels, .personaLearning):
+      return "Apple Intelligence could not suggest profile updates for this session."
     case (.localServer, .chat):
       return "The local model server could not answer."
     case (.localServer, .watcher):
@@ -96,6 +99,8 @@ enum CoachModelError: LocalizedError, Equatable, Sendable {
       return "The local model server could not suggest a coaching card."
     case (.localServer, .recap):
       return "The local model server could not generate a recap."
+    case (.localServer, .personaLearning):
+      return "The local model server could not suggest profile updates for this session."
     }
   }
 }

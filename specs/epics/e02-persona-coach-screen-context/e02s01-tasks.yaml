@@ -25,7 +25,7 @@ tasks:
     description: "After finalized-turn extraction and recap, generate learning proposals with the same pinned local model. Validate fields, limits and exact meeting-scoped citation/quote before persisting pending proposals. Render field-level before/after and citations in Settings. Approve applies only the selected field transactionally if its base value still matches; stale approval shows conflict without overwrite. Dismiss never changes profile. Cover empty transcript, no proposals, invalid output, provider failure and approved/dismissed persistence."
     verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests|PrivateCoachRecapTests'"
     risk: P1
-    status: failing
+    status: passing
     allure:
       severity: high
       categories: ["unit", "review", "inference"]

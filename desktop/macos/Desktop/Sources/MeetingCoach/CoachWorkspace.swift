@@ -74,6 +74,7 @@ final class CoachWorkspace: ObservableObject {
   @Published var personaDraft: CoachPersona = CoachPersona()
   @Published private(set) var personaValidationError: String?
   @Published private(set) var personaProposals: [CoachPersonaProposal] = []
+  @Published private(set) var personaConflictsByProposalId: [String: String] = [:]
   let chatObserver: CoachChatWindowObserver
   private let onDeviceModel: any CoachModel
   private let httpClient: any LocalInferenceHTTPClient
@@ -199,6 +200,45 @@ final class CoachWorkspace: ObservableObject {
   func setPersona(_ updated: CoachPersona, now: Date = Date()) -> Bool {
     personaDraft = updated
     return savePersona(now: now)
+  }
+
+  @discardableResult
+  func approvePersonaProposal(_ id: String, now: Date = Date()) -> CoachPersonaApprovalResult? {
+    do {
+      let result = try store.updateProposal(id: id, state: .approved, now: now)
+      switch result {
+      case .approved(let updatedPersona, let proposal):
+        personaConflictsByProposalId[id] = nil
+        persona = updatedPersona
+        personaDraft[proposal.field] = updatedPersona[proposal.field]
+      case .conflict(let currentValue, let proposal):
+        let displayValue = currentValue.isEmpty ? "Empty" : currentValue
+        let message =
+          "Conflict: \(proposal.field.title) changed since this proposal was generated (currently \"\(displayValue)\"). Your current value was kept."
+        personaConflictsByProposalId[id] = message
+        notice = message
+      case .dismissed, .sourceRemoved, .noOp, .missing:
+        personaConflictsByProposalId[id] = nil
+      }
+      reload()
+      return result
+    } catch {
+      notice = "Could not update the profile proposal."
+      return nil
+    }
+  }
+
+  @discardableResult
+  func dismissPersonaProposal(_ id: String, now: Date = Date()) -> CoachPersonaApprovalResult? {
+    do {
+      let result = try store.updateProposal(id: id, state: .dismissed, now: now)
+      personaConflictsByProposalId[id] = nil
+      reload()
+      return result
+    } catch {
+      notice = "Could not dismiss the profile proposal."
+      return nil
+    }
   }
 
   func reload() {
@@ -398,6 +438,7 @@ final class CoachWorkspace: ObservableObject {
       extractor: CoachCommitmentExtractor(model: selectedModel, persona: pinnedPersona)
     )
     let generator = CoachRecapGenerator(model: selectedModel)
+    let learner = CoachPersonaLearner(model: selectedModel)
     let store = store
     return Task { @MainActor [weak self] in
       let outcome = await run.runWithError(meetingId: meetingId)
@@ -417,6 +458,12 @@ final class CoachWorkspace: ObservableObject {
           store: store
         )
       }
+      await self?.runPersonaLearning(
+        meetingId: meetingId,
+        learner: learner,
+        provider: selectedProvider,
+        store: store
+      )
       return outcome.state
     }
   }
@@ -532,6 +579,40 @@ final class CoachWorkspace: ObservableObject {
         notice = CoachModelError.failureMessage(for: error, provider: provider, operation: .recap)
       }
       return nil
+    }
+  }
+
+  @discardableResult
+  private func runPersonaLearning(
+    meetingId: String,
+    learner: CoachPersonaLearner,
+    provider: CoachModelProvider,
+    store: CoachStore
+  ) async -> [CoachPersonaProposal] {
+    defer {
+      reload()
+    }
+    do {
+      guard let meeting = try store.meeting(id: meetingId) else {
+        return []
+      }
+      let segments = try store.segments(meetingId: meetingId)
+      let basePersona = try store.persona()
+      let generated = try await learner.generate(
+        for: meeting,
+        segments: segments,
+        basePersona: basePersona
+      )
+      try Task.checkCancellation()
+      guard !generated.isEmpty else { return [] }
+      return try store.savePersonaProposals(generated, meetingId: meetingId)
+    } catch is CancellationError {
+      return []
+    } catch {
+      if (try? store.meeting(id: meetingId)) != nil {
+        notice = CoachModelError.failureMessage(for: error, provider: provider, operation: .personaLearning)
+      }
+      return []
     }
   }
 
