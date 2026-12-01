@@ -1,0 +1,167 @@
+import asyncio
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from utils.conversations import end_checkpoint as checkpoint
+
+
+class Receipts:
+    def __init__(self):
+        self.data = {}
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def set(self, key, value, *, ex, nx=False):
+        assert ex == 600
+        if nx and key in self.data:
+            return False
+        self.data[key] = value
+        return True
+
+
+@pytest.fixture
+def receipts(monkeypatch):
+    from database import redis_db
+
+    store = Receipts()
+    monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=store))
+    return store
+
+
+@pytest.mark.parametrize('http_first', [False, True])
+@pytest.mark.asyncio
+async def test_socket_commit_before_http_finalize(receipts, http_first):
+    from routers.listen.end_checkpoint import drain
+
+    uid, end_id = 'owner', str(uuid4())
+    writes = []
+    transcripts = SimpleNamespace(
+        checkpoint_inflight={'word': 'original', 'other_word': 'other'}, segment_buffer=[], _v2_legacy_fallback=[]
+    )
+
+    async def provider():
+        assert not writes
+        transcripts.checkpoint_pending.remove('word')
+        transcripts.checkpoint_commits += 1
+
+    async def ack(frame):
+        assert json.loads(await receipts.get(checkpoint.key(uid, end_id)))['segments'] == 1
+        writes.append(frame)
+
+    host = SimpleNamespace(
+        request=SimpleNamespace(uid=uid, sample_rate=16000, websocket=SimpleNamespace(send_json=ack)),
+        state=SimpleNamespace(current_conversation_id='original'),
+        transcripts=transcripts,
+        is_multi_channel=False,
+    )
+    receiver = SimpleNamespace(
+        host=host,
+        capture_timeline=SimpleNamespace(next_sample=32000),
+        _checkpoint_cuts=[],
+        _flush_stt_buffer=AsyncMock(),
+        stt_socket=SimpleNamespace(checkpoint_flush=provider),
+    )
+
+    async def http():
+        return await checkpoint.wait(uid, end_id, 'live')
+
+    waiter = asyncio.create_task(http()) if http_first else None
+    await asyncio.sleep(0)
+    await drain(receiver, {'end_id': end_id}, bytearray())
+    result = await waiter if waiter else await http()
+    assert result == checkpoint.receipt('drained', 'original', 2, 1)
+    assert writes == [dict(type='end_checkpoint_ack', end_id=end_id, status='drained')]
+    assert receiver._end_checkpoint_owner == 'original'
+
+
+@pytest.mark.asyncio
+async def test_timeout_and_batch_pin_survive_rollover(receipts, monkeypatch):
+    uid, end_id = 'owner', str(uuid4())
+    receipts.data['users:owner:in_progress_memory_id'] = 'ending'
+    assert await checkpoint.bind_batch_owner(uid, end_id) == 'ending'
+    receipts.data['users:owner:in_progress_memory_id'] = 'successor'
+    monkeypatch.setitem(checkpoint.WAIT_SECONDS, 'batch', 0.01)
+    result = await checkpoint.wait(uid, end_id, 'batch')
+    assert result == checkpoint.receipt('missing', 'ending', None, 0)
+
+
+def test_only_new_pre_end_speech_forces_a_rewrite(monkeypatch):
+    at = datetime.fromtimestamp(10, timezone.utc)
+    row = dict(end_checkpoint_at=at, status='completed', sync_content_revision=4)
+    assert not checkpoint.late_tail_patch(row, [10.1], 4)
+    row.update(checkpoint.late_tail_patch(row, [9.9], 4))
+    assert checkpoint.owes_tail(row)
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'false')
+    assert not checkpoint.owes_tail(row)
+    assert checkpoint.identifier(str(uuid4())) is None
+
+
+def test_batch_requires_commit_to_the_target(monkeypatch):
+    from database import redis_db
+    from unittest.mock import Mock
+
+    client = Mock()
+    monkeypatch.setattr(redis_db, 'request_deadline_redis_client', lambda: client)
+    job = dict(uid='owner', end_id=str(uuid4()), target_conversation_id='ending', end_through_s=10)
+    result = dict(total_segments=1, failed_segments=0, errors=[], outcome='success')
+    checkpoint.batch_completed(job, dict(result, updated_memories=['other']), 1)
+    client.set.assert_not_called()
+    checkpoint.batch_completed(job, dict(result, updated_memories=['ending']), 1)
+    key, payload = client.set.call_args.args
+    assert key == checkpoint.key('owner', job['end_id'])
+    assert json.loads(payload) == checkpoint.receipt('drained', 'ending', 10, 1)
+
+
+def test_provider_words_on_either_side_of_barrier_use_end_sample_owner():
+    from routers.listen.receiver import ListenReceiver
+    from unittest.mock import Mock
+
+    receiver = object.__new__(ListenReceiver)
+    state = SimpleNamespace(
+        conversation_sample_ranges=[(0, 16000, 'old'), (16000, 32000, 'next')], current_conversation_id='next'
+    )
+    receiver.host = SimpleNamespace(state=state)
+    receiver._checkpoint_observed = True
+    receiver._checkpoint_cuts = [16000]
+    receiver._filter_replayed_segments = lambda segments, provider: segments
+    receiver._enqueue_stt_segments = Mock()
+    words = [
+        dict(text=name, _capture_start_sample=start, _capture_end_sample=end)
+        for name, start, end in [('before', 14000, 16000), ('across', 15900, 16001), ('after', 16000, 16500)]
+    ]
+    receiver._enqueue_translated_segments(words)
+    committed = receiver._enqueue_stt_segments.call_args.args[0]
+    assert [s['_conversation_id'] for s in committed] == ['old', 'next', 'next']
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_provider_flush_returns_timeout_and_fences_next_audio(receipts):
+    from routers.listen.end_checkpoint import drain
+
+    owner, end_id = 'old', str(uuid4())
+    transcripts = SimpleNamespace(checkpoint_inflight={}, segment_buffer=[], _v2_legacy_fallback=[])
+    host = SimpleNamespace(
+        request=SimpleNamespace(uid='u', sample_rate=16000, websocket=SimpleNamespace(send_json=AsyncMock())),
+        state=SimpleNamespace(current_conversation_id=owner),
+        transcripts=transcripts,
+        is_multi_channel=False,
+    )
+    receiver = SimpleNamespace(
+        host=host,
+        capture_timeline=SimpleNamespace(next_sample=16000),
+        _checkpoint_cuts=[],
+        _flush_stt_buffer=AsyncMock(),
+        stt_socket=SimpleNamespace(checkpoint_flush=AsyncMock(side_effect=TimeoutError)),
+    )
+    await drain(receiver, {'end_id': end_id}, bytearray())
+    assert await checkpoint.wait('u', end_id, 'live') == checkpoint.receipt('timeout', owner, 1, 0)
+    host.request.websocket.send_json.assert_awaited_once_with(
+        {'type': 'end_checkpoint_ack', 'end_id': end_id, 'status': 'timeout'}
+    )
+    assert receiver._end_checkpoint_owner == owner

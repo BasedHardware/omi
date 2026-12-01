@@ -4819,6 +4819,7 @@ def update_conversation_segments(
     doc_ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
 
     v3_recording = [False]
+    tail_language: list[str | None] = [None]
 
     @firestore.transactional
     def _write_segments(transaction):
@@ -4826,6 +4827,7 @@ def update_conversation_segments(
         if not getattr(doc_snapshot, 'exists', False):
             return False
         current = doc_snapshot.to_dict() or {}
+        tail_language[0] = None
         v3_recording[0] = bool(current.get('recording'))
         if current.get('record_projection_revision') and segment_update_fields is None:
             # The durable record owns the finalized capture. A delayed socket
@@ -4937,6 +4939,26 @@ def update_conversation_segments(
             # not invalidate a current processor. Adoption is fleet-wide, so
             # this fence must not depend on the lineage rollout allowlist.
             update_payload['sync_content_revision'] = (current.get('sync_content_revision') or 0) + 1
+        if live_segments and current.get('end_checkpoint_at') and accepted != persisted:
+            from utils.conversations.end_checkpoint import late_tail_patch
+
+            origin = started_at or current.get('started_at')
+            if isinstance(origin, datetime):
+                starts = (
+                    (
+                        seg['audio_capture_start']
+                        if seg.get('audio_capture_start') is not None
+                        else origin.timestamp() + seg['start']
+                    )
+                    for seg in live_segments
+                    if seg.get('audio_capture_start') is not None or seg.get('audio_alignment') != 'unplaced'
+                )
+                revision = (current.get('sync_content_revision') or 0) + 1
+                patch = late_tail_patch(current, starts, revision)
+                if patch:
+                    update_payload.update(patch, sync_content_revision=revision)
+                    if not current.get('recording'):
+                        tail_language[0] = current.get('language') or 'en'
         summary_delivery.rearm_on_revision_change(current, update_payload)
         if score_updates:
             try:
@@ -5039,6 +5061,10 @@ def update_conversation_segments(
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         return False
     if result is not False:
+        if tail_language[0] is not None:
+            from utils.enrichment.outbox import mark
+
+            mark(uid, conversation_id, tail_language[0], end_tail=True)
         invalidate_people_stats_cache(uid)
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed

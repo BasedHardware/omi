@@ -195,3 +195,27 @@ def test_the_conversation_reads_serve_the_end_that_closed_it_without_changing_th
     assert datetime.fromisoformat(served[planner.CUT_FIELD].replace('Z', '+00:00')) == sent
     # A conversation no End closed (or stamped with the experiment off) serves nothing.
     assert Conversation(**{k: v for k, v in row.items() if k != planner.CUT_FIELD}).v3_manual_cut_at is None
+
+
+@pytest.mark.parametrize('status,pending', [('missing', True), ('timeout', True), ('drained', False)])
+def test_checkpoint_finalizes_pinned_owner_after_rollover(route, monkeypatch, status, pending):
+    from unittest.mock import Mock
+
+    mod = route.conversations
+    monkeypatch.setattr(mod, '_get_valid_conversation_by_id', lambda uid, owner, **kw: {'id': owner})
+    writes = Mock()
+    monkeypatch.setattr(mod.conversations_db, 'update_conversation', writes)
+    finalize = Mock(return_value=route.state['finalized'])
+    monkeypatch.setattr(mod, 'finalize_conversation', finalize)
+    mod.process_in_progress_conversation(
+        request=None,
+        uid='u',
+        ended_at='0',
+        response=response(),
+        checkpoint={'status': status, 'conversation_id': 'ending', 'through_s': 4},
+    )
+    finalize.assert_called_once_with('ending', request=None, uid='u')
+    uid, cid, row = writes.call_args.args
+    assert (uid, cid) == ('u', 'ending')
+    assert bool(row.get('end_tail_pending')) == pending
+    assert row['end_checkpoint_at'] is not None

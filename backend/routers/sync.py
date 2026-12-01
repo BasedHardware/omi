@@ -801,6 +801,7 @@ async def sync_local_files_v2(
         None, alias='X-Omi-Upload-Journal-Recovery', include_in_schema=False
     ),
     x_omi_upload_hold_age_ms: Optional[str] = Header(None, alias='X-Omi-Upload-Hold-Age-Ms', include_in_schema=False),
+    end_id: Optional[str] = Query(None),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build', include_in_schema=False),
     x_omi_upload_wal_seal_age_ms: Optional[List[str]] = Header(
         None, alias='X-Omi-Upload-Wal-Seal-Age-Ms', include_in_schema=False
@@ -943,6 +944,9 @@ async def sync_local_files_v2(
     legacy_mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
     legacy_allowed = legacy_dark.legacy_admission_allowed(legacy_mode)
     legacy_mode_read_at = time.monotonic()
+    from utils.conversations import end_checkpoint
+
+    checkpoint_id = None if recovery_hint else end_checkpoint.identifier(end_id)
     lane_decision = classify_sync_lane(
         filenames,
         client_device_id=client_device_context.client_device_id if has_server_capture_proof else None,
@@ -950,6 +954,13 @@ async def sync_local_files_v2(
         # the retired Redis budget. DARK/draining still pass False unchanged.
         allow_legacy_fresh=legacy_allowed,
     )
+    if checkpoint_id:
+        lane_decision = replace(lane_decision, lane=SyncLane.FRESH)
+        candidate = conversation_id if isinstance(conversation_id, str) else None
+        owner = await end_checkpoint.bind_batch_owner(uid, checkpoint_id, candidate)
+        if candidate and owner != candidate:
+            return JSONResponse(status_code=409, content={'code': 'end_checkpoint_owner_mismatch'})
+        conversation_id = owner
     # Fresh is optional for LEGACY uploads: a live-only refusal must preserve
     # their existing backfill acceptance. Resolve before recording the final lane.
     fresh_refused = False
@@ -964,7 +975,7 @@ async def sync_local_files_v2(
             refusal_reason = 'legacy_fresh_daily_ceiling'
             retry_after = retry_after_until_next_utc_day()
         if refusal_reason:
-            if lane_decision.trust == CaptureTimeTrust.LEGACY:
+            if lane_decision.trust == CaptureTimeTrust.LEGACY and not checkpoint_id:
                 lane_decision = replace(lane_decision, lane=SyncLane.BACKFILL, reason=refusal_reason)
             else:
                 fresh_refused = True
@@ -1176,6 +1187,7 @@ async def sync_local_files_v2(
             # authenticated against the submitted ID, but never use it as a
             # temporal target for this isolated recovery source.
             conversation_id = None
+            checkpoint_id = None
             record_snapshot = {}
         capture_clock_policy = (
             RECEIPT_CLOCK_POLICY if retained_capture else ESTIMATED_POLICY if estimated_capture else None
@@ -1348,6 +1360,14 @@ async def sync_local_files_v2(
                     uid, client_device_context.client_device_id, conversation_id, manifest_claims
                 )
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            if checkpoint_id and record_response.status_code < 300:
+                await end_checkpoint.observe_existing_upload(
+                    uid,
+                    checkpoint_id,
+                    content_id,
+                    conversation_id,
+                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
+                )
             return record_response
 
         await archive_originals()
@@ -1386,6 +1406,7 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 intake_context={
+                    **({'end_id': checkpoint_id} if checkpoint_id else {}),
                     **context_fields(
                         {
                             'upload_arrived_at': upload_arrived_at,
@@ -1447,6 +1468,14 @@ async def sync_local_files_v2(
                         upload_recovered,
                         upload_trace=x_omi_upload_trace,
                         received_at=capture_received_at,
+                    )
+                if checkpoint_id and batch_response.status_code < 300 and not intake_evidence.batch_accepted:
+                    await end_checkpoint.observe_existing_upload(
+                        uid,
+                        checkpoint_id,
+                        content_id,
+                        conversation_id,
+                        audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
                 return batch_response
             sequencer_registration_started = False
@@ -1537,6 +1566,7 @@ async def sync_local_files_v2(
                 if cloud_task_eligible and lane_decision.lane == SyncLane.BACKFILL and uid_sequencer.enabled()
                 else 'cloud_tasks' if cloud_task_eligible else 'inline'
             ),
+            **({'end_id': checkpoint_id, 'end_through_s': audio_end_seconds} if checkpoint_id else {}),
             policy=batch_policy,
             ledger_fence_mode=(
                 SyncLedgerFenceMode.ACTIVE.value if ledger_fence_active else SyncLedgerFenceMode.LEGACY.value
@@ -1600,6 +1630,14 @@ async def sync_local_files_v2(
                 },
             )
         if claim.get('outcome') == 'busy':
+            if checkpoint_id:
+                await end_checkpoint.observe_existing_upload(
+                    uid,
+                    checkpoint_id,
+                    content_id,
+                    conversation_id,
+                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
+                )
             await run_blocking(db_executor, delete_sync_job, job_id)
             if backfill_slot_acquired:
                 await run_blocking(db_executor, release_backfill_slot, uid, job_id)

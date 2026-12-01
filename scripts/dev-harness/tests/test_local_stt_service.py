@@ -208,6 +208,23 @@ def test_stream_sends_ready_then_segments_then_closes_normally_after_finalize() 
     _run(_app(), scenario)
 
 
+def test_midstream_flush_commits_only_audio_before_each_barrier() -> None:
+    async def scenario(client) -> None:
+        ws = await client.ws_connect("/v3/stream?sample_rate=16000")
+        assert (await ws.receive_json())["type"] == "ready"
+        for index in range(2):
+            await ws.send_bytes(pcm16(audio(("speech", 1.0))))
+            await ws.send_str("flush")
+            segment = await ws.receive_json(timeout=5)
+            assert segment["text"] == "w0"
+            assert index <= segment["start"] < index + 1
+            assert await ws.receive_json(timeout=5) == {"type": "flushed"}
+        await ws.send_str("finalize")
+        assert (await ws.receive(timeout=5)).type == WSMsgType.CLOSE
+
+    _run(_app(), scenario)
+
+
 def test_stream_resamples_8khz_input() -> None:
     async def scenario(client) -> None:
         ws = await client.ws_connect("/v3/stream?sample_rate=8000")

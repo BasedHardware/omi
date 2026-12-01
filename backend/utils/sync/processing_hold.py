@@ -195,7 +195,13 @@ def admission(
     outcome is ``end_proof``. The unchanged, immaterial and late-cap rules still
     apply. No answer, or a false one, leaves the quiet rule exactly as it was.
     """
+    from utils.conversations.end_checkpoint import owes_tail
+
     state = row.get(FIELD) or {}
+    if owes_tail(row):
+        if (state.get('full_snapshot') or {}).get('digest') == content_snapshot(row)['digest']:
+            return 'unchanged', None
+        return 'ready', None
     first = timestamp(state.get('pending_since')) or float(obligation['first_pending_at'])
     last = max(timestamp(state.get('last_content_at')), timestamp((row.get('smart_merge') or {}).get('last_merged_at')))
     last = last or first

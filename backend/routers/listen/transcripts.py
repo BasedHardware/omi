@@ -175,6 +175,10 @@ class ConversationCache:
 class TranscriptProcessor:
     def __init__(self, host: Any):
         self.host = host
+        self.checkpoint_inflight: dict[str, str | None] = {}
+        self.checkpoint_pending: set[str] | None = None
+        self.checkpoint_owner: str | None = None
+        self.checkpoint_commits = 0
         self.media_admission = AdmissionState()
         self.segment_buffer: deque[Dict[str, Any]] = deque(maxlen=host.limits.max_segment_buffer_size)
         self.photo_buffer: deque[ConversationPhoto] = deque(maxlen=host.limits.max_photo_buffer_size)
@@ -292,6 +296,13 @@ class TranscriptProcessor:
         unplaced = dict(raw)
         unplaced.update(start=UNPLACED_SEGMENT_OFFSET, end=UNPLACED_SEGMENT_OFFSET, audio_alignment='unplaced')
         unplaced.pop('audio_capture_run', None)
+        if raw.get('_checkpoint_owner') and isinstance(data.get('started_at'), datetime):
+            base = data['started_at'].timestamp()
+            start = raw.get('_capture_abs_start')
+            end = raw.get('_capture_abs_end')
+            if isinstance(start, (float, int)) and isinstance(end, (float, int)):
+                unplaced.update(start=start - base, end=end - base, audio_capture_start=start, audio_capture_end=end)
+                unplaced.pop('audio_alignment', None)
         segment = TranscriptSegment(**unplaced, speech_profile_processed=True)
         result = await self._update_live_conversation(
             deserialize_conversation(data),
@@ -344,8 +355,19 @@ class TranscriptProcessor:
                 raw['id'] = str(uuid.uuid4())
         # refactor: superseded by utils.stt.transcript_admission when MEDIA_NOISE_MODE=serve
         segments = admit_segments(self.host.request.uid, segments, origin='live', state=self.media_admission)
+        if (pending := getattr(self, 'checkpoint_pending', None)) is not None:
+            pending.update(
+                str(raw['id'])
+                for raw in segments
+                if (raw.get('_conversation_id') or raw.get('_checkpoint_owner') or self.checkpoint_owner)
+                == self.checkpoint_owner
+            )
         if not getattr(self.host.state, 'capture_timeline_v2', False):
-            self.segment_buffer.extend(segments)
+            for raw in segments:
+                owner = raw.get('_checkpoint_owner') or getattr(self, 'checkpoint_owner', None)
+                if owner:
+                    raw['_checkpoint_owner'] = owner
+                self.segment_buffer.append(raw)
             return
         # The callback is synchronous. Admit the whole batch before changing
         # either queue; if both bounded lanes are full, fail visibly rather
@@ -578,6 +600,13 @@ class TranscriptProcessor:
             ).inc()
             if not isinstance(written, LiveTranscriptMerge):
                 return None
+            committed = {str(segment.id) for segment in segments}
+            if hasattr(self, 'checkpoint_inflight'):
+                for sid in committed:
+                    self.checkpoint_inflight.pop(sid, None)
+            if getattr(self, 'checkpoint_owner', None) == conversation.id and self.checkpoint_pending is not None:
+                self.checkpoint_commits += len(self.checkpoint_pending & committed)
+                self.checkpoint_pending.difference_update(committed)
             if not getattr(self.host.state, 'capture_timeline_v2', False):
                 # Later reply/photo/coverage work can fail after this commit.
                 # Such faults must never earn a cross-generation text replay.
@@ -1025,6 +1054,18 @@ class TranscriptProcessor:
                         logger.error('Live speaker flush failed type=%s', type(error).__name__)
                 continue
             raw_segments = sort_segments_by_start(list(self.segment_buffer))
+            if not getattr(self.host.state, 'capture_timeline_v2', False) and any(
+                raw.get('_checkpoint_owner') for raw in raw_segments
+            ):
+                current = []
+                for raw in raw_segments:
+                    owner = raw.get('_checkpoint_owner')
+                    if owner and owner != self.host.state.current_conversation_id:
+                        raw['_conversation_id'] = owner
+                        self._queue_v2_fallback(raw)
+                    else:
+                        current.append(raw)
+                raw_segments = current
             # Pristine copies (pre-offset, capture windows intact) so a failed legacy persist can
             # be re-queued and replayed without double-applying the offset.
             legacy_retry_segments = (
@@ -1035,6 +1076,10 @@ class TranscriptProcessor:
                     if not raw.get('id'):
                         raw['id'] = str(uuid.uuid4())
             conversation_id = self.host.state.current_conversation_id
+            self.checkpoint_inflight = {
+                str(raw.get('id')): raw.get('_conversation_id') or raw.get('_checkpoint_owner') or conversation_id
+                for raw in raw_segments
+            }
             self.segment_buffer.clear()
             photos = list(self.photo_buffer)
             self.photo_buffer.clear()
@@ -1481,6 +1526,8 @@ class TranscriptProcessor:
                 # advanced. The segment transaction invalidates stale client
                 # processing; do not reopen the row or move finished_at.
                 for raw in segments:
+                    if data.get('end_checkpoint_at') and raw.get('audio_alignment') != 'unplaced':
+                        raw['audio_capture_start'], raw['audio_capture_end'] = raw['start'], raw['end']
                     raw['audio_alignment'] = 'unplaced'
                     raw.pop('audio_capture_run', None)
 

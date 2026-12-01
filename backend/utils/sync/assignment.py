@@ -1148,6 +1148,11 @@ def assign_in_transaction(
                 result['v3_pending_since'] = result.get('v3_pending_since') or datetime.now(timezone.utc)
                 for cid in custody_donors:
                     donor_updates[cid].update(custody_updates.pop(cid))
+        from utils.conversations.end_checkpoint import late_tail_patch
+
+        result.update(
+            late_tail_patch(current or {}, (seg['timestamp'] for seg in survivors), result['sync_content_revision'])
+        )
         payload = encode(result)
         payload.pop('photos', None)
         if current is not None:

@@ -141,6 +141,7 @@ class Endpointer:
         if self._in_speech and self._pending.size:
             self._utterance.append(self._pending)
         self._position += self._pending.size
+        self._pre_roll.clear()
         self._pending = np.zeros(0, dtype=np.float32)
         return self._close()
 
@@ -406,6 +407,7 @@ def build_app(
         active["streams"] += 1
         endpointer = Endpointer(vad_factory())
         finalize = False
+        dropped_before_flush = 0
         pending: asyncio.Queue[Utterance | None] = asyncio.Queue()
 
         async def decode() -> None:
@@ -427,9 +429,7 @@ def build_app(
 
         def decoder_ended(task: "asyncio.Task[None]") -> None:
             if not task.cancelled() and task.exception() is not None:
-                logger.error(
-                    "harness_local_stt event=decode_failed exception_type=%s", type(task.exception()).__name__
-                )
+                logger.error("harness_local_stt event=decode_failed exception_type=%s", type(task.exception()).__name__)
 
         decoder.add_done_callback(decoder_ended)
         logger.info("harness_local_stt event=stream_open sample_rate=%d", sample_rate)
@@ -440,7 +440,18 @@ def build_app(
                     if decoder.done():
                         break  # the decoder died (logged): stop buffering audio nobody will decode
                     for utterance in endpointer.feed(resample(pcm16_to_float(message.data), sample_rate)):
-                        enqueue_live(pending, utterance)
+                        dropped_before_flush += enqueue_live(pending, utterance)
+                elif message.type == WSMsgType.TEXT and message.data == "flush":
+                    # Drain the existing FIFO, including the current partial utterance. Keep
+                    # the endpointer's sample clock across the cut on this connection.
+                    for utterance in endpointer.flush():
+                        pending.put_nowait(utterance)
+                    pending.put_nowait(None)
+                    await decoder
+                    await websocket.send_json({"type": "flush_failed" if dropped_before_flush else "flushed"})
+                    dropped_before_flush = 0
+                    decoder = asyncio.create_task(decode())
+                    decoder.add_done_callback(decoder_ended)
                 elif message.type == WSMsgType.TEXT and message.data == "finalize":
                     finalize = True
                     break

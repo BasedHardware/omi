@@ -80,6 +80,7 @@ def conversation_row(row: Mapping[str, Any], label_of, words: int, lines: Option
         'has_notes': has_notes(row),
         # The summary stage still owes this row its notes pass (the outline's own line already counts as notes).
         'summary_owed': bool(row.get('v3_process_pending')),
+        'rewrites': row.get('v3_rewrites', 0),
         'notes_digest': notes_digest(row),
         'handle': str(row.get('id') or '')[:8],
         'recordings': [label_of(str(r)) for r in row.get('v3_recording_ids') or []],

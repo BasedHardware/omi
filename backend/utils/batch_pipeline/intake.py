@@ -1233,6 +1233,16 @@ async def accept_upload(
                 'total_files': len(paths),
                 'total_audio_seconds': sum(item.duration_seconds for item in items),
                 'lane': lane,
+                **(
+                    {
+                        'end_checkpoint': {
+                            'end_id': intake_context['end_id'],
+                            'end_through_s': intake_context.get('audio_end_seconds'),
+                        }
+                    }
+                    if intake_context and intake_context.get('end_id')
+                    else {}
+                ),
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
                 **context_fields(intake_context),

@@ -2413,7 +2413,8 @@ class ParakeetWebSocketSocket(STTSocket):
         self._stream_transcript: Callable[[List[Dict[str, Any]]], None] = stream_transcript
         self._ws_url = ws_url
         self._sample_rate = sample_rate
-        self._send_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue(maxsize=1000)
+        self._send_queue: asyncio.Queue[bytes | str | None] = asyncio.Queue(maxsize=1000)
+        self._flush_ack: asyncio.Future | None = None
         self._closed = False
         self._dead = False
         self._dead_reason: Optional[str] = None
@@ -2454,6 +2455,14 @@ class ParakeetWebSocketSocket(STTSocket):
             self._mark_dead('parakeet ws send queue full')
             return False
         return True
+
+    async def checkpoint_flush(self) -> None:
+        if self._flush_ack is not None:
+            raise RuntimeError('Previous Parakeet flush is unresolved')
+        ack = asyncio.get_running_loop().create_future()
+        self._send_queue.put_nowait('flush')
+        self._flush_ack = ack
+        await ack
 
     def finish(self) -> None:
         self._finalized = True
@@ -2566,6 +2575,13 @@ class ParakeetWebSocketSocket(STTSocket):
                         loaded: object = json.loads(msg)
                         if isinstance(loaded, dict):
                             seg: Dict[str, Any] = cast(Dict[str, Any], loaded)
+                            if seg.get("type") in ("flushed", "flush_failed") and self._flush_ack is not None:
+                                if not self._flush_ack.done():
+                                    if seg.get("type") == "flushed":
+                                        self._flush_ack.set_result(None)
+                                    else:
+                                        self._flush_ack.set_exception(RuntimeError('Provider dropped queued audio'))
+                                self._flush_ack = None
                             if seg.get("text"):
                                 self._stream_transcript([seg])
                     except json.JSONDecodeError:
