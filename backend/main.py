@@ -62,8 +62,6 @@ from utils.http_client import close_all_clients
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
-from utils.sync.worker_maintenance import run_instance_maintenance
-from utils.sync.worker_metrics import start_worker_metrics
 from utils.executors import (
     MonitoredThreadPoolExecutor,
     drain_background_tasks,
@@ -282,6 +280,9 @@ async def startup_event():
         app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
     install_month_shadow()
     if directory:
+        # Keep the optional worker runtime out of the default app's import closure.
+        from utils.sync.worker_metrics import start_worker_metrics
+
         app.state.sync_worker_metrics = await start_worker_metrics(directory)
     else:
         start_metrics_sidecar_server()
@@ -301,6 +302,7 @@ async def startup_event():
     if not full:
         return
     if directory:
+        from utils.sync.worker_maintenance import run_instance_maintenance
 
         def start_leader_duties() -> None:
             start_soniox_usage_if_configured(start_background_task)

@@ -19,7 +19,6 @@ from utils.observability.fallback import record_fallback
 from utils.stt.conversation_speakers import resolve_conversation_speakers
 from utils.stt.speaker_embedding import extract_embedding_from_bytes, speaker_embedding_configured
 from utils.stt.sync_speaker_evidence import collect_speaker_audio
-from utils.sync.worker_maintenance import try_worker_lock
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +77,9 @@ def _skipped_budget():
 @contextmanager
 def _final_pass_slot():
     if directory := worker_directory():
+        # Default sync admission needs only its local semaphore.
+        from utils.sync.worker_maintenance import try_worker_lock
+
         try:
             lease = try_worker_lock(directory, 'sync-final-pass')
         except OSError as error:

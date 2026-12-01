@@ -15,7 +15,6 @@ from uvicorn import Config, Server
 
 from config.backend_sync_workers import opted_in, sidecar_port
 from omi_logging import configure_logging
-from utils.sync.worker_metrics import remove_worker_socket, start_scrape_server
 
 configure_logging(os.environ.get('K_SERVICE') or 'backend', default_format='text', access_policy='platform')
 
@@ -41,6 +40,9 @@ def _serve(app: str, port: int, listener: socket) -> None:
 
 
 def run_workers(app: str, port: int) -> None:
+    # The default exec path does not need the two-worker scrape runtime.
+    from utils.sync.worker_metrics import remove_worker_socket, start_scrape_server
+
     with tempfile.TemporaryDirectory(prefix='omi-sync-', dir='/tmp') as directory, ExitStack() as cleanup:
         # Spawned workers import Prometheus afresh with this directory in their environment.
         os.environ['OMI_SYNC_WORKER_DIRECTORY'] = directory
