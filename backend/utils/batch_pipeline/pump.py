@@ -16,6 +16,7 @@ from config.batch_pipeline import (
     MAX_PUBLISH_CONCURRENCY,
     publish_concurrency as configured_publish_concurrency,
     admission_parallel_calls_enabled,
+    dispatch_parallel_calls_enabled,
     idle_poll_max_seconds,
 )
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
@@ -389,14 +390,23 @@ class Pump:
             held_reason.update(part.get('held_reason', {}))
         return {'allowed': allowed, 'retry_after': retry_after, 'held_reason': held_reason}
 
-    def _authorize_in_calls(self, leases: list[LeasedWork]) -> dict:
-        """Serial capped calls for the synchronous provider dispatch re-check."""
-        return self._merge_admission(
-            [
-                self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL])
-                for start in range(0, len(leases), ADMISSION_LEASES_PER_CALL)
-            ]
-        )
+    def _authorize_dispatch(self, leases: list[LeasedWork], loop: asyncio.AbstractEventLoop) -> dict:
+        """Recheck one ASR dispatch, synchronously from the model thread."""
+        with self.timings.measure('dispatch_admission'):
+            if (
+                len(leases) > ADMISSION_LEASES_PER_CALL
+                and dispatch_parallel_calls_enabled()
+                and admission_parallel_calls_enabled()
+            ):
+                # The event loop fans out to independent HTTP leaves in the dedicated
+                # admission pool. It never waits for the model thread or takes the GPU slot.
+                return asyncio.run_coroutine_threadsafe(self._authorize_flight(leases), loop).result()
+            return self._merge_admission(
+                [
+                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL])
+                    for start in range(0, len(leases), ADMISSION_LEASES_PER_CALL)
+                ]
+            )
 
     async def _authorize_flight_timed(self, leases: list[LeasedWork]) -> dict:
         with self.timings.measure('admission'):
@@ -532,6 +542,8 @@ class Pump:
             dispatch_retries = {}
             if any(cap_dispatch_enabled(v.item.owner_id, 'batch') for v in leases):
 
+                loop = asyncio.get_running_loop()
+
                 def authorize_dispatch(segments):
                     """Map each requested segment to its bounded hold reason.
 
@@ -542,7 +554,7 @@ class Pump:
                     selected = [v for v in leases if v.item.segment_id in segments]
                     receipt = {}
                     if self.authorize_compute is not None:
-                        receipt = self._authorize_in_calls(selected)
+                        receipt = self._authorize_dispatch(selected, loop)
                     else:
                         worker_metrics.admission('unconfigured')
                     permitted = set(receipt.get('allowed') or [])

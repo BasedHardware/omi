@@ -227,6 +227,10 @@ def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
 
 
+def dispatch_parallel_calls_enabled() -> bool:
+    return os.getenv('BATCH_DISPATCH_PARALLEL_CALLS', 'false').strip().lower() == 'true'
+
+
 def idle_poll_max_seconds() -> float:
     """Bound empty-lane backoff; 2 restores fixed polling."""
     try:

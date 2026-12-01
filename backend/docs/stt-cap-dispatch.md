@@ -420,7 +420,16 @@ exhausted acknowledgment; v2 adds `held_audio` to its durable result.
 
 Batch compute authorization checks current funded allowance. The worker calls
 that authority again after decode/VAD, before each ASR microbatch and immediately
-before the full-capture empty-ASR recovery dispatch. With enforcement on,
+before the full-capture empty-ASR recovery dispatch. When both
+`BATCH_DISPATCH_PARALLEL_CALLS=true` (default off) and
+`BATCH_ADMISSION_PARALLEL_CALLS=true` are set, a recheck spanning multiple
+capped calls can run independent owners together on the shared four-thread
+admission executor. The model waits for fresh decisions on the exact microbatch.
+The exclusive GPU flight, its host memory bound, and per-owner serialization
+are preserved. Single-call rechecks, including recovery, use the existing path.
+Compare the `dispatch_admission` worker stage, completions per pod-minute,
+authorization errors and backend-sync latency against incumbent workers.
+Unset the dispatch switch to restore serial rechecks. With enforcement on,
 oversized recovery returns held work without spending a provider-failure attempt;
 the unflagged path retains main's empty-result/failure behavior. Oversized recovery
 does not reauthorize or record audio it never submits; accepted recovery counts actual
