@@ -22,14 +22,25 @@ Prepare a JSON watchlist outside GitHub, Multica, and the knowledge base. The fi
       "latest_upload_evidence_ref": "private-upload-evidence-ref",
       "affected_work_scope": "64 lowercase hex characters",
       "affected_signature": "whole_lane_stopped",
-      "case_served_at": "2026-12-01T10:00:00Z"
+      "case_served_at": "2026-12-01T10:00:00Z",
+      "custody": {
+        "receipt_scope": "same 64-character work scope",
+        "finalization_scope": "same 64-character work scope",
+        "receipt_at": "2026-11-28T10:00:00Z",
+        "finalization_state": "pending",
+        "finalized_at": null,
+        "checked_at": "2026-12-01T11:55:00Z",
+        "evidence_ref": "private-custody-evidence-ref"
+      }
     },
     {"account_ref": "unmapped-private-case-ref", "mapping_status": "unknown", "pipeline_scope": "unknown"}
   ]
 }
 ```
 
-`affected_work_scope` is `scope_for(uid, sync_content_ledger_document_id)` from the module. It is a SHA-256 token and must match the case consumer's opaque work scope. `case_served_at` is the serving time after which this case may be advanced. The optional SCA-4936 preflight receipt is a separate mode `0600` JSON file with `schema_version: 1`, `source: "SCA-4936"`, the matching `account_ref`, `uid_sha256` (SHA-256 of the UTF-8 UID), `affected_work_scope`, equal `receipt_scope` and `finalization_scope`, `finalization_state: "completed"`, `receipt_at`, `finalized_at`, a recent `checked_at`, and a private `evidence_ref`. The producer verifies that the receipt maps to a confirmed watchlist account and the same work.
+`affected_work_scope` is `scope_for(uid, sync_content_ledger_document_id)` from the module. It is a SHA-256 token and must match the case consumer's opaque work scope. `case_served_at` is the serving time after which this case may be advanced. Each row's optional `custody` object is its per-account finalization observation; matching fresh receipt/finalization scopes with `finalization_state` of `pending`, `failed`, or `missing` can count as stuck after 48 hours. Incomplete or mismatched joins remain unknown.
+
+The optional SCA-4936 preflight receipt is a separate mode `0600` JSON file with `schema_version: 1`, `source: "SCA-4936"`, a confirmed `account_ref` in the watchlist, its `uid_sha256` (SHA-256 of the UTF-8 UID), `affected_work_scope`, equal `receipt_scope` and `finalization_scope`, `finalization_state: "completed"`, `receipt_at`, `finalized_at`, a recent `checked_at`, and a private `evidence_ref`. The producer validates this receipt only as run eligibility; it does not copy the completed state onto a candidate or override a row's custody observation.
 
 `latest_upload_at`, `upload_checked_at`, and `latest_upload_evidence_ref` must describe the confirmed account's latest upload clock and be refreshed within 24 hours. Without a fresh upload observation, the first two signatures remain unknown. A `pipeline_scope` other than `batch_v1` is not read and stays unknown.
 

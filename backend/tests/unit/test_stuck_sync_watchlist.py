@@ -76,6 +76,30 @@ def test_three_signatures_keep_distinct_conditions_and_unknown_coverage():
         probe(oldest_acceptance={'enqueued_at': ts(now, hours=-80).timestamp()}),
         now,
     )
+    assert stopped['signatures']['whole_lane_stopped']['state'] == 'stuck'
+    assert stopped['signatures']['uploaded_unfinalized']['state'] == 'stuck'
+
+    completed = valid_ledger_completion(ts(now, minutes=-30), 'b' * 64)
+    pending = {
+        'capture_at': ts(now, hours=-80).timestamp(),
+        'enqueued_at': ts(now, hours=-79).timestamp(),
+        'lease_until': ts(now, hours=-1).timestamp(),
+    }
+    backlog = worker.classify_account(
+        candidate(**upload_evidence),
+        probe(
+            oldest_acceptance={'enqueued_at': ts(now, hours=-80).timestamp()},
+            latest_completion=completed,
+            oldest_pending=pending,
+        ),
+        now,
+    )
+    assert backlog['signatures']['orphaned_accepted_backlog']['state'] == 'stuck'
+    assert backlog['signatures']['whole_lane_stopped']['state'] == 'clear'
+    assert backlog['signatures']['uploaded_unfinalized']['state'] == 'unknown'
+
+    missing = worker.classify_account(candidate(mapping_status='unknown', uid=None), probe(), now)
+    assert {row['state'] for row in missing['signatures'].values()} == {'unknown'}
 
 
 def test_production_gate_requires_a_fresh_confirmed_mapping_and_same_work_custody():
@@ -111,6 +135,7 @@ def test_production_gate_requires_a_fresh_confirmed_mapping_and_same_work_custod
         'evidence_ref': 'private-fixture-ref',
     }
     assert worker.validate_preflight(evidence, rows, now=now)['receipt_scope'] == scope
+    assert 'custody' not in rows[0]
     mismatched = {**evidence, 'finalization_scope': 'b' * 64}
     try:
         worker.validate_preflight(mismatched, rows, now=now)
@@ -118,6 +143,60 @@ def test_production_gate_requires_a_fresh_confirmed_mapping_and_same_work_custod
         assert str(error) == 'custody_evidence_mismatch'
     else:
         raise AssertionError('mismatched work scopes must fail the production gate')
+
+
+def test_preflight_is_separate_from_bounded_unfinalized_observation(tmp_path):
+    now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    scope = 'a' * 64
+    watchlist = {
+        'schema_version': 1,
+        'accounts': [
+            candidate(
+                account_ref='case-stuck',
+                uid='synthetic-stuck',
+                affected_work_scope=scope,
+                affected_signature='uploaded_unfinalized',
+                case_served_at=ts(now, hours=-1),
+                custody=custody(
+                    now,
+                    receipt_scope=scope,
+                    finalization_scope=scope,
+                    finalization_state='pending',
+                ),
+            ),
+        ],
+    }
+    preflight = {
+        'schema_version': 1,
+        'source': 'SCA-4936',
+        'account_ref': 'case-stuck',
+        'uid_sha256': hashlib.sha256(b'synthetic-stuck').hexdigest(),
+        'affected_work_scope': scope,
+        'receipt_scope': scope,
+        'finalization_scope': scope,
+        'finalization_state': 'completed',
+        'receipt_at': ts(now, hours=-3),
+        'finalized_at': ts(now, hours=-1),
+        'checked_at': ts(now, minutes=-5),
+        'evidence_ref': 'private-preflight-ref',
+    }
+    rows = worker.prepare_candidates(watchlist, preflight, now=now)
+    assert rows[0]['custody']['finalization_state'] == 'pending'
+
+    report = worker.run_pass(
+        rows,
+        now=now,
+        collect=lambda _uid, _now, _deadline: probe(),
+    )
+    assert report['attempts'] == 1
+    assert report['read_ops'] == 6
+    assert report['signatures']['uploaded_unfinalized']['affected_accounts'] == 1
+    assert report['accounts'][0]['signatures']['uploaded_unfinalized']['state'] == 'stuck'
+    assert report['accounts'][0]['recovery'] is None
+
+    os.chmod(tmp_path, 0o700)
+    worker.write_outputs(tmp_path, report, basis_version=1)
+    assert json.loads((tmp_path / 'sca-6004.json').read_text())['observations'] == []
 
 
 def test_firestore_collector_uses_six_projected_reads_with_the_expected_caps():
@@ -228,30 +307,6 @@ def test_firestore_collector_uses_six_projected_reads_with_the_expected_caps():
         'capture_at',
     ]
     assert result['latest_completion']['work_scope'] == worker.scope_for('synthetic-user-01', 'content-fixture')
-    assert stopped['signatures']['whole_lane_stopped']['state'] == 'stuck'
-    assert stopped['signatures']['uploaded_unfinalized']['state'] == 'stuck'
-
-    completed = valid_ledger_completion(ts(now, minutes=-30), 'b' * 64)
-    pending = {
-        'capture_at': ts(now, hours=-80).timestamp(),
-        'enqueued_at': ts(now, hours=-79).timestamp(),
-        'lease_until': ts(now, hours=-1).timestamp(),
-    }
-    backlog = worker.classify_account(
-        candidate(**upload_evidence),
-        probe(
-            oldest_acceptance={'enqueued_at': ts(now, hours=-80).timestamp()},
-            latest_completion=completed,
-            oldest_pending=pending,
-        ),
-        now,
-    )
-    assert backlog['signatures']['orphaned_accepted_backlog']['state'] == 'stuck'
-    assert backlog['signatures']['whole_lane_stopped']['state'] == 'clear'
-    assert backlog['signatures']['uploaded_unfinalized']['state'] == 'unknown'
-
-    missing = worker.classify_account(candidate(mapping_status='unknown', uid=None), probe(), now)
-    assert {row['state'] for row in missing['signatures'].values()} == {'unknown'}
 
 
 def test_missing_or_mismatched_custody_never_becomes_clear_or_recovered():

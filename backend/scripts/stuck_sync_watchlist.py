@@ -415,11 +415,45 @@ def validate_watchlist(value: Any) -> list[dict[str, Any]]:
             item['case_served_at'] = iso(served_at)
         if signature:
             item['affected_signature'] = signature
+        custody = row.get('custody')
+        if isinstance(custody, dict):
+            receipt_at = utc(custody.get('receipt_at'))
+            finalized_at = utc(custody.get('finalized_at'))
+            checked_at = utc(custody.get('checked_at'))
+            finalization_state = custody.get('finalization_state')
+            item['custody'] = {
+                'receipt_scope': (
+                    custody.get('receipt_scope')
+                    if isinstance(custody.get('receipt_scope'), str) and HEX_SCOPE.fullmatch(custody['receipt_scope'])
+                    else None
+                ),
+                'finalization_scope': (
+                    custody.get('finalization_scope')
+                    if isinstance(custody.get('finalization_scope'), str)
+                    and HEX_SCOPE.fullmatch(custody['finalization_scope'])
+                    else None
+                ),
+                'receipt_at': iso(receipt_at) if receipt_at else None,
+                'finalization_state': (
+                    finalization_state
+                    if isinstance(finalization_state, str)
+                    and finalization_state in VALID_UNFINALIZED_STATES | {'completed'}
+                    else None
+                ),
+                'finalized_at': iso(finalized_at) if finalized_at else None,
+                'checked_at': iso(checked_at) if checked_at else None,
+                'evidence_ref': (
+                    custody.get('evidence_ref')
+                    if isinstance(custody.get('evidence_ref'), str) and custody['evidence_ref'].strip()
+                    else None
+                ),
+            }
         normalized.append(item)
     return normalized
 
 
 def validate_preflight(value: Any, candidates: list[dict[str, Any]], *, now: datetime) -> dict[str, Any]:
+    """Validate the independent run-eligibility receipt; it is not a case observation."""
     if not isinstance(value, dict) or value.get('schema_version') != 1 or value.get('source') != 'SCA-4936':
         raise SafeStop('custody_evidence_invalid')
     checked = utc(value.get('checked_at'))
@@ -461,6 +495,13 @@ def validate_preflight(value: Any, candidates: list[dict[str, Any]], *, now: dat
         'checked_at': iso(checked),
         'evidence_ref': evidence_ref,
     }
+
+
+def prepare_candidates(watchlist: Any, preflight: Any, *, now: datetime) -> list[dict[str, Any]]:
+    """Validate run eligibility while preserving each candidate's own custody observation."""
+    candidates = validate_watchlist(watchlist)
+    validate_preflight(preflight, candidates, now=now)
+    return candidates
 
 
 class ReadBudget:
@@ -673,12 +714,11 @@ def main() -> int:
         basis = json.loads(BASIS_PATH.read_text(encoding='utf-8'))
         if type(basis.get('version')) is not int:
             raise SafeStop('basis_invalid')
-        candidates = validate_watchlist(private_read(Path(args.watchlist)))
-        evidence = validate_preflight(private_read(Path(args.preflight_evidence)), candidates, now=now)
-        for row in candidates:
-            if row['account_ref'] == evidence['account_ref']:
-                row['custody'] = {key: value for key, value in evidence.items() if key != 'account_ref'}
-                row['custody']['finalization_scope'] = evidence['finalization_scope']
+        candidates = prepare_candidates(
+            private_read(Path(args.watchlist)),
+            private_read(Path(args.preflight_evidence)),
+            now=now,
+        )
         output_dir = Path(args.output_dir)
         ensure_private_dir(output_dir)
         reserve_daily_pass(output_dir, now)
