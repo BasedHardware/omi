@@ -164,7 +164,7 @@ def conversations_db():
     from utils.conversations.v3 import metrics as conversations_v3_metrics
     from utils import summary_quality
     from models import structured
-    from database import conversations_v3_fence, sync_live_overlap, transcript_pointer
+    from database import conversations_v3_fence, sync_live_overlap, transcript_part_retirement, transcript_pointer
     from utils.sync import live_overlap, stage
     from utils.home_feed import projection as home_feed_projection
 

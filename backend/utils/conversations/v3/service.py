@@ -9,7 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_summary_first_open_gating_enabled,
 )
-from database import transcript_multipart
+from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
 
 from database import conversations_v3_processing as writers
@@ -33,6 +33,8 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_backfill_bound,
+    multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
@@ -782,7 +784,12 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
-    multipart = not derive and multipart_transcript_write_enabled()
+    multipart = (
+        not derive
+        and multipart_transcript_write_enabled(uid)
+        and not any(multipart_backfill_bound(row) for row in existing.values())
+        and not any(multipart_backfill_bound(row) for row in recordings.values())
+    )
     size_cap = transcript_size_cap_enabled() and not multipart
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
@@ -2225,6 +2232,11 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    if multipart_transcript_reclamation_enabled():
+        try:
+            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
+        except Exception as error:
+            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
     from utils.conversations.v3 import memory
 
     await memory.redrive_pending(client, now)
