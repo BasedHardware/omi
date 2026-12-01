@@ -4874,6 +4874,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            CONVERSATIONS_V3_PASS_BUDGET:
+              value: 'off'
+              category: ops_kill
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
