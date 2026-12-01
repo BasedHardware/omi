@@ -14,7 +14,6 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import home_visibility_index, pipeline_ledger
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
-from utils.conversations.v3 import metrics as v3_metrics
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
@@ -1828,6 +1827,7 @@ def persist_processing_result_with_lifecycle(
     from database.conversations_v3_fence import permits, wake_repairs
     from database.conversation_processing_result import stamp_native_visibility, update_fields
     from database.recurring_voice_privacy import filter_processing_write
+    from utils.conversations.v3 import metrics as v3_metrics
 
     conversation_data.pop('updated_at', None)
     if 'audio_base64_url' in conversation_data:
