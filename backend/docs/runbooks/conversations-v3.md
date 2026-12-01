@@ -191,7 +191,7 @@ keep their layer through stage changes. A recording is not a product item;
 `home_hidden` only removes a conversation from unfiltered Home and its count.
 The derived fragment reaching an explicit manual cut is Home-visible regardless
 of length or media/background classification. The normal delete, discard and
-failed-summary filters still apply. A capture with no speech creates no window.
+privacy filters still apply. A validated Finish with no speech creates a completed Home row without notes.
 The persisted `manual_end` survives rebuilds and allows conversational notes
 even below 20 words. Naturally ended media is hidden. Background hides only
 with positive wearer recognition somewhere in the contributing recordings:
