@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "วิธีใช้ Omi",
-    "deviceOnboardingTranscriptionTitle": "พูดใส่ Omi ของคุณ",
-    "deviceOnboardingTranscriptionSubtitle": "พูดสักสองสามคำแล้วดูข้อความปรากฏแบบเรียลไทม์",
-    "deviceOnboardingGoodJob": "เยี่ยมมาก!",
-    "deviceOnboardingStartSpeaking": "เริ่มพูดได้เลย…",
     "deviceOnboardingAskQuestionTitle": "ถามคำถามกับ Omi",
     "deviceOnboardingAskQuestionSubtitle": "กดปุ่มหนึ่งครั้ง พูดคำถามของคุณ แล้วกดอีกครั้งเมื่อพูดเสร็จ",
     "deviceOnboardingProcessingQuestion": "กำลังประมวลผลคำถามของคุณ…",
@@ -4877,5 +4873,6 @@
     "pairingHelpStillTitle": "ยังเชื่อมต่อไม่ได้ใช่ไหม?",
     "pairingHelpKeepClose": "วาง Omi ไว้ข้างโทรศัพท์และเปิดบลูทูธไว้",
     "pairingHelpRestart": "ปิดแล้วเปิด Omi อีกครั้ง จากนั้นลองใหม่",
-    "pairingHelpOtherDevices": "ใช้อุปกรณ์อื่นอยู่ใช่ไหม? ดูอุปกรณ์ที่รองรับทั้งหมด"
+    "pairingHelpOtherDevices": "ใช้อุปกรณ์อื่นอยู่ใช่ไหม? ดูอุปกรณ์ที่รองรับทั้งหมด",
+    "livePreviewLiveTextReason": "เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด"
 }

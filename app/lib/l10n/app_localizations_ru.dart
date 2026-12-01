@@ -9305,19 +9305,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deviceTutorial => 'Как пользоваться Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Говорите в Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Скажите несколько слов и смотрите, как они появляются в реальном времени';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Отлично!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Начните говорить…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Задайте Omi вопрос';
 
   @override
@@ -16209,4 +16196,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Используете другое устройство? Посмотреть все поддерживаемые устройства';
+
+  @override
+  String get livePreviewLiveTextReason => 'Смотрите, как ваши слова появляются во время разговора.';
 }

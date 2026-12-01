@@ -9135,18 +9135,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceTutorial => 'Omi の使い方';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Omiに話しかけてみよう';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => '何か話して、リアルタイムで文字になる様子を見てみましょう';
-
-  @override
-  String get deviceOnboardingGoodJob => 'いいですね！';
-
-  @override
-  String get deviceOnboardingStartSpeaking => '話してみてください…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Omiに質問してみよう';
 
   @override
@@ -15912,4 +15900,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => '別のデバイスをお使いですか？対応デバイスをすべて見る';
+
+  @override
+  String get livePreviewLiveTextReason => '話すと、あなたの言葉がリアルタイムで表示されます。';
 }

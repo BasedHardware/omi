@@ -9252,18 +9252,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get deviceTutorial => 'Omi का उपयोग कैसे करें';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'अपने Omi से बात करें';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'कुछ शब्द बोलें और उन्हें रियल-टाइम में दिखते हुए देखें';
-
-  @override
-  String get deviceOnboardingGoodJob => 'बहुत बढ़िया!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'बोलना शुरू करें…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Omi से कोई सवाल पूछें';
 
   @override
@@ -16135,4 +16123,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें';
+
+  @override
+  String get livePreviewLiveTextReason => 'बात करते समय अपने शब्दों को सामने आते देखें।';
 }

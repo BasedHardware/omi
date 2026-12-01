@@ -195,8 +195,8 @@ EXPERIMENTS = {
         'session it recognises live (a language batch does not take, a profile mismatch, a capture it does not '
         'own) is refused with outcome live_session, keeps its ordinary provider stream from the first frame and '
         'gets no preview grant on renewal, so its audio does not also arrive as phone files through that grant. '
-        'The Standard grant an account holds through the mobile-standard-batch cohort or percent is unchanged: '
-        'a live session keeps it at start and on renewal. (2) mobile_batch_admission '
+        'The Standard cohort grant also requires a batch session at start and on renewal. '
+        '(2) mobile_batch_admission '
         'carries server_batch_only, true or false, on every renewal, so a phone can keep pendant audio off a '
         'batch-only socket and resume at once if the session turns live (the app half of this experiment). Off, '
         'the grant ignores how the session is transcribed and the renewal carries no session mode. The app half '
@@ -292,14 +292,17 @@ EXPERIMENTS = {
 
 _resolver: Callable[[str, str], bool] | None = None
 _warmer: Callable[[str], Awaitable[Any]] | None = None
+_rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
 
 
 def configure_resolver(
-    resolver: Callable[[str, str], bool] | None, warmer: Callable[[str], Awaitable[Any]] | None = None
+    resolver: Callable[[str, str], bool] | None,
+    warmer: Callable[[str], Awaitable[Any]] | None = None,
+    rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account."""
-    global _resolver, _warmer
-    _resolver, _warmer = resolver, warmer
+    global _resolver, _warmer, _rule_warmer
+    _resolver, _warmer, _rule_warmer = resolver, warmer, rule_warmer
 
 
 def selected() -> frozenset[str]:
@@ -330,11 +333,15 @@ def any_enabled(uid: str | None, *names: str) -> bool:
     return any([enabled(name, uid) for name in names])
 
 
-async def warm(uid: str | None) -> None:
+async def warm(uid: str | None, key: str | None = None) -> None:
     """Learn the account's rules off the event loop, so the checks that follow do not miss a first read."""
-    if uid and _warmer is not None and 'all' not in selected():
+    overrides = selected()
+    if uid and _warmer is not None and 'all' not in overrides and key not in overrides:
         try:
-            await _warmer(uid)
+            if key is not None and _rule_warmer is not None:
+                await _rule_warmer(uid, key)
+            else:
+                await _warmer(uid)
         except Exception:
             pass
 

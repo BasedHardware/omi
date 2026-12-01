@@ -8,7 +8,7 @@ void main() {
     setUp(() {
       provider = DeviceOnboardingProvider();
       provider.startOnboarding();
-      provider.goToStep(DeviceOnboardingProvider.askQuestionStep);
+      expect(provider.currentStep, DeviceOnboardingProvider.askQuestionStep);
     });
 
     test('first press starts listening', () {
