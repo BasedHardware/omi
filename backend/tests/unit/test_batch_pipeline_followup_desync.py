@@ -540,6 +540,97 @@ async def test_discovery_interval_paces_only_the_periodic_sweep(monkeypatch):
     assert reads == [1000.0, 1120.0]
 
 
+def _owed_runner(monkeypatch, clock_box, discovered=()):
+    """Paced runner whose discovery read returns ``discovered`` once, and whose attempts wait for a release."""
+    followups, reads = _paced_runner(monkeypatch, clock_box)
+    pages = [list(discovered)]
+
+    def candidates(hints=None):
+        reads.append(clock_box[0])
+        return pages.pop(0) if pages else []
+
+    followups.candidates = candidates
+    started, release = [], asyncio.Event()
+
+    async def run(segment, *, source='discovered'):
+        started.append((segment, source))
+        await release.wait()
+
+    followups.run = run
+    return followups, reads, started, release
+
+
+@pytest.mark.asyncio
+async def test_a_paced_pass_launches_owed_rows_without_a_discovery_read(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '300')
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
+    await followups.schedule()
+    assert reads == [1000.0]
+    clock_box[0] = 1005.0
+    await followups.schedule(tail=['owed-a', 'owed-b'])  # the walk just wrote these rows
+    await asyncio.sleep(0)
+    assert reads == [1000.0]  # inside the interval: still no read
+    assert started == [('owed-a', 'owed'), ('owed-b', 'owed')] and followups.owed == {}
+    release.set()
+    await asyncio.gather(*list(followups.tasks.values()))
+
+
+@pytest.mark.asyncio
+async def test_without_pacing_owed_rows_still_join_behind_the_discovered_page(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '0')
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box, discovered=['found'])
+    await followups.schedule(tail=['owed-a'])
+    await asyncio.sleep(0)
+    assert reads == [1000.0]
+    assert started == [('found', 'discovered'), ('owed-a', 'owed')]
+    release.set()
+    await asyncio.gather(*list(followups.tasks.values()))
+
+
+@pytest.mark.asyncio
+async def test_queued_owed_rows_do_not_postpone_a_due_discovery_read(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '300')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
+    await followups.schedule()
+    clock_box[0] = 1010.0
+    await followups.schedule(tail=['owed-a', 'owed-b', 'owed-c'])  # one slot: two stay queued
+    await asyncio.sleep(0)
+    assert started == [('owed-a', 'owed')] and list(followups.pending) == ['owed-b', 'owed-c']
+    clock_box[0] = 1200.0
+    await followups.schedule()
+    assert reads == [1000.0]  # not due yet, queue untouched
+    clock_box[0] = 1300.0
+    await followups.schedule()
+    assert reads == [1000.0, 1300.0]  # due: the read runs although owed rows are still queued
+    assert list(followups.pending) == ['owed-b', 'owed-c']
+    release.set()
+    for _ in range(4):
+        await asyncio.gather(*list(followups.tasks.values()))
+    assert [segment for segment, _ in started] == ['owed-a', 'owed-b', 'owed-c']
+
+
+@pytest.mark.asyncio
+async def test_queued_discovered_rows_still_postpone_the_next_read(monkeypatch):
+    monkeypatch.setenv(INTERVAL_KNOB, '300')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
+    clock_box = [1000.0]
+    followups, reads, started, release = _owed_runner(monkeypatch, clock_box, discovered=['d1', 'd2', 'd3'])
+    await followups.schedule()
+    await asyncio.sleep(0)
+    assert started == [('d1', 'discovered')] and list(followups.pending) == ['d2', 'd3']
+    clock_box[0] = 1400.0
+    await followups.schedule(tail=['owed-a'])
+    assert reads == [1000.0]  # the earlier page is still queued: no new read, as before
+    assert 'owed-a' in followups.owed
+    release.set()
+    for _ in range(4):
+        await asyncio.gather(*list(followups.tasks.values()))
+
+
 @pytest.mark.asyncio
 async def test_discovery_interval_never_delays_targeted_wakes(monkeypatch):
     monkeypatch.setenv(INTERVAL_KNOB, '120')
