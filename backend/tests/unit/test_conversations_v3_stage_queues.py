@@ -540,8 +540,10 @@ class SweepQuery:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('reclaim', ['off', 'on'])
-async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch, inline, tasks, reclaim):
+@pytest.mark.parametrize(('reclaim', 'retirement_fails'), [('off', False), ('on', False), ('on', True)])
+async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
+    monkeypatch, inline, tasks, reclaim, retirement_fails
+):
     def doc(uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
         return SimpleNamespace(
@@ -559,7 +561,13 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch,
     woken = []
     retirement_calls = []
     monkeypatch.setattr(service, 'enqueue', woken.append)
-    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retirement_calls.append)
+
+    def retire(now):
+        retirement_calls.append(now)
+        if retirement_fails:
+            raise ValueError('invalid retirement checkpoint')
+
+    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
     try:
         assert await service.sweep() == 2  # both owners had work started for them
     finally:

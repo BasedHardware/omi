@@ -892,8 +892,10 @@ def test_lifecycle_writers_preserve_or_commit_multipart_processing(store, monkey
     marker = parts.document(transcript_part_retirement.MARKER_ID)
     fresh = conversations.decode_transcript_segments_verified(uid, manifest, True)
 
-    def persist(title, segments=None):
+    def persist(title, segments=None, *, notes_only=False):
         payload = {'id': card.id, 'structured': {'title': 'Synthetic summary', 'overview': title}}
+        if notes_only:
+            payload['_notes_identity'] = {'frame_count': 2}
         if segments is not None:
             payload['transcript_segments'] = segments
         encoded = conversations.encode_conversation_for_write(uid, payload, 'enhanced', allow_offload=False)
@@ -916,6 +918,9 @@ def test_lifecycle_writers_preserve_or_commit_multipart_processing(store, monkey
     try:
         monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
         assert persist('Metadata while writer is off')
+        assert persist('Metadata with Notes identity while writer is off', notes_only=True)
+        assert card.get().get('notes_screen_frame_count') == 2
+        assert card.get().get('transcript_segments') == manifest
         assert persist('Unchanged speech while writer is off', fresh)
         stable = card.get()
         assert stable.get('transcript_segments') == manifest

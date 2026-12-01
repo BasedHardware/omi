@@ -186,8 +186,7 @@ def iter_conversations(
                             continue
                         budget.check()
                         with transcript_multipart.use_read_deadline(deadline):
-                            with transcript_multipart.use_document_budget(budget):
-                                prepared = prepare_conversation_for_read(raw, uid)
+                            prepared = prepare_conversation_for_read(raw, uid, read_budget=budget)
                         if prepared is None:
                             continue
                         # Decode already consumed budget time: a row prepared past

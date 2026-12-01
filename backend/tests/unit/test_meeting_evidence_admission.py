@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from database import screen_frames, transcript_multipart
 from models.conversation_enums import ConversationStatus
 from utils.metrics import MEETING_NOTES_EVIDENCE_WAIT_TOTAL
 from utils.conversations import finalizer  # imported at collection: the finalizer's import graph is not per-test cost
@@ -216,6 +217,38 @@ def test_a_hung_read_cannot_outlive_the_bound(monkeypatch, fallbacks):
     assert [(f['reason'], f['outcome']) for f in fallbacks] == [('timeout', 'degraded')]
     assert elapsed < 1.0
     assert all(timeout is not None and timeout <= 0.2 for timeout in seen_timeouts)
+
+
+@pytest.mark.asyncio
+async def test_multipart_hydration_inherits_budget_from_before_executor_start(monkeypatch, clock):
+    class Snapshot:
+        exists = True
+
+        def to_dict(self):
+            return {'id': 'c'}
+
+    class Conversation:
+        def get(self, *, field_paths, timeout, retry):
+            assert timeout == 0.75
+            clock.now += 0.25
+            return Snapshot()
+
+    async def queued(_pool, fn, *args, **kwargs):
+        clock.now += 0.25
+        return fn(*args, **kwargs)
+
+    def prepare(row, uid):
+        assert transcript_multipart.current_read_deadline().remaining() == 0.5
+        return row
+
+    monkeypatch.setattr(transcript_multipart, 'monotonic', clock.monotonic)
+    monkeypatch.setattr(admission, 'run_blocking', queued)
+    monkeypatch.setattr(screen_frames, '_conversation_ref', lambda *args: Conversation())
+    monkeypatch.setattr(screen_frames, 'prepare_conversation_for_read', prepare)
+
+    assert await admission._bounded(screen_frames.get_conversation_content_window_fields, 'u', 'c', budget=1) == {
+        'id': 'c'
+    }
 
 
 def test_the_bound_is_capped(monkeypatch):

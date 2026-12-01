@@ -23,6 +23,7 @@ import os
 import time
 from typing import Any, Awaitable, Callable, Mapping
 
+from database import transcript_multipart
 from database.screen_frames import get_conversation_content_window_fields, get_conversation_screen_frames_marker
 from database.users import get_meeting_note_screenshots_enabled
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -168,7 +169,9 @@ async def _bounded(fn: Callable[..., Any], *args: Any, budget: float, **kwargs: 
     the deadline and the RPC itself gets one attempt with that timeout."""
     if budget <= 0:
         raise asyncio.TimeoutError()
-    return await asyncio.wait_for(
-        run_blocking(db_executor, fn, *args, rpc_timeout=budget, **kwargs),
-        timeout=budget,
-    )
+    # run_blocking carries this deadline into the worker, including queue time.
+    with transcript_multipart.use_read_deadline(transcript_multipart.ReadDeadline.start(budget)):
+        return await asyncio.wait_for(
+            run_blocking(db_executor, fn, *args, rpc_timeout=budget, **kwargs),
+            timeout=budget,
+        )

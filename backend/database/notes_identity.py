@@ -9,6 +9,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from database.people_generation import bump_people_generation
 from database.person_aliases import normalized_person_alias
 from utils.manual_speaker_assignments import apply_manual_assignments, manual_rejected_speakers
 
@@ -234,8 +235,8 @@ def plan_notes_identity(transaction, user_ref, write_data, existing, *, decode_s
             speaker_match_source='notes_inferred',
         )
     segments = apply_manual_assignments(segments, receipt)
-    encoded = encode({'transcript_segments': segments}, uid, level)
-    write_data.update(encoded)
+    if 'transcript_segments' in write_data:
+        write_data.update(encode({'transcript_segments': segments}, uid, level))
     write_data['notes_screen_frame_count'] = context.get('frame_count', 0)
     write_data['notes_written_at'] = now
     return segments, pending
@@ -251,6 +252,8 @@ def stage_notes_people(transaction, user_ref, pending):
             transaction.create(ref, person)
         else:
             transaction.update(ref, person)
+    # One generation bump covers every Person mutation in this atomic commit.
+    bump_people_generation(transaction, ref)
 
 
 def stage_notes_identity(transaction, user_ref, write_data, existing, *, decode_segments, decode_receipt, encode):

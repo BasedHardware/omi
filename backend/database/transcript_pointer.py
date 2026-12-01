@@ -256,7 +256,11 @@ def preload_pointer(uid, pointer) -> None:
             with transcript_multipart.use_read_deadline(deadline):
                 value = MultipartSegments(ref.decode(uid))
                 deadline.remaining()
-        except (transcript_multipart.MultipartReadExpired, DeadlineExceeded) as error:
+        except DeadlineExceeded as error:
+            if not deadline.expired():
+                raise
+            raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
+        except transcript_multipart.MultipartReadExpired as error:
             raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
         except (ValueError, TypeError, RecursionError, zlib.error) as error:
             raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error

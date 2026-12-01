@@ -2189,7 +2189,10 @@ async def sweep():
             break
         cursor = purges[-1]
     if multipart_transcript_reclamation_enabled():
-        await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
+        try:
+            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
+        except Exception as error:
+            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
     return len(users)
 
 

@@ -18,6 +18,8 @@ The lifecycle processor plans Notes identity and applies privacy rules before de
 changed. A summary-only write preserves the exact current manifest. If speech or speaker annotations change,
 the worker plans the account and retirement checks before staging People, part, or conversation writes. Disabled,
 locked, stale, or over-budget transcript mutations leave the existing manifest and processing obligation intact.
+Notes identity commits with staged People mutations add one owner generation write in the same transaction.
+This write invalidates cached People data; it adds no read and does not run if the commit stages no People changes.
 
 The writer and reclamation both default off. Writes also require an explicit eligible owner cohort.
 Release must verify an exact rollback image set that reads all three encodings for serving, background workers,

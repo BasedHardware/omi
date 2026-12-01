@@ -53,8 +53,8 @@ class ReadDeadline:
     expires_at: float
 
     @classmethod
-    def start(cls):
-        return cls(monotonic() + READ_ATTEMPT_SECONDS)
+    def start(cls, seconds: float = READ_ATTEMPT_SECONDS):
+        return cls(monotonic() + min(seconds, READ_ATTEMPT_SECONDS))
 
     def expired(self) -> bool:
         return monotonic() >= self.expires_at
@@ -90,9 +90,10 @@ def current_read_deadline() -> ReadDeadline | None:
 def use_read_deadline(deadline: ReadDeadline):
     """Carry the original deadline through nested codecs and projection helpers."""
     active = current_read_deadline()
-    token = _READ_DEADLINE.set(active if active and active.expires_at < deadline.expires_at else deadline)
+    effective = active if active and active.expires_at < deadline.expires_at else deadline
+    token = _READ_DEADLINE.set(effective)
     try:
-        yield
+        yield effective
     finally:
         _READ_DEADLINE.reset(token)
 
