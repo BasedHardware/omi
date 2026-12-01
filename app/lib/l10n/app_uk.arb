@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Не вдається підключитися?",
     "pairingHelpKeepClose": "Тримайте Omi поруч із телефоном і ввімкніть Bluetooth.",
     "pairingHelpRestart": "Вимкніть і знову ввімкніть Omi, а потім спробуйте ще раз.",
-    "pairingHelpOtherDevices": "Користуєтеся іншим пристроєм? Перегляньте всі підтримувані пристрої"
+    "pairingHelpOtherDevices": "Користуєтеся іншим пристроєм? Перегляньте всі підтримувані пристрої",
+    "paywallTrialFirstChargeOn": "Перше списання {date}"
 }

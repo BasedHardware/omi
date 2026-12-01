@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "এখনও সংযোগ হচ্ছে না?",
     "pairingHelpKeepClose": "Omi-কে আপনার ফোনের একেবারে পাশে রাখুন এবং Bluetooth চালু রাখুন।",
     "pairingHelpRestart": "Omi বন্ধ করে আবার চালু করুন, তারপর আবার চেষ্টা করুন।",
-    "pairingHelpOtherDevices": "অন্য ডিভাইস ব্যবহার করছেন? সমর্থিত সব ডিভাইস দেখুন"
+    "pairingHelpOtherDevices": "অন্য ডিভাইস ব্যবহার করছেন? সমর্থিত সব ডিভাইস দেখুন",
+    "paywallTrialFirstChargeOn": "প্রথম চার্জ {date}"
 }

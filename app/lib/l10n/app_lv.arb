@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Joprojām neizdodas izveidot savienojumu?",
     "pairingHelpKeepClose": "Ieslēdziet Bluetooth un turiet Omi tieši blakus tālrunim.",
     "pairingHelpRestart": "Izslēdziet un atkal ieslēdziet Omi, pēc tam mēģiniet vēlreiz.",
-    "pairingHelpOtherDevices": "Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces"
+    "pairingHelpOtherDevices": "Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces",
+    "paywallTrialFirstChargeOn": "Pirmais maksājums {date}"
 }

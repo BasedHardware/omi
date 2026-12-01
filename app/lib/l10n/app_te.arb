@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "ఇంకా కనెక్ట్ కావడం లేదా?",
     "pairingHelpKeepClose": "బ్లూటూత్ ఆన్‌లో ఉంచి, Omiని మీ ఫోన్ పక్కనే ఉంచండి.",
     "pairingHelpRestart": "Omiని ఆఫ్ చేసి మళ్లీ ఆన్ చేయండి, ఆపై మరోసారి ప్రయత్నించండి.",
-    "pairingHelpOtherDevices": "మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి"
+    "pairingHelpOtherDevices": "మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి",
+    "paywallTrialFirstChargeOn": "మొదటి ఛార్జ్ {date}"
 }

@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "还是无法连接？",
     "pairingHelpKeepClose": "将 Omi 放在手机旁边，并开启蓝牙。",
     "pairingHelpRestart": "关闭 Omi 后再重新开启，然后重试。",
-    "pairingHelpOtherDevices": "正在使用其他设备？查看所有支持的设备"
+    "pairingHelpOtherDevices": "正在使用其他设备？查看所有支持的设备",
+    "paywallTrialFirstChargeOn": "首次扣款日期：{date}"
 }

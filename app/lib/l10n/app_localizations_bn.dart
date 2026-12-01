@@ -16136,4 +16136,9 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'অন্য ডিভাইস ব্যবহার করছেন? সমর্থিত সব ডিভাইস দেখুন';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'প্রথম চার্জ $date';
+  }
 }

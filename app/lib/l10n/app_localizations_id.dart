@@ -16163,4 +16163,9 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Menggunakan perangkat lain? Lihat semua perangkat yang didukung';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Tagihan pertama pada $date';
+  }
 }

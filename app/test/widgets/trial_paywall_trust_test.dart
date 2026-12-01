@@ -252,6 +252,11 @@ void main() {
     expect(
         tester.getRect(termsPerMonth).bottom, lessThan(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
     expect(find.textContaining('billed yearly at'), findsNothing);
+    expect(find.byKey(const Key('trial_paywall_first_charge_date')), findsNothing, reason: 'the timeline shows it');
+    // 4.5:1 on the paper background: the secondary grey, never the tertiary one.
+    expect(tester.widget<Text>(termsPerMonth).style!.color, const Color(0xFF6E6E73));
+    final cardLine = (tester.widget<Text>(perMonth).textSpan! as TextSpan).children!.first.style!.color;
+    expect(cardLine, const Color(0xFF6E6E73));
   });
 
   testWidgets('Monthly is unchanged: its card and price line show the monthly charge only', (tester) async {
@@ -282,6 +287,12 @@ void main() {
         '7 days free, then US\$269.91/year');
     expect(find.byKey(const Key('trial_paywall_price_per_month')), findsNothing);
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_price_terms')), 'price line');
+    // The dated timeline scrolls away at this size: the first charge's date stays beside the button.
+    final date = find.byKey(const Key('trial_paywall_first_charge_date'));
+    expect(tester.widget<Text>(date).data, 'First charge on Nov 29, 2026');
+    _expectOnScreen(tester, date, 'first charge date');
+    expect(
+        tester.getRect(date).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_cta')), 'button');
   });
 }

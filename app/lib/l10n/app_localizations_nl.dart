@@ -16186,4 +16186,9 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Eerste afschrijving op $date';
+  }
 }

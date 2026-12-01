@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Tot nu se conectează?",
     "pairingHelpKeepClose": "Ține Omi chiar lângă telefon, cu Bluetooth pornit.",
     "pairingHelpRestart": "Oprește și repornește Omi, apoi încearcă din nou.",
-    "pairingHelpOtherDevices": "Folosești alt dispozitiv? Vezi toate dispozitivele compatibile"
+    "pairingHelpOtherDevices": "Folosești alt dispozitiv? Vezi toate dispozitivele compatibile",
+    "paywallTrialFirstChargeOn": "Prima plată pe {date}"
 }

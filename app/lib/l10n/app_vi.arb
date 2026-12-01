@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Vẫn không kết nối được?",
     "pairingHelpKeepClose": "Đặt Omi ngay cạnh điện thoại và bật Bluetooth.",
     "pairingHelpRestart": "Tắt rồi bật lại Omi, sau đó thử lại.",
-    "pairingHelpOtherDevices": "Bạn đang dùng thiết bị khác? Xem tất cả thiết bị được hỗ trợ"
+    "pairingHelpOtherDevices": "Bạn đang dùng thiết bị khác? Xem tất cả thiết bị được hỗ trợ",
+    "paywallTrialFirstChargeOn": "Lần thu phí đầu tiên vào {date}"
 }

@@ -16200,4 +16200,9 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Използвате друго устройство? Вижте всички поддържани устройства';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Първо плащане на $date';
+  }
 }

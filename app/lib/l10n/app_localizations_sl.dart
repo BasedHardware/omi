@@ -16172,4 +16172,9 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Uporabljate drugo napravo? Oglejte si vse podprte naprave';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Prva bremenitev $date';
+  }
 }

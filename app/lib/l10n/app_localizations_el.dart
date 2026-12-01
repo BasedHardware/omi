@@ -16259,4 +16259,9 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Χρησιμοποιείτε άλλη συσκευή; Δείτε όλες τις υποστηριζόμενες συσκευές';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Πρώτη χρέωση στις $date';
+  }
 }

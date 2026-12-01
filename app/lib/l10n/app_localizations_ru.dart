@@ -16199,4 +16199,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Используете другое устройство? Посмотреть все поддерживаемые устройства';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Первое списание $date';
+  }
 }

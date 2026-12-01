@@ -4910,5 +4910,6 @@
     "pairingHelpStillTitle": "Toujours pas de connexion ?",
     "pairingHelpKeepClose": "Gardez Omi juste à côté de votre téléphone, avec le Bluetooth activé.",
     "pairingHelpRestart": "Éteignez Omi, rallumez-le, puis réessayez.",
-    "pairingHelpOtherDevices": "Vous utilisez un autre appareil ? Voir tous les appareils compatibles"
+    "pairingHelpOtherDevices": "Vous utilisez un autre appareil ? Voir tous les appareils compatibles",
+    "paywallTrialFirstChargeOn": "Premier prélèvement le {date}"
 }

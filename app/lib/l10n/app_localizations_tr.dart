@@ -16153,4 +16153,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Başka bir cihaz mı kullanıyorsunuz? Desteklenen tüm cihazları görün';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'İlk ödeme $date';
+  }
 }

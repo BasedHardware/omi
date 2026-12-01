@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Nog steeds geen verbinding?",
     "pairingHelpKeepClose": "Houd Omi direct naast je telefoon en zet Bluetooth aan.",
     "pairingHelpRestart": "Schakel Omi uit en weer in en probeer het opnieuw.",
-    "pairingHelpOtherDevices": "Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten"
+    "pairingHelpOtherDevices": "Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten",
+    "paywallTrialFirstChargeOn": "Eerste afschrijving op {date}"
 }

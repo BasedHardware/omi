@@ -15902,4 +15902,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => '別のデバイスをお使いですか？対応デバイスをすべて見る';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '初回請求日: $date';
+  }
 }

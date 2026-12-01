@@ -16147,4 +16147,9 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Bruker du en annen enhet? Se alle støttede enheter';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Første belastning $date';
+  }
 }

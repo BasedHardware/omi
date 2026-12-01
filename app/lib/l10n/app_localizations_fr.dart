@@ -16284,4 +16284,9 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Vous utilisez un autre appareil ? Voir tous les appareils compatibles';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Premier prélèvement le $date';
+  }
 }

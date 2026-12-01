@@ -16280,4 +16280,9 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Unang singil sa $date';
+  }
 }

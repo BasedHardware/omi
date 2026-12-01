@@ -19891,5 +19891,14 @@
     "pairingHelpOtherDevices": "Using another device? See all supported devices",
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
+    },
+    "paywallTrialFirstChargeOn": "First charge on {date}",
+    "@paywallTrialFirstChargeOn": {
+        "description": "Trial paywall, under the price line at the largest text sizes: the localized date the first charge happens after the free trial",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }

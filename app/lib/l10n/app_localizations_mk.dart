@@ -16212,4 +16212,9 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Користите друг уред? Видете ги сите поддржани уреди';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Прва наплата на $date';
+  }
 }

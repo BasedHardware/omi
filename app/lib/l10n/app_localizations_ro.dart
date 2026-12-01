@@ -16213,4 +16213,9 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Folosești alt dispozitiv? Vezi toate dispozitivele compatibile';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Prima plată pe $date';
+  }
 }

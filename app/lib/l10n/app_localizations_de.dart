@@ -16269,4 +16269,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Verwendest du ein anderes Gerät? Alle unterstützten Geräte ansehen';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Erste Abbuchung am $date';
+  }
 }

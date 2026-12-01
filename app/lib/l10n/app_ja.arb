@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "まだ接続できませんか？",
     "pairingHelpKeepClose": "Bluetoothをオンにして、Omiをスマートフォンのすぐそばに置いてください。",
     "pairingHelpRestart": "Omiの電源を切って入れ直し、もう一度お試しください。",
-    "pairingHelpOtherDevices": "別のデバイスをお使いですか？対応デバイスをすべて見る"
+    "pairingHelpOtherDevices": "別のデバイスをお使いですか？対応デバイスをすべて見る",
+    "paywallTrialFirstChargeOn": "初回請求日: {date}"
 }

@@ -16208,4 +16208,9 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'మరో పరికరాన్ని ఉపయోగిస్తున్నారా? మద్దతు ఉన్న అన్ని పరికరాలను చూడండి';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'మొదటి ఛార్జ్ $date';
+  }
 }

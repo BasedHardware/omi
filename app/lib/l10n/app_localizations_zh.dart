@@ -15877,4 +15877,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '首次扣款日期：$date';
+  }
 }

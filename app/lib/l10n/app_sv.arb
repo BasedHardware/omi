@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Ansluter den fortfarande inte?",
     "pairingHelpKeepClose": "Håll Omi precis intill telefonen och ha Bluetooth på.",
     "pairingHelpRestart": "Slå av och på Omi igen och försök sedan på nytt.",
-    "pairingHelpOtherDevices": "Använder du en annan enhet? Se alla enheter som stöds"
+    "pairingHelpOtherDevices": "Använder du en annan enhet? Se alla enheter som stöds",
+    "paywallTrialFirstChargeOn": "Första debitering {date}"
 }

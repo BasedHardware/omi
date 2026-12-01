@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "अजूनही कनेक्ट होत नाही?",
     "pairingHelpKeepClose": "Bluetooth सुरू ठेवा आणि Omi फोनच्या अगदी जवळ ठेवा.",
     "pairingHelpRestart": "Omi बंद करून पुन्हा सुरू करा, मग पुन्हा प्रयत्न करा.",
-    "pairingHelpOtherDevices": "दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा"
+    "pairingHelpOtherDevices": "दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा",
+    "paywallTrialFirstChargeOn": "पहिले शुल्क {date} रोजी"
 }

@@ -16136,4 +16136,9 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Kasutate muud seadet? Vaadake kõiki toetatud seadmeid';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Esimene makse $date';
+  }
 }

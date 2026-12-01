@@ -16140,4 +16140,9 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Používate iné zariadenie? Pozrite si všetky podporované zariadenia';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Prvá platba $date';
+  }
 }

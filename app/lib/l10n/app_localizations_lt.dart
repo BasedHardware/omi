@@ -16171,4 +16171,9 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Pirmas mokėjimas $date';
+  }
 }

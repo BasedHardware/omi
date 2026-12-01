@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "अब भी कनेक्ट नहीं हो रहा?",
     "pairingHelpKeepClose": "Omi को अपने फ़ोन के ठीक पास रखें और Bluetooth चालू रखें।",
     "pairingHelpRestart": "Omi को बंद करके फिर चालू करें, फिर दोबारा कोशिश करें।",
-    "pairingHelpOtherDevices": "दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें"
+    "pairingHelpOtherDevices": "दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें",
+    "paywallTrialFirstChargeOn": "पहला शुल्क {date} को"
 }

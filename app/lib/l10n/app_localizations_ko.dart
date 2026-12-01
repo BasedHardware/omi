@@ -15910,4 +15910,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => '다른 기기를 사용하시나요? 지원되는 기기 모두 보기';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '첫 결제일: $date';
+  }
 }

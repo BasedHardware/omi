@@ -16194,4 +16194,9 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'ಬೇರೆ ಸಾಧನ ಬಳಸುತ್ತಿದ್ದೀರಾ? ಬೆಂಬಲಿತ ಸಾಧನಗಳ ಪಟ್ಟಿಯನ್ನು ನೋಡಿ';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'ಮೊದಲ ಶುಲ್ಕ $date';
+  }
 }

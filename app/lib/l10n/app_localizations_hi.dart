@@ -16125,4 +16125,9 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'पहला शुल्क $date को';
+  }
 }

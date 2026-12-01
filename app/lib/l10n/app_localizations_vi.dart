@@ -16147,4 +16147,9 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Bạn đang dùng thiết bị khác? Xem tất cả thiết bị được hỗ trợ';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Lần thu phí đầu tiên vào $date';
+  }
 }

@@ -4910,5 +4910,6 @@
     "pairingHelpStillTitle": "Всё ещё не подключается?",
     "pairingHelpKeepClose": "Держите Omi рядом с телефоном, включив Bluetooth.",
     "pairingHelpRestart": "Выключите и снова включите Omi, затем попробуйте ещё раз.",
-    "pairingHelpOtherDevices": "Используете другое устройство? Посмотреть все поддерживаемые устройства"
+    "pairingHelpOtherDevices": "Используете другое устройство? Посмотреть все поддерживаемые устройства",
+    "paywallTrialFirstChargeOn": "Первое списание {date}"
 }

@@ -16180,4 +16180,9 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Користуєтеся іншим пристроєм? Перегляньте всі підтримувані пристрої';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Перше списання $date';
+  }
 }

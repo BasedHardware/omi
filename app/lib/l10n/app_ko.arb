@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "아직도 연결되지 않나요?",
     "pairingHelpKeepClose": "Bluetooth를 켜고 Omi를 휴대폰 바로 옆에 두세요.",
     "pairingHelpRestart": "Omi의 전원을 껐다가 다시 켠 다음 재시도하세요.",
-    "pairingHelpOtherDevices": "다른 기기를 사용하시나요? 지원되는 기기 모두 보기"
+    "pairingHelpOtherDevices": "다른 기기를 사용하시나요? 지원되는 기기 모두 보기",
+    "paywallTrialFirstChargeOn": "첫 결제일: {date}"
 }

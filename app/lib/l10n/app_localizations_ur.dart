@@ -16155,4 +16155,9 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'کوئی دوسرا آلہ استعمال کر رہے ہیں؟ تمام معاون آلات دیکھیں';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'پہلی ادائیگی $date کو';
+  }
 }

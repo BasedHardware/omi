@@ -16151,4 +16151,9 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Käytätkö toista laitetta? Katso kaikki tuetut laitteet';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ensimmäinen veloitus $date';
+  }
 }

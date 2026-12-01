@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "ما زال لا يتصل؟",
     "pairingHelpKeepClose": "أبقِ Omi بجوار هاتفك تمامًا، مع تشغيل البلوتوث.",
     "pairingHelpRestart": "أوقف تشغيل Omi ثم شغّله مرة أخرى، ثم حاول مجددًا.",
-    "pairingHelpOtherDevices": "تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة"
+    "pairingHelpOtherDevices": "تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة",
+    "paywallTrialFirstChargeOn": "أول دفعة في {date}"
 }

@@ -16138,4 +16138,9 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'اولین پرداخت در $date';
+  }
 }

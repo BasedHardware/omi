@@ -16183,4 +16183,9 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Карыстаецеся іншай прыладай? Паглядзіце ўсе прылады з падтрымкай';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Першае спісанне $date';
+  }
 }

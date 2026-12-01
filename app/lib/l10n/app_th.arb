@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "ยังเชื่อมต่อไม่ได้ใช่ไหม?",
     "pairingHelpKeepClose": "วาง Omi ไว้ข้างโทรศัพท์และเปิดบลูทูธไว้",
     "pairingHelpRestart": "ปิดแล้วเปิด Omi อีกครั้ง จากนั้นลองใหม่",
-    "pairingHelpOtherDevices": "ใช้อุปกรณ์อื่นอยู่ใช่ไหม? ดูอุปกรณ์ที่รองรับทั้งหมด"
+    "pairingHelpOtherDevices": "ใช้อุปกรณ์อื่นอยู่ใช่ไหม? ดูอุปกรณ์ที่รองรับทั้งหมด",
+    "paywallTrialFirstChargeOn": "เรียกเก็บเงินครั้งแรก {date}"
 }

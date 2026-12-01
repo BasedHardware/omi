@@ -16203,4 +16203,9 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Másik eszközt használsz? Nézd meg az összes támogatott eszközt';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Első terhelés: $date';
+  }
 }

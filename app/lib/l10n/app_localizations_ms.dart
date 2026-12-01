@@ -16186,4 +16186,9 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Menggunakan peranti lain? Lihat semua peranti yang disokong';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Caj pertama pada $date';
+  }
 }

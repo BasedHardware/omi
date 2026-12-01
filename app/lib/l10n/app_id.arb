@@ -4910,5 +4910,6 @@
     "pairingHelpStillTitle": "Masih belum terhubung?",
     "pairingHelpKeepClose": "Letakkan Omi tepat di samping ponsel Anda dan nyalakan Bluetooth.",
     "pairingHelpRestart": "Matikan Omi, lalu nyalakan lagi dan coba kembali.",
-    "pairingHelpOtherDevices": "Menggunakan perangkat lain? Lihat semua perangkat yang didukung"
+    "pairingHelpOtherDevices": "Menggunakan perangkat lain? Lihat semua perangkat yang didukung",
+    "paywallTrialFirstChargeOn": "Tagihan pertama pada {date}"
 }

@@ -16263,4 +16263,9 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get pairingHelpOtherDevices =>
       'வேறு சாதனத்தைப் பயன்படுத்துகிறீர்களா? ஆதரிக்கப்படும் எல்லா சாதனங்களையும் பார்க்கவும்';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'முதல் கட்டணம் $date';
+  }
 }

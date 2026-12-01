@@ -16045,4 +16045,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'أول دفعة في $date';
+  }
 }

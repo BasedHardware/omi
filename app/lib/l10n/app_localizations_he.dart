@@ -16022,4 +16022,9 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'חיוב ראשון ב-$date';
+  }
 }

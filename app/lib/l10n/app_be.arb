@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "Усё яшчэ не падключаецца?",
     "pairingHelpKeepClose": "Трымайце Omi зусім побач з тэлефонам і ўключыце Bluetooth.",
     "pairingHelpRestart": "Выключыце і зноў уключыце Omi, а затым паспрабуйце яшчэ раз.",
-    "pairingHelpOtherDevices": "Карыстаецеся іншай прыладай? Паглядзіце ўсе прылады з падтрымкай"
+    "pairingHelpOtherDevices": "Карыстаецеся іншай прыладай? Паглядзіце ўсе прылады з падтрымкай",
+    "paywallTrialFirstChargeOn": "Першае спісанне {date}"
 }

@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "עדיין לא מתחבר?",
     "pairingHelpKeepClose": "החזק את Omi ממש ליד הטלפון שלך, כשה-Bluetooth מופעל.",
     "pairingHelpRestart": "כבה את Omi והפעל אותו שוב, ואז נסה שוב.",
-    "pairingHelpOtherDevices": "משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים"
+    "pairingHelpOtherDevices": "משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים",
+    "paywallTrialFirstChargeOn": "חיוב ראשון ב-{date}"
 }

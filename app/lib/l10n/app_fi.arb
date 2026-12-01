@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Eikö yhteys vieläkään toimi?",
     "pairingHelpKeepClose": "Pidä Omi aivan puhelimen vieressä ja Bluetooth päällä.",
     "pairingHelpRestart": "Sammuta Omi ja käynnistä se uudelleen. Yritä sitten uudestaan.",
-    "pairingHelpOtherDevices": "Käytätkö toista laitetta? Katso kaikki tuetut laitteet"
+    "pairingHelpOtherDevices": "Käytätkö toista laitetta? Katso kaikki tuetut laitteet",
+    "paywallTrialFirstChargeOn": "Ensimmäinen veloitus {date}"
 }

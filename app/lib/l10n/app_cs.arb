@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Stále se nedaří připojit?",
     "pairingHelpKeepClose": "Držte Omi hned vedle telefonu a zapněte Bluetooth.",
     "pairingHelpRestart": "Vypněte a znovu zapněte Omi a pak to zkuste znovu.",
-    "pairingHelpOtherDevices": "Používáte jiné zařízení? Zobrazit všechna podporovaná zařízení"
+    "pairingHelpOtherDevices": "Používáte jiné zařízení? Zobrazit všechna podporovaná zařízení",
+    "paywallTrialFirstChargeOn": "První platba {date}"
 }

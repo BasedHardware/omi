@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "هنوز وصل نمی‌شود؟",
     "pairingHelpKeepClose": "Omi را درست کنار تلفنتان نگه دارید و بلوتوث را روشن کنید.",
     "pairingHelpRestart": "Omi را خاموش و دوباره روشن کنید، سپس دوباره تلاش کنید.",
-    "pairingHelpOtherDevices": "از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید"
+    "pairingHelpOtherDevices": "از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید",
+    "paywallTrialFirstChargeOn": "اولین پرداخت در {date}"
 }

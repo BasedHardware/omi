@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Encara no es connecta?",
     "pairingHelpKeepClose": "Mantén Omi just al costat del telèfon i deixa el Bluetooth activat.",
     "pairingHelpRestart": "Apaga i torna a encendre Omi, i després torna-ho a provar.",
-    "pairingHelpOtherDevices": "Fas servir un altre dispositiu? Consulta tots els dispositius compatibles"
+    "pairingHelpOtherDevices": "Fas servir un altre dispositiu? Consulta tots els dispositius compatibles",
+    "paywallTrialFirstChargeOn": "Primer càrrec el {date}"
 }

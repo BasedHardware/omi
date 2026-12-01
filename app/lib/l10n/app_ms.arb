@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Masih tidak dapat menyambung?",
     "pairingHelpKeepClose": "Hidupkan Bluetooth dan letakkan Omi betul-betul di sebelah telefon.",
     "pairingHelpRestart": "Matikan dan hidupkan semula Omi, kemudian cuba lagi.",
-    "pairingHelpOtherDevices": "Menggunakan peranti lain? Lihat semua peranti yang disokong"
+    "pairingHelpOtherDevices": "Menggunakan peranti lain? Lihat semua peranti yang disokong",
+    "paywallTrialFirstChargeOn": "Caj pertama pada {date}"
 }

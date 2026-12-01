@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "Hindi pa rin makakonekta?",
     "pairingHelpKeepClose": "Ilagay ang Omi sa tabi mismo ng iyong telepono at tiyaking naka-on ang Bluetooth.",
     "pairingHelpRestart": "I-off at i-on ulit ang Omi, pagkatapos ay subukan ulit.",
-    "pairingHelpOtherDevices": "Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device"
+    "pairingHelpOtherDevices": "Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device",
+    "paywallTrialFirstChargeOn": "Unang singil sa {date}"
 }

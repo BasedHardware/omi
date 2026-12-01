@@ -513,7 +513,18 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                             l10n.paywallTrialPerMonth(selected.formattedPerMonth),
                             key: const Key('trial_paywall_price_per_month'),
                             textAlign: TextAlign.center,
-                            style: _Paper.body(size: 12, color: _Paper.textTertiary),
+                            style: _Paper.body(size: 12, color: _Paper.textSecondary),
+                          ),
+                        ],
+                        // At accessibility sizes the dated timeline scrolls away: the first charge's date stays
+                        // beside the button instead.
+                        if (notesScroll && !playTrialUnknown) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            l10n.paywallTrialFirstChargeOn(onDay(trialDays)),
+                            key: const Key('trial_paywall_first_charge_date'),
+                            textAlign: TextAlign.center,
+                            style: _Paper.body(size: 12, color: _Paper.textSecondary),
                           ),
                         ],
                         const SizedBox(height: 10),
@@ -1292,8 +1303,8 @@ class _PlanCard extends StatelessWidget {
               const SizedBox(height: 14),
               Text.rich(
                 TextSpan(children: [
-                  TextSpan(text: footnote, style: _Paper.body(size: 12, color: _Paper.textTertiary)),
-                  if (saving != null) TextSpan(text: ' · ', style: _Paper.body(size: 12, color: _Paper.textTertiary)),
+                  TextSpan(text: footnote, style: _Paper.body(size: 12, color: _Paper.textSecondary)),
+                  if (saving != null) TextSpan(text: ' · ', style: _Paper.body(size: 12, color: _Paper.textSecondary)),
                   if (saving != null)
                     TextSpan(
                         text: saving, style: _Paper.label(size: 12, color: _Paper.success, weight: FontWeight.w600)),

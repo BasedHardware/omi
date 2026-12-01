@@ -12381,5 +12381,6 @@
     "pairingHelpStillTitle": "Još se ne povezuje?",
     "pairingHelpKeepClose": "Držite Omi odmah pored telefona i uključite Bluetooth.",
     "pairingHelpRestart": "Isključite pa ponovo uključite Omi, a zatim pokušajte ponovo.",
-    "pairingHelpOtherDevices": "Koristite drugi uređaj? Pogledajte sve podržane uređaje"
+    "pairingHelpOtherDevices": "Koristite drugi uređaj? Pogledajte sve podržane uređaje",
+    "paywallTrialFirstChargeOn": "Prva naplata {date}"
 }

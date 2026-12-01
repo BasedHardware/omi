@@ -28442,6 +28442,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
+
+  /// Trial paywall, under the price line at the largest text sizes: the localized date the first charge happens after the free trial
+  ///
+  /// In en, this message translates to:
+  /// **'First charge on {date}'**
+  String paywallTrialFirstChargeOn(String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

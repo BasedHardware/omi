@@ -4875,5 +4875,6 @@
     "pairingHelpStillTitle": "Ancora problemi di connessione?",
     "pairingHelpKeepClose": "Tieni Omi accanto al telefono, con il Bluetooth attivo.",
     "pairingHelpRestart": "Spegni e riaccendi Omi, poi riprova.",
-    "pairingHelpOtherDevices": "Usi un altro dispositivo? Scopri tutti i dispositivi supportati"
+    "pairingHelpOtherDevices": "Usi un altro dispositivo? Scopri tutti i dispositivi supportati",
+    "paywallTrialFirstChargeOn": "Primo addebito il {date}"
 }
