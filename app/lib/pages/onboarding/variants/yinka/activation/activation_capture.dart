@@ -8,7 +8,6 @@ import 'package:flutter/widgets.dart';
 
 import 'package:opus_dart/opus_dart.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import 'package:provider/provider.dart';
 
@@ -125,16 +124,12 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     this.standalone = false,
   });
 
-  /// Whether the reader already has a recording running that the voice page must leave alone. Every
-  /// phone recording was started by the reader (it may be a meeting), live, paused, interrupted by a
-  /// call or recording for Transcribe Later. An Omi conversation counts once it has words or
-  /// photos: starting would close it early. The voice page cannot pause either and resume it
+  /// Whether the reader already has a recording running that the voice page must leave alone. An
+  /// Omi conversation counts once it has words or photos: starting would close it early. The voice page cannot pause either and resume it
   /// afterwards, because the dictation runs through the same capture session and would land in that
   /// recording's conversation, so it does not start at all.
   @visibleForTesting
   static bool recordingInProgress(CaptureProvider capture) {
-    if (capture.liveCaptureSource == ConversationSource.phone.name) return true;
-    if (capture.isPhoneMicPaused || capture.isPhoneMicBatchRecording || capture.pendantPausedForPhone) return true;
     switch (capture.recordingState) {
       case RecordingState.record:
       case RecordingState.pause:
@@ -183,7 +178,6 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   bool _screenCapturing = false;
   int _startIndex = 0;
   bool _device = false;
-  bool _phoneStarted = false;
   bool _listening = false;
 
   /// [start] got past the busy check and may have changed capture; until then [cancel] touches
@@ -379,24 +373,10 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
         // page never closes a conversation here: one with words in it made [_busy] true above.
         if (!standalone && _capture.segments.isNotEmpty) await _capture.forceProcessingCurrentConversation();
       } else {
-        // Asking for the microphone keeps the page engaged: Allow starts again on this capture.
-        if (!await Permission.microphone.isGranted) return ActivationStart.needsMicrophone;
-        if (_cancelled) return ActivationStart.failed;
-        if (_busy) return _yield();
-        _phoneStarted = true;
-        final keepVoice = _learnsVoice;
-        _capture.phoneMicAudioTap = (pcm) {
-          _meter(_pcmLevel(pcm));
-          if (keepVoice) _keepVoice(pcm);
-        };
-        await _capture.streamRecording();
-        // Skipped while the microphone was starting: cancel()'s stop may have run before it was on,
-        // so stop it again now that it is.
-        if (_cancelled) {
-          _phoneStarted = true;
-          await _stopPhone();
-          return ActivationStart.failed;
-        }
+        // Conversations are captured only by a wearable (SCA-4440): with no Omi streaming there is
+        // nothing to listen through.
+        _handBack();
+        return ActivationStart.failed;
       }
       if (_cancelled) return ActivationStart.failed;
       _capture.suppressShortCaptureNotice = true;
@@ -470,7 +450,6 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     _screenCapturing = false;
     _preview?.setScreenCapture(false, language: _language);
     _preview = null;
-    _capture.phoneMicAudioTap = null;
     _capture.deviceAudioTap = null;
     _capture.suppressShortCaptureNotice = false;
     _level.value = 0;
@@ -530,10 +509,6 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
 
     _conversations.addListener(watch);
     try {
-      if (_phoneStarted) {
-        await _capture.stopStreamRecording(resumeHandedOffPendant: true);
-        _phoneStarted = false;
-      }
       if (_conversationPredatesPage) {
         // The words came into a conversation that began before the page (a meeting whose
         // transcript was still on its way): never close it early, and never learn the reader's
@@ -588,16 +563,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     if (!_engaged) return;
     _stopListening();
     _voice.clear();
-    await _stopPhone();
     _handBack();
-  }
-
-  Future<void> _stopPhone() async {
-    if (!_phoneStarted) return;
-    _phoneStarted = false;
-    try {
-      await _capture.stopStreamRecording(resumeHandedOffPendant: true);
-    } catch (_) {}
   }
 }
 
