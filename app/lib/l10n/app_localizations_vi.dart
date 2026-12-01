@@ -16076,18 +16076,8 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Được tính phí hằng năm là $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Tiết kiệm $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return 'Dùng miễn phí $days ngày, sau đó $perMonth/tháng, tính phí hằng năm là $price';
   }
 
   @override

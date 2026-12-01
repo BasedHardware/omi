@@ -217,4 +217,71 @@ void main() {
     expect(find.text('Try for US\$0.00'), findsOneWidget);
     expect(find.text('7 days free, then US\$269.91/year'), findsWidgets);
   });
+
+  // App Review 3.1.2: the amount billed is the most prominent price. The per-month equivalent is the
+  // smaller line, on the Yearly card and under the price line above the button.
+  double fontSize(WidgetTester tester, Finder text) {
+    final widget = tester.widget<Text>(text);
+    return (widget.style ?? (widget.textSpan! as TextSpan).children!.first.style!).fontSize!;
+  }
+
+  Future<void> showCard(WidgetTester tester, Finder card) async {
+    await tester.scrollUntilVisible(card, 200,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Yearly leads with the billed amount; the per-month equivalent is the smaller line', (tester) async {
+    await _pump(tester);
+    final yearly = find.byKey(const Key('trial_paywall_yearly'));
+    await showCard(tester, yearly);
+    final billed = find.descendant(of: yearly, matching: find.text('US\$269.91/year'));
+    final perMonth = find.descendant(of: yearly, matching: find.textContaining('US\$22.49/mo'));
+    expect(billed, findsOneWidget);
+    expect(perMonth, findsOneWidget);
+    expect(fontSize(tester, billed), greaterThan(fontSize(tester, perMonth)));
+    expect(tester.getRect(billed).top, lessThan(tester.getRect(perMonth).top), reason: 'billed amount first');
+    expect(find.descendant(of: yearly, matching: find.text('US\$29.99/mo')), findsNothing, reason: 'no struck price');
+
+    final terms = find.byKey(const Key('trial_paywall_price_terms'));
+    final termsPerMonth = find.byKey(const Key('trial_paywall_price_per_month'));
+    expect(tester.widget<Text>(terms).data, '7 days free, then US\$269.91/year');
+    expect(tester.widget<Text>(termsPerMonth).data, 'US\$22.49/mo');
+    expect(fontSize(tester, terms), greaterThan(fontSize(tester, termsPerMonth)));
+    expect(tester.getRect(terms).bottom, lessThanOrEqualTo(tester.getRect(termsPerMonth).top));
+    expect(
+        tester.getRect(termsPerMonth).bottom, lessThan(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
+    expect(find.textContaining('billed yearly at'), findsNothing);
+  });
+
+  testWidgets('Monthly is unchanged: its card and price line show the monthly charge only', (tester) async {
+    await _pump(tester);
+    final monthly = find.byKey(const Key('trial_paywall_monthly'));
+    await showCard(tester, monthly);
+    await tester.tap(monthly);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: monthly, matching: find.text('US\$29.99/mo')), findsOneWidget);
+    expect(find.descendant(of: monthly, matching: find.text('Billed monthly')), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('trial_paywall_price_terms'))).data,
+        '7 days free, then US\$29.99/month');
+    expect(find.byKey(const Key('trial_paywall_price_per_month')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('trial_paywall_yearly')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('trial_paywall_price_terms'))).data,
+        '7 days free, then US\$269.91/year');
+    expect(find.byKey(const Key('trial_paywall_price_per_month')), findsOneWidget);
+  });
+
+  testWidgets(
+      'at accessibility text sizes the price line keeps the billed amount and leaves the per-month line to '
+      'the Yearly card', (tester) async {
+    await _pump(tester, textScale: _largeText);
+    tester.takeException();
+    expect(tester.widget<Text>(find.byKey(const Key('trial_paywall_price_terms'))).data,
+        '7 days free, then US\$269.91/year');
+    expect(find.byKey(const Key('trial_paywall_price_per_month')), findsNothing);
+    _expectOnScreen(tester, find.byKey(const Key('trial_paywall_price_terms')), 'price line');
+    _expectOnScreen(tester, find.byKey(const Key('trial_paywall_cta')), 'button');
+  });
 }

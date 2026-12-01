@@ -16121,18 +16121,8 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Opłata roczna: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Oszczędzasz $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dni za darmo, potem $perMonth/mies., opłata roczna: $price';
   }
 
   @override

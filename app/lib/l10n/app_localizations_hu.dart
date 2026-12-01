@@ -16131,18 +16131,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Éves díj: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Takaríts meg $percent%-ot';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days nap ingyen, utána $perMonth/hó, éves díj: $price';
   }
 
   @override

@@ -28305,23 +28305,11 @@ abstract class AppLocalizations {
   /// **'{price}/mo'**
   String paywallTrialPerMonth(String price);
 
-  /// Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.
-  ///
-  /// In en, this message translates to:
-  /// **'Billed yearly at {price}'**
-  String paywallTrialBilledYearlyAt(String price);
-
   /// Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.
   ///
   /// In en, this message translates to:
   /// **'Save {percent}%'**
   String paywallTrialSavePercent(int percent);
-
-  /// Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.
-  ///
-  /// In en, this message translates to:
-  /// **'{days} days free, then {perMonth}/mo, billed yearly at {price}'**
-  String paywallTrialYearlyTerms(int days, String perMonth, String price);
 
   /// Shown for a moment in the device tour after the user double-taps their Omi with 'End conversation' chosen: the current conversation was saved and a new one began. Must fit one line.
   ///

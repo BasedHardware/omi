@@ -16207,18 +16207,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Sisingilin taun-taon ng $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Makatipid ng $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days araw na libre, pagkatapos ay $perMonth/buwan, sisingilin taun-taon ng $price';
   }
 
   @override

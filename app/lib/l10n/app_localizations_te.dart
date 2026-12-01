@@ -16136,18 +16136,8 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'ఏటా $price వసూలు చేయబడుతుంది';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% ఆదా చేయండి';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days రోజులు ఉచితం, ఆ తర్వాత నెలకు $perMonth, ఏడాదికి $price వసూలు';
   }
 
   @override

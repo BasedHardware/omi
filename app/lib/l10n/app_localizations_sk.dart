@@ -16068,18 +16068,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Ročná platba: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Ušetríte $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dní zadarmo, potom $perMonth/mes., ročná platba: $price';
   }
 
   @override

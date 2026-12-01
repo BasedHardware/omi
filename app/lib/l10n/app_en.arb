@@ -19795,36 +19795,12 @@
             }
         }
     },
-    "paywallTrialBilledYearlyAt": "Billed yearly at {price}",
-    "@paywallTrialBilledYearlyAt": {
-        "description": "Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.",
-        "placeholders": {
-            "price": {
-                "type": "String"
-            }
-        }
-    },
     "paywallTrialSavePercent": "Save {percent}%",
     "@paywallTrialSavePercent": {
         "description": "Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.",
         "placeholders": {
             "percent": {
                 "type": "int"
-            }
-        }
-    },
-    "paywallTrialYearlyTerms": "{days} days free, then {perMonth}/mo, billed yearly at {price}",
-    "@paywallTrialYearlyTerms": {
-        "description": "Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.",
-        "placeholders": {
-            "days": {
-                "type": "int"
-            },
-            "perMonth": {
-                "type": "String"
-            },
-            "price": {
-                "type": "String"
             }
         }
     },

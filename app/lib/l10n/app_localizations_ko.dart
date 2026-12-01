@@ -15840,18 +15840,8 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return '연간 $price 청구';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% 절약';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days일 무료, 이후 월 $perMonth, 연간 $price 청구';
   }
 
   @override

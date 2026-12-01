@@ -15952,18 +15952,8 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'חיוב שנתי של $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'חיסכון של $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days ימים בחינם, ואז $perMonth/חודש, בחיוב שנתי של $price';
   }
 
   @override

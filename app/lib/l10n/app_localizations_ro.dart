@@ -16142,18 +16142,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Facturat anual cu $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Economisești $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days zile gratuite, apoi $perMonth/lună, facturat anual cu $price';
   }
 
   @override

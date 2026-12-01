@@ -16110,18 +16110,8 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Аплата за год: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Зэканомце $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дзён бясплатна, затым $perMonth/мес., аплата за год — $price';
   }
 
   @override

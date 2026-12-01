@@ -16079,18 +16079,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Veloitetaan vuosittain: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Säästä $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days päivää maksutta, sitten $perMonth/kk, vuosiveloitus $price';
   }
 
   @override

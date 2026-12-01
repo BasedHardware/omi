@@ -16082,18 +16082,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Yıllık $price olarak faturalandırılır';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '%$percent tasarruf edin';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days gün ücretsiz, ardından aylık $perMonth, yıllık $price olarak faturalandırılır';
   }
 
   @override

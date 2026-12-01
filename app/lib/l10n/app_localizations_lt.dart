@@ -16099,18 +16099,8 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Metinė kaina – $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Sutaupykite $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days d. nemokamai, tada $perMonth/mėn., metinė kaina – $price';
   }
 
   @override

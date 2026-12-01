@@ -16127,18 +16127,8 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Годишно таксуване: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Спестете $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дни безплатно, след това $perMonth/мес., годишно таксуване: $price';
   }
 
   @override

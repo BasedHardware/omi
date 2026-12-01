@@ -16140,18 +16140,8 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Годишна наплата од $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Заштедете $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дена бесплатно, потоа $perMonth/мес., годишна наплата од $price';
   }
 
   @override

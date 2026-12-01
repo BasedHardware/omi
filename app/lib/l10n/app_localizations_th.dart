@@ -15997,18 +15997,8 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'เรียกเก็บเงินรายปี $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'ประหยัด $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return 'ใช้ฟรี $days วัน จากนั้น $perMonth/เดือน เรียกเก็บเงินรายปี $price';
   }
 
   @override

@@ -345,9 +345,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                   (usage.playBilledPurchaser && selected?.trialDays == null);
               final currency = selected?.currency ?? 'usd';
               final zero = formatBillingPrice(0, currency);
-              // Stripe prices lead with a per-month amount so the two plans compare like for like; the
-              // yearly charge itself stays on the yearly card and in the terms above the button. Google
-              // Play readers see Play's own strings only, so nothing is computed next to them.
+              // App Review 3.1.2: the amount billed is the most prominent price. Yearly leads with the
+              // yearly charge; its per-month equivalent is the smaller line under it. Google Play readers
+              // see Play's own strings only, so nothing is computed next to them.
               final perMonth = !usage.playBilledPurchaser;
               final yearlySavingPercent = perMonth ? offer?.yearlySavingPercent : null;
               return Column(
@@ -469,16 +469,11 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                                             _PlanCard(
                                               key: const Key('trial_paywall_yearly'),
                                               title: l10n.billingYearly,
-                                              price: perMonth
-                                                  ? l10n.paywallTrialPerMonth(yearly.formattedPerMonth)
-                                                  : yearly.formatted,
+                                              price: perMonth ? yearly.recurringLabel(context) : yearly.formatted,
                                               // Play gives no "per month" or "saving" string; computed
                                               // amounts are never shown next to Play's own prices.
-                                              wasPrice: monthly == null || !perMonth || yearlySavingPercent == null
-                                                  ? null
-                                                  : monthly.formattedPerMonth,
                                               footnote: perMonth
-                                                  ? l10n.paywallTrialBilledYearlyAt(yearly.formatted)
+                                                  ? l10n.paywallTrialPerMonth(yearly.formattedPerMonth)
                                                   : l10n.paywallTrialBilledYearly,
                                               saving: yearlySavingPercent == null
                                                   ? null
@@ -505,13 +500,22 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                     offer: [
                       if (selected != null) ...[
                         Text(
-                          perMonth && selected.interval == 'year'
-                              ? l10n.paywallTrialYearlyTerms(trialDays, selected.formattedPerMonth, selected.formatted)
-                              : selected.trialLabel(context, trialDays),
+                          selected.trialLabel(context, trialDays),
                           key: const Key('trial_paywall_price_terms'),
                           textAlign: TextAlign.center,
                           style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
                         ),
+                        // The yearly per-month equivalent, smaller, under the charge. At accessibility sizes
+                        // the yearly card carries it so the price line and the button keep the first screen.
+                        if (perMonth && selected.interval == 'year' && !notesScroll) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            l10n.paywallTrialPerMonth(selected.formattedPerMonth),
+                            key: const Key('trial_paywall_price_per_month'),
+                            textAlign: TextAlign.center,
+                            style: _Paper.body(size: 12, color: _Paper.textTertiary),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                       ],
                       _Button(
@@ -1228,13 +1232,11 @@ class _PlanCard extends StatelessWidget {
     required this.footnote,
     required this.selected,
     required this.onTap,
-    this.wasPrice,
     this.saving,
   });
 
   final String title;
   final String price;
-  final String? wasPrice;
   final String footnote;
   final String? saving;
   final bool selected;
@@ -1242,7 +1244,6 @@ class _PlanCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wasPrice = this.wasPrice;
     final saving = this.saving;
     // At accessibility text sizes the plan name and each price stay on one line, scaled down to the card
     // if they must, instead of breaking mid-word or mid-number.
@@ -1282,18 +1283,11 @@ class _PlanCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.end,
-                spacing: 6,
-                children: [
-                  if (wasPrice != null)
-                    oneLine(Text(
-                      wasPrice,
-                      style: _Paper.label(size: 14, color: _Paper.textTertiary)
-                          .copyWith(decoration: TextDecoration.lineThrough),
-                    )),
-                  oneLine(Text(price, style: _Paper.label(size: 22, weight: FontWeight.w700))),
-                ],
+              // The price stays on one line at every size ("US\$269.91/year" is wider than a half card at 22).
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(price, maxLines: 1, style: _Paper.label(size: 22, weight: FontWeight.w700)),
               ),
               const SizedBox(height: 14),
               Text.rich(

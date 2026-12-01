@@ -16100,18 +16100,8 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Letni obračun: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Prihraniš $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dni brezplačno, nato $perMonth/mes., letni obračun: $price';
   }
 
   @override

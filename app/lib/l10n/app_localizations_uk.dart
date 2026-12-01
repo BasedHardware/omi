@@ -16107,18 +16107,8 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Оплата за рік: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Заощадьте $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days днів безкоштовно, потім $perMonth/міс., оплата за рік: $price';
   }
 
   @override
