@@ -193,3 +193,80 @@ def test_the_window_adds_no_firestore_reads(monkeypatch, owners):
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '')
     store.load(UID, firestore_client=MemoryQuery(as_documents(rows), calls=baseline))
     assert calls == baseline
+
+
+MINUTE = 60
+
+
+def test_a_deadline_stored_before_a_join_never_outlasts_the_joined_stretchs_cap():
+    # B landed at minute 18 and stored its own deadline (minute 28). A, first arrived at minute 0 and appended to at
+    # minute 19, joins it: the joined stretch's cap, minute 20 from A's first arrival, plans both.
+    newer = talk('live', at(2402), 90, at(NEWER_LANDED))
+    base = F1_LANDED
+
+    def rows():
+        a = synced('a', at(0), 120, at(base + 19 * MINUTE), arrival_at=at(base))
+        b = synced(
+            'b', at(121), 120, at(base + 18 * MINUTE), arrival_at=at(base + 18 * MINUTE),
+            **{policy.SETTLE_UNTIL_FIELD: at(base + 28 * MINUTE)},
+        )  # fmt: skip
+        return a, b
+
+    a, b = rows()
+    groups = outline.stretches([a, b, newer], at(base + 20 * MINUTE - 1), lock_delay=LOCK, settle_on_landing=True,
+                               settle_older=True)  # fmt: skip
+    assert len(groups) == 1 and a[outline.SETTLE_UNTIL] == b[outline.SETTLE_UNTIL] == at(base + 20 * MINUTE)
+    a, b = rows()
+    groups = outline.stretches([a, b, newer], at(base + 20 * MINUTE), lock_delay=LOCK, settle_on_landing=True,
+                               settle_older=True)  # fmt: skip
+    assert {'a', 'b'} <= set().union(*(outline.group_rids(g) for g in groups))
+    assert outline.SETTLE_UNTIL not in a and outline.SETTLE_UNTIL not in b
+
+
+@pytest.mark.asyncio
+async def test_an_off_page_sibling_wait_ends_at_the_cap_and_never_wakes_after_it(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+    from utils.conversations.v3 import preview_wakes, service
+
+    # A saturated page: F2 on it, F1 past the page boundary. F2 arrived at 5461 s (cap 6661 s); the sibling wait
+    # (deadline + 15 minutes) used to hold it until 7861 s and retry a minute past the cap.
+    configure_loader(monkeypatch)
+    prefix = f'/users/{UID}/conversations/'
+    docs = {
+        prefix + 'f2': synced(
+            'f2', at(121), 120, at(5461), arrival_at=at(5461), v3_pending_since=at(6061),
+            **{policy.SETTLE_UNTIL_FIELD: at(6061)},
+        ),
+        prefix + 'z-f1': synced(
+            'z-f1', at(0), 120, at(5270), arrival_at=at(5270), v3_pending_since=at(6061),
+            **{policy.SETTLE_UNTIL_FIELD: at(6061)},
+        ),
+    }  # fmt: skip
+    cap = at(5461 + 20 * MINUTE)
+
+    def plan(now):
+        recordings, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(docs))
+        assert 'z-f1' not in recordings and recordings['f2'][outline.UNLOADED_PENDING_SIBLING] is True
+        groups = outline.stretches(list(recordings.values()), now, lock_delay=LOCK, settle_on_landing=True,
+                                   settle_older=True)  # fmt: skip
+        return recordings, groups
+
+    now = cap - timedelta(seconds=30)
+    recordings, groups = plan(now)
+    assert not groups and recordings['f2'][outline.SETTLE_CAP] == cap
+    assert preview_wakes([], recordings, now=now)['f2'] <= cap
+    woken = []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is service.enqueue:
+            woken.append(kwargs['at'])
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
+    await service._after_projection(
+        UID, 'builder', 'token', [], recordings, [], {}, derive=False, on_open=False, moved=set(),
+        custom_timing=False, silence_gap=LOCK, lock_delay=LOCK, now=now,
+    )  # fmt: skip
+    assert woken == [cap]
+    _, groups = plan(cap)
+    assert [outline.group_rids(g) for g in groups] == [{'f2'}]

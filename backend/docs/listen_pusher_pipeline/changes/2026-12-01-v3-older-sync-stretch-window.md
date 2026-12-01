@@ -15,7 +15,17 @@ landing, capped at `policy.SETTLE_OLDER_SYNC_CAP` (20 minutes) after the stretch
 - A file that lands inside the window joins the stretch and restarts the window.
 - The cap means files that keep landing can never hold it forever.
 
-`outline.settle_older_deadline` computes that deadline. The loader (`_held_sync_clusters`, which seeds the off-page
+The cap (`outline.settle_older_cap`) is recomputed every pass from all the sources of the stretch as it is grouped
+now, and it bounds every wait of the stretch:
+
+- the window;
+- a deadline a source stored before it joined this stretch;
+- the off-page sibling wait (the deadline plus `TRANSCRIPT_WAIT`).
+
+A retry for a hold past its deadline, and its 30 s rotation in `preview_wakes`, are never scheduled after the cap. The
+cap is kept in memory only and never stored.
+
+`outline.settle_older_deadline` computes the deadline. The loader (`_held_sync_clusters`, which seeds the off-page
 sibling lookup) and the plan both use it. The deadline is stored as `v3_settle_until`, and the existing settlement wake
 fires at it, as in #26771. No field, query, wake or metric is added.
 

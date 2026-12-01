@@ -183,6 +183,9 @@ HOLD_UNTIL = '_v3_hold_until'
 # Set by ``stretches`` on the sources of an older stretch it leaves out while that speech settles
 # (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
 SETTLE_UNTIL = '_v3_settle_until'
+# Set with SETTLE_UNTIL: the stretch's hard cap (``settle_older_cap``), in memory only, so a retry of a hold past its
+# deadline is never scheduled after it.
+SETTLE_CAP = '_v3_settle_cap'
 # Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass.
 UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
@@ -474,6 +477,7 @@ def stretches(
     for row in members:
         row.pop(HOLD_UNTIL, None)
         row.pop(SETTLE_UNTIL, None)
+        row.pop(SETTLE_CAP, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
     # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
@@ -775,15 +779,22 @@ def _capture_instant(value):
     return clock if clock is not None and EARLIEST <= clock < LATEST else None
 
 
-def settle_older_deadline(rows, end):
-    """When a held older device-sync stretch of ``rows``, whose speech ends at ``end``, is planned: the sync window
-    after the latest valid landing of its own sources, never past the cap after its first arrival (``arrival_at`` is
-    kept when a file appends to a recording, its landing clock is not). The loader and the plan both use it. None when
-    a clock cannot be placed (main's plan)."""
+def settle_older_cap(rows, end):
+    """The latest a held older device-sync stretch of ``rows`` may wait: ``policy.SETTLE_OLDER_SYNC_CAP`` after the
+    first arrival of any of its sources (``arrival_at`` is kept when a file appends to a recording, its landing clock
+    is not). None when no clock can be placed."""
     landings = [due for row in rows if (due := instant(row.get('v3_speech_landed_at'))) is not None]
     arrivals = [due for row in rows if (due := instant(row.get('arrival_at'))) is not None]
+    return shifted(min([*landings, *arrivals], default=end), policy.SETTLE_OLDER_SYNC_CAP)
+
+
+def settle_older_deadline(rows, end):
+    """When a held older device-sync stretch of ``rows``, whose speech ends at ``end``, is planned: the sync window
+    after the latest valid landing of its own sources, never past its cap. The loader and the plan both use it. None
+    when a clock cannot be placed (main's plan)."""
+    landings = [due for row in rows if (due := instant(row.get('v3_speech_landed_at'))) is not None]
     window = shifted(max([end, *landings]), policy.SETTLE_OLDER_SYNC_WINDOW)
-    cap = shifted(min([*landings, *arrivals], default=end), policy.SETTLE_OLDER_SYNC_CAP)
+    cap = settle_older_cap(rows, end)
     return None if window is None or cap is None else min(window, cap)
 
 
@@ -835,25 +846,29 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         end = instant(group['end']) if eligible else None
         # The sync window after the latest valid landing of its own sources (a stamp out of range is dropped before
         # the maximum, so it cannot hide a valid landing), capped after its first arrival.
-        landing_deadline = settle_older_deadline([by_id[rid] for rid in rids], end) if end is not None else None
+        rows = [by_id[rid] for rid in rids]
+        landing_deadline = settle_older_deadline(rows, end) if end is not None else None
+        cap = settle_older_cap(rows, end) if end is not None else None
         cover_until = shifted(end, silence_gap)
-        if end is None or landing_deadline is None or cover_until is None or now - end < lock_delay:
+        if end is None or landing_deadline is None or cap is None or cover_until is None or now - end < lock_delay:
             kept.append(group)
             continue
-        deadline = max([landing_deadline, *held])
+        # Recomputed every pass from all of its sources: a deadline a source stored before it joined this stretch never
+        # outlasts the cap of the joined stretch, and neither does the wait for an off-page sibling.
+        deadline = min(max([landing_deadline, *held]), cap)
         sibling_wait = shifted(deadline, policy.TRANSCRIPT_WAIT)
         if (
             sibling_wait is not None
-            and now < sibling_wait
+            and now < min(sibling_wait, cap)
             and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
         ):
-            for rid in rids:
-                by_id[rid][SETTLE_UNTIL] = deadline
+            for row in rows:
+                row[SETTLE_UNTIL], row[SETTLE_CAP] = deadline, cap
             continue
         # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
         if now < deadline and not _audio_covers(members, end, cover_until):
-            for rid in rids:
-                by_id[rid][SETTLE_UNTIL] = deadline
+            for row in rows:
+                row[SETTLE_UNTIL], row[SETTLE_CAP] = deadline, cap
             continue
         kept.append(group)
     return kept
