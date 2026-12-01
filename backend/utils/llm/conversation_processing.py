@@ -94,6 +94,7 @@ except ImportError:  # pragma: no cover - file-loading harnesses exec this modul
     _serve_agentic_notes = None
     _serve_agentic_notes_steps = None
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
+from utils.llm.finalization_notes_operation import notes_operation_active
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 from utils.llm.prompt_cache import (
@@ -441,12 +442,15 @@ def agentic_notes_payload(**kwargs: Any) -> Optional[dict[str, Any]]:
 
 def notes_mount() -> Mount:
     return Mount(
-        instructions=_conversation_notes_static_instructions('') + """
+        instructions=_conversation_notes_static_instructions('')
+        + """
 Calendar invitees are expected participants only. Screen-shown names are observed
 listing data only. Neither establishes attendance or binds an audio cluster to a
 person. Attribute speech only from the original speaker map or direct evidence.
 Do not infer attendance, absence, or a no-show from either listing.
-""" + '\n\n' + ACTION_ITEM_EXTRACTION_RULES,
+"""
+        + '\n\n'
+        + ACTION_ITEM_EXTRACTION_RULES,
         schema=StructuredExtraction,
         budget=Budget(turns=1, tool_calls=0, deadline_seconds=capped_deadline_seconds(NOTES_LOOP_DEADLINE_SECONDS)),
     )
@@ -659,7 +663,9 @@ def _shaped_conversation_notes_steps(
     # Long or meeting-like conversations get the agentic writer; it returns None
     # (one-shot below, unchanged) when ineligible, disabled, or on any failure.
     agent_payload = None
-    if not v3_models.active():
+    managed_one_shot = notes_operation_active() and not v3_models.active()
+    # A pinned job keeps its one-shot lane even if the agent is re-enabled.
+    if not v3_models.active() and not managed_one_shot:
         agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
@@ -692,7 +698,11 @@ def _shaped_conversation_notes_steps(
     mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs)
 
     async def invoke():
-        async with isolated_notes_model(model) as isolated_model:
+        if managed_one_shot:
+            manager = isolated_notes_model(model, finalization_notes=True)
+        else:
+            manager = isolated_notes_model(model)
+        async with manager as isolated_model:
             # Isolate first so the cloner sees the notes model; unsupported models keep their options.
             if v3_models.active():
                 call_model = bind_notes_effort(isolated_model, 'low')

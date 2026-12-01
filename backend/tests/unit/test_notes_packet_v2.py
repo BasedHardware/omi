@@ -21,6 +21,7 @@ from utils.llm import notes_packet as packet
 from utils.llm import output_language, conversation_topic, notes_output_contract as contract
 from utils.llm import notes_short_clip
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix
+from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.llm.notes_output import NotesOutput
 from utils.llm.notes_language_inputs import in_profile_segments
 
@@ -94,6 +95,29 @@ def test_notes_packet_without_segments_keeps_valid_capture_fallback(monkeypatch,
     )
     assert packet_data['output_language'] == expected
     assert packet_data['response_language'] == expected
+
+
+def test_keyed_note_packet_uses_the_durable_job_clock(monkeypatch):
+    class Clock:
+        instant = START
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant
+
+    monkeypatch.setattr(packet, 'datetime', Clock)
+
+    def render():
+        return packet.build_notes_packet(
+            prefix=prefix(), uid='synthetic-account', capture_evidence='synthetic', words=30, inputs=inputs()
+        )
+
+    with finalization_notes_operation('synthetic-job', 2, START):
+        first = render()
+    Clock.instant = START.replace(day=START.day + 1)
+    with finalization_notes_operation('synthetic-job', 2, START):
+        assert render() == first
+    assert render()['current_local_iso'] != first['current_local_iso']
 
 
 @pytest.mark.parametrize('mode', ['off', 'shadow', 'typo'])

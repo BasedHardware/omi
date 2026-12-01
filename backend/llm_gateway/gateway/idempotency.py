@@ -16,9 +16,11 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import Counter
 
 from config.refactor_modes import default_on
+from llm_gateway.gateway.accounting import AttemptTrace
 from llm_gateway.gateway.auth import ServiceCaller
-from llm_gateway.gateway.credentials import CredentialContext
+from llm_gateway.gateway.credentials import CredentialContext, CredentialMode
 from llm_gateway.gateway.idempotency_store import IdempotencyError, Operation, Store, StoredResponse
+from llm_gateway.gateway.notes_operation_store import NotesOperationStore
 from utils.executors import (
     ExecutorSaturatedError,
     GATEWAY_SETTLEMENT_WORKERS,
@@ -38,6 +40,9 @@ KEYED_POSTS = Counter(
     'llm_gateway_keyed_posts_total', 'Authenticated chat POSTs using the keyed protocol', ['environment']
 )
 OUTCOMES = Counter('llm_gateway_idempotency_outcomes_total', 'Keyed chat outcomes', ['method', 'outcome'])
+V2_POST_OUTCOMES = Counter(
+    'llm_gateway_notes_v2_posts_total', 'Managed v2 notes POST outcomes', ['environment', 'outcome']
+)
 T = TypeVar('T')
 _settlement_slots = BoundedSemaphore(GATEWAY_SETTLEMENT_WORKERS)
 
@@ -47,6 +52,7 @@ class KeyedRequest:
     key: str
     scope: str
     environment: str
+    trace: AttemptTrace | None = None
 
 
 def _key(value: str) -> str:
@@ -88,9 +94,9 @@ async def _storage(work: Awaitable[T]) -> T:
 
 
 def _claim(
-    operation: Operation, body: dict[str, Any], credentials: CredentialContext
+    operation: Operation, body: dict[str, Any], credentials: CredentialContext, v2: bool
 ) -> tuple[Store, StoredResponse | None]:
-    store = Store(operation)
+    store = NotesOperationStore(operation) if v2 else Store(operation)
     return store, store.claim_or_replay(Operation.canonical_request(body, credentials))
 
 
@@ -120,9 +126,15 @@ async def complete(
     caller: ServiceCaller,
     credentials: CredentialContext,
     invoke: Callable[[dict[str, Any], KeyedRequest], Awaitable[JSONResponse]],
+    *,
+    v2: bool = False,
 ) -> Response:
     environment = os.getenv(ENVIRONMENT_SETTING, '').strip()
-    KEYED_POSTS.labels(environment if environment in ENVIRONMENTS else 'unknown').inc()
+    metric_environment = environment if environment in ENVIRONMENTS else 'unknown'
+    if v2:
+        V2_POST_OUTCOMES.labels(metric_environment, 'post').inc()
+    else:
+        KEYED_POSTS.labels(metric_environment).inc()
     try:
         values = request.headers.getlist(HEADER)
         if len(values) != 1:
@@ -134,37 +146,63 @@ async def complete(
             raise IdempotencyError(400, 'idempotency_proactivity_unsupported')
         if environment not in ENVIRONMENTS:
             raise IdempotencyError(503, 'idempotency_environment_unavailable')
+        if v2 and (caller.name != 'backend' or credentials.mode is not CredentialMode.OMI_PAID):
+            raise IdempotencyError(400, 'idempotency_managed_notes_required')
         operation = Operation.for_caller(caller, key, environment)
         if not _settlement_slots.acquire(blocking=False):
             raise IdempotencyError(503, 'idempotency_store_busy', retry_after='2')
         settlement: Future[None] | None = None
         try:
             body = await _request_body(request)
+            if v2 and body.get('model') != 'omi:auto:conv-structure':
+                raise IdempotencyError(400, 'idempotency_managed_notes_required')
             store, replay = await _storage(
-                run_blocking(gateway_idempotency_executor, _claim, operation, body, credentials)
+                run_blocking(gateway_idempotency_executor, _claim, operation, body, credentials, v2)
             )
             if replay is not None:
                 OUTCOMES.labels('post', 'replay').inc()
+                if v2:
+                    V2_POST_OUTCOMES.labels(environment, 'replay').inc()
                 return _replay(key, replay)
 
-            # If canceled before the provider returns, the claim stays fenced.
-            response = await invoke(body, KeyedRequest(key, operation.document_id, environment))
-            saved = None if response.status_code >= 500 else StoredResponse(response.status_code, bytes(response.body))
+            trace = AttemptTrace(keyed=True) if v2 else None
+            cancellation: asyncio.CancelledError | None = None
+            try:
+                response = await invoke(body, KeyedRequest(key, operation.document_id, environment, trace))
+            except asyncio.CancelledError as error:
+                if trace is None or trace.notes_accounting_event is None:
+                    raise
+                cancellation = error
+                response = None
+            saved = (
+                StoredResponse(response.status_code, bytes(response.body))
+                if response is not None and response.status_code < 500
+                else None
+            )
             # Only permit holders submit to this executor. Keep the permit until
             # the actual worker exits, even if the HTTP waiter is canceled.
             try:
-                settlement = gateway_settlement_executor.submit(copy_context().run, store.finish, saved)
+                if isinstance(store, NotesOperationStore):
+                    event = trace.notes_accounting_event if trace is not None else None
+                    settlement = gateway_settlement_executor.submit(copy_context().run, store.finish, saved, event)
+                else:
+                    settlement = gateway_settlement_executor.submit(copy_context().run, store.finish, saved)
             except RuntimeError as exc:
                 raise IdempotencyError(503, 'idempotency_store_unavailable') from exc
             settlement.add_done_callback(lambda _: _settlement_slots.release())
             settled = asyncio.wrap_future(settlement)
             # If the HTTP waiter leaves, still observe errors on the asyncio wrapper.
             settled.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            if cancellation is not None:
+                raise cancellation
+            assert response is not None
             await _storage(asyncio.shield(settled))
             if saved is None:
                 OUTCOMES.labels('post', 'indeterminate').inc()
             else:
                 OUTCOMES.labels('post', 'committed').inc()
+                if v2:
+                    V2_POST_OUTCOMES.labels(environment, 'committed').inc()
                 response.headers[ACK_HEADER] = key
             response.headers['Cache-Control'] = 'no-store'
             return response
@@ -175,21 +213,25 @@ async def complete(
         return _error(exc, 'post')
 
 
-def _lookup(operation: Operation) -> StoredResponse:
-    return Store(operation).lookup()
+def _lookup(operation: Operation, v2: bool) -> StoredResponse:
+    return (NotesOperationStore(operation) if v2 else Store(operation)).lookup()
 
 
-async def lookup(caller: ServiceCaller, value: str) -> Response:
+async def lookup(caller: ServiceCaller, value: str, *, v2: bool = False) -> Response:
     try:
         key = _key(value)
         environment = os.getenv(ENVIRONMENT_SETTING, '').strip()
         if environment not in ENVIRONMENTS:
             raise IdempotencyError(503, 'idempotency_environment_unavailable')
-        response = await _storage(
-            run_blocking(gateway_idempotency_executor, _lookup, Operation.for_caller(caller, key, environment))
-        )
+        if v2 and caller.name != 'backend':
+            raise IdempotencyError(400, 'idempotency_managed_notes_required')
+        operation = Operation.for_caller(caller, key, environment)
+        response = await _storage(run_blocking(gateway_idempotency_executor, _lookup, operation, v2))
         if response.status != 200:
-            # A deterministic error can be replayed by POST, but has no completion.
+            # A settled error has no completion, but v2 handback must distinguish
+            # it from an absent reservation in the same authenticated scope.
+            if v2:
+                raise IdempotencyError(409, 'idempotency_no_completion')
             raise IdempotencyError(404, 'idempotency_not_found')
         OUTCOMES.labels('lookup', 'hit').inc()
         return _replay(key, response)
