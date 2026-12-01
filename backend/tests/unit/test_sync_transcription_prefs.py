@@ -188,7 +188,6 @@ def _build_fakes() -> dict:
 
     speaker_learning_jobs = ModuleType('utils.speaker_learning_jobs')
     speaker_learning_jobs.schedule_person_voice_learning_retry = MagicMock()
-    speaker_learning_jobs.schedule_person_voice_learning_retries = MagicMock()
     fakes['utils.speaker_learning_jobs'] = speaker_learning_jobs
 
     speaker_embedding = ModuleType('utils.stt.speaker_embedding')

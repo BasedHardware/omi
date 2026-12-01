@@ -34,8 +34,8 @@ logger = logging.getLogger(__name__)
 LEGACY_FINAL_PASS_OWNER = 'legacy_final_pass_v1'
 BATCH_SYNC_OWNER = 'batch_sync_v1'
 BATCH_OWNERS = frozenset({'batch_live_v1', BATCH_SYNC_OWNER})
-# The mode is read once per request from a 30s cache; no upload request lives
-# anywhere near this long between that read and its legacy job creation.
+# Sized for the pre-C10 flip, when a request that read ``on`` could still create a
+# legacy job; the mode is now always ``dark``, so the hold is only conservative.
 FLIP_GRACE_SECONDS = 300
 
 
@@ -152,10 +152,9 @@ def upload_rehome(
     """The upload-time re-home: only once legacy sync can no longer serve the conversation.
 
     Held for ``FLIP_GRACE_SECONDS`` after the ramp document was last written (an
-    unknown age holds): a request that read ``on`` just before the flip can still
-    create a legacy job for this uid after it, and its job is only visible to the
-    live-job probe once created. Every such request has finished well inside the
-    grace, so from then on the probe sees every boundary job before any re-home.
+    unknown age holds). The grace was sized for a request that read ``on`` just
+    before the flip; since C10 the mode is always ``dark`` and no legacy job can be
+    created, so the hold is now only conservative and goes away with this path.
     """
     if mode is legacy_dark.LegacySyncMode.ON:
         return RehomeOutcome.NOT_APPLICABLE

@@ -30,7 +30,7 @@ spec:
         # Held content (#22840): the cap-hold redrive sweep runs only on backend-sync
         # and publishes the fleet snapshot gauges the held-content ramp gates on.
         # Legacy dark (contract (h)): drain_census and the 12h soak gates read
-        # omi_legacy_sync_mode / _admissions_total / _dark_ack_total / _mode_read_total.
+        # omi_legacy_sync_mode / _admissions_total / _dark_ack_total.
         # A2 job-store shadow (lane 12): parity_read.sh reads omi_jobstore_shadow_parity_total.
         # P58 language gate: legacy sync makes ~99.8% of the prerecorded probes, so the shadow
         # and enforce readouts and the Phase 0 vendor burn/breaker metrics must leave sync.

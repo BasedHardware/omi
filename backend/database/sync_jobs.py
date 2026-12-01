@@ -350,7 +350,7 @@ def is_sync_job_stale(job: Dict[str, Any], *, now: Optional[float] = None) -> bo
     job 'queued' until JOB_TTL expiry with the client polling the whole time
     (#10033) — so it goes stale after QUEUED_DISPATCH_STALE_SECONDS. Only a
     job no attempt ever started qualifies: a worker re-queuing between Cloud
-    Tasks retries (mark_job_queued_for_retry) sets ``attempt``/``started_at``,
+    Tasks retries (the retired queued-retry writer) set ``attempt``/``started_at``,
     and that pending retry must never be flipped terminal by a poll, however
     long its backoff — unless an overdue ``deferred_until`` marker proves the
     budget-deferral chain already consumed the whole attempt contract, in
@@ -398,7 +398,7 @@ def is_sync_job_stale(job: Dict[str, Any], *, now: Optional[float] = None) -> bo
         # Overdue deferred marker: the final replacement either exhausted the
         # attempt contract (deferrals_exhausted) or was never scheduled, and no
         # sequencer owner or run lock remains to resume the job. A prior
-        # retryable failure (mark_job_queued_for_retry) leaves attempt/started_at
+        # retryable failure (the retired queued-retry writer) leaves attempt/started_at
         # populated, but that pending queue retry can never run — the queue's
         # attempts were already spent earning those deferrals — so the
         # never-stale pending-retry exemption must not strand the job and its
@@ -1126,44 +1126,6 @@ def fenced_mark_job_failed(
     return mutation
 
 
-def mark_job_queued_for_retry(job_id: str, attempt: int, error: str) -> Optional[Dict[str, Any]]:
-    """Reset a job to 'queued' before a Cloud Tasks retry.
-
-    Queued jobs are exempt from stale finalization, so app polling during a
-    retry backoff cannot flip a pending Cloud Tasks retry to terminal failed.
-    """
-    return update_sync_job(
-        job_id,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-    )
-
-
-def fenced_mark_job_queued_for_retry(
-    job_id: str,
-    run_lock_token: str,
-    attempt: int,
-    error: str,
-    *,
-    now: Optional[float] = None,
-) -> FencedSyncJobMutation:
-    """Return a job to the Cloud Tasks queue only while its owner is current."""
-    return fenced_update_sync_job(
-        job_id,
-        run_lock_token,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-        now=now,
-        allowed_current_statuses={'queued', 'processing'},
-    )
-
-
 _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT = """
 if redis.call('get', KEYS[1]) ~= false then
     return {0}
@@ -1295,19 +1257,6 @@ def release_job_run_lock(job_id: str, token: str) -> None:
         r.eval(_RELEASE_LOCK_SCRIPT, 1, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token)
     except Exception as e:
         logger.warning('release_job_run_lock failed for %s: %s', job_id, e)
-
-
-def release_job_run_lock_strict(job_id: str, token: str) -> bool:
-    """Confirmed compare-and-delete for callers that must prove the release.
-
-    Unlike :func:`release_job_run_lock` the EVAL's result is returned and
-    Redis errors propagate: ``True`` only when this token's lock key was
-    actually deleted. A caller that hands a redelivery a retry-only
-    obligation must not report success while the lock silently survives to
-    its TTL — every queue retry would then deflect off a 409 the caller
-    believed impossible.
-    """
-    return bool(r.eval(_RELEASE_LOCK_SCRIPT, 1, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token))
 
 
 def add_processed_segment(job_id: str, segment_path: str) -> None:
