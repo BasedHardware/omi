@@ -21,25 +21,32 @@ String? deviceStorefrontRegion([String? countryCode]) {
   return code != null && _region.hasMatch(code) ? code : null;
 }
 
-/// The region sent to the server: on Android, Google Play's billing country for this account once
-/// [loadPlayStorefrontRegion] has read it (the market Play itself prices in, and the one a store
-/// reviewer's account reports even when the phone's locale names another country); otherwise the
-/// device locale's region.
-String? storefrontRegion() => _playRegion ?? deviceStorefrontRegion();
+/// Android uses Google Play's billing country only; other platforms use the device locale.
+@visibleForTesting
+bool? debugUsesPlayRegion;
 
-/// Reads Play's billing country once, before the first price screen loads. Not at startup: creating
-/// the Play client connects to Play (see [PlayBilling.androidPlayPlatform]). Bounded and best-effort:
-/// on any failure or timeout the locale region stays in use.
+bool get _usesPlayRegion => debugUsesPlayRegion ?? (!kIsWeb && Platform.isAndroid);
+
+/// The region sent to the server. On Android: Google Play's billing country for this account once
+/// [loadPlayStorefrontRegion] has read it (the market Play itself prices in, and the one a store
+/// reviewer's account reports whatever the phone's locale says), and none until then, so the buyer
+/// keeps today's USD rather than a guessed currency. Elsewhere: the device locale's region.
+String? storefrontRegion() => _usesPlayRegion ? _playRegion : deviceStorefrontRegion();
+
+/// Reads Play's billing country before a price screen loads. Not at startup: creating the Play client
+/// connects to Play (see [PlayBilling.androidPlayPlatform]). Bounded to 3 s; a failure or an empty
+/// answer leaves no region and is retried by the next price screen, a success is kept.
 Future<void> loadPlayStorefrontRegion({Future<String> Function()? read}) {
-  if (read == null && (kIsWeb || !Platform.isAndroid)) return Future.value();
+  if (!_usesPlayRegion || _playRegion != null) return Future.value();
   return _playLoad ??= () async {
     try {
       final code =
           await (read ?? () => PlayBilling.androidPlayPlatform().countryCode())().timeout(const Duration(seconds: 3));
-      final region = deviceStorefrontRegion(code);
-      if (region != null) _playRegion = region;
+      _playRegion = deviceStorefrontRegion(code);
     } catch (e) {
-      Logger.debug('Play billing country unavailable, using the locale region: $e');
+      Logger.debug('Play billing country unavailable; no storefront region sent: $e');
+    } finally {
+      if (_playRegion == null) _playLoad = null;
     }
   }();
 }
@@ -48,4 +55,5 @@ Future<void> loadPlayStorefrontRegion({Future<String> Function()? read}) {
 void resetPlayStorefrontRegion() {
   _playRegion = null;
   _playLoad = null;
+  debugUsesPlayRegion = null;
 }
