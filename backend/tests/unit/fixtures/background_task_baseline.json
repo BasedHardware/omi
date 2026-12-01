@@ -405,6 +405,13 @@
       "kind": "threading.Thread",
       "count": 1,
       "why": "Flag commit_wake: one daemon thread per worker posts owner ids to the serving backend. The wake is a hint held in memory; a wake lost at SIGKILL leaves the committed row where the serving sweep finds it, as without the flag."
+    },
+    {
+      "path": "utils/sync/staging_bytes.py",
+      "function": "start_staging_sampler",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Telemetry-only bounded local scan on the maintenance leader; the sample has no custody or rollout authority. SIGKILL may make the gauges absent or stale until another maintenance leader starts and its first bounded scan completes; scan_complete and sample_age keep that evidence unusable. No durable job, user write, billing, or production activation depends on this task."
     }
   ]
 }
