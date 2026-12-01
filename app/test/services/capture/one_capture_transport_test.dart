@@ -119,6 +119,57 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('Standard grant: keep batch frames in the journal across open and close, then stream on live renewal', () async {
+    await boot(withPreview: false);
+    await server(_status('ready', grant: true, batchOnly: true));
+    buffer.maxFileSeconds = 15;
+    await packet(1);
+    state.capturePageOpened();
+    await packet(2);
+    state.capturePageClosed();
+    await packet(3);
+    // An older server can keep granting Standard on a connection which now transcribes live.
+    await server(_status('mobile_batch_admission', grant: true, batchOnly: false));
+    await packet(4);
+    state.capturePageOpened();
+    await packet(5);
+    await server(_status('mobile_batch_admission', grant: true));
+    await packet(6);
+    await server(_status('mobile_batch_admission', grant: true, batchOnly: true));
+    await packet(7);
+    buffer.seal();
+    await buffer.pending;
+    expect(onSocket(), [4, 5, 6]);
+    expect(inSafetyCopy(), [4, 5, 6]);
+    expect(published.fold<int>(0, (count, wal) => count + wal.totalFrames), 4);
+  });
+
+  test('Standard grant without both rollout flags keeps legacy visibility routing', () async {
+    ReliabilityExperiments.overrideForTesting({_experiment});
+    await boot(withPreview: false);
+    await server(_status('ready', grant: true, batchOnly: true));
+    await packet(1);
+    state.capturePageOpened();
+    await packet(2);
+    buffer.seal();
+    await buffer.pending;
+    expect(onSocket(), [2]);
+    expect(inSafetyCopy(), [2]);
+    expect(published.single.totalFrames, 1);
+  });
+
+  test('live ready overrides a stale preview grant and releases held audio', () async {
+    await boot();
+    await packet(1);
+    await server(_status('ready', grant: true, preview: true));
+    expect(world.controller.allowsLiveWordsOverlay, isFalse);
+    expect(world.controller.localPreviewAdmitted, isFalse);
+    await packet(2);
+    expect(onSocket(), [1, 2]);
+    expect(inSafetyCopy(), [1, 2]);
+    expect(published, isEmpty);
+  });
+
   test('batch-only connection: a packet the journal takes is a phone file and nothing is sent', () async {
     await boot();
     await server(_status('ready', grant: true, preview: true, batchOnly: true));

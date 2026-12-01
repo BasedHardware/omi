@@ -16,6 +16,7 @@ import 'package:omi/utils/reliability_experiments.dart';
 abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
+  bool get allowsLiveWordsOverlay;
 
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
   void sealOpenPhoneFile();
@@ -123,7 +124,7 @@ class LiveWordsCoordinator {
     sync();
   }
 
-  bool get _capturing => capture.capturingForLiveWords;
+  bool get _capturing => capture.capturingForLiveWords && capture.allowsLiveWordsOverlay;
 
   /// Called on every capture change and lifecycle change. Cheap when nothing changed.
   void sync() {
@@ -165,7 +166,8 @@ class LiveWordsCoordinator {
   Map<String, Object?>? onEnd(DateTime endedAt) {
     if (!_started || !_enabled() || !_cascade()) return null;
     try {
-      final tail = LiveTail.payload(preview.wordsUntil(endedAt), endedAt: endedAt);
+      final tail =
+          capture.allowsLiveWordsOverlay ? LiveTail.payload(preview.wordsUntil(endedAt), endedAt: endedAt) : null;
       // Experimental design: the words stay on screen until the server has accepted this End
       // ([onEndAccepted]); an End that fails or never answers hides nothing.
       if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);

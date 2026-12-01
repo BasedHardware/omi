@@ -129,7 +129,8 @@ class ReliabilityExperiments {
         'a phone file, or stays in the safety copy when the phone-file journal declines it, and both upload as '
         'usual. Packets are held until the first answer so none reaches a batch-only connection first, and the '
         'safety copies of such a stretch are not tagged with the server\'s recording row. A packet the safety '
-        'copy refused is still sent. A connection the server recognises live is unchanged. Off: every packet '
+        'copy refused is still sent. A batch session keeps journaling across screen changes. A live session '
+        'streams even with an older phone-file grant and uses its own transcript for display. Off: every packet '
         'the journal does not take is sent on the connection as well. Does nothing unless end_open_conversation '
         'is also on for the account: without it End does not close a conversation whose audio arrived only as '
         'files.',
