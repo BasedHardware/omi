@@ -87,6 +87,11 @@ final class CoachWorkspace: ObservableObject {
   private(set) var activeSessionPersona: String?
   private var recapGeneration: [String: Int] = [:]
   private var recapTasks: [String: Task<CoachRecap?, Never>] = [:]
+  private var learningGeneration: [String: Int] = [:]
+  private var learningTasks: [String: Task<[CoachPersonaProposal], Never>] = [:]
+  private var stopTasks: [String: Task<CoachExtractionState, Never>] = [:]
+  private var workspaceEpoch = 0
+  private var isStoreClosed = false
   private let codex = CoachCodexClient()
   private var loginId: String?
 
@@ -204,6 +209,7 @@ final class CoachWorkspace: ObservableObject {
 
   @discardableResult
   func approvePersonaProposal(_ id: String, now: Date = Date()) -> CoachPersonaApprovalResult? {
+    guard !isStoreClosed else { return nil }
     do {
       let result = try store.updateProposal(id: id, state: .approved, now: now)
       switch result {
@@ -230,6 +236,7 @@ final class CoachWorkspace: ObservableObject {
 
   @discardableResult
   func dismissPersonaProposal(_ id: String, now: Date = Date()) -> CoachPersonaApprovalResult? {
+    guard !isStoreClosed else { return nil }
     do {
       let result = try store.updateProposal(id: id, state: .dismissed, now: now)
       personaConflictsByProposalId[id] = nil
@@ -242,6 +249,7 @@ final class CoachWorkspace: ObservableObject {
   }
 
   func reload() {
+    guard !isStoreClosed else { return }
     do {
       meetings = try store.meetings()
       let allRecaps = try store.recaps()
@@ -422,6 +430,7 @@ final class CoachWorkspace: ObservableObject {
     reload()
     guard !extracting.contains(meetingId) else { return nil }
     extracting.insert(meetingId)
+    let epoch = workspaceEpoch
     let selectedProvider = pinnedProvider ?? modelSettings.provider
     let selectedModel = pinnedModel ?? resolveModel()
     let shouldRecap = !recapping.contains(meetingId)
@@ -433,6 +442,8 @@ final class CoachWorkspace: ObservableObject {
     } else {
       recapGen = 0
     }
+    let learnGen = (learningGeneration[meetingId] ?? 0) + 1
+    learningGeneration[meetingId] = learnGen
     let run = CoachMeetingExtraction(
       store: store,
       extractor: CoachCommitmentExtractor(model: selectedModel, persona: pinnedPersona)
@@ -440,32 +451,48 @@ final class CoachWorkspace: ObservableObject {
     let generator = CoachRecapGenerator(model: selectedModel)
     let learner = CoachPersonaLearner(model: selectedModel)
     let store = store
-    return Task { @MainActor [weak self] in
+    let task = Task { @MainActor [weak self] () -> CoachExtractionState in
+      defer {
+        if self?.workspaceEpoch == epoch {
+          self?.stopTasks[meetingId] = nil
+        }
+      }
       let outcome = await run.runWithError(meetingId: meetingId)
+      guard let self, !self.isStoreClosed, self.workspaceEpoch == epoch else {
+        return outcome.state
+      }
       if outcome.state == .failed {
-        self?.notice = CoachModelError.failureMessage(
+        self.notice = CoachModelError.failureMessage(
           for: outcome.error, provider: selectedProvider, operation: .extraction)
       }
-      self?.extracting.remove(meetingId)
-      self?.reload()
+      self.extracting.remove(meetingId)
+      self.reload()
 
       if shouldRecap {
-        await self?.runRecapGeneration(
+        await self.runRecapGeneration(
           meetingId: meetingId,
           generation: recapGen,
+          epoch: epoch,
           generator: generator,
           provider: selectedProvider,
           store: store
         )
       }
-      await self?.runPersonaLearning(
+      guard !self.isStoreClosed, self.workspaceEpoch == epoch else {
+        return outcome.state
+      }
+      await self.runPersonaLearning(
         meetingId: meetingId,
+        generation: learnGen,
+        epoch: epoch,
         learner: learner,
         provider: selectedProvider,
         store: store
       )
       return outcome.state
     }
+    stopTasks[meetingId] = task
+    return task
   }
 
   private func clearSession() {
@@ -526,6 +553,7 @@ final class CoachWorkspace: ObservableObject {
     recapping.insert(meetingId)
     let generation = (recapGeneration[meetingId] ?? 0) + 1
     recapGeneration[meetingId] = generation
+    let epoch = workspaceEpoch
     let selectedProvider = pinnedProvider ?? modelSettings.provider
     let selectedModel = pinnedModel ?? resolveModel()
     let generator = CoachRecapGenerator(model: selectedModel)
@@ -534,6 +562,7 @@ final class CoachWorkspace: ObservableObject {
       await self?.runRecapGeneration(
         meetingId: meetingId,
         generation: generation,
+        epoch: epoch,
         generator: generator,
         provider: selectedProvider,
         store: store
@@ -547,19 +576,22 @@ final class CoachWorkspace: ObservableObject {
   private func runRecapGeneration(
     meetingId: String,
     generation: Int,
+    epoch: Int,
     generator: CoachRecapGenerator,
     provider: CoachModelProvider,
     store: CoachStore
   ) async -> CoachRecap? {
     defer {
-      if recapGeneration[meetingId] == generation {
+      if !isStoreClosed, workspaceEpoch == epoch, recapGeneration[meetingId] == generation {
         recapping.remove(meetingId)
         recapTasks[meetingId] = nil
         reload()
       }
     }
     do {
-      guard recapGeneration[meetingId] == generation,
+      guard !isStoreClosed,
+        workspaceEpoch == epoch,
+        recapGeneration[meetingId] == generation,
         let meeting = try store.meeting(id: meetingId)
       else {
         return nil
@@ -567,15 +599,28 @@ final class CoachWorkspace: ObservableObject {
       let segments = try store.segments(meetingId: meetingId)
       let recap = try await generator.generate(for: meeting, segments: segments)
       try Task.checkCancellation()
-      guard recapGeneration[meetingId] == generation else { return nil }
+      guard !isStoreClosed,
+        workspaceEpoch == epoch,
+        recapGeneration[meetingId] == generation
+      else {
+        return nil
+      }
       return try store.saveRecap(
         recap,
-        isCurrent: { self.recapGeneration[meetingId] == generation }
+        isCurrent: {
+          !self.isStoreClosed
+            && self.workspaceEpoch == epoch
+            && self.recapGeneration[meetingId] == generation
+        }
       )
     } catch is CancellationError {
       return nil
     } catch {
-      if recapGeneration[meetingId] == generation, (try? store.meeting(id: meetingId)) != nil {
+      if !isStoreClosed,
+        workspaceEpoch == epoch,
+        recapGeneration[meetingId] == generation,
+        (try? store.meeting(id: meetingId)) != nil
+      {
         notice = CoachModelError.failureMessage(for: error, provider: provider, operation: .recap)
       }
       return nil
@@ -585,15 +630,24 @@ final class CoachWorkspace: ObservableObject {
   @discardableResult
   private func runPersonaLearning(
     meetingId: String,
+    generation: Int,
+    epoch: Int,
     learner: CoachPersonaLearner,
     provider: CoachModelProvider,
     store: CoachStore
   ) async -> [CoachPersonaProposal] {
     defer {
-      reload()
+      if !isStoreClosed, workspaceEpoch == epoch, learningGeneration[meetingId] == generation {
+        learningTasks[meetingId] = nil
+        reload()
+      }
     }
     do {
-      guard let meeting = try store.meeting(id: meetingId) else {
+      guard !isStoreClosed,
+        workspaceEpoch == epoch,
+        learningGeneration[meetingId] == generation,
+        let meeting = try store.meeting(id: meetingId)
+      else {
         return []
       }
       let segments = try store.segments(meetingId: meetingId)
@@ -604,12 +658,30 @@ final class CoachWorkspace: ObservableObject {
         basePersona: basePersona
       )
       try Task.checkCancellation()
-      guard !generated.isEmpty else { return [] }
-      return try store.savePersonaProposals(generated, meetingId: meetingId)
+      guard !isStoreClosed,
+        workspaceEpoch == epoch,
+        learningGeneration[meetingId] == generation,
+        !generated.isEmpty
+      else {
+        return []
+      }
+      return try store.savePersonaProposals(
+        generated,
+        meetingId: meetingId,
+        isCurrent: {
+          !self.isStoreClosed
+            && self.workspaceEpoch == epoch
+            && self.learningGeneration[meetingId] == generation
+        }
+      )
     } catch is CancellationError {
       return []
     } catch {
-      if (try? store.meeting(id: meetingId)) != nil {
+      if !isStoreClosed,
+        workspaceEpoch == epoch,
+        learningGeneration[meetingId] == generation,
+        (try? store.meeting(id: meetingId)) != nil
+      {
         notice = CoachModelError.failureMessage(for: error, provider: provider, operation: .personaLearning)
       }
       return []
@@ -786,12 +858,19 @@ final class CoachWorkspace: ObservableObject {
     recapTasks[meeting.id]?.cancel()
     recapTasks[meeting.id] = nil
     recapping.remove(meeting.id)
+    learningGeneration[meeting.id, default: 0] += 1
+    learningTasks[meeting.id]?.cancel()
+    learningTasks[meeting.id] = nil
+    stopTasks[meeting.id]?.cancel()
+    stopTasks[meeting.id] = nil
     attempt("Could not delete the session.") { try store.deleteMeeting(id: meeting.id) }
   }
 
   /// Stops everything, removes the whole private directory, and quits so no
   /// component keeps a handle to the erased store.
   func eraseEverything() async {
+    workspaceEpoch += 1
+    isStoreClosed = true
     if capture != nil { await capture?.stop() }
     clearSession()
     for id in Array(recapGeneration.keys) {
@@ -800,6 +879,16 @@ final class CoachWorkspace: ObservableObject {
     }
     recapTasks.removeAll()
     recapping.removeAll()
+    for id in Array(learningGeneration.keys) {
+      learningGeneration[id, default: 0] += 1
+      learningTasks[id]?.cancel()
+    }
+    learningTasks.removeAll()
+    for (_, task) in stopTasks {
+      task.cancel()
+    }
+    stopTasks.removeAll()
+    extracting.removeAll()
     chatObserver.stop()
     // The ChatGPT login lives in the helper's sandbox container; logging out deletes it.
     if (try? await codex.start()) != nil { try? await codex.logout() }
@@ -808,13 +897,25 @@ final class CoachWorkspace: ObservableObject {
     do {
       try store.close()
       try CoachStore.erase(directory: store.directory)
+      meetings = []
+      recapsByMeetingId = [:]
+      pending = []
+      allCandidatesById = [:]
+      tasks = []
+      taskSourcesById = [:]
+      chat = []
       modelSettings = CoachModelSettings()
       persona = CoachPersona()
       personaDraft = CoachPersona()
       personaValidationError = nil
       personaProposals = []
-      NSApp.terminate(nil)
+      personaConflictsByProposalId = [:]
+      notice = nil
+      if PrivateCoachIdentity.isPrivateCoach(bundleIdentifier: Bundle.main.bundleIdentifier) {
+        NSApp?.terminate(nil)
+      }
     } catch {
+      isStoreClosed = false
       notice = "Erase did not finish. Quit and erase again."
     }
   }

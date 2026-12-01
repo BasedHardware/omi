@@ -33,7 +33,7 @@ tasks:
     description: "Fence proposal writes and approvals across meeting deletion and Erase Everything. Deleted meetings leave a Source removed proposal tombstone with no retained quote and approval disabled; another meeting reusing the turn id cannot resolve it. Erase removes profile and proposals. Controlled late model responses after delete/erase cannot persist or access a closed store. Test fresh and migrated databases, unchanged approved profile on meeting deletion, and repeated approval/dismiss actions."
     verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoachPersonaTests|PrivateCoachCitationNavigationTests'"
     risk: P0
-    status: failing
+    status: passing
     allure:
       severity: critical
       categories: ["unit", "privacy", "storage"]

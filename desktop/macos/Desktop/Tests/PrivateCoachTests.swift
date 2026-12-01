@@ -2012,16 +2012,18 @@ final class PrivateCoachPersonaTests: XCTestCase {
       goal: "Ship release",
       examples: "",
       persona: "",
-      now: { now }
-    ) { _ in }
+      now: { now },
+      onCard: { _ in }
+    )
     let whitespaceEngine = CoachCardEngine(
       model: ScriptedCoachModel([]),
       style: .meeting,
       goal: "Ship release",
       examples: "",
       persona: "   \n ",
-      now: { now }
-    ) { _ in }
+      now: { now },
+      onCard: { _ in }
+    )
     let emptyCardPrompt = emptyEngine.prompt(for: [turn])
     XCTAssertEqual(emptyCardPrompt, whitespaceEngine.prompt(for: [turn]))
     XCTAssertFalse(emptyCardPrompt.contains("USER_PROFILE"))
@@ -2038,8 +2040,9 @@ final class PrivateCoachPersonaTests: XCTestCase {
       goal: "Ship release",
       examples: "",
       persona: personaA.promptSummary,
-      now: { now }
-    ) { _ in }
+      now: { now },
+      onCard: { _ in }
+    )
     let conditionedCardPrompt = conditionedEngine.prompt(for: [turn])
     XCTAssertTrue(conditionedCardPrompt.contains("<<<USER_PROFILE>>>"))
     XCTAssertTrue(conditionedCardPrompt.contains("Role: Staff SRE"))
@@ -2142,8 +2145,9 @@ final class PrivateCoachPersonaTests: XCTestCase {
     let workspace = CoachWorkspace(store: store, model: model)
     XCTAssertTrue(workspace.setPersona(personaA, now: now))
     let cardEngine = workspace.makeCardEngine(
-      style: .meeting, goal: "Deploy", examples: "", model: model, provider: .appleFoundationModels, now: { now }
-    ) { _ in }
+      style: .meeting, goal: "Deploy", examples: "", model: model, provider: .appleFoundationModels, now: { now },
+      onCard: { _ in }
+    )
 
     let personaB = CoachPersona(
       role: "Platform Architect",
@@ -2279,8 +2283,9 @@ final class PrivateCoachPersonaTests: XCTestCase {
       examples: "",
       model: workspace.resolveModel(),
       provider: workspace.modelSettings.provider,
-      now: { now }
-    ) { _ in }
+      now: { now },
+      onCard: { _ in }
+    )
     workspace.setModelSettings(
       CoachModelSettings(
         provider: .localServer,
@@ -2654,7 +2659,7 @@ final class PrivateCoachPersonaTests: XCTestCase {
     )
     _ = try store.insertSegment(
       meetingId: m2.id,
-      id: sharedTurnId,
+      id: "other-turn-id",
       channel: .microphone,
       start: 0,
       end: 4,
@@ -2664,6 +2669,17 @@ final class PrivateCoachPersonaTests: XCTestCase {
     )
 
     workspace.deleteMeeting(m1)
+    _ = try store.insertSegment(
+      meetingId: m2.id,
+      id: sharedTurnId,
+      channel: .microphone,
+      start: 5,
+      end: 9,
+      text: "I am Lead Platform SRE running Terraform and aiming for zero-downtime upgrades.",
+      kind: .speech,
+      now: now.addingTimeInterval(11)
+    )
+    workspace.reload()
     XCTAssertEqual(
       workspace.persona.role, "Lead Platform SRE", "approved profile values remain user-owned after source deletion")
 

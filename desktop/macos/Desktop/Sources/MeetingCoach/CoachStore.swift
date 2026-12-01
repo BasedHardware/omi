@@ -87,7 +87,7 @@ final class CoachStore: Sendable {
     DesktopLocalProfile.applicationSupportURL().appendingPathComponent("Private", isDirectory: true)
   }
 
-  init(directory: URL) throws {
+  init(directory: URL, upToMigration: String? = nil) throws {
     self.directory = directory
     try Self.prepareDirectory(directory)
     var configuration = Configuration()
@@ -98,7 +98,11 @@ final class CoachStore: Sendable {
     let path = directory.appendingPathComponent(Self.databaseFileName).path
     dbQueue = try DatabaseQueue(path: path, configuration: configuration)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
-    try Self.migrator.migrate(dbQueue)
+    if let upToMigration {
+      try Self.migrator.migrate(dbQueue, upTo: upToMigration)
+    } else {
+      try Self.migrator.migrate(dbQueue)
+    }
   }
 
   /// Owner-only directory, excluded from backup and Spotlight. Journals are created
@@ -1198,6 +1202,13 @@ final class CoachStore: Sendable {
       try db.execute(
         sql: "UPDATE task_source SET sourceRemoved = 1, sourceQuote = NULL, evidenceId = NULL WHERE meetingId = ?",
         arguments: [id])
+      try db.execute(
+        sql: """
+          UPDATE persona_proposal
+          SET state = ?, baseValue = '', proposedText = '', quote = ''
+          WHERE meetingId = ?
+          """,
+        arguments: [CoachPersonaProposalState.sourceRemoved.rawValue, id])
       try db.execute(sql: "DELETE FROM recap WHERE meetingId = ?", arguments: [id])
       try db.execute(sql: "DELETE FROM candidate WHERE meetingId = ?", arguments: [id])
       try db.execute(sql: "DELETE FROM meeting WHERE id = ?", arguments: [id])
