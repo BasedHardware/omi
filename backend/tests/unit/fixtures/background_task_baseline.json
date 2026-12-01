@@ -1,13 +1,6 @@
 {
   "entries": [
     {
-      "path": "utils/sync/worker_metrics.py",
-      "function": "start_worker_metrics",
-      "kind": "threading.Thread",
-      "count": 1,
-      "why": "Backend-sync lifespan-owned Unix-socket endpoint serializes the worker's read-only metric registry. It has no request or durable work to finish, and shutdown joins the serving loop. Losing a scrape at SIGKILL is safe; the parent retains that worker's counter and histogram files and removes its live gauge socket."
-    },
-    {
       "path": "utils/ai_profile_refresh.py",
       "function": "schedule_refresh",
       "kind": "submit_with_context",

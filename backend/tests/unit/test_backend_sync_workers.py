@@ -66,8 +66,13 @@ directory = os.environ['OMI_SYNC_WORKER_DIRECTORY']
 @app.on_event('startup')
 async def startup():
     inflight.set(1)
-    app.state.scrape = start_worker_metrics(directory)
+    app.state.scrape = await start_worker_metrics(directory)
     app.state.lease_task = asyncio.create_task(run_instance_maintenance(directory, lambda: live.set(os.getpid())))
+
+@app.on_event('shutdown')
+async def shutdown():
+    app.state.scrape.close()
+    await app.state.scrape.wait_closed()
 
 @app.get('/')
 async def work():

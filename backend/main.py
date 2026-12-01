@@ -282,7 +282,7 @@ async def startup_event():
         app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
     install_month_shadow()
     if directory:
-        app.state.sync_worker_metrics = start_worker_metrics(directory)
+        app.state.sync_worker_metrics = await start_worker_metrics(directory)
     else:
         start_metrics_sidecar_server()
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
@@ -666,8 +666,8 @@ async def shutdown_event():
     await close_all_clients()
 
     if worker_metrics := getattr(app.state, 'sync_worker_metrics', None):
-        await asyncio.to_thread(worker_metrics.shutdown)
-        worker_metrics.server_close()
+        worker_metrics.close()
+        await worker_metrics.wait_closed()
     stop_metrics_sidecar_server()
 
 

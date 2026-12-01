@@ -1,18 +1,19 @@
 """One scrape endpoint for backend-sync's two supervised processes."""
 
+import asyncio
 import os
 import socket
-import socketserver
 from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
-from threading import Thread
 
 from prometheus_client import CollectorRegistry, REGISTRY, generate_latest, start_http_server
 from prometheus_client.metrics_core import Metric
 from prometheus_client.multiprocess import MultiProcessCollector
 from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.registry import Collector
+
+from utils.executors import cleanup_executor, run_blocking
 
 # In-flight work and configured capacity are disjoint across workers. Stock,
 # store snapshots, one-hot config, and custom collectors have one local owner.
@@ -47,20 +48,22 @@ _MAX_GAUGES = frozenset(
 )
 
 
-class WorkerMetricsHandler(socketserver.BaseRequestHandler):
-    def handle(self) -> None:
-        self.request.settimeout(1)
-        try:
-            self.request.sendall(generate_latest(REGISTRY))
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
-            pass
+async def _send_worker_metrics(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        async with asyncio.timeout(1):
+            writer.write(await run_blocking(cleanup_executor, generate_latest, REGISTRY))
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+    except (ConnectionError, TimeoutError):
+        writer.transport.abort()
+    finally:
+        writer.close()
 
 
-def start_worker_metrics(directory: str) -> socketserver.UnixStreamServer:
-    address = str(Path(directory) / f'{os.getpid()}.sock')
-    server = socketserver.UnixStreamServer(address, WorkerMetricsHandler)
-    Thread(target=server.serve_forever, name='worker-metrics', daemon=True).start()
-    return server
+async def start_worker_metrics(directory: str) -> asyncio.Server:
+    address = Path(directory) / f'{os.getpid()}.sock'
+    return await asyncio.start_unix_server(_send_worker_metrics, path=address)
 
 
 def remove_worker_socket(directory: str, pid: int) -> None:
