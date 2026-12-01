@@ -34,6 +34,8 @@ from unittest.mock import Mock
 import pytest
 
 from database import batch_pipeline_privacy
+from database.outbox import Outcome
+from database.outbox_firestore import FirestoreEnrichmentOutbox
 from tests.integration.test_sync_reprocess_emulator import loopback_only_network, store  # noqa: F401
 from utils import cloud_tasks
 from utils.batch_pipeline import enrichment
@@ -398,3 +400,23 @@ def test_invalid_redirect_topology_keeps_the_debt(outbox):
         assert row(client, uid, 'cycle') is not None
     finally:
         conversation.delete()
+
+
+def test_stale_wake_cannot_discard_the_current_obligation(outbox, monkeypatch):
+    client, uid, _ = outbox
+    client.collection('users').document(uid).collection('conversations').document('c').set({'id': 'c'})
+    reprocess.mark(uid, 'c', 'en', now=0)
+    key = reprocess.key(uid, 'c')
+    current_token = row(client, uid, 'c')['task_token']
+    _blocked_by_privacy_generation(client, uid)
+    privacy_check = Mock(wraps=batch_pipeline_privacy.assert_batch_write_allowed)
+    monkeypatch.setattr('utils.enrichment.custody.assert_batch_write_allowed', privacy_check)
+    store = FirestoreEnrichmentOutbox(client)
+
+    assert store.claim_key(key, uuid.uuid4().hex, 120, now=600) is Outcome.STALE
+    privacy_check.assert_not_called()
+    assert row(client, uid, 'c')['task_token'] == current_token
+
+    assert store.claim_key(key, current_token, 120, now=601) is Outcome.DISCARDED
+    privacy_check.assert_called_once()
+    assert row(client, uid, 'c') is None

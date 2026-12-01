@@ -47,7 +47,7 @@ SUMMARY = SimpleNamespace(structured={'overview': 'Synthetic committed summary'}
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     from database import conversations as conversations_db
 
     monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda *_args, **_kwargs: {})
@@ -1173,7 +1173,7 @@ def test_unbound_backfill_effects_keep_lane_for_repair_on_a_fresh_host(split_bin
 
 def test_not_due_wake_rearms_and_answers_200_not_due(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     reprocess.mark('u', 'c', 'en', now=time.time())  # settles 600s from now
     state_rows, tasks = state
     app = FastAPI()
@@ -1780,7 +1780,8 @@ def test_claim_contention_is_409_and_leaves_custody_untouched(rows, client, monk
     state = deepcopy(rows[0][KEY])
     monkeypatch.setenv('ENRICHMENT_DELIVERY_BUDGET_SECONDS', budget)
 
-    def contended(_row_id):
+    def contended(_row_id, *, wake_token):
+        assert wake_token == state['task_token']
         deadline = firestore_transaction_retry._retry_deadline.get()
         assert (deadline is not None) == (budget != '0')
         raise Aborted('privacy read contention')
