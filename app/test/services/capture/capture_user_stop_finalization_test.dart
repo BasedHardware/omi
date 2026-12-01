@@ -119,7 +119,7 @@ void main() {
         now: world.clock.now,
       );
       controller.installMobileStandardBatch(lane);
-      lane.onSpeech!(recording, world.clock.now());
+      lane.onSpeech!(recording, world.clock.now(), null);
       final events = <(String, String)>[];
       controller.onMobileBatchCaptureEnded = (id) => events.add(('release', id));
       controller.captureEndReporter = _RecordingEndReporter((signal) {
