@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from database.conversation_effect_fence import ConversationEffectSource
 from models.structured import Structured
 from utils.conversations import finalizer
 from utils.conversations import process_conversation as processing
@@ -77,11 +78,16 @@ def _offline_get_structured(_uid: str, _language: str, conversation: Any, *_args
 
 
 def _offline_extract_memories_canonical(
-    _uid: str, conversation: Any, *, db_client: Any, parity_capture: Any = None
+    _uid: str,
+    conversation: Any,
+    *,
+    db_client: Any,
+    parity_capture: Any = None,
+    effect_source: ConversationEffectSource | None = None,
 ) -> ConversationMemoryExtractionResult:
     """Replace the memory provider/store leaf reached only after the real fence."""
 
-    del db_client, parity_capture
+    del db_client, parity_capture, effect_source
     _record(
         {'event': 'provider_leaf', 'stage': 'memory', 'outcome': 'completed', 'conversation_id': str(conversation.id)}
     )

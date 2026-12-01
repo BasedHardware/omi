@@ -54,7 +54,7 @@ CREATED_DELIVERIES = Counter(
 )
 MEMORY_EXTRACTIONS = Counter(
     'omi_conversations_v3_memory_extractions_total',
-    'Memory extractions owed by a summary pass that ran as their own stage, by outcome',
+    'Memory extraction and redrive outcomes for work owed by a summary pass',
     ['outcome'],
 )
 STAGE_HANDOFFS = Counter(
@@ -182,6 +182,25 @@ FINISH_HELD = Counter(
     'omi_conversations_v3_finish_held_total',
     'Builder passes that kept a manual-end cut open while its own or a preceding batch transcript was pending',
 )
+
+_settle_older = None
+_settle_older_lock = Lock()
+
+
+def settle_older():
+    """Builder passes that left an older, unplaced stretch out while its recently landed speech settled (#26771).
+
+    Registered on its first use, so ``/metrics`` has no such series while no owner is on
+    CONVERSATIONS_V3_SETTLE_OLDER_OWNERS."""
+    global _settle_older
+    with _settle_older_lock:
+        if _settle_older is None:
+            _settle_older = Counter(
+                'omi_conversations_v3_settle_older_total',
+                'Builder passes that left an older, unplaced stretch out while its recently landed speech settled',
+            )
+        return _settle_older
+
 
 # One sample per first stored summary: the conversation's end (the End a person pressed, else its last
 # speech, so an automatic close includes the silence that closed it) to the summary write. Rewrites and

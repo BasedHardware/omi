@@ -3924,6 +3924,9 @@ environments:
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
               version: latest
+            CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
+              secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
+              version: '1'
             CONVERSATIONS_V3_LIVE_RECAP_COHORT:
               secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
               version: '1'
@@ -4585,6 +4588,9 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
+              secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
+              version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -4977,6 +4983,9 @@ environments:
               category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
+            BATCH_VENDOR_OVERFLOW_PRIORITIES:
+              value: fresh,recent
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -5191,6 +5200,9 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
+              secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
+              version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -5779,6 +5791,9 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
+              secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
+              version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -6311,6 +6326,9 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
+              secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
+              version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest

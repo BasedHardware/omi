@@ -1051,6 +1051,16 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     content, segment = record_identity('synthetic', 'record')
     pending = store.rows['jobs', segment]
     store.rows['conversations', 'synthetic/record'] = current
+    # Language routing must use registration's snapshot even if the live row changes.
+    current['language'] = 'de'
+    routed_languages = []
+    original_finish_route = live.native_finish_route
+
+    def finish_route(uid, snapshot):
+        routed_languages.append(snapshot.get('language'))
+        return original_finish_route(uid, snapshot)
+
+    monkeypatch.setattr(live, 'native_finish_route', finish_route)
     if barrier_change == 'before_read':
         # The reservation predates the append. No input was captured yet, so
         # admission must capture the newer revision, never its old snapshot.
@@ -1135,6 +1145,7 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
         assert ('content', 'synthetic/' + content) not in store.rows
         return
     result = await live.admit_recording(store, pending, now=1, provider_outbox_factory=lambda: outbox)
+    assert routed_languages == [language]
     assert unit_reads
     assert result == {'outcome': 'batch', 'job_id': 'bp_' + content}
     job = store.rows['jobs', segment]

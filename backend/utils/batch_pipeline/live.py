@@ -53,7 +53,7 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
-from utils.batch_pipeline.record_provider import admit_record_units
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -295,10 +295,11 @@ def retained_record_units(
     partial=False,
     decoded_tail=None,
     record_source_proof=False,
+    unit_seconds=3600,
 ) -> Generator[tuple[float, float, list[dict[str, Any]]], None, None]:
-    """Bounded one-hour units; earlier retained objects own overlapping frames."""
+    """Bounded units (one hour by default); earlier retained objects own overlapping frames."""
     trim_divergent = overlap_trim_enabled()
-    unit_frames = (UNIT_SECONDS if partial else 3600) * 16000
+    unit_frames = (UNIT_SECONDS if partial else unit_seconds) * 16000
     reference_limit = UNIT_REFERENCES if partial else MAX_REFERENCES
     allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
@@ -661,8 +662,18 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     protection = await run_blocking(db_executor, artifacts.authorize, seed)
     # These read hints belong to the encrypted worker manifest. Keep the
     # walker output for operator plans and partial continuations stable.
+    # The hint is snapshot-owned, like the binding; the fresh barrier owns Finish intent and duration.
+    finish_route = await run_blocking(
+        db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
+    )
     iterator = retained_record_units(
-        uid, conversation_id, chunks, client, artifacts.key_for_owner(uid), record_source_proof=True
+        uid,
+        conversation_id,
+        chunks,
+        client,
+        artifacts.key_for_owner(uid),
+        record_source_proof=True,
+        unit_seconds=300 if finish_route is not None else 3600,
     )
     units = []
     try:
@@ -768,6 +779,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         namespace=store.namespace,
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
+        finish_route=finish_route,
         require_artifacts=True,
         record_barrier=record_barrier,
         intake={

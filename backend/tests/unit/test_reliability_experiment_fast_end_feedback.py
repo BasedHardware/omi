@@ -505,6 +505,30 @@ async def test_outline_wait_that_runs_out_on_a_live_row_says_timeout(waiter):
     assert state == 'timeout' and found['tile_state'] == 'live'
 
 
+@pytest.mark.asyncio
+async def test_pending_summary_wait_returns_a_new_title_then_continues_waiting(waiter):
+    task = asyncio.create_task(summary_wake.wait('u', 'c', waiter.read, waiter.connected, recheck=60))
+    await asyncio.wait_for(waiter.sub.listening.wait(), 2)
+    waiter.state['row'] = stored(v3_derived=True, tile_state='writing', structured={'title': 'Trip planning'})
+    waiter.sub.messages.put_nowait({'type': 'message', 'data': 'c'})
+    found, state = await asyncio.wait_for(task, 2)
+    assert state == 'outline' and found['structured']['title'] == 'Trip planning'
+    # The already displayed title must not turn the next notes wait into a busy loop.
+    _, state = await summary_wake.wait('u', 'c', waiter.read, waiter.connected, seconds=0.05)
+    assert state == 'outline'
+
+
+def test_commit_wakes_waiters_when_title_arrives_on_an_already_writing_row(monkeypatch):
+    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
+    woken = []
+    monkeypatch.setattr(summary_wake, 'publish', lambda uid, cid: woken.append(cid))
+    row = {'id': 'c', 'tile_state': 'writing', 'structured': {'title': 'Trip planning'}}
+    summary_wake.publish_committed('u', [row], {'c': {'tile_state': 'writing'}})
+    assert woken == ['c']
+    summary_wake.publish_committed('u', [row], {'c': row})
+    assert woken == ['c']
+
+
 def test_builder_publishes_the_commit_wake_from_the_live_pass_only():
     import inspect
 
