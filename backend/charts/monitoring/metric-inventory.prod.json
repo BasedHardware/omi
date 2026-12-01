@@ -2474,9 +2474,13 @@
         "logging_googleapis_com:user_omi_pipeline_owner_drain_claim_busy",
         "omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_dead_letter_units",
-        "omi_batch_pipeline_privacy_post_window_dead_letters_total"
+        "omi_batch_pipeline_privacy_post_window_dead_letters_total",
+        "omi_conversations_v3_pendant_canary_total",
+        "omi_conversations_v3_sources_acknowledged_unplaced_total",
+        "omi_conversations_v3_sources_landed_total",
+        "omi_conversations_v3_sources_placed_total"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json. The batch privacy counter and stock gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. V3 custody metrics are declared in backend/utils/conversations/v3/metrics.py and kept by backend/deploy/cloud_run_gmp_sync.yaml. These are source declarations, not observed production series."
     }
   }
 }

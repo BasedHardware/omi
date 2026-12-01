@@ -70,7 +70,7 @@ def encrypt(data: str, uid: str) -> str:
     return base64.b64encode(encrypted_payload).decode('utf-8')
 
 
-def decrypt(encrypted_data: str, uid: str) -> str:
+def decrypt(encrypted_data: str, uid: str, *, strict: bool = False) -> str:
     """
     Decrypts a base64 encoded string using a user-specific key.
     """
@@ -91,10 +91,12 @@ def decrypt(encrypted_data: str, uid: str) -> str:
 
         return decrypted_bytes.decode('utf-8')
     except Exception as e:
+        if strict:
+            raise ValueError('decryption failed') from e
         # If decryption fails (e.g., wrong key, corrupted data), return the original encrypted data
         # to avoid data loss and to make debugging easier. In a production system, you might want
         # to log this error.
-        logger.error(f"Decryption failed for user {uid}: {e}")
+        logger.error('event=decryption_failed exception_type=%s', type(e).__name__)
         return encrypted_data
 
 

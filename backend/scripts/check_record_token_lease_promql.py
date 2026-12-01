@@ -67,6 +67,7 @@ def main():
         'tests/promql/record_token_lease.py',
         'tests/promql/firestore_cost_budget.py',
         'tests/promql/batch_privacy_dead_letter.py',
+        'tests/promql/source_custody_v3.py',
     ):
         script = backend / filename
         sys.argv = [str(script), '--promtool', str(binary)]

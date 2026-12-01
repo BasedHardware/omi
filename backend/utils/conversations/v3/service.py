@@ -802,10 +802,6 @@ async def _after_projection(
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             metrics.safe_metric(lambda: metrics.UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
-            metrics.safe_metric(
-                lambda: metrics.VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds()))
-            )
     if not derive and not on_open and live_title_enabled():
         for row in rows:
             if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
@@ -2262,6 +2258,40 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
+def _measure_source_orphans(client, now):
+    cutoff = now - timedelta(minutes=30)
+    counts = dict.fromkeys(metrics.PROTECTION_LEVELS, 0)
+    rows = (
+        client.collection_group('conversations')
+        .where(filter=FieldFilter('recording', '==', True))
+        .where(filter=FieldFilter('has_content', '==', True))
+        .where(filter=FieldFilter('v3_pending', '==', False))
+        .where(filter=FieldFilter('claims', '==', []))
+        .where(filter=FieldFilter('finished_at', '<=', cutoff))
+        .select(
+            [
+                'data_protection_level',
+                'discarded',
+                'deleted',
+                'sync_merged_into',
+                metrics.SOURCE_DISPOSITION_FIELD,
+                SPEECH_LANDED_FIELD,
+                'status',
+                'record_upload_failed',
+                'finalization_status',
+            ]
+        )
+        .stream(retry=FIRESTORE_NO_RETRY, timeout=10.0)
+    )
+    for doc in rows:
+        row = doc.to_dict() or {}
+        landed = row.get(SPEECH_LANDED_FIELD)
+        if not metrics.source_terminal(row) and (not isinstance(landed, datetime) or landed <= cutoff):
+            counts[metrics.protection_level(row)] += 1
+    for level, count in counts.items():
+        metrics.SOURCE_ORPHANS.labels(level).set(count)
+
+
 async def sweep():
     client = await run_blocking(db_executor, store.get_firestore_client)
     now = datetime.now(timezone.utc)
@@ -2395,6 +2425,12 @@ async def sweep():
     from utils.conversations.v3 import memory
 
     await memory.redrive_pending(client, now)
+    # The sweep runs every five minutes. One indexed census per hour is enough for the orphan signal.
+    if now.minute < 5:
+        try:
+            await run_blocking(db_executor, _measure_source_orphans, client, now)
+        except Exception as error:
+            logger.warning('event=v3_source_orphan_census outcome=unavailable exception_type=%s', type(error).__name__)
     return len(users)
 
 

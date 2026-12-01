@@ -604,10 +604,11 @@ def decode_stored_transcript(
         return raw_segments
     try:
         if isinstance(raw_segments, str):
-            payload = encryption.decrypt(raw_segments, uid)
-            if require_decryption and payload == raw_segments:
-                # A display fallback is not proof of successful decryption.
-                raise TranscriptSegmentsDecodeError('undecodable transcript_segments: decryption failed')
+            payload = (
+                encryption.decrypt(raw_segments, uid, strict=True)
+                if require_decryption
+                else encryption.decrypt(raw_segments, uid)
+            )
             if compressed:
                 parsed = json.loads(zlib.decompress(bytes.fromhex(payload)).decode('utf-8'))
             else:

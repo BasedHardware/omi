@@ -164,18 +164,20 @@ async def test_silent_finish_commits_one_visible_card_across_retry(strict, monke
 
 @pytest.mark.asyncio
 async def test_post_commit_latency_metric_failure_keeps_reconcile_successful(strict, monkeypatch):
-    put_recording(strict, speech(8), status='completed', landed=T0)
+    put_recording(strict, speech(4), status='completed', landed=T0)
+    strict.rows[path('r')]['v3_manual_end'] = True
     committed_at_observe = []
 
-    def fail_after_commit(*_args):
-        committed_at_observe.append(bool(derived(strict)))
+    def fail_after_commit(seconds):
+        committed_at_observe.append((bool(derived(strict)), seconds))
         raise OSError('metrics unavailable')
 
     monkeypatch.setattr(metrics.VISIBLE_LATENCY, 'observe', fail_after_commit)
     outcome = await reconcile_at(strict, monkeypatch, T0 + timedelta(minutes=30))
 
-    assert committed_at_observe == [True]
-    assert derived(strict)
+    (card,) = derived(strict)
+    assert not card.get('home_hidden'), card.get('home_hidden_reason')
+    assert committed_at_observe == [(True, 30 * 60)]
     assert outcome == 'committed'
 
 
@@ -2105,6 +2107,61 @@ def production_loader(strict, monkeypatch):
     monkeypatch.setattr(store, 'decode_row', decode)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
     return lambda uid, **kwargs: real_load(uid, firestore_client=client, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_mixed_builder_pass_preserves_unreadable_source_and_bounds_retries(strict, monkeypatch, caplog):
+    from utils.encryption import encrypt
+
+    loader = production_loader(strict, monkeypatch)
+    put_recording(strict, speech(4), status='completed', landed=T0 + timedelta(minutes=2))
+    bad_start = T0 + timedelta(hours=2)
+    strict.rows[path('bad')] = {
+        **strict.rows[path('r')],
+        'id': 'bad',
+        'started_at': bad_start,
+        'finished_at': bad_start + timedelta(minutes=2),
+        'v3_speech_landed_at': bad_start + timedelta(minutes=2),
+        'data_protection_level': 'enhanced',
+        'has_content': True,
+        'transcript_segments': 'broken encrypted payload',
+        'transcript_segments_compressed': True,
+    }
+    observed = metrics.SOURCE_UNREADABLE.labels('TranscriptSegmentsDecodeError', 'enhanced', 'compressed')
+    placed = metrics.SOURCES_PLACED.labels('omi', 'standard')
+    unreadable_before = observed._value.get()
+    placed_before = placed._value.get()
+    now = bad_start + timedelta(hours=1)
+
+    assert await reconcile_at(strict, monkeypatch, now, loader=loader) == 'committed'
+    assert strict.rows[path('r')]['claims']
+    assert strict.rows[path('r')]['v3_pending'] is False
+    assert placed._value.get() == placed_before + 1
+    bad = strict.rows[path('bad')]
+    assert bad['claims'] == []
+    assert bad['v3_pending'] is True
+    assert bad[store.SOURCE_RETRY_FIELD] == 1
+    assert bad['v3_audio_purge_pending'] is False
+    assert observed._value.get() == unreadable_before + 1
+    assert 'event=v3_source_unreadable uid_hash=' in caplog.text
+    assert UID not in caplog.text
+    assert 'broken encrypted payload' not in caplog.text
+
+    for attempt in range(2, store.SOURCE_RETRY_LIMIT + 1):
+        assert await reconcile_at(strict, monkeypatch, now + timedelta(minutes=attempt), loader=loader) == 'committed'
+        assert strict.rows[path('bad')][store.SOURCE_RETRY_FIELD] == attempt
+    assert strict.rows[path('bad')][store.SOURCE_DISPOSITION_FIELD] == 'unreadable'
+    assert strict.rows[path('bad')]['v3_pending'] is False
+    assert strict.rows[path('bad')]['v3_pending_since'] is None
+    assert await reconcile_at(strict, monkeypatch, now + timedelta(minutes=5), loader=loader) == 'committed'
+    assert observed._value.get() == unreadable_before + store.SOURCE_RETRY_LIMIT
+
+    strict.rows[path('bad')]['transcript_segments'] = encrypt(zlib.compress(json.dumps(speech(4)).encode()).hex(), UID)
+    assert store.mark_pending(UID, 'bad', firestore_client=strict)
+    assert await reconcile_at(strict, monkeypatch, now + timedelta(minutes=6), loader=loader) == 'committed'
+    assert strict.rows[path('bad')]['claims']
+    assert strict.rows[path('bad')]['v3_pending'] is False
+    assert strict.rows[path('bad')][store.SOURCE_DISPOSITION_FIELD] is None
 
 
 @pytest.mark.asyncio

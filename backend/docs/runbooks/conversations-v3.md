@@ -107,6 +107,27 @@ processing markers let the next delivery resume. Watch
 `omi_conversations_v3_reconciles_total{outcome="budget_yield"}` alongside task wall time and retry rates.
 Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass budget.
 
+## Recording custody
+
+The builder keeps a recording pending while it retries unreadable or unplaced content. After
+three unsuccessful committed passes it writes `v3_source_disposition` and stops automatic
+retries for that recording. The source and its audio remain available. Once the read or plan
+is repaired, `mark_pending` reopens the recording and resets the retry count. Verify both a
+source claim and the matching card's `v3_recording_ids` after a test recovery.
+
+Compare `omi_conversations_v3_sources_landed_total` on the writer with
+`omi_conversations_v3_sources_placed_total` on the builder by source and protection level.
+`omi_conversations_v3_source_orphans` is the builder sweep's hourly indexed metadata census of
+content-bearing recordings with explicit empty claims and pending false, older than 30 minutes.
+It excludes terminal rows and publishes only after the query completes. An unavailable query
+leaves the last observation in place. Deploy the Firestore composite index before enabling
+this view in production. `omi_conversations_v3_first_speech_to_visible_seconds` measures the
+first durable landing to the first visible builder projection, for sources with a landing clock.
+
+Set `CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256` on the writer and builder to the SHA-256 hex
+digest of the same authorized internal pendant account's UID. The canary exports only two event labels, `landed`
+and `card`. Verify both event series reach `gmp-cloud-run` before relying on its three-hour alert.
+
 ## Fewer database requests per pass
 
 Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write

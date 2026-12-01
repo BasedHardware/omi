@@ -5048,9 +5048,12 @@ def update_conversation_segments(
 
     v3_recording = [False]
     tail_language: list[str | None] = [None]
+    first_landing = [None]
+    from utils.conversations.v3 import metrics as v3_metrics
 
     @firestore.transactional
     def _write_segments(transaction):
+        first_landing[0] = None
         doc_snapshot = doc_ref.get(transaction=transaction)
         if not getattr(doc_snapshot, 'exists', False):
             return False
@@ -5260,6 +5263,9 @@ def update_conversation_segments(
                 speech = ('id', 'start', 'end', 'text')
                 if [[r.get(k) for k in speech] for r in before] != [[r.get(k) for k in speech] for r in accepted]:
                     update_payload[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                    first_landing[0] = v3_metrics.stamp_first_landing(
+                        current, update_payload, has_speech=bool(accepted), had_speech=bool(before)
+                    )
         prepared_payload = _prepare_conversation_for_write(
             update_payload,
             uid,
@@ -5301,6 +5307,8 @@ def update_conversation_segments(
             # Pre-End speech landed after this conversation was finalized. The caller queues the
             # summary rewrite; this layer stays free of enrichment imports (worker image closure).
             on_end_tail(tail_language[0])
+        if (landing := first_landing[0]) is not None:
+            v3_metrics.safe_metric(lambda: v3_metrics.source_landed(uid, landing))
         invalidate_people_stats_cache(uid)
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed
@@ -5929,6 +5937,10 @@ def assign_sync_conversation(
                 discover_live_candidates,
             )
         conversation = result[0]
+        from utils.conversations.v3 import metrics as v3_metrics
+
+        for landing in conversation.pop('_sync_v3_first_landings', []):
+            v3_metrics.safe_metric(lambda landing=landing: v3_metrics.source_landed(uid, landing))
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
         for retired_id in sorted({*output_ids, *absorbed}):
