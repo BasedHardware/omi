@@ -1,0 +1,106 @@
+{
+  "name": "stage_queues_user_end",
+  "description": "Builder stages on their own queues (rollout switch stage_queues), user End. Finish is tapped at 38 s while capturing; the provisional transcript lands 15 s later and the wake that carries the End travels on conversations-v3-user. That one task groups the account, titles the conversation and writes its summary, so nothing of it waits in the summary queue; memory extraction goes through conversations-v3-memory. The capture close also wakes the builder on the shared queue at the same instant; that background pass finds the user-ended conversation owed and sends its summary task to the user queue too (the second task there, which finds the summary written).",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "stage_queues"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        40
+      ],
+      "transcript_at": 120,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            40
+          ],
+          "every": 4,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "finish": {
+    "at": 38,
+    "fast_finish": true,
+    "provisional_latency": 15
+  },
+  "queues": {},
+  "expect": [
+    {
+      "at": 60,
+      "label": "summary_from_the_user_task",
+      "conversation_of": "@finish",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true
+    },
+    {
+      "at": 60,
+      "label": "nothing_of_the_end_on_the_summary_queue",
+      "queue": "conversations-v3-summary",
+      "created": 0
+    },
+    {
+      "at": 60,
+      "label": "end_served_by_the_user_queue",
+      "queue": "conversations-v3-user",
+      "created": 2,
+      "ran": 2
+    },
+    {
+      "at": 60,
+      "label": "memory_on_its_queue_by_then",
+      "queue": "conversations-v3-memory",
+      "created": 1,
+      "ran": 1
+    },
+    {
+      "label": "end_state",
+      "conversation_of": "@finish",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "memory_final": true,
+      "holders": 1
+    },
+    {
+      "no_hidden_with": "B"
+    }
+  ],
+  "budget": {
+    "reads": 228,
+    "writes": 65,
+    "deletes": 1,
+    "noop_writes": 5,
+    "vendor_calls": {
+      "stt": 1,
+      "llm": 8
+    },
+    "note": "Measured 2026-11-30 at the head that added it (207 reads, 59 writes, 1 delete(s), 5 no-op, 1 STT, 7 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
+  }
+}
