@@ -13851,6 +13851,15 @@ class AppLocalizationsUk extends AppLocalizations {
   String get summaryFailedTitle => 'Не вдалося підсумувати';
 
   @override
+  String get summaryProviderQuota => 'Поповніть баланс облікового запису в постачальника ШІ або перевірте квоту.';
+
+  @override
+  String get summaryProviderRateLimit => 'Ваш постачальник ШІ обмежує частоту запитів. Спробуйте пізніше.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Оновіть ключ API постачальника ШІ в налаштуваннях.';
+
+  @override
   String get summaryFailedBody => 'Під час підсумовування цієї розмови сталася помилка.';
 
   @override
@@ -16094,18 +16103,8 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Оплата за рік: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Заощадьте $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days днів безкоштовно, потім $perMonth/міс., оплата за рік: $price';
   }
 
   @override
@@ -16179,5 +16178,93 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Користуєтеся іншим пристроєм? Перегляньте всі підтримувані пристрої';
 
   @override
+  String get connectAgentChatApps => 'Чат-додатки';
+
+  @override
+  String get connectClaudeTitle => 'Підключити Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Це займе приблизно хвилину. Додайте Omi у Claude один раз, і він працюватиме на телефоні та комп’ютері.';
+
+  @override
+  String get connectClaudeStepCopy => 'Ми скопіюємо посилання на сервер Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Коли відкриється Claude, посилання буде в буфері обміну.';
+
+  @override
+  String get connectClaudeStepAdd => 'Вставте посилання в спеціальний конектор';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'У Claude відкриється форма “Add custom connector”. Назвіть її Omi та вставте посилання.';
+
+  @override
+  String get connectClaudeStepApprove => 'Натисніть Add, потім Connect і ввійдіть в Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Використайте той самий обліковий запис, що й тут, а потім поверніться. Ми автоматично перевіримо з’єднання.';
+
+  @override
+  String get connectClaudeOpen => 'Скопіювати посилання й відкрити Claude';
+
+  @override
+  String get disconnectClaude => 'Від’єднати Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Від’єднати Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude більше не зможе читати ваші спогади, розмови чи завдання в Omi.';
+
+  @override
+  String get connectAiPromptTitle => 'Додайте Omi до ШІ, яким уже користуєтеся';
+
+  @override
+  String get connectAiPromptSubtitle => 'Підключіть один раз, а потім запитуйте про свої розмови, спогади та завдання.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Одне натискання';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Приблизно хвилина';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Я не користуюся інструментами ШІ';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Якщо Claude попросить OAuth Client ID, введіть $clientId, а поле client secret залиште порожнім.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Підключитися можна будь-коли в Налаштуваннях › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor та інші';
+
+  @override
+  String get connectAiPromptGearHint => 'Підключіть ChatGPT, Claude або своїх агентів будь-коли в Налаштуваннях.';
+
+  @override
+  String get recapNotifyTitle => 'Ваш щоденний підсумок готовий';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi підсумовує ваш день: найважливіші моменти, рішення та завдання. Увімкніть сповіщення, щоб отримувати кожен підсумок одразу, щойно він буде готовий.';
+
+  @override
+  String get recapNotifyAllow => 'Увімкнути сповіщення';
+
+  @override
   String get livePreviewLiveTextReason => 'Дивіться, як ваші слова з\'являються під час розмови.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Якщо почати сьогодні, перше списання близько $date';
+  }
 }

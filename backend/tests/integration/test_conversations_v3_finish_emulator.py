@@ -271,11 +271,11 @@ def test_whole_native_completion_counts_async_empty_finish_once(owner, monkeypat
 
     assert ledger.get().to_dict()['status'] == 'completed'
     stored = source.get().to_dict()
-    assert stored['v3_manual_end_requested'] is False
-    assert stored['recording'] and not stored['discarded'] and 'v3_manual_end' not in stored
-    counter.labels.assert_called_once_with('whole_record_resolved_empty')
+    assert stored['recording'] and not stored['discarded'] and stored['v3_manual_end']
+    assert stored['v3_pending']
+    counter.labels.assert_called_once_with('whole_record_consumed')
     counter.labels.return_value.inc.assert_called_once_with()
-    enqueue.assert_not_called()
+    enqueue.assert_called_once()
 
 
 def _claimed(window_id, end, **fields):

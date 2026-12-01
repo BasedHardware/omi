@@ -13890,6 +13890,16 @@ class AppLocalizationsCa extends AppLocalizations {
   String get summaryFailedTitle => 'No s\'ha pogut resumir';
 
   @override
+  String get summaryProviderQuota => 'Recarrega el compte del teu proveïdor d’IA o comprova’n la quota.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'El teu proveïdor d’IA limita la freqüència de les sol·licituds. Torna-ho a provar més tard.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Actualitza la clau API del teu proveïdor d’IA a la configuració.';
+
+  @override
   String get summaryFailedBody => 'Alguna cosa ha anat malament en resumir aquesta conversa.';
 
   @override
@@ -16143,18 +16153,8 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Facturació anual: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Estalvia $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dies gratis, després $perMonth/mes, facturació anual de $price';
   }
 
   @override
@@ -16226,5 +16226,95 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Fas servir un altre dispositiu? Consulta tots els dispositius compatibles';
 
   @override
+  String get connectAgentChatApps => 'Aplicacions de xat';
+
+  @override
+  String get connectClaudeTitle => 'Connecta Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Trigaràs aproximadament un minut. Afegeix Omi a Claude una sola vegada i funcionarà al mòbil i a l\'ordinador.';
+
+  @override
+  String get connectClaudeStepCopy => 'Copiem l\'enllaç del servidor d\'Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'L\'enllaç serà al porta-retalls quan s\'obri Claude.';
+
+  @override
+  String get connectClaudeStepAdd => 'Enganxa\'l en un connector personalitzat';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude obrirà el formulari «Afegeix un connector personalitzat». Anomena\'l Omi i enganxa-hi l\'enllaç.';
+
+  @override
+  String get connectClaudeStepApprove => 'Toca «Afegeix» i després «Connecta», i inicia la sessió a Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Fes servir el mateix compte que aquí i torna després. Comprovarem la connexió automàticament.';
+
+  @override
+  String get connectClaudeOpen => 'Copia l\'enllaç i obre Claude';
+
+  @override
+  String get disconnectClaude => 'Desconnecta Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Vols desconnectar Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude ja no podrà llegir els teus records, converses ni tasques d\'Omi.';
+
+  @override
+  String get connectAiPromptTitle => 'Porta Omi a la IA que ja fas servir';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Connecta-la una vegada i després pregunta sobre les teves converses, records i tasques.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Un toc';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Un minut aproximadament';
+
+  @override
+  String get connectAiPromptNoAiTools => 'No faig servir eines d\'IA';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Si Claude et demana un OAuth Client ID, introdueix $clientId i deixa el secret del client en blanc.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Pots connectar-t\'hi en qualsevol moment a Configuració › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor i més';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'Connecta ChatGPT, Claude o els teus agents en qualsevol moment a Configuració.';
+
+  @override
+  String get recapNotifyTitle => 'El teu resum diari ja està a punt';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre cada resum tan bon punt estigui llest.';
+
+  @override
+  String get recapNotifyAllow => 'Activa les notificacions';
+
+  @override
   String get livePreviewLiveTextReason => 'Mira com apareixen les teves paraules mentre parles.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Si comences avui, primer càrrec cap al $date';
+  }
 }

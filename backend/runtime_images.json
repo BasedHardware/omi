@@ -601,6 +601,7 @@
       "workdir": "/app",
       "entrypoints": [
         "diarizer.batch_pipeline_runtime",
+        "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
         "scripts.record_seal_worker"
@@ -608,6 +609,7 @@
       "image_import_smoke": false,
       "smoke_entrypoints": [
         "diarizer.batch_pipeline_runtime",
+        "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
         "scripts.record_seal_worker"

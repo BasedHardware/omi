@@ -3,6 +3,7 @@
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
 
+from collections import Counter
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import logging
@@ -20,7 +21,14 @@ from database.batch_pipeline_staging import artifact_id, retire_upload_reservati
 from database import batch_pipeline_coalescing_completion as coalescing_completion
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import (
+    Priority,
+    ProjectionBinding,
+    TAIL_PRIORITY_ARM,
+    TAIL_PRIORITY_SERVED,
+    WorkItem,
+)
+from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
 from utils.batch_pipeline.provider_stt_admission import OVERFLOW_DUE_FIELD, OVERFLOW_LANGUAGE_FIELD
 from utils.batch_pipeline.result_protocol import stamp
@@ -55,6 +63,7 @@ def admit(
     intake_refusal: allowance_hold.IntakeRefusal | None = None,
     overflow_language: str | None = None,
     service_priority: int | None = None,
+    tail_capture_received_at: float | None = None,
 ) -> dict:
     """Admit one content upload atomically.
 
@@ -68,6 +77,7 @@ def admit(
     overflow threshold (``utils.batch_pipeline.overflow_pump``); it survives an allowance park.
     ``service_priority`` (experiment fresh_class_for_new_audio) is the class the GPU ring serves every
     new unit with when it is ahead of the item's own; the row keeps the item's class as ``admitted_priority``.
+    ``tail_capture_received_at`` carries the sync router's verified clock provenance.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
     # Only the GPU ring has classes to be served in; a provider-stage enqueue takes no such argument.
@@ -83,12 +93,21 @@ def admit(
     policy = policy or resolve_batch_policy(binding.owner_id)
     content_key = f'{binding.owner_id}/{binding.content_id}'
     serialized_binding = asdict(binding)
+    sync_lane = (intake or {}).get('lane')
+    sync_gpu = enqueue is None and not binding.native_record and sync_lane in ('fresh', 'backfill')
+    tail_candidate, arm = None, None
+    if sync_gpu and sync_lane == 'fresh' and tail_capture_received_at is not None:
+        tail_candidate = tail_to_promote(
+            items, received_at=tail_capture_received_at, now=now, source_aliases=source_aliases
+        )
+        if tail_candidate is not None:
+            arm = tail_arm(binding.owner_id)
     # Ordinary work must remain readable by pre-partial projection hosts
     # throughout the roll. Only partial work requires the new field/readers.
     if not binding.partial_record:
         serialized_binding.pop('partial_record')
 
-    def commit(tx):
+    def commit(tx) -> dict[str, Any]:
         created_units = 0
         if coalescing_group is not None:
             from database.batch_pipeline_coalescing import guard
@@ -206,7 +225,11 @@ def admit(
             and intake_refusal.current(tx.get(allowance_hold.OWNERS, owner_key(binding.owner_id)), time.time())
         )
         parked = 0
+        priority_assignments: Counter[tuple[str, str]] = Counter()
+        created_tail_candidate = False
         for item in items:
+            candidate = item.segment_id == tail_candidate and not park_allowance
+            promoted = candidate and arm == TAIL_PRIORITY_SERVED
             if require_artifacts:
                 key = artifact_id(item.segment_id, item.audio_uri)
                 artifact = tx.get('artifacts', key)
@@ -221,6 +244,7 @@ def admit(
                 retire_upload_reservation(artifact)
                 tx.put('artifacts', key, artifact)
             proposal = (source_aliases or {}).get(item.segment_id)
+            unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
 
@@ -230,14 +254,25 @@ def admit(
                 created = (
                     Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True, **ring)
                     if park_allowance
-                    else enqueue_item(tx, item, now, policy=admission, **ring)
+                    else enqueue_item(tx, item, now, policy=admission, **unit_ring)
                 )
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)
                     stamp(marked, 'source_reuse_version')
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
+            if created and sync_gpu and proposal is None:
+                rule = 'unit_end' if promoted else 'lane_start'
+                # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
+                # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
+                served_ring = ring if park_allowance else unit_ring
+                override = served_ring.get('service_priority')
+                assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
+                priority_assignments[rule, assigned.name.lower()] += 1
+                created_tail_candidate |= candidate
             job = tx.get('jobs', item.segment_id)
+            if created and candidate:
+                job[TAIL_PRIORITY_ARM] = arm
             if park_allowance and created and job.get('state') == allowance_hold.STATE:
                 parked += 1
             previous_binding = dict(job.get('projection_binding') or {})
@@ -295,6 +330,7 @@ def admit(
             {
                 **coalescing_completion.manifest(coalescing_group),
                 **context_fields(intake),
+                **({'end_checkpoint': intake['end_checkpoint']} if intake and intake.get('end_checkpoint') else {}),
                 'status': 'processing',
                 'job_id': binding.job_id,
                 'lane': 'batch',
@@ -318,6 +354,8 @@ def admit(
             '_admitted_seconds': sum(i.duration_seconds for i in items),
             '_reused_seconds': sum(i.duration_seconds for i in items if i.segment_id in (source_aliases or {})),
             '_created_units': created_units,
+            '_priority_assignments': priority_assignments,
+            '_created_tail_candidate': created_tail_candidate,
             '_allowance_parked': parked,
         }
 
@@ -327,6 +365,10 @@ def admit(
         upload_metrics.CREATED.labels(upload_metrics.bounded_class((intake or {}).get('upload_entitlement'))).inc(
             created_units
         )
+    for (rule, priority), count in outcome.pop('_priority_assignments', {}).items():
+        upload_metrics.PRIORITY_ASSIGNED.labels(rule, priority).inc(count)
+    if outcome.pop('_created_tail_candidate', False):
+        upload_metrics.TAIL_PRIORITY_CANDIDATES.labels(arm).inc()
     parked = outcome.pop('_allowance_parked', 0)
     if parked:
         record_decision(DispatchPath.BATCH_INTAKE, False, DispatchReason.ALLOWANCE_EXHAUSTED)

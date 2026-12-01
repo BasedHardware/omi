@@ -148,4 +148,5 @@ class TestSleepPatternRemoved:
 
     def test_precache_sem_restored(self):
         # 4 → 2 was load-shedding while the pool was full of sleepers (#7526)
-        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(4)' in _read_source('utils/other/storage.py')
+        source = _read_source('utils/other/storage.py')
+        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(backend_sync_workers.worker_budget(4))' in source

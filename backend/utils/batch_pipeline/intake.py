@@ -650,6 +650,17 @@ def _select_intake_route(
     return decision.route, provider, deferred
 
 
+def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
+    if not intake_context or not intake_context.get('end_id'):
+        return {}
+    return {
+        'end_checkpoint': {
+            'end_id': intake_context['end_id'],
+            'end_through_s': intake_context.get('audio_end_seconds'),
+        }
+    }
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -674,6 +685,7 @@ async def accept_upload(
     vendor_table: bool = True,
     sync_predecessor: bool = False,
     release: str | None = None,
+    tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
@@ -1253,6 +1265,7 @@ async def accept_upload(
                 'total_files': len(paths),
                 'total_audio_seconds': sum(item.duration_seconds for item in items),
                 'lane': lane,
+                **_end_checkpoint_metadata(intake_context),
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
                 **context_fields(intake_context),
@@ -1274,6 +1287,19 @@ async def accept_upload(
             source_aliases=source_aliases,
             packing_observations=packing_observations,
             intake_refusal=intake_refusal,
+            tail_capture_received_at=(
+                tail_capture_received_at
+                if not (
+                    provider
+                    or record_origin
+                    or decode is not None
+                    or repair_job_id
+                    or _coalescing_group
+                    or adopt
+                    or release
+                )
+                else None
+            ),
         )
         phase = 'wake'
         for row_id, wake_token in wakes.items():

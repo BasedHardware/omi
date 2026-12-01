@@ -13811,6 +13811,16 @@ class AppLocalizationsEt extends AppLocalizations {
   String get summaryFailedTitle => 'Kokkuvõtet ei õnnestunud teha';
 
   @override
+  String get summaryProviderQuota => 'Lisa oma tehisintellekti teenusepakkuja kontole krediiti või kontrolli kvooti.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Sinu tehisintellekti teenusepakkuja piirab päringute sagedust. Proovi hiljem uuesti.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Uuenda seadetes oma tehisintellekti teenusepakkuja API-võtit.';
+
+  @override
   String get summaryFailedBody => 'Selle vestluse kokkuvõtte tegemisel läks midagi valesti.';
 
   @override
@@ -16052,18 +16062,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Aastane tasu: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Säästa $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days päeva tasuta, seejärel $perMonth/kuu, aastatasu $price';
   }
 
   @override
@@ -16136,5 +16136,94 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Kasutate muud seadet? Vaadake kõiki toetatud seadmeid';
 
   @override
+  String get connectAgentChatApps => 'Vestlusrakendused';
+
+  @override
+  String get connectClaudeTitle => 'Ühenda Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'See võtab umbes minuti. Lisa Omi üks kord Claude\'i ja see töötab nii telefonis kui ka arvutis.';
+
+  @override
+  String get connectClaudeStepCopy => 'Kopeerime Omi serverilingi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Link on lõikelaual, kui Claude avaneb.';
+
+  @override
+  String get connectClaudeStepAdd => 'Kleebi see kohandatud konnektorisse';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude avaneb vormil „Lisa kohandatud konnektor“. Pane nimeks Omi ja kleebi link.';
+
+  @override
+  String get connectClaudeStepApprove => 'Puuduta „Lisa“, seejärel „Ühenda“ ja logi Omi sisse';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Kasuta sama kontot mis siin ja naase siis siia. Kontrollime ühendust automaatselt.';
+
+  @override
+  String get connectClaudeOpen => 'Kopeeri link ja ava Claude';
+
+  @override
+  String get disconnectClaude => 'Katkesta Claude\'i ühendus';
+
+  @override
+  String get disconnectClaudeQuestion => 'Katkesta Claude\'i ühendus?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude ei saa enam lugeda sinu Omi mälestusi, vestlusi ega ülesandeid.';
+
+  @override
+  String get connectAiPromptTitle => 'Too Omi tehisintellekti juurde, mida juba kasutad';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Ühenda üks kord ja küsi seejärel oma vestluste, mälestuste ja ülesannete kohta.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Ühe puudutusega';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Umbes minut';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Ma ei kasuta tehisintellekti tööriistu';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Kui Claude küsib OAuthi kliendi ID-d, sisesta $clientId ja jäta kliendi saladus tühjaks.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Saad ühenduse luua igal ajal: Seaded › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ja muud';
+
+  @override
+  String get connectAiPromptGearHint => 'Ühenda ChatGPT, Claude või oma agendid igal ajal seadetes.';
+
+  @override
+  String get recapNotifyTitle => 'Sinu päevaülevaade on valmis';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi teeb sinu päevast kokkuvõtte: olulisemad hetked, otsused ja ülesanded. Lülita teavitused sisse, et saada iga kokkuvõte kohe, kui see on valmis.';
+
+  @override
+  String get recapNotifyAllow => 'Lülita märguanded sisse';
+
+  @override
   String get livePreviewLiveTextReason => 'Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Kui alustad täna, esimene makse umbes $date';
+  }
 }

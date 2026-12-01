@@ -327,6 +327,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: SileroMobileBatchVad.load,
+      hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () async {
         final mb = await DiskSpace.getFreeDiskSpaceForPath(directory.path);
         return mb == null ? null : (mb * 1024 * 1024).round();

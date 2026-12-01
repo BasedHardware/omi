@@ -62,6 +62,18 @@ Privacy/binding/erasure checks and retention remain the
 existing authority. See the [change note](listen_pusher_pipeline/changes/2026-11-17-tiered-upload-coalescing.md)
 and [rollout/capability schema](runbooks/batch-upload-coalescing.md).
 
+## End checkpoint
+
+An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
+The ordered live frame flushes the current provider utterance and waits for the transcript
+write before returning `end_checkpoint_ack`. The next audio frame opens the successor
+recording. HTTP waits up to five seconds for live audio or thirty seconds for a sealed
+batch. Lane `pending` proceeds without waiting when the app has no receipt to expect. That lane and
+a missing receipt both leave `end_tail_pending` on the recording.
+A request with no checkpoint or lane `none` takes the existing Finish path. Set
+`END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
+See the [wire contract](listen_pusher_pipeline/changes/2026-11-30-end-checkpoint.md).
+
 ## Recording-derived conversations v3
 
 `CONVERSATIONS_V3_STAGE` defaults to `beta` (`cohort`, `beta`, `all`);
@@ -87,9 +99,10 @@ keeps `v3:true` and records a `lookup_cap` fallback). Their Home list reads lega
 shows existing `v3_derived` cards and new legacy pieces held for notes. Unknown membership
 admits and records a `feature_flags`/`v3_holdout` fallback.
 
-`CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE` defaults to `on`. Set it to `off`
-to restore classification-based hiding for derived media and recognized background
-on subsequent projections. The manual-end marker and classification remain stored.
+Finished background with uncertain wearer recognition needs 150 words in its own card.
+Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` to disable this floor.
+A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
+or privacy filters apply.
 
 `CONVERSATIONS_V3_BATCH_MANUAL_END` defaults to `on`. A user finish of an audio-only
 v3 recording (server-batch capture, no transcript yet) stores `v3_manual_end_requested` in the
@@ -6634,19 +6647,20 @@ keeps transcript-only conversations in the account-owned local WAL index.
 `/reprocess` processes the existing transcript and does not re-transcribe audio;
 mobile therefore hides the cloud re-transcription action for these recordings.
 
-### Continued iOS from-segments processing
+### Continued iOS and macOS from-segments processing
 
 `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off` and controls the
 async notes path. Release can use `shadow` with
 `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
 or `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` (default empty)
-to enable the behavior for a cohort. `serve` enables it for keyed iOS uploads.
+to enable the behavior for a cohort. `serve` enables it for keyed iOS and macOS uploads.
 The Backend revision needs CPU available between HTTP requests for the worker
 to continue after a response.
 
 The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
-An admitted keyed iOS worker keeps its existing processing claim while enrichment
-runs under a separate budget, including with the continuation rollout off. An HTTP budget cut uses
+An admitted continuation worker keeps its existing processing claim while enrichment
+runs under a separate budget. Keyed iOS workers also use a separate budget with the
+continuation rollout off. An HTTP budget cut uses
 `request_budget_exhausted`. A keyed replay that finds a live claim uses
 `from_segments_processing_in_flight` with the same retryable 503 body and
 headers in every rollout mode. A replay of a completed row returns the existing
@@ -8147,6 +8161,19 @@ There is no early-silence enablement, new wire contract or job-schema migration.
 Details and rollback custody: [worker runtime](../diarizer/batch_pipeline_runtime.md)
 and [worker contract](./batch-pipeline-worker.md).
 
+### Batch worker MPS clients
+
+A multi-process worker pod's supervisor starts one NVIDIA MPS control daemon
+before spawning its pump processes, which become MPS clients and share the L4
+concurrently instead of time-slicing it. `BATCH_PIPELINE_MPS_ENABLED` (default
+on; `false` is the kill switch) and `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`
+(default unset = no cap; e.g. `7G` per client) are worker-only env. A missing
+control binary or failed start keeps two workers time-slicing and records the
+fallback in the supervisor startup log. With MPS enabled, three workers fail
+startup unless the supervisor confirms a valid memory cap. Outputs are unchanged. Rollback:
+`kubectl set env deploy/<worker> BATCH_PIPELINE_MPS_ENABLED=false`. Change note:
+[2026-12-01 batch worker MPS](./listen_pusher_pipeline/changes/2026-12-01-batch-worker-mps.md).
+
 ### Batch worker GPU skips (speech-only diarization, short single speaker)
 
 Two switches decide whether the batch worker runs diarization on the whole
@@ -8302,6 +8329,22 @@ strict span count and speech seconds; it never includes owner IDs or content.
 Deduplicate by lane/segment reference within one release window and retain unknown
 inspections separately. Speech / valid inspections measures strict-VAD-positive
 double-empty segments even when recovery later fails; it is not ASR accuracy.
+
+### Sync upload tail GPU priority
+
+The server-only Omi flag `sync_upload_tail_gpu_priority` chooses a stable
+owner cohort at admission. `BATCH_PIPELINE_TAIL_PRIORITY_MODE` defaults to
+`serve`, so the rule decides who receives the promotion. Set the mode to
+`off` to stop new promotions. Eligible work records its arm on the admitted
+job. A promoted unit keeps its RECENT admission priority and returns to that
+class on ordinary retry or allowance release. See the
+[Release readout](listen_pusher_pipeline/changes/2026-11-30-end-unit-priority.md).
+
+At most one unit per original fresh-lane sync upload moves from RECENT to
+FRESH. The latest decoded capture end must be within 600 seconds at admission
+and no later than the server received the upload. Admission requires the
+existing device-bound capture proof and excludes clock repairs and recovery.
+The GPU scheduler uses the existing strict classes and per-owner FIFO.
 
 ### Dark batch projection follow-ups
 
@@ -10277,6 +10320,51 @@ the ordinary wait, with no early hold or fallback. A skip is logged as
 `event=batch_merge outcome=stale_head_skip` and never sets `head_wait_bypass`.
 Writers without this code keep the wait.
 [Change note](listen_pusher_pipeline/changes/2026-11-18-merge-stale-head-skip.md).
+
+### Head wait: retry timer and gone-head skip (per-account rules)
+
+Both are parts of Omi flag store rule `commit_wake`, read per owner on every
+ordered-merge commit (`config/reliability_experiments.py`,
+`merge_wait.timer_on` and `merge_wait.skip_on`); no rule or an inactive rule
+is off, and the head wait itself is unchanged. The serving scans' pace has a
+rule of its own, `batch_scan_pace`, which is one switch for every account.
+
+Retry timer: a commit attempt refused only because a ready row is still
+inside the head wait leaves the instant that wait ends
+(`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner
+(at most 4,096) and drains the owner again one to three seconds after that
+instant (timers are spread, and at most two timer drains run at once in a
+process). A timer drain that fails is tried again after 2 s and after 5 s more,
+and a drain that failed after publication gets the same timer two seconds
+later. An owner held at the projection depth gets no timer: maintenance
+re-offers it every pass, and the pass that finds it no longer held sets one.
+The commit rule is the same, so the log is what it would have been. A lost
+timer leaves the owner to ready discovery.
+
+Gone-head skip: a ready row commits without the head wait when every
+pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`
+with `available_at` later than now plus the head wait; or admitted at least
+86,400 s ago (`MERGE_GONE_HEAD_SECONDS`), still without a result, and also that
+long on its own clock: a `ready` or `retry` row due that long ago
+(`available_at`), a `leased` row whose lease expired that long ago. Old
+admission alone never makes such a row gone. A row `leased` with a live lease,
+`provider_running` or `privacy_blocked` is never gone, and neither is a
+`vendor_held` row whose `vendor_hold.redrive_at` falls within the wait or is
+missing, or a `provider_pending` row made eligible within the last day. The
+stale-head canary (`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) takes
+precedence for its listed owners, who commit through it and carry no
+`gone_head_skip`. The rows ahead are
+read once outside the commit transaction (the owner's
+33 earliest pending rows on the strict path, the 32-row fresh probe page on the
+fresh-first path; a longer backlog keeps the wait) and each passed row is read
+again inside it, so the commit locks only those rows and never the owner's
+units still in flight. The committed result row carries
+`gone_head_skip: true` and never `head_wait_bypass`; the passed rows append
+later as `late_capture`, as after an expired wait. Units of one sealed native
+recording still commit in order, and head wait off keeps strict order. A skip
+is logged as `event=batch_merge outcome=gone_head_skip` with `head_state` and
+`reason` (`dead`, `not_due`, `aged`).
+[Change note](listen_pusher_pipeline/changes/2026-12-01-merge-wait-timer-and-gone-head-skip.md).
 
 ### Staged source-frame close protocol
 

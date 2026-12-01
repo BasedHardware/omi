@@ -199,8 +199,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(_title), findsNothing);
     expect(checkout.opened, hasLength(1), reason: 'Not now buys nothing');
-    expect(_terms(tester), '7 days free, then US\$22.49/mo, billed yearly at US\$269.91',
-        reason: 'the selection is left alone');
+    expect(_terms(tester), '7 days free, then US\$269.91/year', reason: 'the selection is left alone');
 
     // Leaving the yearly checkout again does not bring the sheet back.
     await _tapCta(tester);
@@ -275,8 +274,7 @@ void main() {
     final checkout = _Checkout([PaywallCheckoutOutcome.cancelled]);
     await _open(tester, usage, checkout);
 
-    expect(_terms(tester), '7 days free, then US\$22.49/mo, billed yearly at US\$269.91',
-        reason: 'Yearly is preselected');
+    expect(_terms(tester), '7 days free, then US\$269.91/year', reason: 'Yearly is preselected');
 
     await _chooseMonthlyCard(tester);
     expect(_terms(tester), '7 days free, then US\$29.99/month');

@@ -13827,6 +13827,16 @@ class AppLocalizationsSr extends AppLocalizations {
   String get summaryFailedTitle => 'Сажимање није успело';
 
   @override
+  String get summaryProviderQuota => 'Допуните стање на налогу код свог пружаоца AI услуге или проверите квоту.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Ваш пружалац AI услуге ограничава учесталост захтева. Покушајте поново касније.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Ажурирајте API кључ свог пружаоца AI услуге у подешавањима.';
+
+  @override
   String get summaryFailedBody => 'Дошло је до грешке приликом сажимања овог разговора.';
 
   @override
@@ -16066,18 +16076,8 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Годишња наплата: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Уштедите $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дана бесплатно, затим $perMonth/мес., годишња наплата: $price';
   }
 
   @override
@@ -16151,5 +16151,94 @@ class AppLocalizationsSr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Користите други уређај? Погледајте све подржане уређаје';
 
   @override
+  String get connectAgentChatApps => 'Апликације за ћаскање';
+
+  @override
+  String get connectClaudeTitle => 'Повежи Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Траје око минут. Додајеш Omi у Claude једном, а затим ради на телефону и рачунару.';
+
+  @override
+  String get connectClaudeStepCopy => 'Копирамо везу до Omi сервера';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Веза ће бити у клипборду када се Claude отвори.';
+
+  @override
+  String get connectClaudeStepAdd => 'Налепи је у прилагођени конектор';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude отвара образац „Додај прилагођени конектор“. Назови га Omi и налепи везу.';
+
+  @override
+  String get connectClaudeStepApprove => 'Додирни Додај, затим Повежи и пријави се на Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Користи исти налог као овде, па се врати. Аутоматски ћемо проверити везу.';
+
+  @override
+  String get connectClaudeOpen => 'Копирај везу и отвори Claude';
+
+  @override
+  String get disconnectClaude => 'Прекини везу са Claude-ом';
+
+  @override
+  String get disconnectClaudeQuestion => 'Прекинути везу са Claude-ом?';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'Claude више неће моћи да приступа твојим Omi успоменама, разговорима или задацима.';
+
+  @override
+  String get connectAiPromptTitle => 'Користи Omi са AI-јем који већ користиш';
+
+  @override
+  String get connectAiPromptSubtitle => 'Повежи једном, па питај о својим разговорима, успоменама и задацима.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Један додир';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Око минут';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Не користим AI алате';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ако Claude затражи OAuth Client ID, унеси $clientId, а тајну клијента остави празном.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Можеш да се повежеш било када у Подешавањима › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor и други';
+
+  @override
+  String get connectAiPromptGearHint => 'Повежи ChatGPT, Claude или своје агенте било када у Подешавањима.';
+
+  @override
+  String get recapNotifyTitle => 'Твој дневни преглед је спреман';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi даје резиме твог дана: најважнији тренуци, одлуке и задаци. Укључи обавештења да би добио сваки резиме чим буде спреман.';
+
+  @override
+  String get recapNotifyAllow => 'Укључи обавештења';
+
+  @override
   String get livePreviewLiveTextReason => 'Гледајте како се ваше речи појављују док говорите.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ако почнете данас, прва наплата око $date';
+  }
 }

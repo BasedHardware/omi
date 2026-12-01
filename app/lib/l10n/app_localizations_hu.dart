@@ -13874,6 +13874,15 @@ class AppLocalizationsHu extends AppLocalizations {
   String get summaryFailedTitle => 'Nem sikerült összefoglalni';
 
   @override
+  String get summaryProviderQuota => 'Töltsd fel az egyenlegedet az AI-szolgáltatódnál, vagy ellenőrizd a kvótádat.';
+
+  @override
+  String get summaryProviderRateLimit => 'Az AI-szolgáltatód korlátozza a kérések gyakoriságát. Próbáld meg később.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Frissítsd az AI-szolgáltatód API-kulcsát a beállításokban.';
+
+  @override
   String get summaryFailedBody => 'Hiba történt a beszélgetés összefoglalása közben.';
 
   @override
@@ -16119,18 +16128,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Éves díj: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Takaríts meg $percent%-ot';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days nap ingyen, utána $perMonth/hó, éves díj: $price';
   }
 
   @override
@@ -16203,5 +16202,96 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Másik eszközt használsz? Nézd meg az összes támogatott eszközt';
 
   @override
+  String get connectAgentChatApps => 'Chatalkalmazások';
+
+  @override
+  String get connectClaudeTitle => 'Claude csatlakoztatása';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Körülbelül egy percet vesz igénybe. Add hozzá egyszer az Omit a Claude-hoz, és működni fog a telefonodon és a számítógépeden.';
+
+  @override
+  String get connectClaudeStepCopy => 'Lemásoljuk az Omi szerverhivatkozását';
+
+  @override
+  String get connectClaudeStepCopyBody => 'A Claude megnyitásakor a vágólapon lesz.';
+
+  @override
+  String get connectClaudeStepAdd => 'Illeszd be egy egyéni csatlakozóba';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'A Claude megnyitja az „Egyéni csatlakozó hozzáadása” űrlapot. Nevezd el Ominak, majd illeszd be a hivatkozást.';
+
+  @override
+  String get connectClaudeStepApprove => 'Koppints a Hozzáadás, majd a Csatlakozás gombra, és jelentkezz be az Omiba';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Használd ugyanazt a fiókot, mint itt az Omiban, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.';
+
+  @override
+  String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';
+
+  @override
+  String get disconnectClaude => 'Claude leválasztása';
+
+  @override
+  String get disconnectClaudeQuestion => 'Leválasztod a Claude-ot?';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'A Claude ezután nem fér hozzá az Omi-emlékeidhez, beszélgetéseidhez és feladataidhoz.';
+
+  @override
+  String get connectAiPromptTitle => 'Vidd be az Omit a már használt MI-be';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Csatlakozz egyszer, aztán kérdezz a beszélgetéseidről, emlékeidről és feladataidról.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Egy koppintás';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Kb. egy perc';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Nem használok MI-eszközöket';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ha a Claude OAuth Client ID-t kér, add meg ezt: $clientId, a Client Secret mezőt pedig hagyd üresen.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Bármikor csatlakozhatsz a Beállítások › $destination menüpontban.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor és még sok más';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'Bármikor csatlakoztasd a ChatGPT-t, a Claude-ot vagy az ügynökeidet a Beállításokban.';
+
+  @override
+  String get recapNotifyTitle => 'Elkészült a napi összefoglalód';
+
+  @override
+  String get recapNotifyBody =>
+      'Az Omi összefoglalja a napodat: a legfontosabb eseményeket, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy minden összefoglalót azonnal megkapj, amint elkészült.';
+
+  @override
+  String get recapNotifyAllow => 'Értesítések bekapcsolása';
+
+  @override
   String get livePreviewLiveTextReason => 'Nézd, ahogy a szavaid megjelennek beszéd közben.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ha ma kezded, az első terhelés kb. $date';
+  }
 }

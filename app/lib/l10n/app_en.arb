@@ -16811,6 +16811,18 @@
     "@summaryFailedTitle": {
         "description": "Heading when summarizing the conversation failed for an unknown reason."
     },
+    "summaryProviderQuota": "Top up your AI provider account or check its quota.",
+    "@summaryProviderQuota": {
+        "description": "Reprocess summary failure when the configured AI provider account is out of credit or quota."
+    },
+    "summaryProviderRateLimit": "Your AI provider is rate limiting requests. Try again later.",
+    "@summaryProviderRateLimit": {
+        "description": "Reprocess summary failure when the AI provider is rate limiting requests."
+    },
+    "summaryProviderInvalidKey": "Update your AI provider’s API key in Settings.",
+    "@summaryProviderInvalidKey": {
+        "description": "Reprocess summary failure when the AI provider rejected the API key."
+    },
     "summaryFailedBody": "Something went wrong while summarizing this conversation.",
     "@summaryFailedBody": {
         "description": "Body when summarizing the conversation failed for an unknown reason."
@@ -19779,36 +19791,12 @@
             }
         }
     },
-    "paywallTrialBilledYearlyAt": "Billed yearly at {price}",
-    "@paywallTrialBilledYearlyAt": {
-        "description": "Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.",
-        "placeholders": {
-            "price": {
-                "type": "String"
-            }
-        }
-    },
     "paywallTrialSavePercent": "Save {percent}%",
     "@paywallTrialSavePercent": {
         "description": "Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.",
         "placeholders": {
             "percent": {
                 "type": "int"
-            }
-        }
-    },
-    "paywallTrialYearlyTerms": "{days} days free, then {perMonth}/mo, billed yearly at {price}",
-    "@paywallTrialYearlyTerms": {
-        "description": "Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.",
-        "placeholders": {
-            "days": {
-                "type": "int"
-            },
-            "perMonth": {
-                "type": "String"
-            },
-            "price": {
-                "type": "String"
             }
         }
     },
@@ -19900,8 +19888,127 @@
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
     },
+    "connectAgentChatApps": "Chat Apps",
+    "@connectAgentChatApps": {
+        "description": "Settings › Connect an Agent: section header over the ChatGPT and Claude rows."
+    },
+    "connectClaudeTitle": "Connect Claude",
+    "@connectClaudeTitle": {
+        "description": "Title of the sheet that walks the user through adding Omi to Claude (the AI assistant)."
+    },
+    "connectClaudeSubtitle": "Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.",
+    "@connectClaudeSubtitle": {
+        "description": "Subtitle under 'Connect Claude' in the setup sheet."
+    },
+    "connectClaudeStepCopy": "We copy Omi's server link",
+    "@connectClaudeStepCopy": {
+        "description": "Claude setup sheet, step 1 title: the app copies Omi's MCP server URL to the clipboard."
+    },
+    "connectClaudeStepCopyBody": "It's on your clipboard when Claude opens.",
+    "@connectClaudeStepCopyBody": {
+        "description": "Claude setup sheet, step 1 body."
+    },
+    "connectClaudeStepAdd": "Paste it into a custom connector",
+    "@connectClaudeStepAdd": {
+        "description": "Claude setup sheet, step 2 title: in Claude, the user adds a custom connector and pastes the link."
+    },
+    "connectClaudeStepAddBody": "Claude opens to Add custom connector. Name it Omi and paste the link.",
+    "@connectClaudeStepAddBody": {
+        "description": "Claude setup sheet, step 2 body. 'Add custom connector' is the name of Claude's own form."
+    },
+    "connectClaudeStepApprove": "Tap Add, then Connect, and sign in to Omi",
+    "@connectClaudeStepApprove": {
+        "description": "Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels."
+    },
+    "connectClaudeStepApproveBody": "Use the same account you use here, then come back. We check the connection automatically.",
+    "@connectClaudeStepApproveBody": {
+        "description": "Claude setup sheet, step 3 body."
+    },
+    "connectClaudeOpen": "Copy Link and Open Claude",
+    "@connectClaudeOpen": {
+        "description": "Primary button in the Claude setup sheet: copies the server link and opens Claude."
+    },
+    "disconnectClaude": "Disconnect Claude",
+    "@disconnectClaude": {
+        "description": "Destructive button in the Claude sheet when Claude is already connected."
+    },
+    "disconnectClaudeQuestion": "Disconnect Claude?",
+    "@disconnectClaudeQuestion": {
+        "description": "Title of the confirmation before disconnecting Claude."
+    },
+    "disconnectClaudeMessage": "Claude will no longer be able to read your Omi memories, conversations, or tasks.",
+    "@disconnectClaudeMessage": {
+        "description": "Body of the confirmation before disconnecting Claude."
+    },
+    "connectAiPromptTitle": "Bring Omi into the AI you already use",
+    "@connectAiPromptTitle": {
+        "description": "Title of a one-time full-screen page shown on Home after the first day, inviting the user to connect Omi to ChatGPT, Claude or another AI agent."
+    },
+    "connectAiPromptSubtitle": "Connect once, then ask about your conversations, memories, and tasks.",
+    "@connectAiPromptSubtitle": {
+        "description": "Subtitle under 'Bring Omi into the AI you already use'."
+    },
+    "connectAiPromptChatGptDetail": "One tap",
+    "@connectAiPromptChatGptDetail": {
+        "description": "Detail line under the ChatGPT row on the connect page: how long connecting takes."
+    },
+    "connectAiPromptClaudeDetail": "About a minute",
+    "@connectAiPromptClaudeDetail": {
+        "description": "Detail line under the Claude row on the connect page: how long connecting takes."
+    },
+    "connectAiPromptNoAiTools": "I Don't Use AI Tools",
+    "@connectAiPromptNoAiTools": {
+        "description": "Button at the bottom of the connect page for users who do not use AI tools; closes the page."
+    },
+    "connectClaudeClientIdHint": "If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.",
+    "@connectClaudeClientIdHint": {
+        "description": "Small note in the Claude setup sheet. {clientId} is a technical identifier like 'omi-claude-prod'.",
+        "placeholders": {
+            "clientId": {
+                "type": "String"
+            }
+        }
+    },
+    "connectAiPromptSettingsHint": "You can connect anytime in Settings › {destination}.",
+    "@connectAiPromptSettingsHint": {
+        "description": "Toast after the user closes the connect page with the X. {destination} is the Settings row name 'Connect an Agent'.",
+        "placeholders": {
+            "destination": {
+                "type": "String"
+            }
+        }
+    },
+    "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor, and more",
+    "@connectAgentOtherAgentDetail": {
+        "description": "Subtitle under the 'Other Agent' row in the list of AI agents: examples of agents it covers (product names, keep as is)."
+    },
+    "connectAiPromptGearHint": "Connect ChatGPT, Claude, or your agents anytime in Settings.",
+    "@connectAiPromptGearHint": {
+        "description": "Callout pointing at the Settings gear on Home, shown after the user closes the 'connect your AI' page. Product names, keep as is."
+    },
+    "recapNotifyTitle": "Your daily recap is ready",
+    "@recapNotifyTitle": {
+        "description": "Title of a sheet on Home that shows the user's latest daily recap (an evening summary of their day) and asks to turn on notifications."
+    },
+    "recapNotifyBody": "Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get each recap the moment it's ready.",
+    "@recapNotifyBody": {
+        "description": "Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications. The recap time is user-configurable, so no time of day is named. Use the same informal second person as the app's other strings."
+    },
+    "recapNotifyAllow": "Turn On Notifications",
+    "@recapNotifyAllow": {
+        "description": "Primary button on the daily recap sheet; shows the system notification permission prompt."
+    },
     "livePreviewLiveTextReason": "See your words appear as you talk.",
     "@livePreviewLiveTextReason": {
         "description": "Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi."
+    },
+    "paywallTrialFirstChargeOn": "If you start today, first charge around {date}",
+    "@paywallTrialFirstChargeOn": {
+        "description": "Trial paywall, beside Start Free Trial at the largest text sizes: an estimate of the first charge date if the reader starts the free trial today, in the reader's locale",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }

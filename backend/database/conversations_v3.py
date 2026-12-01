@@ -342,13 +342,13 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
 
 
 def speech_moved(recording, current):
-    """True when a loaded source recording changed only by receiving more speech."""
+    """Permit append races except on exact-input plans, including sealed silent Finish cards."""
     fence = recording.get('_v3_fence')
     return bool(
         fence is not None
         and current
         and not recording.get('_v3_derive')
-        # A live re-derive replans sealed sources only; any change during its pass is a conflict.
+        and not (recording.get('v3_manual_end') and not recording.get('transcript_segments'))
         and not recording.get('_v3_rederive_live')
         and not recording.get('deleted')
         and not recording.get('sync_merged_into')
