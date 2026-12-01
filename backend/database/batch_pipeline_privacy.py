@@ -88,6 +88,14 @@ def privacy_owner_key(uid: str) -> str:
     return hashlib.sha256(uid.encode()).hexdigest()
 
 
+def _assert_active_account(marker) -> None:
+    status = normalize_account_deletion_status(
+        marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+    )
+    if account_deletion_blocks_access(status):
+        raise BatchPrivacyBlocked('account_deleted')
+
+
 def matches_live_privacy_version(client: Any, uid: str, generation: int, version: tuple) -> bool:
     """The same writer fence and rollout admission used by the id-set memo."""
     if not lever_enabled('bpp_generation_memo', uid) or lever_percent('privacy_checks_shadow') != 0 or ttl_disabled():
@@ -445,6 +453,13 @@ def _assert_batch_write_allowed_memo(
                 read_budget=read_budget,
                 verified_out=verified_out,
             )
+        # Legacy deletion writers may leave the memo token unchanged. Enroll
+        # the live marker before any session, process or shared memo can allow.
+        deletion_ref = client.collection('account_deletions').document(uid)
+        deletion_snapshot = metrics.read_snapshot(
+            'batch', deletion_ref, transaction=transaction, read_budget=read_budget
+        )
+        _assert_active_account(deletion_snapshot)
         # GAPIC transport retries may replay an already-prepared random token
         # after another writer. The server revision prevents that ABA: replay
         # commits get a new update_time, including deletion/recreation. Keep
@@ -539,6 +554,7 @@ def _assert_batch_write_allowed_memo(
             snapshots=snapshots,
             conversation_created_at_out=conversation_created_at_out,
             privacy_snapshot=snapshot,
+            deletion_snapshot=deletion_snapshot,
             read_budget=read_budget,
             walk_out=walk_out,
             verified_out=verified_out,
@@ -763,6 +779,7 @@ def _assert_batch_write_allowed_live(
     conversation_created_at_out: dict[str, Any] | None = None,
     read_budget=None,
     privacy_snapshot: Any = None,
+    deletion_snapshot: Any = None,
     walk_out: dict | None = None,
     verified_out: set | None = None,
     live_version_out: list | None = None,
@@ -798,12 +815,9 @@ def _assert_batch_write_allowed_live(
 
     # Legacy marker writers can commit without rotating the memo token.
     # Enroll the marker itself in this transaction's conflict set.
-    marker = live_read(client.collection('account_deletions').document(uid))
-    status = normalize_account_deletion_status(
-        marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
-    )
-    if account_deletion_blocks_access(status):
-        raise BatchPrivacyBlocked('account_deleted')
+    if deletion_snapshot is None:
+        deletion_snapshot = live_read(client.collection('account_deletions').document(uid))
+    _assert_active_account(deletion_snapshot)
     user = client.collection('users').document(uid)
     snapshot = read(user)
     data = snapshot.to_dict() or {}

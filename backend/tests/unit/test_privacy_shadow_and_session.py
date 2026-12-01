@@ -98,7 +98,7 @@ def test_shared_owner_decision_saves_walk_across_client_instances(shared_owner_w
     other._database_string = db._database_string
     reads.clear()
     assert check(other, shared_owner_cache=True) == 7
-    assert reads == [TOKEN]
+    assert reads == [TOKEN, ('account_deletions', UID)]
 
     # The same opaque token may be replayed, but the server revision changes.
     revision[0] += timedelta(seconds=1)

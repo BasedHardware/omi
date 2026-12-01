@@ -20,6 +20,7 @@ from utils.executors import db_executor, run_blocking
 
 UID = 'wq26-owner'
 TOKEN_PATH = ('batch_pipeline_privacy', privacy.privacy_owner_key(UID))
+MARKER_PATH = ('account_deletions', UID)
 SOURCE_PATH = ('users', UID, 'conversations', 'source')
 
 
@@ -72,7 +73,7 @@ def check(db, ids=('source',), generation=7, **kwargs):
     )
 
 
-def test_real_store_transactions_100_to_24_and_retry_scope_reset(monkeypatch, reads):
+def test_real_store_transactions_100_to_43_and_retry_scope_reset(monkeypatch, reads):
     enabled(monkeypatch)
     db = database()
     store = storage.FirestoreStore('batch_pipeline_dev', firestore_client=db)
@@ -80,14 +81,15 @@ def test_real_store_transactions_100_to_24_and_retry_scope_reset(monkeypatch, re
         for _ in range(20):
             assert store.run(lambda view: view.check_privacy(UID, ['source'], 7)) == 7
         assert len(db.transactions) == 20
-        assert len(reads) == 24
+        assert len(reads) == 43
         assert Counter(reads)[TOKEN_PATH] == 20
+        assert Counter(reads)[MARKER_PATH] == 20
         attempt.reset()
         assert store.run(lambda view: view.check_privacy(UID, ['source'], 7)) == 7
-        assert len(reads) == 29
+        assert len(reads) == 48
     with batch_privacy_attempt():
         assert store.run(lambda view: view.check_privacy(UID, ['source'], 7)) == 7
-    assert len(reads) == 34
+    assert len(reads) == 53
     assert current_attempt() is None
 
 
@@ -127,7 +129,7 @@ def test_actual_sync_durable_status_path_counts_and_identical_results(monkeypatc
         assert all(value and value['status'] == 'completed' for value in outputs)
         counts.append(len(reads))
         results.append(json.dumps(outputs, sort_keys=True))
-    assert counts == [120, 44]  # 20 unchanged ledger reads, privacy 100 -> 24.
+    assert counts == [120, 63]  # 20 unchanged ledger reads, privacy 100 -> 43.
     assert results[0] == results[1]
 
 
@@ -201,7 +203,7 @@ def test_changed_token_new_source_redirect_owner_and_plane(monkeypatch, reads):
         check(db)
         assert len(reads) == 12
         check(db)
-        assert len(reads) == 13
+        assert len(reads) == 14
         db.rows[('users', UID, 'deleted_conversations', 'new')] = {}
         with pytest.raises(privacy.BatchPrivacyBlocked, match='conversation_deleted'):
             check(db, ids=('source', 'new'))
@@ -361,9 +363,9 @@ async def test_attempt_decorator_propagates_to_real_executor_and_retry_starts_co
     with pytest.raises(RuntimeError, match='retry job'):
         await job(fail=True)
     assert current_attempt() is None
-    assert len(reads) == 6
+    assert len(reads) == 7
     await job()
-    assert len(reads) == 12 and scopes[0] is not scopes[1]
+    assert len(reads) == 14 and scopes[0] is not scopes[1]
     # A captured executor context cannot keep using an ended attempt.
     assert scopes[0].get((db, UID, frozenset(['source'])), 'a' * 32) is None
 
@@ -460,8 +462,8 @@ def test_actual_artifact_authorize_path_read_counts_and_exact_off_order(monkeypa
                 * 20
             )
     assert results[0] == results[1]
-    # Every call still reads the live protection level. Full-row consumers never hit.
-    assert counts == ([100, 100] if export_snapshots else [100, 44])
+    # The artifact check reads the protection level separately on memo hits.
+    assert counts == ([100, 100] if export_snapshots else [100, 63])
 
 
 @pytest.mark.parametrize('export_snapshots', [False, True])
@@ -501,7 +503,7 @@ def test_absent_cloud_sync_consent_matches_main_default_and_explicit_opt_out_den
     with batch_privacy_attempt():
         assert check(db) == 7
         assert check(db) == 7
-        assert len(reads) == (6 if on else 10)
+        assert len(reads) == (7 if on else 10)
         # Model the atomic consent write + token rotation; emulator coverage
         # below verifies the actual SDK writer rather than this fixture seam.
         db.rows[('users', UID)]['private_cloud_sync_enabled'] = False
@@ -542,7 +544,7 @@ def test_real_store_transaction_retries_revalidate_token_and_deny(monkeypatch, r
 @pytest.mark.asyncio
 @pytest.mark.parametrize('entrypoint', ['reconcile', 'record_drain', 'followup'])
 @pytest.mark.parametrize('mutation', [None, 'deletion', 'privacy_flip'])
-async def test_serving_attempt_second_commit_reads_only_token_and_mutations_block(
+async def test_serving_attempt_second_commit_reads_token_and_marker_and_mutations_block(
     monkeypatch, reads, entrypoint, mutation
 ):
     enabled(monkeypatch)
@@ -584,7 +586,7 @@ async def test_serving_attempt_second_commit_reads_only_token_and_mutations_bloc
                 assert reads[0] == TOKEN_PATH
             else:
                 store.run(lambda tx: tx.put('jobs', 'second', job))
-                assert reads == [TOKEN_PATH]  # Real transaction-bound token read.
+                assert reads == [TOKEN_PATH, MARKER_PATH]
                 assert db.rows[('batch_pipeline_dev_jobs', 'second')] == job
         except BaseException as error:
             failures.append(error)

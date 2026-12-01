@@ -67,7 +67,7 @@ def test_tokenless_owner_is_counted_and_scheduled_then_becomes_memo_eligible(wor
         walked = len(reads)
         reads.clear()
         assert check(db) == 0
-    assert walked == 5 and reads == [TOKEN]  # second decision certified by the token alone
+    assert walked == 5 and reads == [TOKEN, ('account_deletions', UID)]
 
 
 def test_minter_never_writes_blocked_purging_or_already_tokened_owners(world):
