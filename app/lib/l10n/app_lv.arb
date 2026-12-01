@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Atļaut atrašanās vietu",
     "pairingConnecting": "Savienojas…",
     "consentPromiseEncrypted": "Šifrēti pārsūtīšanas un glabāšanas laikā.",
-    "paywallTrialYearlyTerms": "{days} dienas bez maksas, pēc tam {perMonth}/mēn., gada maksa: {price}",
     "deviceUploadingQueue": "Augšupielādē {duration}",
     "voiceProfileRecordingInProgress": "Omi pašlaik ieraksta sarunu. Vispirms pabeidziet to, pēc tam atgriezieties, lai mācītu Omi savu balsi.",
     "speakerClipStop": "Apturēt fragmentu",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Klausās caur jūsu tālruni",
     "pairingPickerClosed": "Savienošanas logs tika aizvērts.",
     "syncCardNoNewRecordings": "Nav jaunu ierakstu, ko sinhronizēt",
-    "paywallTrialBilledYearlyAt": "Gada maksa: {price}",
     "permissionPrimingLocationTitle": "Atcerieties, kur viss notika",
     "firstMemoryFreeTalkTitle": "Pastāstiet Omi par savu nedēļu",
     "localAudioKeepRecentConfirmTitle": "Saglabāt tikai pēdējās 7 dienas?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Ieslēdziet Bluetooth un turiet Omi tieši blakus tālrunim.",
     "pairingHelpRestart": "Izslēdziet un atkal ieslēdziet Omi, pēc tam mēģiniet vēlreiz.",
     "pairingHelpOtherDevices": "Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces",
-    "livePreviewLiveTextReason": "Vērojiet, kā jūsu vārdi parādās, kamēr runājat."
+    "livePreviewLiveTextReason": "Vērojiet, kā jūsu vārdi parādās, kamēr runājat.",
+    "paywallTrialFirstChargeOn": "Ja sāksiet šodien, pirmais maksājums ap {date}"
 }

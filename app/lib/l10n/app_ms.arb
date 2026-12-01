@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Benarkan lokasi",
     "pairingConnecting": "Menyambung…",
     "consentPromiseEncrypted": "Disulitkan semasa dihantar dan disimpan.",
-    "paywallTrialYearlyTerms": "{days} hari percuma, kemudian {perMonth}/bln., caj tahunan {price}",
     "deviceUploadingQueue": "{duration} sedang dimuat naik",
     "voiceProfileRecordingInProgress": "Omi sedang merakam perbualan sekarang. Selesaikannya dahulu, kemudian kembali untuk mengajar Omi suara anda.",
     "speakerClipStop": "Hentikan klip",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Mendengar melalui telefon anda",
     "pairingPickerClosed": "Tetingkap pemasangan ditutup.",
     "syncCardNoNewRecordings": "Tiada rakaman baharu untuk disegerakkan",
-    "paywallTrialBilledYearlyAt": "Caj tahunan: {price}",
     "permissionPrimingLocationTitle": "Ingat tempat sesuatu berlaku",
     "firstMemoryFreeTalkTitle": "Ceritakan minggu anda kepada Omi",
     "localAudioKeepRecentConfirmTitle": "Simpan 7 hari terakhir sahaja?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Hidupkan Bluetooth dan letakkan Omi betul-betul di sebelah telefon.",
     "pairingHelpRestart": "Matikan dan hidupkan semula Omi, kemudian cuba lagi.",
     "pairingHelpOtherDevices": "Menggunakan peranti lain? Lihat semua peranti yang disokong",
-    "livePreviewLiveTextReason": "Lihat perkataan anda muncul semasa anda bercakap."
+    "livePreviewLiveTextReason": "Lihat perkataan anda muncul semasa anda bercakap.",
+    "paywallTrialFirstChargeOn": "Jika mula hari ini, caj pertama sekitar {date}"
 }

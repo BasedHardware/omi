@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "อนุญาตตำแหน่ง",
     "pairingConnecting": "กำลังเชื่อมต่อ…",
     "consentPromiseEncrypted": "เข้ารหัสทั้งระหว่างส่งและขณะจัดเก็บ",
-    "paywallTrialYearlyTerms": "ใช้ฟรี {days} วัน จากนั้น {perMonth}/เดือน เรียกเก็บเงินรายปี {price}",
     "deviceUploadingQueue": "กำลังอัปโหลด {duration}",
     "voiceProfileRecordingInProgress": "Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ โปรดบันทึกให้เสร็จก่อน แล้วค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ",
     "speakerClipStop": "หยุดคลิป",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "กำลังฟังผ่านโทรศัพท์ของคุณ",
     "pairingPickerClosed": "ปิดหน้าต่างจับคู่แล้ว",
     "syncCardNoNewRecordings": "ไม่มีการบันทึกใหม่ให้ซิงค์",
-    "paywallTrialBilledYearlyAt": "เรียกเก็บเงินรายปี {price}",
     "permissionPrimingLocationTitle": "จำได้ว่าเรื่องต่าง ๆ เกิดขึ้นที่ไหน",
     "firstMemoryFreeTalkTitle": "เล่าเรื่องสัปดาห์นี้ให้ Omi ฟัง",
     "localAudioKeepRecentConfirmTitle": "เก็บไว้เฉพาะ 7 วันล่าสุดหรือไม่?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "วาง Omi ไว้ข้างโทรศัพท์และเปิดบลูทูธไว้",
     "pairingHelpRestart": "ปิดแล้วเปิด Omi อีกครั้ง จากนั้นลองใหม่",
     "pairingHelpOtherDevices": "ใช้อุปกรณ์อื่นอยู่ใช่ไหม? ดูอุปกรณ์ที่รองรับทั้งหมด",
-    "livePreviewLiveTextReason": "เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด"
+    "livePreviewLiveTextReason": "เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด",
+    "paywallTrialFirstChargeOn": "หากเริ่มวันนี้ เรียกเก็บเงินครั้งแรกราว {date}"
 }

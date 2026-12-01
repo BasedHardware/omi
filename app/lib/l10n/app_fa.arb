@@ -12307,7 +12307,6 @@
     "firstMemoryKeepTalking": "به صحبت ادامه دهید…",
     "pairingPickerClosed": "پنجره جفت‌سازی بسته شد.",
     "syncCardNoNewRecordings": "ضبط جدیدی برای همگام‌سازی نیست",
-    "paywallTrialBilledYearlyAt": "پرداخت سالانه: {price}",
     "localAudioKeepRecentConfirmTitle": "فقط ۷ روز اخیر نگه داشته شود؟",
     "pairingSetupFailed": "راه‌اندازی کامل نشد. دستگاه را نزدیک گوشی‌تان نگه دارید و دوباره تلاش کنید.",
     "consentPromiseOpenSource": "Omi متن‌باز است، پس همه می‌توانند ببینند چه کاری انجام می‌دهد.",
@@ -12334,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "بارگذاری نشد",
     "firstMemoryFreeTalkPhone": "فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.",
     "consentPromiseEncrypted": "داده‌ها هنگام انتقال و ذخیره‌سازی رمزگذاری می‌شوند.",
-    "paywallTrialYearlyTerms": "{days} روز رایگان، سپس {perMonth}/ماه، با پرداخت سالانه {price}",
     "deviceUploadingQueue": "در حال بارگذاری {duration}",
     "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. ابتدا آن را تمام کنید و بعد برای آموزش صدایتان به Omi برگردید.",
     "speakerClipStop": "توقف کلیپ",
@@ -12383,5 +12381,6 @@
     "pairingHelpKeepClose": "Omi را درست کنار تلفنتان نگه دارید و بلوتوث را روشن کنید.",
     "pairingHelpRestart": "Omi را خاموش و دوباره روشن کنید، سپس دوباره تلاش کنید.",
     "pairingHelpOtherDevices": "از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید",
-    "livePreviewLiveTextReason": "ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند."
+    "livePreviewLiveTextReason": "ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند.",
+    "paywallTrialFirstChargeOn": "اگر امروز شروع کنید، اولین پرداخت حدود {date}"
 }

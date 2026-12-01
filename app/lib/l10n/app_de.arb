@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Standort erlauben",
     "pairingConnecting": "Verbindung wird hergestellt…",
     "consentPromiseEncrypted": "Bei der Übertragung und Speicherung verschlüsselt.",
-    "paywallTrialYearlyTerms": "{days} Tage kostenlos, danach {perMonth}/Mon., jährliche Abrechnung: {price}",
     "deviceUploadingQueue": "{duration} wird hochgeladen",
     "voiceProfileRecordingInProgress": "Omi nimmt gerade eine Unterhaltung auf. Beende sie zuerst und komm dann zurück, um Omi deine Stimme beizubringen.",
     "speakerClipStop": "Clip stoppen",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Hört über dein Smartphone",
     "pairingPickerClosed": "Das Kopplungsfenster wurde geschlossen.",
     "syncCardNoNewRecordings": "Keine neuen Aufnahmen zum Synchronisieren",
-    "paywallTrialBilledYearlyAt": "Jährliche Abrechnung: {price}",
     "permissionPrimingLocationTitle": "Behalte im Kopf, wo etwas passiert ist",
     "firstMemoryFreeTalkTitle": "Erzähl Omi von deiner Woche",
     "localAudioKeepRecentConfirmTitle": "Nur die letzten 7 Tage behalten?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Halte Omi direkt neben dein Smartphone und schalte Bluetooth ein.",
     "pairingHelpRestart": "Schalte Omi aus und wieder ein. Versuche es dann erneut.",
     "pairingHelpOtherDevices": "Verwendest du ein anderes Gerät? Alle unterstützten Geräte ansehen",
-    "livePreviewLiveTextReason": "Sehen Sie, wie Ihre Wörter erscheinen, während Sie sprechen."
+    "livePreviewLiveTextReason": "Sehen Sie, wie Ihre Wörter erscheinen, während Sie sprechen.",
+    "paywallTrialFirstChargeOn": "Wenn du heute startest, erste Abbuchung um den {date}"
 }

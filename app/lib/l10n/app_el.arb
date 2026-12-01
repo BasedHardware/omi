@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Να επιτρέπεται η τοποθεσία",
     "pairingConnecting": "Σύνδεση…",
     "consentPromiseEncrypted": "Κρυπτογραφούνται κατά τη μεταφορά και την αποθήκευση.",
-    "paywallTrialYearlyTerms": "{days} ημέρες δωρεάν, μετά {perMonth}/μήνα, ετήσια χρέωση {price}",
     "deviceUploadingQueue": "Μεταφόρτωση {duration}",
     "voiceProfileRecordingInProgress": "Το Omi καταγράφει μια συνομιλία αυτή τη στιγμή. Ολοκλήρωσέ την πρώτα και μετά επέστρεψε για να μάθεις στο Omi τη φωνή σου.",
     "speakerClipStop": "Διακοπή αποσπάσματος",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Ακούει μέσω του τηλεφώνου σου",
     "pairingPickerClosed": "Το παράθυρο σύζευξης έκλεισε.",
     "syncCardNoNewRecordings": "Δεν υπάρχουν νέες ηχογραφήσεις για συγχρονισμό",
-    "paywallTrialBilledYearlyAt": "Ετήσια χρέωση: {price}",
     "permissionPrimingLocationTitle": "Θυμήσου πού συνέβησαν τα πράγματα",
     "firstMemoryFreeTalkTitle": "Πες στο Omi πώς ήταν η εβδομάδα σου",
     "localAudioKeepRecentConfirmTitle": "Να διατηρηθούν μόνο οι τελευταίες 7 ημέρες;",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Κρατήστε το Omi ακριβώς δίπλα στο τηλέφωνό σας και ενεργοποιήστε το Bluetooth.",
     "pairingHelpRestart": "Απενεργοποιήστε και ενεργοποιήστε ξανά το Omi και μετά δοκιμάστε ξανά.",
     "pairingHelpOtherDevices": "Χρησιμοποιείτε άλλη συσκευή; Δείτε όλες τις υποστηριζόμενες συσκευές",
-    "livePreviewLiveTextReason": "Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε."
+    "livePreviewLiveTextReason": "Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε.",
+    "paywallTrialFirstChargeOn": "Αν ξεκινήσετε σήμερα, πρώτη χρέωση περίπου {date}"
 }

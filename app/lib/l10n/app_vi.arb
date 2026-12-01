@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Cho phép vị trí",
     "pairingConnecting": "Đang kết nối…",
     "consentPromiseEncrypted": "Được mã hóa khi truyền và khi lưu trữ.",
-    "paywallTrialYearlyTerms": "Dùng miễn phí {days} ngày, sau đó {perMonth}/tháng, tính phí hằng năm là {price}",
     "deviceUploadingQueue": "Đang tải lên {duration}",
     "voiceProfileRecordingInProgress": "Omi đang ghi âm một cuộc trò chuyện. Hãy kết thúc trước rồi quay lại để dạy Omi giọng nói của bạn.",
     "speakerClipStop": "Dừng đoạn ghi âm",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Đang nghe qua điện thoại",
     "pairingPickerClosed": "Đã đóng cửa sổ ghép nối.",
     "syncCardNoNewRecordings": "Không có bản ghi âm mới cần đồng bộ",
-    "paywallTrialBilledYearlyAt": "Được tính phí hằng năm là {price}",
     "permissionPrimingLocationTitle": "Ghi nhớ nơi mọi việc diễn ra",
     "firstMemoryFreeTalkTitle": "Kể cho Omi nghe về tuần của bạn",
     "localAudioKeepRecentConfirmTitle": "Chỉ giữ 7 ngày gần nhất?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Đặt Omi ngay cạnh điện thoại và bật Bluetooth.",
     "pairingHelpRestart": "Tắt rồi bật lại Omi, sau đó thử lại.",
     "pairingHelpOtherDevices": "Bạn đang dùng thiết bị khác? Xem tất cả thiết bị được hỗ trợ",
-    "livePreviewLiveTextReason": "Xem các từ của bạn xuất hiện khi bạn nói."
+    "livePreviewLiveTextReason": "Xem các từ của bạn xuất hiện khi bạn nói.",
+    "paywallTrialFirstChargeOn": "Nếu bắt đầu hôm nay, thu phí lần đầu khoảng {date}"
 }

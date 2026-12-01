@@ -16062,18 +16062,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Aastane tasu: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Säästa $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days päeva tasuta, seejärel $perMonth/kuu, aastatasu $price';
   }
 
   @override
@@ -16147,4 +16137,9 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Kui alustad täna, esimene makse umbes $date';
+  }
 }

@@ -12307,7 +12307,6 @@
     "firstMemoryKeepTalking": "Працягвайце гаварыць…",
     "pairingPickerClosed": "Акно спалучэння закрыта.",
     "syncCardNoNewRecordings": "Няма новых запісаў для сінхранізацыі",
-    "paywallTrialBilledYearlyAt": "Аплата за год: {price}",
     "localAudioKeepRecentConfirmTitle": "Захоўваць толькі апошнія 7 дзён?",
     "pairingSetupFailed": "Не ўдалося завяршыць наладжванне. Трымайце прыладу побач з тэлефонам і паспрабуйце яшчэ раз.",
     "consentPromiseOpenSource": "Omi мае адкрыты зыходны код, таму кожны можа праверыць, як ён працуе.",
@@ -12334,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Не ўдалося загрузіць",
     "firstMemoryFreeTalkPhone": "Проста гаварыце. Пакуль Omi слухае праз ваш тэлефон.",
     "consentPromiseEncrypted": "Шыфруюцца пры перадачы і захоўванні.",
-    "paywallTrialYearlyTerms": "{days} дзён бясплатна, затым {perMonth}/мес., аплата за год — {price}",
     "deviceUploadingQueue": "Загружаецца {duration}",
     "voiceProfileRecordingInProgress": "Omi зараз запісвае размову. Спачатку завяршыце яе, а потым вярніцеся, каб навучыць Omi вашаму голасу.",
     "speakerClipStop": "Спыніць фрагмент",
@@ -12383,5 +12381,6 @@
     "pairingHelpKeepClose": "Трымайце Omi зусім побач з тэлефонам і ўключыце Bluetooth.",
     "pairingHelpRestart": "Выключыце і зноў уключыце Omi, а затым паспрабуйце яшчэ раз.",
     "pairingHelpOtherDevices": "Карыстаецеся іншай прыладай? Паглядзіце ўсе прылады з падтрымкай",
-    "livePreviewLiveTextReason": "Глядзіце, як вашы словы з'яўляюцца падчас размовы."
+    "livePreviewLiveTextReason": "Глядзіце, як вашы словы з'яўляюцца падчас размовы.",
+    "paywallTrialFirstChargeOn": "Калі пачаць сёння, першае спісанне каля {date}"
 }

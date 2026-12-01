@@ -16122,18 +16122,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Списывается раз в год: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Экономия $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дней бесплатно, затем $perMonth/мес., списание раз в год: $price';
   }
 
   @override
@@ -16208,4 +16198,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Смотрите, как ваши слова появляются во время разговора.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Если начать сегодня, первое списание около $date';
+  }
 }

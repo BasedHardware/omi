@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Locatie toestaan",
     "pairingConnecting": "Verbinden…",
     "consentPromiseEncrypted": "Versleuteld tijdens verzending en opslag.",
-    "paywallTrialYearlyTerms": "{days} dagen gratis, daarna {perMonth}/mnd, jaarlijks gefactureerd voor {price}",
     "deviceUploadingQueue": "{duration} wordt geüpload",
     "voiceProfileRecordingInProgress": "Omi neemt momenteel een gesprek op. Rond dat eerst af en kom daarna terug om Omi je stem te leren.",
     "speakerClipStop": "Fragment stoppen",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Luistert via je telefoon",
     "pairingPickerClosed": "Het koppelvenster is gesloten.",
     "syncCardNoNewRecordings": "Geen nieuwe opnamen om te synchroniseren",
-    "paywallTrialBilledYearlyAt": "Jaarlijks gefactureerd voor {price}",
     "permissionPrimingLocationTitle": "Onthoud waar dingen zijn gebeurd",
     "firstMemoryFreeTalkTitle": "Vertel Omi over je week",
     "localAudioKeepRecentConfirmTitle": "Alleen de afgelopen 7 dagen bewaren?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Houd Omi direct naast je telefoon en zet Bluetooth aan.",
     "pairingHelpRestart": "Schakel Omi uit en weer in en probeer het opnieuw.",
     "pairingHelpOtherDevices": "Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten",
-    "livePreviewLiveTextReason": "Zie je woorden verschijnen terwijl je praat."
+    "livePreviewLiveTextReason": "Zie je woorden verschijnen terwijl je praat.",
+    "paywallTrialFirstChargeOn": "Als je vandaag begint, eerste afschrijving rond {date}"
 }

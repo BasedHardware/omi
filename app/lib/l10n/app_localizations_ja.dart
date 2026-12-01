@@ -15830,18 +15830,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return '年額 $price で請求';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent%お得';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days日間無料、その後$perMonth/月、年額$priceで請求';
   }
 
   @override
@@ -15912,4 +15902,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => '話すと、あなたの言葉がリアルタイムで表示されます。';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '今日始めた場合、初回請求は$date頃';
+  }
 }

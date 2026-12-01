@@ -16065,18 +16065,8 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'پرداخت سالانه: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent٪ صرفه‌جویی';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days روز رایگان، سپس $perMonth/ماه، با پرداخت سالانه $price';
   }
 
   @override
@@ -16149,4 +16139,9 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'اگر امروز شروع کنید، اولین پرداخت حدود $date';
+  }
 }

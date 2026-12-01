@@ -12307,7 +12307,6 @@
     "firstMemoryKeepTalking": "Продолжете да зборувате…",
     "pairingPickerClosed": "Прозорецот за спарување беше затворен.",
     "syncCardNoNewRecordings": "Нема нови снимки за синхронизирање",
-    "paywallTrialBilledYearlyAt": "Годишна наплата од {price}",
     "localAudioKeepRecentConfirmTitle": "Да се зачуваат само последните 7 дена?",
     "pairingSetupFailed": "Поставувањето не заврши. Држете го уредот блиску до телефонот и обидете се повторно.",
     "consentPromiseOpenSource": "Omi е со отворен код, па секој може да провери што прави.",
@@ -12334,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "Не може да се прикачи",
     "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
     "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
-    "paywallTrialYearlyTerms": "{days} дена бесплатно, потоа {perMonth}/мес., годишна наплата од {price}",
     "deviceUploadingQueue": "Се прикачува {duration}",
     "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.",
     "speakerClipStop": "Запри го клипот",
@@ -12383,5 +12381,6 @@
     "pairingHelpKeepClose": "Вклучете Bluetooth и држете го Omi веднаш до телефонот.",
     "pairingHelpRestart": "Исклучете го Omi и повторно вклучете го, па обидете се пак.",
     "pairingHelpOtherDevices": "Користите друг уред? Видете ги сите поддржани уреди",
-    "livePreviewLiveTextReason": "Видете ги вашите зборови како се појавуваат додека зборувате."
+    "livePreviewLiveTextReason": "Видете ги вашите зборови како се појавуваат додека зборувате.",
+    "paywallTrialFirstChargeOn": "Ако започнете денес, прва наплата околу {date}"
 }

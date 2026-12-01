@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Tillåt platsåtkomst",
     "pairingConnecting": "Ansluter…",
     "consentPromiseEncrypted": "Krypterat under överföring och lagring.",
-    "paywallTrialYearlyTerms": "{days} dagar gratis, sedan {perMonth}/mån, debiteras årsvis med {price}",
     "deviceUploadingQueue": "{duration} laddas upp",
     "voiceProfileRecordingInProgress": "Omi spelar in en konversation just nu. Avsluta den först och kom sedan tillbaka för att lära Omi din röst.",
     "speakerClipStop": "Stoppa klipp",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Lyssnar via din telefon",
     "pairingPickerClosed": "Parkopplingsfönstret stängdes.",
     "syncCardNoNewRecordings": "Inga nya inspelningar att synka",
-    "paywallTrialBilledYearlyAt": "Debiteras årsvis med {price}",
     "permissionPrimingLocationTitle": "Kom ihåg var saker hände",
     "firstMemoryFreeTalkTitle": "Berätta om din vecka för Omi",
     "localAudioKeepRecentConfirmTitle": "Spara bara de senaste 7 dagarna?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Håll Omi precis intill telefonen och ha Bluetooth på.",
     "pairingHelpRestart": "Slå av och på Omi igen och försök sedan på nytt.",
     "pairingHelpOtherDevices": "Använder du en annan enhet? Se alla enheter som stöds",
-    "livePreviewLiveTextReason": "Se dina ord visas medan du pratar."
+    "livePreviewLiveTextReason": "Se dina ord visas medan du pratar.",
+    "paywallTrialFirstChargeOn": "Börjar du i dag, första debitering runt {date}"
 }

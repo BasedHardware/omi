@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Salli sijainti",
     "pairingConnecting": "Yhdistetään…",
     "consentPromiseEncrypted": "Salattu sekä siirron että tallennuksen aikana.",
-    "paywallTrialYearlyTerms": "{days} päivää maksutta, sitten {perMonth}/kk, vuosiveloitus {price}",
     "deviceUploadingQueue": "{duration} latautuu",
     "voiceProfileRecordingInProgress": "Omi tallentaa parhaillaan keskustelua. Lopeta se ensin ja palaa sitten opettamaan Omille äänesi.",
     "speakerClipStop": "Pysäytä äänileike",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Kuunnellaan puhelimesi kautta",
     "pairingPickerClosed": "Laiteparin muodostusikkuna suljettiin.",
     "syncCardNoNewRecordings": "Ei uusia tallenteita synkronoitavaksi",
-    "paywallTrialBilledYearlyAt": "Veloitetaan vuosittain: {price}",
     "permissionPrimingLocationTitle": "Muista, missä asiat tapahtuivat",
     "firstMemoryFreeTalkTitle": "Kerro Omille viikostasi",
     "localAudioKeepRecentConfirmTitle": "Säilytetäänkö vain viimeiset 7 päivää?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Pidä Omi aivan puhelimen vieressä ja Bluetooth päällä.",
     "pairingHelpRestart": "Sammuta Omi ja käynnistä se uudelleen. Yritä sitten uudestaan.",
     "pairingHelpOtherDevices": "Käytätkö toista laitetta? Katso kaikki tuetut laitteet",
-    "livePreviewLiveTextReason": "Katso sanasi ilmestyvän puhuessasi."
+    "livePreviewLiveTextReason": "Katso sanasi ilmestyvän puhuessasi.",
+    "paywallTrialFirstChargeOn": "Jos aloitat tänään, ensimmäinen veloitus noin {date}"
 }
