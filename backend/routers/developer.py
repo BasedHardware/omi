@@ -96,6 +96,7 @@ from utils.other.from_segments_503 import FromSegments503Route
 from utils.other.from_segments_timing import FromSegmentsTiming, mark_from_segments_persisted
 from utils.other.raise_site import raise_site_of
 from utils.other.request_deadline import (
+    FromSegmentsEnrichmentSaturated,
     RequestDeadlineExceeded,
     await_within_request_deadline,
     from_segments_request_deadline,
@@ -2199,7 +2200,7 @@ def _ingest_conversation_from_segments(
             if (
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
-            ) or (stale_claim is not None and client_kind == 'mobile_ios'):
+            ) or (stale_claim is not None and (client_kind == 'mobile_ios' or async_notes)):
                 # The persisted projection is display data. Strip it before
                 # model validation so it cannot block or drive transcript reuse.
                 resumable_conversation = OmiConversation.model_validate(
@@ -2361,7 +2362,7 @@ def _process_validated_from_segments(
     async_notes: bool,
 ) -> Steps[ConversationResponse]:
     require_request_budget()
-    keyed_ios = bool(conversation_id and client_kind == 'mobile_ios')
+    resumable_processing = bool(conversation_id and (client_kind == 'mobile_ios' or async_notes))
     if conversation_id:
         if create_payload is None:
             claim_updates = {'external_data.from_segments_claimed_at': datetime.now(timezone.utc)}
@@ -2372,7 +2373,7 @@ def _process_validated_from_segments(
                     uid, conversation_id, expected_fields=stale_claim, extra_updates=claim_updates
                 )
             if not admitted:
-                if keyed_ios:
+                if resumable_processing:
                     raise retryable_processing_response('from_segments_processing_in_flight')
                 raise HTTPException(status_code=409, detail="Conversation creation already in progress")
             create_conversation_obj.status = ConversationStatus.processing
@@ -2405,7 +2406,7 @@ def _process_validated_from_segments(
     try:
         if conversation_id:
             with lifecycle_service.processing_admission_guard(
-                uid, conversation_id, rollback_on_failure=False, log_errors=not keyed_ios
+                uid, conversation_id, rollback_on_failure=False, log_errors=not resumable_processing
             ):
                 if async_notes:
                     yield
@@ -2418,12 +2419,18 @@ def _process_validated_from_segments(
             conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
     except Exception as error:
         budget_cut = isinstance(error, RequestDeadlineExceeded) or raise_site_of(error) == 'request_budget_exhausted'
+        enrichment_saturated = isinstance(error, FromSegmentsEnrichmentSaturated)
         provider_error = None
-        if keyed_ios and not isinstance(error, (HTTPException, RequestDeadlineExceeded)):
+        if resumable_processing and not isinstance(error, (HTTPException, RequestDeadlineExceeded)):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            retain_claim = budget_cut or (
-                keyed_ios and (provider_error is not None or is_retryable_processing_http_exception(error))
+            retain_claim = (
+                budget_cut
+                or enrichment_saturated
+                or (
+                    resumable_processing
+                    and (provider_error is not None or is_retryable_processing_http_exception(error))
+                )
             )
             if retain_claim:
                 try:
@@ -2434,6 +2441,8 @@ def _process_validated_from_segments(
                 conversations_db.delete_conversation(uid, conversation_id)
         if isinstance(error, RequestDeadlineExceeded):
             raise retryable_processing_response('request_budget_exhausted') from error
+        if enrichment_saturated:
+            raise retryable_processing_response('from_segments_enrichment_saturated') from error
         if provider_error is not None:
             raise provider_error from error
         raise
@@ -2565,7 +2574,11 @@ async def create_conversation_from_segments_user(
     timing = FromSegmentsTiming(http_request.state.from_segments_started, client_kind, keyed)
     http_request.state.from_segments_timing = timing
     keyed_ios = keyed and client_kind == 'mobile_ios'
-    async_notes = keyed_ios and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
+    async_notes = (
+        keyed
+        and client_kind in {'desktop_macos', 'mobile_ios'}
+        and serving_for(FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_ENV, uid, default='off')
+    )
     try:
         prepared = await await_within_request_deadline(
             lambda: run_blocking(
@@ -2590,7 +2603,7 @@ async def create_conversation_from_segments_user(
             # After an unkeyed create commits, a retry has no stable identity
             # to reuse. Keep waiting for its response once processing starts.
             return await run_in_threadpool(lambda: run_inline(prepared()))
-        if not keyed_ios:
+        if not async_notes and not keyed_ios:
             return await await_within_request_deadline(
                 lambda: run_blocking(from_segments_executor, lambda: run_inline(prepared()))
             )

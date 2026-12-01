@@ -253,6 +253,13 @@
       "why": "pre-existing; unreviewed"
     },
     {
+      "path": "utils/other/request_deadline.py",
+      "function": "call_from_segments_enrichment",
+      "kind": "executor.submit",
+      "count": 1,
+      "why": "The bounded pool lets the caller enforce the enrichment deadline around synchronous dependencies. The caller waits for the result and cancels queued work on exit. Running work is read-only, so SIGKILL discards only a result that a retry can recompute."
+    },
+    {
       "path": "utils/other/storage.py",
       "function": "download_audio_chunks_and_merge._submit_job",
       "kind": "executor.submit",

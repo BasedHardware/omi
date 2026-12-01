@@ -16193,18 +16193,8 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Jährliche Abrechnung: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Sparen Sie $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days Tage kostenlos, danach $perMonth/Mon., jährliche Abrechnung: $price';
   }
 
   @override
@@ -16278,5 +16268,95 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Verwendest du ein anderes Gerät? Alle unterstützten Geräte ansehen';
 
   @override
+  String get connectAgentChatApps => 'Chat-Apps';
+
+  @override
+  String get connectClaudeTitle => 'Claude verbinden';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Das dauert etwa eine Minute. Füge Omi einmal in Claude hinzu, und es funktioniert auf deinem Smartphone und Computer.';
+
+  @override
+  String get connectClaudeStepCopy => 'Wir kopieren den Omi-Serverlink';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Der Link ist in deiner Zwischenablage, wenn Claude geöffnet wird.';
+
+  @override
+  String get connectClaudeStepAdd => 'Füge ihn in einen benutzerdefinierten Connector ein';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude öffnet das Formular „Benutzerdefinierten Connector hinzufügen“. Nenne ihn Omi und füge den Link ein.';
+
+  @override
+  String get connectClaudeStepApprove => 'Tippe auf „Hinzufügen“, dann auf „Verbinden“ und melde dich bei Omi an';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Verwende dasselbe Konto wie hier und kehre dann zurück. Wir prüfen die Verbindung automatisch.';
+
+  @override
+  String get connectClaudeOpen => 'Link kopieren und Claude öffnen';
+
+  @override
+  String get disconnectClaude => 'Claude trennen';
+
+  @override
+  String get disconnectClaudeQuestion => 'Claude trennen?';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'Claude kann dann nicht mehr auf deine Omi-Erinnerungen, Unterhaltungen oder Aufgaben zugreifen.';
+
+  @override
+  String get connectAiPromptTitle => 'Nutze Omi mit der KI, die du bereits verwendest';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Einmal verbinden und anschließend Fragen zu deinen Unterhaltungen, Erinnerungen und Aufgaben stellen.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Ein Fingertipp';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Etwa eine Minute';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Ich nutze keine KI-Tools';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Wenn Claude nach einer OAuth Client ID fragt, gib $clientId ein und lass das Client Secret leer.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Du kannst dich jederzeit unter Einstellungen › $destination verbinden.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor und mehr';
+
+  @override
+  String get connectAiPromptGearHint => 'Verbinde ChatGPT, Claude oder deine Agenten jederzeit in den Einstellungen.';
+
+  @override
+  String get recapNotifyTitle => 'Deine Tageszusammenfassung ist fertig';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi fasst deinen Tag zusammen: die Highlights, Entscheidungen und Aufgaben. Aktiviere Benachrichtigungen, um jede Zusammenfassung zu erhalten, sobald sie fertig ist.';
+
+  @override
+  String get recapNotifyAllow => 'Mitteilungen aktivieren';
+
+  @override
   String get livePreviewLiveTextReason => 'Sehen Sie, wie Ihre Wörter erscheinen, während Sie sprechen.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Wenn du heute startest, erste Abbuchung um den $date';
+  }
 }

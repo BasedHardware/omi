@@ -16060,18 +16060,8 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Årlig betaling: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Spar $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dage gratis, derefter $perMonth/md., faktureres årligt med $price';
   }
 
   @override
@@ -16143,5 +16133,93 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Bruger du en anden enhed? Se alle understøttede enheder';
 
   @override
+  String get connectAgentChatApps => 'Chatapps';
+
+  @override
+  String get connectClaudeTitle => 'Tilslut Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Det tager cirka et minut. Tilføj Omi i Claude én gang, så fungerer det på din telefon og computer.';
+
+  @override
+  String get connectClaudeStepCopy => 'Vi kopierer Omis serverlink';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Linket ligger i udklipsholderen, når Claude åbner.';
+
+  @override
+  String get connectClaudeStepAdd => 'Indsæt det i en brugerdefineret connector';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude åbner formularen „Tilføj brugerdefineret connector“. Giv den navnet Omi, og indsæt linket.';
+
+  @override
+  String get connectClaudeStepApprove => 'Tryk på „Tilføj“ og derefter „Tilslut“, og log ind på Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Brug den samme konto som her, og vend så tilbage. Vi tjekker automatisk forbindelsen.';
+
+  @override
+  String get connectClaudeOpen => 'Kopiér link, og åbn Claude';
+
+  @override
+  String get disconnectClaude => 'Afbryd forbindelsen til Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Afbryd forbindelsen til Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude kan ikke længere læse dine Omi-minder, samtaler eller opgaver.';
+
+  @override
+  String get connectAiPromptTitle => 'Få Omi ind i den AI, du allerede bruger';
+
+  @override
+  String get connectAiPromptSubtitle => 'Tilslut én gang, og spørg derefter om dine samtaler, minder og opgaver.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Ét tryk';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Cirka et minut';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Jeg bruger ikke AI-værktøjer';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Hvis Claude beder om et OAuth Client ID, skal du indtaste $clientId og lade klienthemmeligheden stå tom.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Du kan tilslutte når som helst under Indstillinger › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor og flere';
+
+  @override
+  String get connectAiPromptGearHint => 'Tilslut ChatGPT, Claude eller dine agenter når som helst under Indstillinger.';
+
+  @override
+  String get recapNotifyTitle => 'Din daglige opsummering er klar';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi opsummerer din dag: højdepunkterne, beslutningerne og opgaverne. Slå notifikationer til, så du får hver opsummering, så snart den er klar.';
+
+  @override
+  String get recapNotifyAllow => 'Slå notifikationer til';
+
+  @override
   String get livePreviewLiveTextReason => 'Se dine ord dukke op, mens du taler.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Starter du i dag, første betaling omkring $date';
+  }
 }
