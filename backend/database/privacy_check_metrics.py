@@ -144,10 +144,6 @@ NEGATIVE_LOOKUPS = Counter(
 
 
 class BatchPrivacyPath(StrEnum):
-    SYNC_UPLOAD = 'sync_upload'
-    SYNC_STATUS = 'sync_status'
-    WORKER_AUTHORIZATION = 'worker_authorization'
-    INTEGRATION_SERVING = 'integration_serving'
     PROJECTION_PREPARE = 'projection_prepare'
     PROJECTION_PRECHECK_AUDIT = 'projection_precheck_audit'
     OTHER = 'other'
@@ -181,15 +177,6 @@ def batch_privacy_path(path: BatchPrivacyPath):
 
 def with_batch_privacy_path(path: BatchPrivacyPath) -> Callable[[_F], _F]:
     def decorate(function: _F) -> _F:
-        if inspect.iscoroutinefunction(function):
-
-            @wraps(function)
-            async def async_wrapped(*args: Any, **kwargs: Any) -> Any:
-                with batch_privacy_path(path):
-                    return await function(*args, **kwargs)
-
-            return cast(_F, async_wrapped)
-
         @wraps(function)
         def wrapped(*args: Any, **kwargs: Any) -> Any:
             with batch_privacy_path(path):

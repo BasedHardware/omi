@@ -212,7 +212,8 @@ def test_eager_completion_reuses_visible_rows_with_a_decision_only_privacy_guard
     from database.batch_pipeline_privacy import assert_batch_write_allowed
     from database.batch_pipeline_projection_session import ProjectionSession
 
-    def decision_only(session, transaction, conversation_ids=()):
+    def decision_only(session, transaction, conversation_ids=(), *, precheck_time=None):
+        assert precheck_time is None
         return assert_batch_write_allowed(
             session.client,
             transaction,
