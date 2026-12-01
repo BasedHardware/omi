@@ -19,7 +19,7 @@ import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
-import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';

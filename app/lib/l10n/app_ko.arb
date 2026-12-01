@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi 사용법",
-    "deviceOnboardingTranscriptionTitle": "Omi에 대고 말해보세요",
-    "deviceOnboardingTranscriptionSubtitle": "몇 마디 말하면 실시간으로 텍스트가 나타나요",
-    "deviceOnboardingGoodJob": "잘했어요!",
-    "deviceOnboardingStartSpeaking": "말해보세요…",
     "deviceOnboardingAskQuestionTitle": "Omi에게 질문하기",
     "deviceOnboardingAskQuestionSubtitle": "버튼을 한 번 누르고 질문한 뒤, 끝나면 다시 누르세요",
     "deviceOnboardingProcessingQuestion": "질문을 처리하는 중…",
@@ -4877,5 +4873,6 @@
     "pairingHelpStillTitle": "아직도 연결되지 않나요?",
     "pairingHelpKeepClose": "Bluetooth를 켜고 Omi를 휴대폰 바로 옆에 두세요.",
     "pairingHelpRestart": "Omi의 전원을 껐다가 다시 켠 다음 재시도하세요.",
-    "pairingHelpOtherDevices": "다른 기기를 사용하시나요? 지원되는 기기 모두 보기"
+    "pairingHelpOtherDevices": "다른 기기를 사용하시나요? 지원되는 기기 모두 보기",
+    "livePreviewLiveTextReason": "말하는 대로 내 말이 화면에 표시됩니다."
 }

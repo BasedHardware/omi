@@ -398,8 +398,11 @@ class LivePreviewController extends ChangeNotifier {
   /// The server admitted this socket session. Starts (or keeps) the engine.
   void admit({required String language}) {
     _grantAdmitted = true;
-    if (_phase != LivePreviewPhase.inactive) return;
-    _begin(language);
+    // The foreground vendor lane may have skipped Apple's probe for auto language.
+    final retryAutomatic = _phase == LivePreviewPhase.unavailable &&
+        _start?.reason == LivePreviewReason.localeUnsupported &&
+        _canResolveAutomaticOnIOS(language);
+    if (_phase == LivePreviewPhase.inactive || retryAutomatic) _begin(language);
   }
 
   void _begin(String language) {
@@ -420,12 +423,18 @@ class LivePreviewController extends ChangeNotifier {
   /// the next engine is allowed; a second failure is the no-engine state.
   final Set<LivePreviewEngineKind> _failedEngines = {};
 
+  bool _canResolveAutomaticOnIOS(String language) =>
+      platform == LivePreviewPlatform.ios && OwnDraftLanguage.isAutomatic(language);
+
   void _startEngine(int generation) {
     _serial = _serial.then((_) async {
       if (generation != _generation) return;
       // Reliability experiment live_words_cascade: no draft from the phone's recogniser for a language
       // it cannot do; the session is the same calm no-engine state an unsupported locale gives.
-      final start = ownDraftAllowed(_language)
+      // An admitted iOS batch preview has no vendor draft. Let Apple resolve
+      // the phone language and installed fallback for an automatic request.
+      final resolveAutomatic = _grantAdmitted && _canResolveAutomaticOnIOS(_language);
+      final start = (resolveAutomatic || ownDraftAllowed(_language))
           ? await _engine.start(_language, exclude: Set.of(_failedEngines))
           : const LivePreviewStart.none(LivePreviewReason.localeUnsupported);
       if (generation != _generation) {

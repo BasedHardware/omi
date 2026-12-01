@@ -191,19 +191,22 @@ final class AnalyzerPreviewSession: LivePreviewSession {
     /// download (that could run on cellular from the capture path).
     static func probe(language: String) async -> (tier: LivePreviewTier, locale: Locale?) {
         guard SpeechTranscriber.isAvailable else { return (.unavailable("os_engine_unavailable"), nil) }
-        let device = Locale.current.identifier(.bcp47)
-        let code = LivePreviewSelection.languageCode(language, deviceLanguage: Locale.current.language.languageCode?.identifier)
+        let device = Locale.preferredLanguages.first ?? Locale.current.identifier(.bcp47)
         let installed = await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }
         let supported = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }
-        let pick = LivePreviewSelection.pickLocale(code: code, installed: installed, supported: supported, device: device)
+        let pick = LivePreviewSelection.pickLocale(language: language, installed: installed, supported: supported, device: device)
         guard let identifier = pick.locale else { return (.unavailable(pick.reason), nil) }
         return (.ready, Locale(identifier: identifier))
     }
 
+    static func transcriber(for locale: Locale) -> SpeechTranscriber {
+        SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                          reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
+    }
+
     static func start(locale: Locale, onResult: @escaping (String, String, Bool, Double, Double, [PreviewTimedSpan]) -> Void,
                       onFailure: @escaping () -> Void) async throws -> AnalyzerPreviewSession {
-        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
-                                            reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
+        let transcriber = transcriber(for: locale)
         guard let inputFormat = previewInputFormat else {
             throw NSError(domain: "LivePreview", code: 1, userInfo: [NSLocalizedDescriptionKey: "No PCM16 input format"])
         }
@@ -318,13 +321,18 @@ final class SFSpeechPreviewSession: LivePreviewSession {
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
             return (.unavailable("speech_permission_denied"), nil)
         }
-        let code = LivePreviewSelection.languageCode(language, deviceLanguage: Locale.current.languageCode)
-        let supported = SFSpeechRecognizer.supportedLocales().contains { $0.languageCode == code }
-        guard supported else { return (.unavailable("locale_unsupported"), nil) }
-        guard let recognizer = SpeechRecognitionHandler.onDeviceRecognizer(for: code) else {
-            return (.unavailable("os_engine_unavailable"), nil)
+        let candidates = LivePreviewSelection.recognizerLocales(
+            language: language,
+            available: SFSpeechRecognizer.supportedLocales().map(\.identifier),
+            device: Locale.preferredLanguages.first ?? Locale.current.identifier
+        )
+        for identifier in candidates {
+            if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier)),
+               recognizer.isAvailable && recognizer.supportsOnDeviceRecognition {
+                return (.ready, recognizer)
+            }
         }
-        return (.ready, recognizer)
+        return (.unavailable(candidates.isEmpty ? "locale_unsupported" : "os_engine_unavailable"), nil)
     }
 
     /// On-device requests are rotated before the recognizer's per-request limit.

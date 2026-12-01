@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Paano Gamitin ang Omi",
-    "deviceOnboardingTranscriptionTitle": "Magsalita sa Iyong Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Magsabi ng ilang salita at panoorin itong lumitaw nang real-time",
-    "deviceOnboardingGoodJob": "Magaling!",
-    "deviceOnboardingStartSpeaking": "Magsimulang magsalita…",
     "deviceOnboardingAskQuestionTitle": "Magtanong sa Omi",
     "deviceOnboardingAskQuestionSubtitle": "Pindutin ang button nang isang beses, sabihin ang iyong tanong, pagkatapos ay pindutin muli kapag tapos na",
     "deviceOnboardingProcessingQuestion": "Pinoproseso ang iyong tanong…",
@@ -12383,5 +12379,6 @@
     "pairingHelpStillTitle": "Hindi pa rin makakonekta?",
     "pairingHelpKeepClose": "Ilagay ang Omi sa tabi mismo ng iyong telepono at tiyaking naka-on ang Bluetooth.",
     "pairingHelpRestart": "I-off at i-on ulit ang Omi, pagkatapos ay subukan ulit.",
-    "pairingHelpOtherDevices": "Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device"
+    "pairingHelpOtherDevices": "Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device",
+    "livePreviewLiveTextReason": "Kitang-kita ang iyong mga salita habang nagsasalita ka."
 }
