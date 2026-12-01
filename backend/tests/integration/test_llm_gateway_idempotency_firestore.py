@@ -147,6 +147,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
     if hold_on:
         original = row.get().to_dict()
         hold = original[processing_hold.FIELD]
+        source_snapshot = processing_hold.content_snapshot(conversations_db.get_conversation(uid, row.id))
         assert hold[processing_hold.GO_CANDIDATE] and 'finalization_engine' not in original
         requests = []
         admissions = []
@@ -158,6 +159,8 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
             assert (pending['finalization_engine'], pending['finalization_owner_epoch']) == ('pending', 1)
             assert pending[processing_hold.FIELD]['held'] is False
             assert pending[processing_hold.FIELD]['pending_since'] is None
+            assert pending[processing_hold.FIELD][processing_hold.GO_PENDING_FULL_SNAPSHOT] == source_snapshot
+            assert 'full_snapshot' not in pending[processing_hold.FIELD]
             requests.append(body)
             return 200
 
@@ -265,6 +268,9 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
             snapshot = row.get().to_dict()
             marker = snapshot['go_finalization_custody']['interrupted_notes_receipt']
             assert marker['operation_id'] == notes_v2_operation_id(snapshot['finalization_job_id'], 1)
+            if hold_on:
+                assert 'full_snapshot' not in snapshot[processing_hold.FIELD]
+                assert snapshot[processing_hold.FIELD][processing_hold.GO_PENDING_FULL_SNAPSHOT] == source_snapshot
             assert recover(1).overview == 'Original overview'
             assert row.get().get('go_finalization_custody.interrupted_notes_receipt.reconciled') is True
             assert counts() == (1, 1)

@@ -25,6 +25,7 @@ MAX_HOLD_SECONDS = 3600
 MAX_LATE_RUNS = 1
 FIELD = 'sync_processing_hold'
 GO_CANDIDATE = 'go_admission_candidate'
+GO_PENDING_FULL_SNAPSHOT = 'go_pending_full_snapshot'
 
 
 class ProcessingDeferred(RuntimeError):

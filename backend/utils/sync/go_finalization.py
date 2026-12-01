@@ -101,7 +101,11 @@ def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
     from utils.enrichment.retry_reason import FirstSummaryCallbackPending
 
     if not conversations.complete_sync_processing_hold(
-        uid, conversation_id, row.get('sync_content_revision'), None, go_hold=row[processing_hold.FIELD]
+        uid,
+        conversation_id,
+        row.get('sync_content_revision'),
+        processing_hold.content_snapshot(row),
+        go_hold=row[processing_hold.FIELD],
     ):
         raise FirstSummaryCallbackPending('Go hold completion snapshot changed')
     record_admission('go', 'admitted')
