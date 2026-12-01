@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import socket
-from threading import Thread
+from threading import Lock, Thread
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -35,24 +35,69 @@ def provider_server():
         def log_message(self, _format, *_args):
             pass
 
-        def do_POST(self):
-            try:
-                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                path = urlsplit(self.path).path
-                result = self.server.dispatch(path, body, self.headers)
-                status = 503 if path == f"/receive/{self.server.state.case.get('unavailable_app')}" else 200
-            except Exception as error:
-                self.server.errors.append(type(error).__name__)
-                result, status = {'error': {'message': 'unknown replay provider request'}}, 400
+        def _respond(self, status, result, *, key=''):
             raw = json.dumps(result).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(raw)))
+            if key:
+                self.send_header('X-Omi-Idempotency-Key', key)
             self.end_headers()
             self.wfile.write(raw)
 
+        def _keyed(self, route, key, body=None):
+            owner = self.headers.get('X-Omi-User-Uid')
+            if (
+                self.headers.get('Authorization') != 'Bearer replay-only'
+                or owner != self.server.state.uid
+                or not key
+                or self.headers.get('X-Omi-Request-Id') != key
+            ):
+                self._respond(403, {})
+                return
+            scope = (route, owner, key)
+            with self.server.completion_lock:
+                saved = self.server.completions.get(scope)
+                if saved is None and body is not None:
+                    result = self.server.dispatch('/v1/chat/completions', body, self.headers)
+                    saved = self.server.completions[scope] = (body, result)
+            if saved is None:
+                self._respond(404, {'error': {'code': 'idempotency_not_found'}})
+            elif body is not None and body != saved[0]:
+                self._respond(409, {'error': {'code': 'idempotency_conflict'}})
+            else:
+                self._respond(200, saved[1], key=key)
+
+        def do_GET(self):
+            route, _, key = urlsplit(self.path).path.rpartition('/')
+            if route in keyed_routes:
+                self._keyed(route, key)
+            else:
+                self._respond(404, {})
+
+        def do_POST(self):
+            try:
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                path = urlsplit(self.path).path
+                if path in keyed_routes:
+                    self._keyed(path, self.headers.get('Idempotency-Key'), body)
+                    return
+                if path == '/internal/finalization/sync-reference' and self.server.reference is not None:
+                    status, result = self.server.reference(body, self.headers)
+                else:
+                    result = self.server.dispatch(path, body, self.headers)
+                    status = 503 if path == f"/receive/{self.server.state.case.get('unavailable_app')}" else 200
+            except Exception as error:
+                self.server.errors.append(type(error).__name__)
+                result, status = {'error': {'message': 'unknown replay provider request'}}, 400
+            self._respond(status, result)
+
+    keyed_routes = {'/v1/chat/completions/operations', '/v1/chat/completions/operations-v2'}
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         server.errors = []
+        server.reference = None
+        server.completions = {}
+        server.completion_lock = Lock()
 
         def dispatch(path, body, headers):
             state = server.state

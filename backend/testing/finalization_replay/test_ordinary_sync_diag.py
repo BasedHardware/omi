@@ -7,13 +7,51 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
+
+import httpx
 
 from testing.finalization_replay.metrics import _active_state, measure, suspend_meter
 from testing.finalization_replay.ordinary_sync_diag import _stored_sync_cases
 from testing.finalization_replay.ordinary_sync_diag_report import enrich, family_for_path, unlabelled_groups
+from testing.finalization_replay.providers import provider_server
 
 
 class OrdinarySyncDiagnosticTests(unittest.TestCase):
+    def test_serving_replay_routes_reference_and_reuses_keyed_provider_result(self):
+        with provider_server() as server, httpx.Client(
+            base_url=f'http://127.0.0.1:{server.server_port}', trust_env=False
+        ) as client:
+            server.state = SimpleNamespace(uid='replay-owner')
+            server.reference = Mock(return_value=(409, {'error': 'ownership_changed'}))
+            server.dispatch = Mock(return_value={'choices': [{'message': {'content': 'synthetic'}}]})
+            reference = client.post('/internal/finalization/sync-reference', json={'step': 'notes'})
+            self.assertEqual(reference.status_code, 409)
+            self.assertEqual(reference.json(), {'error': 'ownership_changed'})
+
+            path = '/v1/chat/completions/operations-v2'
+            headers = {
+                'Authorization': 'Bearer replay-only',
+                'X-Omi-User-Uid': 'replay-owner',
+                'X-Omi-Request-Id': 'replay-key',
+                'Idempotency-Key': 'replay-key',
+            }
+            completed = f'{path}/replay-key'
+            absent = client.get(completed, headers=headers)
+            self.assertEqual(absent.status_code, 404)
+            self.assertEqual(absent.json()['error']['code'], 'idempotency_not_found')
+
+            body = {'model': 'omi:auto:conv-structure'}
+            submitted = client.post(path, headers=headers, json=body)
+            self.assertEqual(submitted.status_code, 200)
+            self.assertEqual(submitted.headers['X-Omi-Idempotency-Key'], 'replay-key')
+            self.assertEqual(client.post(path, headers=headers, json=body).json(), submitted.json())
+            self.assertEqual(client.get(completed, headers=headers).json(), submitted.json())
+            conflict = client.post(path, headers=headers, json={'model': 'changed'})
+            self.assertEqual(conflict.status_code, 409)
+            self.assertEqual(server.dispatch.call_count, 1)
+            server.reference.assert_called_once()
+
     def test_pinned_replay_bindings_have_no_function_local_imports(self):
         for module in ('ordinary_sync_diag', 'ordinary_sync_runtime', 'ordinary_sync_retry', 'state'):
             source = Path(__file__).with_name(f'{module}.py')
