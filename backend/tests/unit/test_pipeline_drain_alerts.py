@@ -43,7 +43,7 @@ def test_sources_match_inventory_and_are_routed_resolving_warnings():
             assert rule['labels']['audience'] == 'agent'
             assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
         elif uid in {'omi-pipeline-projection-drain-stall', 'omi-pipeline-held-row-age'}:
-            assert rule['annotations']['review_by'] == rule['annotations']['page_review_by'] == '2026-11-21'
+            assert rule['annotations']['review_by'] == rule['annotations']['page_review_by'] == '2026-12-08'
             assert 'see page_disposition and page_review_by.' in rule['annotations']['safe_next_action']
         else:
             assert rule['annotations']['review_by'] == '2026-11-07'

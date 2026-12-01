@@ -197,42 +197,49 @@ not restore the known 120s false-page arm as a rollout shortcut. Reverting these
 definitions requires another authorized provisioning apply; source edits alone
 do not change production Grafana.
 
-## 2026-11-14 disposition (SCA-2116): pauses retired, page duty kept, one page a day
+## SCA-2116 five-page alarm disposition
 
-The 2026-11-08 import ruling left five page alarms paused with no owner and no deadline, and the
-blind-spot audit named that as the blind spot that hid Japanese for about eight days. SCA-2116
-re-read the live signals (Managed Prometheus, ro-prod, 2026-11-14T10:30Z) and retired the pause.
-Every rule below is active and stays page tier with its threshold unchanged. Each carries a
-written `page_disposition` and a `page_review_by` date in its annotations, and its repeat is capped
-so a standing breach pages at most once a day. The live readings that set the repeat cap:
+The 2026-11-08 import left five page alarms paused. The authenticated Grafana
+baseline at 2026-12-01T12:54:59Z confirmed all five were still paused with the
+same thresholds, freshness gates, datasources and Telegram routing as source.
+The minute-resolution counts-only replay ran from November 30 at 12:55 UTC to
+December 1 at 12:55 UTC. All five rules stayed qualified through the end after
+their pending windows. At the source 24h repeat, the replay estimates one
+notification per rule group for that sustained pattern. This estimate covers
+the observed window. Delivery requires a separate drill.
 
-| UID | Live reading 2026-11-14T10:30Z | Repeat | Owner | Disposition review |
-| --- | --- | --- | --- | --- |
-| `omi-batch-unit-unpublished-2h` | see `page_disposition` | 24h | two-lane-lead | 2026-11-21 |
-| `omi-record-pending-dwell` | see `page_disposition` | 24h | two-lane-lead | 2026-11-21 |
-| `omi-enrichment-fresh-dwell` | see `page_disposition` | 24h | two-lane-lead | 2026-11-21 |
-| `omi-pipeline-projection-drain-stall` | see `page_disposition` | 24h | omi-pipeline | 2026-11-21 |
-| `omi-pipeline-held-row-age` | see `page_disposition` | 24h | omi-pipeline | 2026-11-21 |
+The source definitions enable the five rules at page tier with a 24h repeat.
+Release must use the reviewed five-rule apply path to activate them in Grafana.
+By December 8, the named owners review fresh aggregate firing and delivery
+counts and reassess the 24h repeat against the twice-daily limit.
+
+| UID | Repeat | Owner | Disposition review |
+| --- | --- | --- | --- |
+| `omi-batch-unit-unpublished-2h` | 24h | two-lane-lead | 2026-12-08 |
+| `omi-record-pending-dwell` | 24h | two-lane-lead | 2026-12-08 |
+| `omi-enrichment-fresh-dwell` | 24h | two-lane-lead | 2026-12-08 |
+| `omi-pipeline-projection-drain-stall` | 24h | omi-pipeline | 2026-12-08 |
+| `omi-pipeline-held-row-age` | 24h | omi-pipeline | 2026-12-08 |
 
 ### `omi-batch-unit-unpublished-2h`
 
-Unpaused 2026-11-14 (SCA-2116, R14). Live read 2026-11-14T10:30Z: new-cohort legs 10.9-12.2 d old and the all-epoch compute proxy 25.5 d, all sources fresh, so the former 4h repeat would page about 6x/day. Repeat is capped at 24h (at most one page per day) until the drain lands; the rule stays page tier because it is the page the Japanese provider-STT failure should have triggered. Owner: two-lane-lead. Review/expiry: 2026-11-21.
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,436 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. This rule covers the lateness the Japanese provider-STT incident exposed. Owner: two-lane-lead. Review/expiry: 2026-12-08.
 
 ### `omi-record-pending-dwell`
 
-Unpaused 2026-11-14 (SCA-2116, R14). Live read 2026-11-14T10:30Z: the 24h new-cohort oldest age is 86,400 s (the cohort cap) against a 7,200 s budget, so the former 4h repeat would page about 6x/day. Repeat is capped at 24h (at most one page per day) until the record-admission drain lands. Owner: two-lane-lead. Review/expiry: 2026-11-21.
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. Owner: two-lane-lead. Review/expiry: 2026-12-08.
 
 ### `omi-enrichment-fresh-dwell`
 
-Unpaused 2026-11-14 (SCA-2116, R14). Live read 2026-11-14T10:30Z: the fresh-enrichment oldest age is 86,334 s against a 3,600 s budget, so the former 4h repeat would page about 6x/day. Repeat is capped at 24h (at most one page per day) until the enrichment drain lands. Owner: two-lane-lead. Review/expiry: 2026-11-21.
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. Owner: two-lane-lead. Review/expiry: 2026-12-08.
 
 ### `omi-pipeline-projection-drain-stall`
 
-Unpaused 2026-11-14 (SCA-2116, R14). Live read 2026-11-14T10:30Z: pending projection debt is 27 d old, so the stall condition is red and the existing 24h repeat is one page per day at most. Kept at 24h; no threshold change. Owner: omi-pipeline. Review/expiry: 2026-11-21.
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,426 qualified minutes in one episode. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.
 
 ### `omi-pipeline-held-row-age`
 
-Unpaused 2026-11-14 (SCA-2116, R14). Live read 2026-11-14T10:30Z: held legs are 15.7-27.1 d old against the 6h threshold, so the stall condition is red and the existing 24h repeat is one page per day at most. Kept at 24h; no threshold change. Owner: omi-pipeline. Review/expiry: 2026-11-21.
+Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes across three simultaneous held-leg episodes in one notification group. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.
 
-Rollback: restore `isPaused: true` and the 4h repeat for the critical rules and re-apply the
-export; no threshold, datasource or custody state changes in this disposition.
+Rollback restores only the five targets from the pre-apply live backup through
+the same approved scoped path.

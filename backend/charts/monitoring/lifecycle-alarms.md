@@ -127,10 +127,9 @@ observers.
 
 ## Day-1 import disposition, 2026-11-08
 
-Superseded on 2026-11-14 by SCA-2116: the five paused page alarms are active
-again with thresholds unchanged and a 24h repeat cap, and each carries a written
-`page_disposition` and `review_by` in its annotations. The history below is kept
-so the reversal is explicit.
+SCA-2116 enables the five import-paused page alarms in source with their
+thresholds and a 24h repeat. Each carries a written `page_disposition` and a
+`page_review_by` date. Production activation requires the scoped apply.
 
 Lead2 ruling 699300 (15:13Z) kept thresholds intact while suppressing known
 backlog pages at import. `omi-record-pending-dwell` landed paused until #24893
@@ -139,7 +138,7 @@ drain work ships and fresh, untruncated cohort age remains below 7200s for 24h.
 untruncated fresh-cohort age remains below 3600s for 24h. Missing or stale samples
 did not count as healthy. Each needed a separate lifecycle-owner-approved unpause.
 The full five-rule pause list and criteria are in
-[the pipeline alert runbook](batch-projection/pipeline-alerts.md#2026-11-14-disposition-sca-2116-pauses-retired-page-duty-kept-one-page-a-day).
+[the pipeline alert runbook](batch-projection/pipeline-alerts.md#sca-2116-five-page-alarm-disposition).
 
 `omi-finalization-byok-dwell-page` remains active with the same UID, strict
 259200s/1h threshold and freshness gate. It now routes as an agent-tier warning

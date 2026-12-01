@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 MONITORING = ROOT / 'backend/charts/monitoring'
 NOTIFICATIONS = MONITORING / 'notifications'
 # SCA-2116: standing backlog breaches retain page severity with a daily repeat
-# until the owned 2026-11-21 review. Other critical rules retain the 4h default.
+# until the owned 2026-12-08 review. Other critical rules retain the 4h default.
 DAILY_BACKLOG_PAGES = {
     'omi-batch-unit-unpublished-2h',
     'omi-record-pending-dwell',
@@ -36,7 +36,7 @@ def test_severity_timing_and_actionable_annotations():
             if rule['uid'] in DAILY_BACKLOG_PAGES:
                 assert rule['labels']['tier'] == 'page' and rule['labels']['owner'], rule['uid']
                 assert 'SCA-2116' in rule['annotations']['page_disposition'], rule['uid']
-                assert rule['annotations']['page_review_by'] == '2026-11-21', rule['uid']
+                assert rule['annotations']['page_review_by'] == '2026-12-08', rule['uid']
                 repeat = '24h'
             settings = dict(rule['notification_settings'])
             receiver = TELEGRAM_RECEIVER
