@@ -61,7 +61,7 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.language_metrics import ROUTES as LANGUAGE_ROUTES
 from utils.batch_pipeline.correctness_metrics import TRANSITIONS, DURATION, LABELS
 from utils.batch_pipeline.gpu_skip_metrics import register_on as register_gpu_skip_counters
-from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS
+from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS, commit_wake as commit_wake_count
 from utils.batch_pipeline.errors import FatalGpuError
 from utils.batch_pipeline.leader import PUMP_RECOVERY, LeaderLease
 from utils.batch_pipeline.pump import Pump
@@ -323,7 +323,7 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             inline_metrics=False,  # supervise() samples on its own task.
             shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()),
             # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
-            on_committed=commit_wake_sender_from_env(),
+            on_committed=commit_wake_sender_from_env(count=commit_wake_count),
         )
         # Sibling processes share the pod's queue view: one sampler per pod
         # keeps Firestore reads and the HPA's per-pod series as with one process.

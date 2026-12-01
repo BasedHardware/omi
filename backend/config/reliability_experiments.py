@@ -108,8 +108,11 @@ EXPERIMENTS = {
         'was (POST /v2/batch-pipeline/commit-wake, owner ids only, over the worker\'s existing OIDC channel), and '
         'the backend walks that owner\'s log and writes the result into the conversation without waiting for the '
         'next serving sweep (10 s tick). The wake is a hint held in memory: a lost one is found by the sweep as '
-        'before, and every fence of the projection is unchanged. Off, the worker sends nothing and the endpoint '
-        'accepts nothing.'
+        'before, and every fence of the projection is unchanged. A walk that meets a busy owner claim (another '
+        'walker has the owner) is retried after 0.5, 1, 2 and 4 s, then left to the sweep. A commit made by a '
+        'serving maintenance pass, for which no worker sends a wake, asks the in-process owner drain for that '
+        'owner. Off, the worker sends nothing, the endpoint accepts nothing and maintenance commits wait for '
+        'the sweep.'
     ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
