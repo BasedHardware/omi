@@ -410,7 +410,11 @@ _CONTENT_WINDOW_FIELDS = [
 
 
 def get_conversation_content_window_fields(
-    uid: str, conversation_id: str, *, rpc_timeout: Optional[float] = None
+    uid: str,
+    conversation_id: str,
+    *,
+    rpc_timeout: Optional[float] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> Dict[str, Any] | None:
     """Only what the content window needs (decoded segments), in one bounded read."""
     local_deadline = (
@@ -418,6 +422,9 @@ def get_conversation_content_window_fields(
         if rpc_timeout is not None
         else transcript_multipart.ReadDeadline.start()
     )
+    if deadline_monotonic is not None:
+        # Queue time consumes the caller's budget before this worker starts.
+        local_deadline = transcript_multipart.ReadDeadline(min(local_deadline.expires_at, deadline_monotonic))
     with transcript_multipart.use_read_deadline(local_deadline) as deadline:
         snapshot = _conversation_ref(uid, conversation_id).get(
             field_paths=_CONTENT_WINDOW_FIELDS, **_rpc_bounds(deadline.remaining())

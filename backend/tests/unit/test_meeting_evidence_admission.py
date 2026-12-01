@@ -8,6 +8,7 @@ adjudication marker; everything else never waits.
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -90,7 +91,7 @@ def _marker(monkeypatch, stamps, window=CURRENT):
             return None, None
         return value if isinstance(value, tuple) else (value, CURRENT_FINGERPRINT)
 
-    def window_fields(uid, conversation_id, *, rpc_timeout):
+    def window_fields(uid, conversation_id, *, rpc_timeout, deadline_monotonic):
         assert 0 < rpc_timeout <= 25.0
         return window
 
@@ -246,9 +247,11 @@ async def test_multipart_hydration_inherits_budget_from_before_executor_start(mo
     monkeypatch.setattr(screen_frames, '_conversation_ref', lambda *args: Conversation())
     monkeypatch.setattr(screen_frames, 'prepare_conversation_for_read', prepare)
 
-    assert await admission._bounded(screen_frames.get_conversation_content_window_fields, 'u', 'c', budget=1) == {
-        'id': 'c'
-    }
+    monkeypatch.setattr(admission, 'time', SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(
+        admission, 'get_conversation_content_window_fields', screen_frames.get_conversation_content_window_fields
+    )
+    assert await admission._current_pass_state('u', 'c', BUCKET, lambda: 1.0) == 'no_window'
 
 
 def test_the_bound_is_capped(monkeypatch):
@@ -332,7 +335,9 @@ class TestTheMarkerMustCoverTheCurrentWindow:
         windows = iter([_window(120.0), _window(300.0)])
         _marker(monkeypatch, [(STAMP, CURRENT_FINGERPRINT)])
         monkeypatch.setattr(
-            admission, 'get_conversation_content_window_fields', lambda uid, cid, *, rpc_timeout: next(windows)
+            admission,
+            'get_conversation_content_window_fields',
+            lambda uid, cid, *, rpc_timeout, deadline_monotonic: next(windows),
         )
         # First poll: the transcript still ended at 120 s, so the current-window marker does
         # not match yet; the next read sees the extended transcript and it does.
@@ -342,7 +347,9 @@ class TestTheMarkerMustCoverTheCurrentWindow:
         windows = iter([CURRENT] + [None] * 100)
         _marker(monkeypatch, [None])
         monkeypatch.setattr(
-            admission, 'get_conversation_content_window_fields', lambda uid, cid, *, rpc_timeout: next(windows)
+            admission,
+            'get_conversation_content_window_fields',
+            lambda uid, cid, *, rpc_timeout, deadline_monotonic: next(windows),
         )
         assert _run(clock) == 'timed_out'
 

@@ -23,7 +23,6 @@ import os
 import time
 from typing import Any, Awaitable, Callable, Mapping
 
-from database import transcript_multipart
 from database.screen_frames import get_conversation_content_window_fields, get_conversation_screen_frames_marker
 from database.users import get_meeting_note_screenshots_enabled
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -154,7 +153,14 @@ async def _current_pass_state(uid: str, conversation_id: str, bucket: str, remai
     transcript extends: the Mac then runs a fresh pass for the new fingerprint,
     and the notes must wait for that one. Both reads are re-done each poll.
     """
-    conversation = await _bounded(get_conversation_content_window_fields, uid, conversation_id, budget=remaining())
+    budget = remaining()
+    conversation = await _bounded(
+        get_conversation_content_window_fields,
+        uid,
+        conversation_id,
+        budget=budget,
+        deadline_monotonic=time.monotonic() + budget,
+    )
     window = trusted_content_window(conversation) if conversation else None
     if window is None:
         return 'no_window'
@@ -169,9 +175,7 @@ async def _bounded(fn: Callable[..., Any], *args: Any, budget: float, **kwargs: 
     the deadline and the RPC itself gets one attempt with that timeout."""
     if budget <= 0:
         raise asyncio.TimeoutError()
-    # run_blocking carries this deadline into the worker, including queue time.
-    with transcript_multipart.use_read_deadline(transcript_multipart.ReadDeadline.start(budget)):
-        return await asyncio.wait_for(
-            run_blocking(db_executor, fn, *args, rpc_timeout=budget, **kwargs),
-            timeout=budget,
-        )
+    return await asyncio.wait_for(
+        run_blocking(db_executor, fn, *args, rpc_timeout=budget, **kwargs),
+        timeout=budget,
+    )
