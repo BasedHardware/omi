@@ -272,3 +272,17 @@ reads on SCA-2173 and retain count-only output. These reserves cover the new
 parking/release state transactions; the existing funded-allowance usage-ledger
 read once per changed generation and subsequent normal admission/projection
 work remain separate measured workloads, not zero-cost operations.
+
+## Month rollover does not release held audio (SCA-6157)
+
+David, 2026-12-01: over-allowance audio stays parked until the owner chooses
+to process it. `BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` (on unless `off`,
+backend controller) makes a generation change whose period-free `authority`
+digest is unchanged, i.e. only the UTC usage month rolled over, an
+acknowledgement without a release pass. Plan, grant, paid-coverage and
+support-credit changes alter `authority` and still release. The generation
+digest itself is unchanged, so deploying this causes no re-offer wave. An
+owner acknowledged before this shipped has no stored `authority` and keeps the
+legacy release once; every active owner is rechecked within minutes, so all
+held owners carry it well before 2027-01-01T00:00Z. Rollback: set the switch
+`off` on backend-integration; the next rollover then re-offers as before.
