@@ -13,7 +13,7 @@ import httpx
 from database import users as users_db
 from database._client import get_data_plane_firestore_client
 from database.conversation_effect_fence import require_active_account
-from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
+from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD, completed_go_handback
 from utils.byok import has_byok_keys
 from utils.rollout.go_finalization_admission import go_finalization_decision, record_admission
 from utils.sync import processing_hold
@@ -159,6 +159,31 @@ def completed_revision(row: dict) -> bool:
         and custody.get('status') == 'completed'
         and custody.get('fanout_status') == 'completed'
         and custody.get('go_fanout_sync_revision') == revision
+    )
+
+
+def completed_notes_for_current_revision(uid: str, conversation_id: str, row: dict) -> bool:
+    """Recognize a settled Go notes write after Python has taken custody."""
+    from utils.conversations.summary_delivery import present
+
+    custody = completed_go_handback(uid, conversation_id, row)
+    revision = row.get('sync_content_revision')
+    hold = row.get(processing_hold.FIELD)
+    return (
+        custody is not None
+        and custody.get('terminal_outcome') == 'success'
+        and type(revision) is int
+        and revision == custody.get('handed_back_sync_revision')
+        and row.get('status') == 'completed'
+        and not row.get('deleted')
+        and not row.get('is_deleted')
+        and not row.get('sync_merged_into')
+        and not row.get('discarded')
+        and not row.get('has_transcript_corrections')
+        and row.get('transcript_correction_overlay') is None
+        and (not isinstance(hold, dict) or hold.get('held') is False)
+        and row.get('summary_output_present') is True
+        and present(row.get('structured'))
     )
 
 

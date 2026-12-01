@@ -3,7 +3,7 @@
 from typing import Any
 
 from database import conversation_finalization_jobs as jobs_db
-from models.finalization_owner import CUSTODY_FIELD
+from models.finalization_owner import CUSTODY_FIELD, completed_go_handback
 
 
 def project(uid: str, conversation_id: str, conversation: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -21,30 +21,7 @@ def project(uid: str, conversation_id: str, conversation: dict[str, Any] | None)
     if engine == 'go' and isinstance(custody, dict):
         job = custody if folded else None
     elif engine == 'python' and isinstance(custody, dict) and folded:
-        # Completed handback leaves the public pointer bound to the settled
-        # Go receipt. The standalone Python job was never created.
-        revision = conversation.get('finalization_revision')
-        epoch = conversation.get('finalization_owner_epoch')
-        prior_epoch = custody.get('finalization_owner_epoch')
-        handed_back = custody.get('handed_back_sync_revision')
-        if (
-            custody.get('finalization_engine') != 'go'
-            or custody.get('processing_trigger') != 'sync_update'
-            or custody.get('status') != 'completed'
-            or custody.get('fanout_status') != 'completed'
-            or type(handed_back) is not int
-            or handed_back <= 0
-            or handed_back != custody.get('go_fanout_sync_revision')
-            or type(revision) is not int
-            or revision <= 0
-            or revision != custody.get('finalization_revision')
-            or type(epoch) is not int
-            or type(prior_epoch) is not int
-            or prior_epoch <= 0
-            or epoch != prior_epoch + 1
-        ):
-            return None
-        job = custody
+        job = completed_go_handback(uid, conversation_id, conversation)
     else:
         job = jobs_db.get_finalization_job(job_id)
     if not job or job.get('uid') != uid or job.get('conversation_id') != conversation_id:

@@ -31,6 +31,42 @@ def python_owns_finalization(row: Mapping[str, Any]) -> bool:
     return row[ENGINE_FIELD] == 'python' and type(epoch) is int and epoch > 0
 
 
+def completed_go_handback(uid: str, conversation_id: str, row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Verify the completed folded job still binds to the Python-owned conversation."""
+    custody = row.get(CUSTODY_FIELD)
+    if row.get(ENGINE_FIELD) != 'python' or not isinstance(custody, dict):
+        return None
+    job_id = row.get('finalization_job_id')
+    revision = row.get('finalization_revision')
+    epoch = row.get(EPOCH_FIELD)
+    prior_epoch = custody.get(EPOCH_FIELD)
+    handed_back = custody.get('handed_back_sync_revision')
+    if (
+        not isinstance(job_id, str)
+        or not job_id
+        or custody.get('job_id') != job_id
+        or custody.get('uid') != uid
+        or custody.get('conversation_id') != conversation_id
+        or custody.get('generation') != 'conversation_v1'
+        or custody.get(ENGINE_FIELD) != 'go'
+        or custody.get('processing_trigger') != 'sync_update'
+        or custody.get('status') != 'completed'
+        or custody.get('fanout_status') != 'completed'
+        or type(handed_back) is not int
+        or handed_back <= 0
+        or handed_back != custody.get('go_fanout_sync_revision')
+        or type(revision) is not int
+        or revision <= 0
+        or revision != custody.get('finalization_revision')
+        or type(epoch) is not int
+        or type(prior_epoch) is not int
+        or prior_epoch <= 0
+        or epoch != prior_epoch + 1
+    ):
+        return None
+    return custody
+
+
 class FinalizationOwnedElsewhere(RuntimeError):
     """A Python processor attempted to enter a non-Python finalization."""
 
