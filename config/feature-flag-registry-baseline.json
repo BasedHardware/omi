@@ -119,7 +119,6 @@
   {"key": "mobile-on-device-overflow", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "mobile-plan-storefront", "owner": "subscription lead", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "onboarding-setup-rating-prompt", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
-  {"key": "onboarding-variant", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "paywall-variant", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "proactivity_v2", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "screen_activity_lossless_sync", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},

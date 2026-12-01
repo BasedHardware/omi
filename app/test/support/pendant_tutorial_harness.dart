@@ -102,9 +102,7 @@ class PendantTutorialHarness {
     capture.deviceOnboardingProvider = tutorial;
     capture.updateRecordingDevice(
         BtDevice(name: 'Fixture pendant', id: 'fixture-pendant', type: DeviceType.omi, rssi: -40));
-    tutorial
-      ..startOnboarding()
-      ..advanceStep();
+    tutorial.startOnboarding();
   }
   final MessageProvider messages;
   final tutorial = DeviceOnboardingProvider();

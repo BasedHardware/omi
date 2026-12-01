@@ -46,6 +46,10 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   Null get homeRowTelemetry => null;
 
   @override
+  bool get livePreviewNeedsSetup => false;
+  @override
+  String? get verifiedLiveServerRecordingId => null;
+  @override
   LivePreviewController? get livePreview => null;
   @override
   bool get localPreviewAdmitted => false;

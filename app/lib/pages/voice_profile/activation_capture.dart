@@ -67,7 +67,7 @@ enum ActivationStart {
   busy,
 }
 
-/// The recording behind first run's "Tell Omi about your day" steps and the voice profile page
+/// The recording behind first run's "Omi is already listening" step and the voice profile page
 /// (`TeachVoiceView`).
 ///
 /// Uses the app's own capture pipeline, so the dictation becomes a real conversation that is first
@@ -383,6 +383,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       _startIndex = _capture.segments.length;
       _listeningSince = DateTime.now();
       _listening = true;
+      // omi-perf-allow: unselected-provider-listener -- Follow capture edges and in-place transcript updates.
       _capture.addListener(_onCaptureChange);
       _preview = _capture.livePreview?..addListener(_onCapture);
       _screenCapturing = _capture.capturingForLiveWords;
@@ -507,6 +508,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       }
     }
 
+    // omi-perf-allow: unselected-provider-listener -- Waits for the new matching conversation only until finish settles.
     _conversations.addListener(watch);
     try {
       if (_conversationPredatesPage) {

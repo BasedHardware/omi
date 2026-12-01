@@ -12,16 +12,13 @@ audio becomes their voice profile.
   the start with a sound meter, voice-sample progress, Continue (after 15 words)
   and Skip. Hosts supply only the frame and their analytics names.
 - First run: `FirstMemoryStep` (`app/lib/pages/onboarding/first_memory/`) puts
-  it in the onboarding card. The Pocket arm and the `control` arm (`wrapper.dart`,
-  step index 6) both use it.
+  it in the Pocket onboarding card after pairing or choosing to continue without a device.
 - Home's "Teach Omi your voice" card and Settings > Voice Profile open
   `VoiceProfilePage` (`app/lib/pages/voice_profile/voice_profile_page.dart`)
   through `openVoiceProfile`. The card shows only with a connected Omi and no
   profile (`HomeProvider.hasSpeakerProfile`).
 - Capture: `PipelineActivationCapture`
-  (`app/lib/pages/onboarding/variants/yinka/activation/activation_capture.dart`),
-  which Yinka's activation also uses. It records through the Omi when one is
-  streaming, otherwise the phone microphone, using the app's own capture
+  (`app/lib/pages/voice_profile/activation_capture.dart`) records through the connected Omi using the app's own capture
   pipeline (live transport; Transcribe Later is suspended while it runs).
 
 ## What Continue does

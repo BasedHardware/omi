@@ -299,6 +299,12 @@ class CaptureController extends ChangeNotifier
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
 
+  // Refusal revokes the socket grant, but setup remains available for this capture.
+  bool get livePreviewNeedsSetup =>
+      liveCaptureSource != null &&
+      (_localPreview.engineUnavailableForCapture ||
+          (localPreviewAdmitted && livePreview?.phase == LivePreviewPhase.unavailable));
+
   // Reliability experiment vendor_recognizer_on_opened_app (lib/services/live_preview/live_words_coordinator.dart).
   // Routing keeps reading [localPreviewAdmitted]; only what the screens show reads [liveWordsShown].
 
@@ -306,6 +312,8 @@ class CaptureController extends ChangeNotifier
   /// is active with the app in front. Without the experiment this equals [localPreviewAdmitted].
   bool get liveWordsShown => localPreviewAdmitted || _liveWordsInFront;
   bool _liveWordsInFront = false;
+  @override
+  bool get allowsLiveWordsOverlay => _socket?.state != SocketServiceState.connected || _journalBatchOnly != false;
 
   /// The codec of the pendant packets on the device audio tap.
   BleAudioCodec get pendantTapCodec => _localPreview.pendantCodec;
@@ -2273,6 +2281,7 @@ class CaptureController extends ChangeNotifier
         if (blePayload != null && _mobileStandardBatch != null) {
           final batched = _mobileStandardBatch!.route(
             blePayload,
+            sessionBatchOnly: _journalBatchOnly,
             codec: codec,
             realtimeConsumer: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal ||
                 // Command audio is already copied into _commandBytes above; a
@@ -3840,11 +3849,12 @@ class CaptureController extends ChangeNotifier
 
     if (event is MessageServiceStatusEvent) {
       if (event.status == 'ready' || event.status == 'mobile_batch_admission') {
+        final allowedOverlay = allowsLiveWordsOverlay;
         _learnSocketMode(event); // Before the held frames are settled below.
         // Local preview counts only on a socket that asked for it and with a
         // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(
-          granted: event.localPreview,
+          granted: event.localPreview && _journalBatchOnly != false,
           socketDeclared: _socket?.localPreview == true,
           // A refusal streams the held frames, in order, before any new one.
           send: _sendRoutedPendant,
@@ -3854,6 +3864,7 @@ class CaptureController extends ChangeNotifier
         if (event.status == 'mobile_batch_admission') {
           // Absent means the server wants no silence end from this phone.
           _captureEnd.silenceSeconds = event.endSilenceSeconds;
+          if (allowedOverlay != allowsLiveWordsOverlay) notifyListeners();
           return;
         }
       }
@@ -4358,10 +4369,6 @@ class CaptureController extends ChangeNotifier
 
   @override
   void onSegmentReceived(List<TranscriptSegment> newSegments) {
-    // Forward to interactive device onboarding if active on transcription step
-    if (deviceOnboardingProvider?.isOnboardingActive == true && deviceOnboardingProvider!.currentStep == 0) {
-      deviceOnboardingProvider!.onTranscriptSegments(newSegments);
-    }
     if (newSegments.any((segment) => segment.text.trim().isNotEmpty)) _armUplinkSilence();
     _processNewSegmentReceived(newSegments);
   }

@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Näin käytät Omia",
-    "deviceOnboardingTranscriptionTitle": "Puhu Omi-laitteeseesi",
-    "deviceOnboardingTranscriptionSubtitle": "Sano muutama sana ja katso, miten ne ilmestyvät reaaliajassa",
-    "deviceOnboardingGoodJob": "Hienosti!",
-    "deviceOnboardingStartSpeaking": "Ala puhua…",
     "deviceOnboardingAskQuestionTitle": "Esitä Omille kysymys",
     "deviceOnboardingAskQuestionSubtitle": "Paina painiketta kerran, esitä kysymyksesi ja paina uudelleen, kun olet valmis",
     "deviceOnboardingProcessingQuestion": "Käsitellään kysymystäsi…",
@@ -4877,5 +4873,6 @@
     "pairingHelpStillTitle": "Eikö yhteys vieläkään toimi?",
     "pairingHelpKeepClose": "Pidä Omi aivan puhelimen vieressä ja Bluetooth päällä.",
     "pairingHelpRestart": "Sammuta Omi ja käynnistä se uudelleen. Yritä sitten uudestaan.",
-    "pairingHelpOtherDevices": "Käytätkö toista laitetta? Katso kaikki tuetut laitteet"
+    "pairingHelpOtherDevices": "Käytätkö toista laitetta? Katso kaikki tuetut laitteet",
+    "livePreviewLiveTextReason": "Katso sanasi ilmestyvän puhuessasi."
 }
