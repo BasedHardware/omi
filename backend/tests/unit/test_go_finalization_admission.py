@@ -106,16 +106,16 @@ def test_read_error_closes_and_never_serves_last_known_good(member):
     assert reader.calls == 3
 
 
-def test_event_loop_caller_gets_closed_and_starts_one_background_refresh(member):
+def test_event_loop_caller_uses_only_a_fresh_switch_snapshot(member):
     reader, _clock = configure(env(100))
 
     async def on_loop():
-        first = admission.go_finalization_decision(UID)
-        admission._switch._background.result(5)
-        return first, admission.go_finalization_decision(UID)
+        return admission.go_finalization_decision(UID)
 
-    # The stale caller never blocks the loop; the refresh it starts serves the next call.
-    assert asyncio.run(on_loop()) == (('python', 'closed'), ('go', 'admitted'))
+    assert asyncio.run(on_loop()) == ('python', 'closed')
+    assert reader.calls == 0
+    assert admission.go_finalization_decision(UID) == ('go', 'admitted')
+    assert asyncio.run(on_loop()) == ('go', 'admitted')
     assert reader.calls == 1
 
 

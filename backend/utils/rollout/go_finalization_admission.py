@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from concurrent.futures import Future
 from threading import Lock
 import time
 from typing import Any, Callable, Literal
@@ -30,7 +29,6 @@ from prometheus_client import Counter
 
 from config import rollout_cohorts as policy
 from database import rollout_cohorts as store
-from utils.executors import db_executor, submit_with_context
 from utils.observability.fallback import record_fallback
 from utils.rollout.runtime_percent import deployment_env
 
@@ -77,7 +75,6 @@ class _Switch:
         self._refresh_lock = Lock()
         self._open = False
         self._read_at: float | None = None
-        self._background: Future | None = None
 
     def _fresh(self, now: float) -> bool:
         return self._read_at is not None and now - self._read_at < TTL_SECONDS
@@ -87,10 +84,9 @@ class _Switch:
             if self._fresh(self._clock()):
                 return self._open
         if _on_event_loop():
-            # A blocking point read must never stall the loop. An event-loop caller with a stale
-            # cache gets closed now and starts one background refresh, so later calls see it.
+            # The synchronous intake path owns refreshes. A cold call on the
+            # event loop stays closed without creating an unattended task.
             SWITCH_READS.labels('event_loop').inc()
-            self._refresh_in_background()
             return False
         with self._refresh_lock:
             return self._refresh_locked()
@@ -108,22 +104,6 @@ class _Switch:
             self._read_at = now if result != 'error' else now - TTL_SECONDS + ERROR_BACKOFF_SECONDS
         SWITCH_READS.labels(result).inc()
         return opened
-
-    def _refresh_in_background(self) -> None:
-        if not self._refresh_lock.acquire(blocking=False):
-            return  # a refresh is already running; it serves this caller too
-
-        def run():
-            try:
-                self._refresh_locked()
-            finally:
-                self._refresh_lock.release()
-
-        # A short point read: the managed db executor carries context, health and shutdown.
-        try:
-            self._background = submit_with_context(db_executor, run)
-        except Exception:
-            self._refresh_lock.release()
 
     def _read(self) -> tuple[str, bool]:
         try:
