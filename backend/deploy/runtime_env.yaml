@@ -2777,6 +2777,9 @@ environments:
       ingress_name: prod-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        LLM_GATEWAY_BACKGROUND_FLEX_RETRY:
+          value: 'off'
+          category: ops_kill
         OMI_FLAGS_FIRESTORE_PROJECT:
           value: based-hardware
           category: service_discovery
@@ -4257,6 +4260,9 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            LLM_GATEWAY_BACKGROUND_FLEX_RETRY:
+              value: 'off'
+              category: ops_kill
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
             OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}

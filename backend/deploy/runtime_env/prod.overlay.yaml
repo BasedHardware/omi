@@ -8,6 +8,7 @@ overlay:
   conversations_v3: 'on'
   llm_gateway:
     env:
+      LLM_GATEWAY_BACKGROUND_FLEX_RETRY: {value: 'off', category: ops_kill}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
       OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
       OMI_FLAGS_SOURCE: {value: omi, category: rollout}
@@ -643,6 +644,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          LLM_GATEWAY_BACKGROUND_FLEX_RETRY: {value: 'off', category: ops_kill}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
