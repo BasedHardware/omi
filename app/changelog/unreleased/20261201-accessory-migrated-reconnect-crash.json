@@ -1,1 +1,4 @@
-{"kind":"none"}
+{
+  "change": "Fixed a crash when Omi reconnects to your pendant after pairing moves it to the new accessory setup",
+  "platforms": ["ios"]
+}
