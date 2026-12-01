@@ -1193,10 +1193,12 @@ Future<String?> _probeWalCoverage(
   }
   if (recovering) {
     final grant = probe?.headers[WalCoverageWaits.recoveryHeader];
-    if (probe?.statusCode == 204 && grant != null && WalCoverageWaits.recoveryGrantPattern.hasMatch(grant))
+    if (probe?.statusCode == 204 && grant != null && WalCoverageWaits.recoveryGrantPattern.hasMatch(grant)) {
       return grant;
-    throw const SyncUploadHttpException(503, 'Recording recovery is pending',
-        reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+    }
+    // The server may need to observe the exact coverage wait again after a
+    // rollback or cache loss. The daily checkpoint still bounds this POST.
+    return null;
   }
   if (probe == null ||
       probe.statusCode != 503 ||

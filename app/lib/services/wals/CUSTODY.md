@@ -264,8 +264,12 @@ or rebundling does not change the first wait.
 
 After 24 hours of coverage waits or capture day 28, whichever comes first,
 the phone isolates the file and checkpoints one recovery attempt per day.
-A metadata grant permits one exact-file upload through current custody
-admission. A queued receipt still leaves the local copy in place while the
+The server issues a metadata grant only after it has observed a coverage wait
+for the same account, device, target and exact file and the earlier of those
+two deadlines has passed. A missing grant allows a normal daily upload so
+coverage can be observed again. A grant permits one exact-file upload through
+current custody admission. A merged donor may explicitly retain the file
+locally. A storage integrity refusal keeps the file eligible for daily retry. A queued receipt still leaves the local copy in place while the
 job is processing. Unresolved coverage waits stay out of both individual
 and bulk lookback retirement, including when Release disables new grants.
 

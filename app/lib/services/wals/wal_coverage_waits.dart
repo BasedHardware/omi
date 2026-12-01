@@ -22,14 +22,15 @@ class WalCoverageWaits {
   static const maxWait = Duration(minutes: 30);
   static const recoveryAfter = Duration(hours: 24);
   static const _recoveryCaptureAge = Duration(days: 28);
-  static final _captureStamp = RegExp(r'_([0-9]{10}(?:\.[0-9]+)?)\.bin$');
+  static final _captureStamp = RegExp(r'_([0-9]{13}|[0-9]{10}(?:\.[0-9]+)?)\.bin$');
 
   static int recoveryAt(String name, int firstMs) {
     final stamp = _captureStamp.firstMatch(name)?.group(1);
-    final captureSeconds = double.tryParse(stamp ?? '');
+    final capture = double.tryParse(stamp ?? '');
     final afterWait = firstMs + recoveryAfter.inMilliseconds;
-    if (captureSeconds == null) return afterWait;
-    return min(afterWait, (captureSeconds * 1000).floor() + _recoveryCaptureAge.inMilliseconds);
+    if (capture == null) return afterWait;
+    final captureMs = capture > 10000000000 ? capture.floor() : (capture * 1000).floor();
+    return min(afterWait, captureMs + _recoveryCaptureAge.inMilliseconds);
   }
 
   static String _key(Object value) => sha256.convert(utf8.encode(jsonEncode(value))).toString();

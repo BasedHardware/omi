@@ -52,7 +52,7 @@ def decode_failure_memo_enabled() -> bool:
 
 def _in_cohort(uid: str, name: str, value: str) -> bool:
     try:
-        percent = int(value)
+        percent = float(value)
     except ValueError:
         return False
     return 0 < percent <= 100 and cohort_bucket(uid, name) < percent

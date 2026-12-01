@@ -795,7 +795,21 @@ async def test_scoped_recovery_verifies_object_on_replay_after_commit_crash(worl
     object_row = next(iter(world.bucket.rows.values()))
     raw = object_row['raw']
     object_row['raw'] = raw[:-1] + bytes([raw[-1] ^ 1])
-    assert (await world.upload(paths, coverage_recovery=True)).status_code == 503
+    original_archive = handoff.archive_record_wal_bytes
+    verification_failures = []
+
+    def observe_verification(*args):
+        try:
+            return original_archive(*args)
+        except InvalidTag as error:
+            verification_failures.append(error)
+            raise
+
+    monkeypatch.setattr(handoff, 'archive_record_wal_bytes', observe_verification)
+    refused = await world.upload(paths, coverage_recovery=True)
+    assert refused.status_code == 503
+    assert len(verification_failures) == 1
+    assert live_upload.RECOVERY_HEADER not in refused.headers
     assert not world.rows('wal_obligations')
 
     object_row['raw'] = raw

@@ -63,6 +63,15 @@ void main() {
     );
   });
 
+  test('Limitless millisecond names reach the same capture-age bound as second names', () {
+    final first = now.millisecondsSinceEpoch;
+    final captureMs = first - const Duration(days: 28, hours: 1).inMilliseconds;
+    expect(
+      WalCoverageWaits.recoveryAt('audio_limitless_opus_16000_1_fs320_r123_4_$captureMs.bin', first),
+      captureMs + const Duration(days: 28).inMilliseconds,
+    );
+  });
+
   test('recovery uses one durable daily slot and retains unresolved bytes across a rollback', () async {
     final key = WalCoverageWaits.bundleKey(device, url, [a]);
     final first = now.millisecondsSinceEpoch;

@@ -522,10 +522,9 @@ async def registered_record_response(
                 device=client_device_id,
                 admit_recovery=True,
             )
-        except ValueError:
-            record_wal_metrics.answers.labels('refused').inc()
-            response.headers[RECOVERY_HEADER] = 'retain'
         except Exception:
+            # Storage and integrity refusals keep the original on the phone
+            # and allow a later paced retry. Only a merged donor parks it.
             record_wal_metrics.answers.labels('refused').inc()
         else:
             if held is not None:

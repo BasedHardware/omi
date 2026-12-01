@@ -98,6 +98,9 @@ def test_handle_only_after_exact_nonempty_verified_post(case, poll_client, monke
         headers['X-Omi-Wal-Retry'] = '1'
     if case == 'coverage_opt_in':
         headers['X-Omi-Wal-Coverage'] = '1'
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    observed = []
+    monkeypatch.setattr(sync, 'remember_recovery_waits', lambda *args: observed.append(args))
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_PRECHECK_PERCENT', '100')
     monkeypatch.setattr(sync, 'coverage_wait_remaining_seconds', lambda key: 900)
     if case == 'stale_manifest':
@@ -138,8 +141,11 @@ def test_handle_only_after_exact_nonempty_verified_post(case, poll_client, monke
             'b' * 64,
             len(audio),
         )
+        content_id = capture_manifest.sync_content_id_from_claims('owner', [(name, claims[0]['sha256'])])
+        assert len(observed) == 1 and observed[0][:3] == (DEVICE, 'target', [content_id])
     else:
         assert coverage is None
+        assert not observed
 
 
 @pytest.mark.parametrize('change', [None, 'account', 'device', 'target', 'owner', 'key', 'name', 'digest', 'expired'])
@@ -219,10 +225,26 @@ def test_recovery_prepare_defaults_off_and_only_permits_one_exact_file(poll_clie
     payload = {'conversation_id': '-', 'files': CLAIMS}
     assert capture_manifest.RECOVERY_HEADER not in poll_client.put(URL, headers=headers, json=payload).headers
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    now = 1790000000 + 3600
+    monkeypatch.setattr(capture_manifest.time, 'time', lambda: now)
+    content = capture_manifest.sync_content_id_from_claims('owner', ((c['name'], c['sha256']) for c in CLAIMS))
+    first_seen = None
+
+    def first_wait(device, target, content_id):
+        return first_seen if (device, target, content_id) == (DEVICE, '-', content) else None
+
+    monkeypatch.setattr(sync, 'first_recovery_wait', first_wait)
+    assert capture_manifest.RECOVERY_HEADER not in poll_client.put(URL, headers=headers, json=payload).headers
+    first_seen = now
+    assert capture_manifest.RECOVERY_HEADER not in poll_client.put(URL, headers=headers, json=payload).headers
+    now += 86400
     response = poll_client.put(URL, headers=headers, json=payload)
     assert response.status_code == 204
     handle = response.headers[capture_manifest.RECOVERY_HEADER]
-    content = capture_manifest.sync_content_id_from_claims('owner', ((c['name'], c['sha256']) for c in CLAIMS))
+    assert (
+        capture_manifest.RECOVERY_HEADER
+        not in poll_client.put(URL, headers=headers, json={**payload, 'conversation_id': 'other'}).headers
+    )
     assert capture_manifest.verify_coverage_recovery_handle(handle, 'owner', DEVICE, '-', content)
     assert not capture_manifest.verify_coverage_recovery_handle(handle, 'owner', DEVICE, '-', 'b' * 64)
     assert not capture_manifest.verify_coverage_recovery_handle(handle, 'owner', 'ios_abcdef01', '-', content)
@@ -232,3 +254,20 @@ def test_recovery_prepare_defaults_off_and_only_permits_one_exact_file(poll_clie
         capture_manifest.RECOVERY_HEADER
         not in poll_client.put(URL, headers=headers, json={**payload, 'files': CLAIMS * 2}).headers
     )
+
+
+def test_recovery_header_cannot_bypass_conversation_memo(poll_client, monkeypatch):
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    wait = live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+    early_lookup = AsyncMock(return_value=wait)
+    monkeypatch.setattr(sync, 'memoized_record_wait', early_lookup)
+    monkeypatch.setattr(sync, 'get_sync_ledger_fence_mode', lambda: pytest.fail('upload escaped the early wait'))
+    stamp = int(time.time()) - 10
+    response = poll_client.post(
+        URL + '?conversation_id=target',
+        headers={capture_manifest.RECOVERY_HEADER: f'{int(time.time()) + 60}.' + 'a' * 64},
+        files=[('files', (f'audio_omi_{stamp}.bin', b'\0\0\0\x01x'))],
+    )
+    assert response.status_code == 503
+    early_lookup.assert_awaited_once_with('owner', 'target')

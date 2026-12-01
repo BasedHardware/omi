@@ -1,3 +1,3 @@
 {
-  "change": "Recording sync can check whether the server is ready before sending audio again, saving mobile data while keeping the original on your phone."
+  "kind": "none"
 }
