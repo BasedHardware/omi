@@ -403,6 +403,18 @@
       "reviewed": "2026-11-24"
     },
     {
+      "site": "backend/database/conversations_v3.py",
+      "expression": "f'batch_pipeline_{stage}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Conversations v3 builder, older-stretch settlement (#26771 follow-up)",
+      "unit": "builder pass that holds an older device-sync stretch for an owner on CONVERSATIONS_V3_SETTLE_OLDER_OWNERS",
+      "reads_per_unit_budget": 32,
+      "reads_per_day_budget": 50000,
+      "basis": "planning-bound",
+      "source": "One query per holding pass, limit PENDING_UNIT_READS=32 (an empty query bills one read). Off for owners not on the allowlist (empty by default; one test account today). Planning: about 3,150 held stretches/day at full rollout (#26771 note) times about 15 holding passes each at 1 read median is ~47k; the 32-document cap bounds the worst case per pass.",
+      "reviewed": "2026-12-01"
+    },
+    {
       "site": "backend/database/batch_pipeline_purge.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
