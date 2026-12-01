@@ -71,6 +71,7 @@ import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/capture_start_errors.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/capture/live_finalize_gate.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/capture/speaker_suggestions.dart';
@@ -233,6 +234,18 @@ class CaptureController extends ChangeNotifier
   MobileStandardBatch? _mobileStandardBatch;
   bool _mobileStandardBatchAllowed = false;
   bool _mobileBatchOwnsSocketAudio = false;
+  HomeRowTelemetry? homeRowTelemetry;
+
+  HomeCaptureKey? get _homeCaptureKey {
+    final id = activeRecordingId;
+    return id == null ? null : (recordingId: id, windowRevision: _conversationWindowRevision);
+  }
+
+  void noteHomeRowEndTap({String? conversationId}) {
+    if (homeRowTelemetry case final telemetry?) {
+      if (_homeCaptureKey case final key?) telemetry.endTap(key, conversationId: conversationId);
+    }
+  }
 
   /// End-of-recording clock for pendant audio the batch lane journals. Fed by
   /// the lane's VAD; reports through [captureEndReporter] when one is installed.
@@ -253,7 +266,12 @@ class CaptureController extends ChangeNotifier
       return;
     }
     _mobileStandardBatch = lane;
-    lane.onSpeech = _captureEnd.speech;
+    lane.onSpeech = (recordingId, at, windowRevision) {
+      _captureEnd.speech(recordingId, at);
+      if (recordingId != null && windowRevision != null) {
+        homeRowTelemetry?.speech((recordingId: recordingId, windowRevision: windowRevision), at);
+      }
+    };
     lane.authorize(_mobileStandardBatchAllowed, localPreview: _localPreview.admitted);
     lifetime.listenTo(lane.visibility, lane.visibilityChanged);
     lifetime.own(lane.close);
@@ -2553,12 +2571,18 @@ class CaptureController extends ChangeNotifier
                 _recordingDevice?.type != DeviceType.omi,
             geolocation: _sessionGeolocation,
             recordingSessionId: activeRecordingId,
+            windowRevision: _conversationWindowRevision,
             deviceId: deviceId,
             packetCounter: snapshot[0] | (snapshot[1] << 8),
             fragmentIndex: snapshot[2],
           );
           // No wall timer: the silence end is checked as packets arrive.
-          if (batched) _reportCaptureEnd(_captureEnd.packet(activeRecordingId, DateTime.now()));
+          if (batched) {
+            if (homeRowTelemetry case final telemetry?) {
+              if (_homeCaptureKey case final key?) telemetry.batchFrame(key);
+            }
+            _reportCaptureEnd(_captureEnd.packet(activeRecordingId, DateTime.now()));
+          }
           if (batched != _mobileBatchOwnsSocketAudio) {
             _mobileBatchOwnsSocketAudio = batched;
             final handle = _wedgeSession?.handle;
@@ -4559,6 +4583,7 @@ class CaptureController extends ChangeNotifier
     final conversationRevision = _systemSurfaceConversationRevision;
     final close = _admitConversationClose(processNow: true);
     _pendingProcessCloses.add(close);
+    _observeHomeClose(close);
     final placeholderOwner = ++_processingPlaceholderOwner;
     var requestAdmitted = false;
     final confirmedProcessing = _firstCaptureProcess;

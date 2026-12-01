@@ -27,6 +27,7 @@ import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
 import 'package:omi/pages/conversations/home_rows_health.dart';
@@ -46,6 +47,7 @@ import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -632,18 +634,50 @@ class _ConversationsPageState extends State<ConversationsPage>
   }
 
   /// Every row kind on Home, drawn by exactly one widget.
-  Widget _rowWidget(HomeRow row, DateTime date) => switch (row) {
-        HomeLiveRow() => HomeLiveRowView(key: const ValueKey('home_live'), row: row),
-        HomeFinishingRow() => HomeFinishingRowView(key: const ValueKey('home_finishing'), row: row),
-        HomeConversationRow(:final conversation, :final index) => ConversationListItem(
-            key: ValueKey(conversation.id),
-            conversation: conversation,
-            conversationIdx: index,
-            date: date,
-          ),
-        HomeSavedRow(:final recording) => RecordingListItem(key: ValueKey('rec_${recording.id}'), recording: recording),
-        HomeLockedRow() => HomeLockedRowView(key: ValueKey(row.key), row: row),
-      };
+  Widget _rowWidget(HomeRow row, DateTime date) {
+    final child = switch (row) {
+      HomeLiveRow() => HomeLiveRowView(key: const ValueKey('home_live'), row: row),
+      HomeFinishingRow() => HomeFinishingRowView(key: const ValueKey('home_finishing'), row: row),
+      HomeConversationRow(:final conversation, :final index) => ConversationListItem(
+          key: ValueKey(conversation.id),
+          conversation: conversation,
+          conversationIdx: index,
+          date: date,
+        ),
+      HomeSavedRow(:final recording) => RecordingListItem(key: ValueKey('rec_${recording.id}'), recording: recording),
+      HomeLockedRow() => HomeLockedRowView(key: ValueKey(row.key), row: row),
+    };
+    final conversation = switch (row) {
+      HomeLiveRow(:final conversation) => conversation,
+      HomeConversationRow(:final conversation) => conversation,
+      _ => null,
+    };
+    final telemetry = context.read<CaptureProvider>().homeRowTelemetry;
+    if (conversation == null || conversation.id == OptimisticProcessingPlaceholder.id || telemetry == null) {
+      return child;
+    }
+
+    final completed = row is HomeConversationRow &&
+        (homeTileState(conversation) == ConversationTileState.done ||
+            (homeTileState(conversation) == null && conversation.status == ConversationStatus.completed));
+    final route = ModalRoute.of(context);
+    return HomeRowRenderObserver(
+      key: child.key,
+      shouldObserve: () =>
+          mounted &&
+          _homeTabActive &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          route?.isCurrent != false &&
+          telemetry.observes(conversation, completed: completed),
+      onComposited: () {
+        final renderedAtMs = telemetry.elapsedMs();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          telemetry.rowRendered(conversation, completed: completed, renderedAtMs: renderedAtMs);
+        });
+      },
+      child: child,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -330,7 +330,7 @@ void main() {
 
   test('speech is reported with its capture time, and the two-second seal does not un-report it', () async {
     final heard = <(String?, DateTime)>[];
-    lane.onSpeech = (recording, at) => heard.add((recording, at));
+    lane.onSpeech = (recording, at, _) => heard.add((recording, at));
     lane.authorize(true);
     await lane.pendingInitialization;
     vad.value = 0.9;

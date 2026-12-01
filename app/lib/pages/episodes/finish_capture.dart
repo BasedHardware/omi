@@ -57,6 +57,7 @@ Future<FinishOutcome> finishLiveCapture(
   bool retry = false,
   String? liveConversationId,
 }) async {
+  if (!retry) provider.noteHomeRowEndTap(conversationId: liveConversationId);
   final v3Feedback = context.read<ConversationsV3Provider?>()?.finishFeedbackEnabled ?? false;
   final preview = provider.livePreview;
   final recentClose = _recentServerClose(provider);

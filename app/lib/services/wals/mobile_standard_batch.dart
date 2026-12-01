@@ -38,7 +38,7 @@ class MobileStandardBatch {
   /// Told of every frame the VAD scores as speech, with its capture time and
   /// recording. Feeds the end-of-recording clock, which the chunk seal below
   /// never clears.
-  void Function(String? recordingSessionId, DateTime at)? onSpeech;
+  void Function(String? recordingSessionId, DateTime at, int? windowRevision)? onSpeech;
   MobileBatchVad? _vad;
   bool _serverAllowed = false;
   String? _authorizedUid;
@@ -165,6 +165,7 @@ class MobileStandardBatch {
     required bool realtimeConsumer,
     Geolocation? geolocation,
     String? recordingSessionId,
+    int? windowRevision,
     String? deviceId,
     int? packetCounter,
     int? fragmentIndex,
@@ -208,7 +209,7 @@ class MobileStandardBatch {
           vadAudioSamples += samples;
           if (probability >= 0.35) {
             _lastSpeech = clock;
-            onSpeech?.call(recordingSessionId, clock);
+            onSpeech?.call(recordingSessionId, clock, windowRevision);
           }
           if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
             buffer.seal();
