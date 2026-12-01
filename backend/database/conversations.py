@@ -17,7 +17,7 @@ from utils.conversations import summary_delivery, lifecycle_clocks, terminal_set
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
-from config.summary_guarantee import first_week_enabled, first_week_open
+from config.summary_guarantee import first_week_enabled, first_week_open, first_week_window_seconds
 import copy
 import hashlib
 import json
@@ -29,6 +29,7 @@ import zlib
 from collections.abc import Mapping
 from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
+from time import time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database import users as users_db
@@ -390,13 +391,7 @@ def _first_week_created_epoch(data: Mapping[str, Any]) -> Optional[float]:
 def _first_week_for_write(
     data: Dict[str, Any], uid: str, conversation_state: Optional[Mapping[str, Any]] = None
 ) -> Optional[dict]:
-    """Resolve the paid-start window once per conversation write, outside the codec.
-
-    The codec is also reached by partial writes, so this only resolves for a write
-    that could stamp a first obligation. The subscription read is the existing
-    60 s cached one; a missing paid-start epoch returns None and leaves today's
-    deadline, lane and age gate in place (SCA-4790).
-    """
+    """Resolve the cached paid-start window for writes that can stamp a first-summary obligation."""
     if 'first_week_summary' in data or not isinstance(data.get('structured'), dict):
         return None
     if data.get('processing_tier') == 'historical' or (
@@ -415,8 +410,13 @@ def _first_week_for_write(
     created_at = _first_week_created_epoch(created_from)
     if created_at is None:
         return None
+    # A qualifying paid start cannot be later than the conversation's creation.
+    # Once even that latest possible window has closed, skip the subscription read.
+    window = first_week_window_seconds()
+    if window <= 0 or created_at + window <= time():
+        return None
     stamp = users_db.first_week_stamp_for(uid, created_at)
-    if stamp and not first_week_open({'first_week_summary': stamp}, now=datetime.now(timezone.utc).timestamp()):
+    if stamp and not first_week_open({'first_week_summary': stamp}, now=time()):
         return None
     return stamp
 
