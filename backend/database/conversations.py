@@ -5930,13 +5930,17 @@ def complete_sync_processing_hold(
                 .exists
             ):
                 return False
-        if snapshot is not None:
+        if go_hold is None and snapshot is not None:
             state = processing_hold.completion_patch(existing, snapshot, automatic=automatic)
         else:
             state.update(pending_since=None, held=False, unprocessed_donor=False)
         state.pop(processing_hold.GO_CANDIDATE, None)
+        state.pop(processing_hold.GO_PENDING_FULL_SNAPSHOT, None)
         updates: dict[str, Any] = {processing_hold.FIELD: state}
         if go_hold is not None:
+            # Go promotes this source snapshot only when it commits usable notes.
+            if snapshot is not None:
+                state[processing_hold.GO_PENDING_FULL_SNAPSHOT] = snapshot
             updates.update(finalization_engine='pending', finalization_owner_epoch=1)
             # The Go worker does not run the Python callback that normally persists this clock.
             accepted = summary_delivery.ACCEPT_CONTEXT.get()

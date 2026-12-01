@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -37,5 +38,52 @@ func TestOrdinarySyncSummaryReceipts(t *testing.T) {
 	stageSyncSummary(refresh, map[string]any{"summary_completed_at": float64(42)}, patch)
 	if _, wrote := refresh["summary_completed_at"]; wrote || refresh["summary_output_present"] != true {
 		t.Fatalf("refresh changed the first delivery receipt: %v", refresh)
+	}
+}
+
+func TestGoHeldSummarySettlesMatchingSnapshot(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	snapshot := map[string]any{"digest": "fixture", "words": int64(18), "speech_seconds": 35.0, "revision": int64(2)}
+	for _, tc := range []struct {
+		name    string
+		current int64
+		rich    bool
+		discard bool
+		commit  bool
+	}{
+		{"completed", 2, true, false, true},
+		{"discarded", 2, false, true, false},
+		{"empty output", 2, false, false, false},
+		{"newer source", 3, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hold := map[string]any{
+				"held": false, "pending_since": nil, "last_content_at": 123.0,
+				"unprocessed_donor": false, "go_pending_full_snapshot": snapshot,
+			}
+			row := map[string]any{"sync_content_revision": tc.current, "sync_processing_hold": hold}
+			fields := map[string]any{}
+			if tc.rich {
+				fields["structured.overview"] = "Generated notes"
+			}
+			if tc.discard {
+				fields["discarded"] = true
+			}
+			stageSyncSummary(fields, row, Finalization{SyncNotesWrittenAt: &now})
+			want := map[string]any{"held": false, "pending_since": nil, "last_content_at": 123.0, "unprocessed_donor": false}
+			if !tc.rich && !tc.discard {
+				want = nil
+			}
+			if tc.commit {
+				delete(want, "unprocessed_donor")
+				want["full_snapshot"] = snapshot
+				want["late_runs"] = int64(0)
+			}
+			got, _ := fields["sync_processing_hold"].(map[string]any)
+			if !reflect.DeepEqual(got, want) || hold["go_pending_full_snapshot"] == nil {
+				t.Fatalf("hold update = %v, want %v while preserving loaded row", fields["sync_processing_hold"], want)
+			}
+		})
 	}
 }
