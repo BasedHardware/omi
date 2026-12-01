@@ -1015,6 +1015,10 @@
     "policy": "storage",
     "reason": "Checks the exact owner, epoch and source revision in the transaction that releases a refused pending admission."
   },
+  "backend/utils/sync/go_finalization.py:get_conversation": {
+    "policy": "both",
+    "reason": "Reads owner-scoped callback custody before finalization and reloads it after a pending Go admission is released to Python."
+  },
   "backend/utils/sync/minimal_redrive.py:get_conversation": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
