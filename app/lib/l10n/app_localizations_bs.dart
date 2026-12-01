@@ -8388,11 +8388,10 @@ class AppLocalizationsBs extends AppLocalizations {
   String get ifYouCancel => 'Ako otkazuješ:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Više nema neograničenog pristupa na kraju vašeg perioda naplate.';
+  String get cancelConsequenceNoAccess => 'Transkripcija u oblaku ograničena je na mjesečne sate besplatnog plana.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'Nakon besplatnih mjesečnih sati, transkripcija radi na vašem telefonu i troši više baterije.';
+  String get cancelConsequenceBattery => 'Nakon besplatnih sati u oblaku možete transkribovati na podržanom telefonu.';
 
   @override
   String get cancelConsequenceSpeakers => 'Ne može prepoznati druge ljude po glasu.';

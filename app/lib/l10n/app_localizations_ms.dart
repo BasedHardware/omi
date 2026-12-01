@@ -8389,11 +8389,11 @@ class AppLocalizationsMs extends AppLocalizations {
   String get ifYouCancel => 'Jika anda membatalkan:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Tiada lagi akses tanpa had pada akhir tempoh pengebilan anda.';
+  String get cancelConsequenceNoAccess => 'Transkripsi awan terhad kepada jam bulanan pelan percuma.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Selepas jam percuma bulanan, transkripsi berjalan pada telefon anda dan menggunakan lebih banyak bateri.';
+      'Selepas jam awan percuma anda habis, anda boleh mentranskripsi pada telefon yang disokong.';
 
   @override
   String get cancelConsequenceSpeakers => 'Tidak dapat mengecam orang lain melalui suara.';

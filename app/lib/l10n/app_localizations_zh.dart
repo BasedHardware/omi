@@ -8238,10 +8238,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ifYouCancel => '如果您取消：';
 
   @override
-  String get cancelConsequenceNoAccess => '计费周期结束后将无法享受无限访问。';
+  String get cancelConsequenceNoAccess => '云端转录仅限免费方案的每月时长。';
 
   @override
-  String get cancelConsequenceBattery => '每月免费时长用完后，转录会在你的手机上进行，耗电更多。';
+  String get cancelConsequenceBattery => '用完免费云端时长后，你可以在受支持的手机上转录。';
 
   @override
   String get cancelConsequenceSpeakers => '无法通过声音识别其他人。';

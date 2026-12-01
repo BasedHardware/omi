@@ -8384,11 +8384,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get ifYouCancel => 'اگر آپ منسوخ کریں:';
 
   @override
-  String get cancelConsequenceNoAccess => 'آپ کے بلنگ دور کے آخر میں غیر محدود رسائی نہیں رہے گی۔';
+  String get cancelConsequenceNoAccess => 'کلاؤڈ ٹرانسکرپشن مفت پلان کے ماہانہ گھنٹوں تک محدود ہے۔';
 
   @override
-  String get cancelConsequenceBattery =>
-      'ہر ماہ کے مفت گھنٹوں کے بعد ٹرانسکرپشن آپ کے فون پر چلتی ہے اور زیادہ بیٹری استعمال کرتی ہے۔';
+  String get cancelConsequenceBattery => 'مفت کلاؤڈ گھنٹوں کے بعد، آپ معاون فون پر ٹرانسکرائب کر سکتے ہیں۔';
 
   @override
   String get cancelConsequenceSpeakers => 'دوسرے لوگوں کو آواز سے نہیں پہچان سکتا۔';

@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Hindi na may unlimited access sa pagtatapos ng iyong billing period.",
+    "cancelConsequenceNoAccess": "Limitado ang cloud transcription sa buwanang oras ng libreng plan.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "Pagkatapos ng libreng oras bawat buwan, sa iyong telepono na tatakbo ang transcription at mas malakas ito sa baterya.",
+    "cancelConsequenceBattery": "Pagkatapos ng libreng cloud hours mo, puwede kang mag-transcribe sa suportadong phone.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

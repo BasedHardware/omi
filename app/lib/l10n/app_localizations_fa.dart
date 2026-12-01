@@ -8369,11 +8369,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get ifYouCancel => 'اگر لغو کنید:';
 
   @override
-  String get cancelConsequenceNoAccess => 'در پایان دوره صورت‌حساب دیگر دسترسی نامحدود ندارید.';
+  String get cancelConsequenceNoAccess => 'رونویسی ابری به ساعت‌های ماهانهٔ طرح رایگان محدود است.';
 
   @override
   String get cancelConsequenceBattery =>
-      'پس از ساعت‌های رایگان ماهانه، رونویسی روی گوشی شما انجام می‌شود و باتری بیشتری مصرف می‌کند.';
+      'پس از پایان ساعت‌های ابری رایگان، می‌توانید روی یک گوشی پشتیبانی‌شده رونویسی کنید.';
 
   @override
   String get cancelConsequenceSpeakers => 'نمی‌تواند افراد دیگر را از روی صدا تشخیص دهد.';

@@ -8416,11 +8416,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get ifYouCancel => 'Si cancel·les:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Ja no tindràs accés il·limitat al final del teu període de facturació.';
+  String get cancelConsequenceNoAccess => 'La transcripció al núvol es limita a les hores mensuals del pla gratuït.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Després de les hores gratuïtes del mes, la transcripció es fa al telèfon i gasta més bateria.';
+      'Després de les hores gratuïtes al núvol, pots transcriure en un telèfon compatible.';
 
   @override
   String get cancelConsequenceSpeakers => 'No pot reconèixer altres persones per la veu.';

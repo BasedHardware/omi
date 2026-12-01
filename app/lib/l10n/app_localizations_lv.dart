@@ -8390,11 +8390,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get ifYouCancel => 'Ja atcelsiet:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Norēķinu perioda beigās vairs nebūs neierobežotas piekļuves.';
+  String get cancelConsequenceNoAccess => 'Mākoņa transkripcija ir ierobežota līdz bezmaksas plāna mēneša stundām.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'Pēc bezmaksas mēneša stundām transkripcija notiek jūsu tālrunī un patērē vairāk akumulatora.';
+  String get cancelConsequenceBattery => 'Pēc bezmaksas mākoņa stundām varat veikt transkripciju atbalstītā tālrunī.';
 
   @override
   String get cancelConsequenceSpeakers => 'Nevar atpazīt citus cilvēkus pēc balss.';

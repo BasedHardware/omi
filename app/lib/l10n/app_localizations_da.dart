@@ -8357,12 +8357,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get ifYouCancel => 'Hvis du annullerer:';
 
   @override
-  String get cancelConsequenceNoAccess =>
-      'Du vil ikke længere have ubegrænset adgang ved slutningen af din faktureringsperiode.';
+  String get cancelConsequenceNoAccess => 'Transskription i skyen er begrænset til gratisplanens månedlige timer.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Efter de gratis timer hver måned kører transskriptionen på din telefon og bruger mere batteri.';
+      'Når dine gratis timer i skyen er brugt, kan du transskribere på en understøttet telefon.';
 
   @override
   String get cancelConsequenceSpeakers => 'Kan ikke genkende andre personer på stemmen.';

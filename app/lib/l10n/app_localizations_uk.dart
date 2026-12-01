@@ -8385,11 +8385,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get ifYouCancel => 'Якщо ви скасуєте:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Більше не буде необмеженого доступу наприкінці розрахункового періоду.';
+  String get cancelConsequenceNoAccess => 'Хмарна транскрипція обмежена щомісячними годинами безкоштовного плану.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Після безкоштовних годин на місяць транскрипція працює на вашому телефоні й витрачає більше заряду.';
+      'Після безкоштовних хмарних годин ви можете транскрибувати на підтримуваному телефоні.';
 
   @override
   String get cancelConsequenceSpeakers => 'Не може впізнавати інших людей за голосом.';

@@ -8304,10 +8304,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get ifYouCancel => 'אם אתה מבטל:';
 
   @override
-  String get cancelConsequenceNoAccess => 'לא יהיה לך גישה unlimited בסוף תקופת החיוב שלך.';
+  String get cancelConsequenceNoAccess => 'תמלול בענן מוגבל לשעות החודשיות של התוכנית החינמית.';
 
   @override
-  String get cancelConsequenceBattery => 'אחרי השעות החינמיות בחודש, התמלול מתבצע בטלפון שלך וצורך יותר סוללה.';
+  String get cancelConsequenceBattery => 'אחרי שעות הענן החינמיות, אפשר לתמלל בטלפון נתמך.';
 
   @override
   String get cancelConsequenceSpeakers => 'לא ניתן לזהות אנשים אחרים לפי הקול.';

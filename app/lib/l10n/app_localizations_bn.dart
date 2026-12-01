@@ -8377,11 +8377,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get ifYouCancel => 'যদি আপনি বাতিল করেন:';
 
   @override
-  String get cancelConsequenceNoAccess => 'আপনার বিলিং সময়কাল শেষে আর সীমাহীন অ্যাক্সেস নেই।';
+  String get cancelConsequenceNoAccess => 'ক্লাউড ট্রান্সক্রিপশন ফ্রি প্ল্যানের মাসিক ঘণ্টার মধ্যে সীমিত।';
 
   @override
-  String get cancelConsequenceBattery =>
-      'মাসের বিনামূল্যের ঘণ্টা শেষ হলে ট্রান্সক্রিপশন আপনার ফোনে চলে এবং বেশি ব্যাটারি খরচ করে।';
+  String get cancelConsequenceBattery => 'ফ্রি ক্লাউড ঘণ্টা শেষ হলে আপনি সমর্থিত ফোনে ট্রান্সক্রাইব করতে পারবেন।';
 
   @override
   String get cancelConsequenceSpeakers => 'অন্যদের কণ্ঠস্বর দিয়ে চিনতে পারে না।';

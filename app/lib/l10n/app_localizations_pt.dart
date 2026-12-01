@@ -8377,11 +8377,11 @@ class AppLocalizationsPt extends AppLocalizations {
   String get ifYouCancel => 'Se cancelar:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Sem mais acesso ilimitado no final do período de faturamento.';
+  String get cancelConsequenceNoAccess => 'A transcrição na nuvem fica limitada às horas mensais do plano gratuito.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Depois das horas gratuitas do mês, a transcrição é feita no seu celular e gasta mais bateria.';
+      'Depois das horas gratuitas na nuvem, você pode transcrever em um celular compatível.';
 
   @override
   String get cancelConsequenceSpeakers => 'Não reconhece outras pessoas pela voz.';

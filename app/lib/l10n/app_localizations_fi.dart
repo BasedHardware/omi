@@ -8371,11 +8371,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get ifYouCancel => 'Jos peruutat:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Ei enää rajoittamatonta pääsyä laskutusjakson lopussa.';
+  String get cancelConsequenceNoAccess => 'Pilvilitterointi on rajattu ilmaisen paketin kuukausittaisiin tunteihin.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'Ilmaisten kuukausituntien jälkeen litterointi tehdään puhelimessasi ja se kuluttaa enemmän akkua.';
+  String get cancelConsequenceBattery => 'Kun ilmaiset pilvitunnit loppuvat, voit litteroida tuetulla puhelimella.';
 
   @override
   String get cancelConsequenceSpeakers => 'Ei tunnista muita ihmisiä äänestä.';

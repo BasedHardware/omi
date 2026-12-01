@@ -8373,11 +8373,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get ifYouCancel => 'Om du avbryter:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Ingen obegränsad åtkomst längre vid slutet av din faktureringsperiod.';
+  String get cancelConsequenceNoAccess => 'Transkribering i molnet är begränsad till gratisplanens månadstimmar.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Efter de gratis timmarna varje månad körs transkriberingen på din telefon och drar mer batteri.';
+      'När dina gratis molntimmar är slut kan du transkribera på en telefon som stöds.';
 
   @override
   String get cancelConsequenceSpeakers => 'Kan inte känna igen andra personer på rösten.';

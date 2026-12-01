@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "ನಿಮ್ಮ ಬಿಲಿಂಗ್ ಅವಧಿ ಅಂತ್ಯದಲ್ಲಿ ಅನಿರ್ಬಂಧ ಪ್ರವೇಶವನ್ನು ನಿಲುವು ಹೋಗುತ್ತದೆ.",
+    "cancelConsequenceNoAccess": "ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಉಚಿತ ಯೋಜನೆಯ ಮಾಸಿಕ ಗಂಟೆಗಳಿಗೆ ಸೀಮಿತವಾಗಿದೆ.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "ಪ್ರತಿ ತಿಂಗಳ ಉಚಿತ ಗಂಟೆಗಳ ನಂತರ, ಪ್ರತಿಲೇಖನ ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ನಡೆಯುತ್ತದೆ ಮತ್ತು ಹೆಚ್ಚು ಬ್ಯಾಟರಿ ಬಳಸುತ್ತದೆ.",
+    "cancelConsequenceBattery": "ಉಚಿತ ಕ್ಲೌಡ್ ಗಂಟೆಗಳ ನಂತರ, ನೀವು ಬೆಂಬಲಿತ ಫೋನ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಬಹುದು.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

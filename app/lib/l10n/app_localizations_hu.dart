@@ -8408,11 +8408,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get ifYouCancel => 'Ha lemondod:';
 
   @override
-  String get cancelConsequenceNoAccess => 'A számlázási időszak végén már nem lesz korlátlan hozzáférésed.';
+  String get cancelConsequenceNoAccess => 'A felhőalapú átírás az ingyenes csomag havi óráira korlátozódik.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'A havi ingyenes órák után az átírás a telefonodon fut, és több akkumulátort használ.';
+  String get cancelConsequenceBattery => 'Az ingyenes felhőórák után támogatott telefonon írhatsz át.';
 
   @override
   String get cancelConsequenceSpeakers => 'Nem ismeri fel a többi embert a hangjuk alapján.';

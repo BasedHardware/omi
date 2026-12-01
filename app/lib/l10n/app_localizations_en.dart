@@ -8363,11 +8363,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ifYouCancel => 'If you cancel:';
 
   @override
-  String get cancelConsequenceNoAccess => 'No longer have unlimited access at the end of your billing period.';
+  String get cancelConsequenceNoAccess => 'Cloud transcription is limited to the free plan\'s monthly hours.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'After the free monthly hours, transcription runs on your phone and uses more battery.';
+  String get cancelConsequenceBattery => 'After your free cloud hours, you can transcribe on a supported phone.';
 
   @override
   String get cancelConsequenceSpeakers => 'Cannot recognize other people by voice.';

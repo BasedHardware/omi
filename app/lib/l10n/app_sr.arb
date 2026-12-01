@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Нећеш више имати неограничен приступ на крају твог периода наплате.",
+    "cancelConsequenceNoAccess": "Транскрипција у облаку ограничена је на месечне сате бесплатног плана.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "После бесплатних сати у месецу транскрипција ради на твом телефону и троши више батерије.",
+    "cancelConsequenceBattery": "Након бесплатних сати у облаку можете да транскрибујете на подржаном телефону.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

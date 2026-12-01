@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "آپ کے بلنگ دور کے آخر میں غیر محدود رسائی نہیں رہے گی۔",
+    "cancelConsequenceNoAccess": "کلاؤڈ ٹرانسکرپشن مفت پلان کے ماہانہ گھنٹوں تک محدود ہے۔",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "ہر ماہ کے مفت گھنٹوں کے بعد ٹرانسکرپشن آپ کے فون پر چلتی ہے اور زیادہ بیٹری استعمال کرتی ہے۔",
+    "cancelConsequenceBattery": "مفت کلاؤڈ گھنٹوں کے بعد، آپ معاون فون پر ٹرانسکرائب کر سکتے ہیں۔",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

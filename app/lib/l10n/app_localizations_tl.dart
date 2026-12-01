@@ -8446,11 +8446,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String get ifYouCancel => 'Kung magcancel ka:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Hindi na may unlimited access sa pagtatapos ng iyong billing period.';
+  String get cancelConsequenceNoAccess => 'Limitado ang cloud transcription sa buwanang oras ng libreng plan.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Pagkatapos ng libreng oras bawat buwan, sa iyong telepono na tatakbo ang transcription at mas malakas ito sa baterya.';
+      'Pagkatapos ng libreng cloud hours mo, puwede kang mag-transcribe sa suportadong phone.';
 
   @override
   String get cancelConsequenceSpeakers => 'Hindi makikilala ang ibang tao sa kanilang boses.';

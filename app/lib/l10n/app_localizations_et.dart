@@ -8364,11 +8364,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get ifYouCancel => 'Kui tühistate:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Arveldusperioodi lõpus ei ole teil enam piiramatut juurdepääsu.';
+  String get cancelConsequenceNoAccess => 'Pilvetranskriptsioon on piiratud tasuta paketi kuutundidega.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'Pärast tasuta kuutunde toimub transkribeerimine sinu telefonis ja kulutab rohkem akut.';
+  String get cancelConsequenceBattery => 'Pärast tasuta pilvetunde saad transkribeerida toetatud telefonis.';
 
   @override
   String get cancelConsequenceSpeakers => 'Ei tunne teisi inimesi hääle järgi ära.';

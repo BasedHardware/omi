@@ -8249,10 +8249,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get ifYouCancel => '취소하면:';
 
   @override
-  String get cancelConsequenceNoAccess => '청구 기간 종료 시 무제한 액세스가 없어집니다.';
+  String get cancelConsequenceNoAccess => '클라우드 전사는 무료 플랜의 월간 시간으로 제한됩니다.';
 
   @override
-  String get cancelConsequenceBattery => '매달 무료 시간을 다 쓰면 전사가 휴대폰에서 실행되어 배터리를 더 많이 사용합니다.';
+  String get cancelConsequenceBattery => '무료 클라우드 시간을 다 쓰면 지원되는 휴대폰에서 전사할 수 있습니다.';
 
   @override
   String get cancelConsequenceSpeakers => '다른 사람을 목소리로 알아볼 수 없습니다.';

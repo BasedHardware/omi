@@ -8373,11 +8373,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get ifYouCancel => 'Jika Anda membatalkan:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Tidak lagi memiliki akses tak terbatas di akhir periode penagihan Anda.';
+  String get cancelConsequenceNoAccess => 'Transkripsi cloud dibatasi pada jam bulanan paket gratis.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Setelah jam gratis bulanan habis, transkripsi berjalan di ponsel Anda dan memakai lebih banyak baterai.';
+      'Setelah jam cloud gratis habis, Anda bisa mentranskripsi di ponsel yang didukung.';
 
   @override
   String get cancelConsequenceSpeakers => 'Tidak dapat mengenali orang lain dari suaranya.';

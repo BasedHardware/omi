@@ -8447,11 +8447,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get ifYouCancel => 'Si vous annulez :';
 
   @override
-  String get cancelConsequenceNoAccess => 'Plus d\'accès illimité à la fin de votre période de facturation.';
+  String get cancelConsequenceNoAccess =>
+      'La transcription dans le cloud est limitée aux heures mensuelles du forfait gratuit.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Après les heures gratuites du mois, la transcription se fait sur votre téléphone et consomme plus de batterie.';
+      'Après vos heures cloud gratuites, vous pouvez transcrire sur un téléphone compatible.';
 
   @override
   String get cancelConsequenceSpeakers => 'Impossible de reconnaître les autres personnes à leur voix.';

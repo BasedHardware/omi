@@ -8247,10 +8247,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get ifYouCancel => 'キャンセルすると：';
 
   @override
-  String get cancelConsequenceNoAccess => '請求期間終了後、無制限アクセスがなくなります。';
+  String get cancelConsequenceNoAccess => 'クラウド文字起こしは無料プランの月間時間までに制限されます。';
 
   @override
-  String get cancelConsequenceBattery => '毎月の無料時間を超えると、文字起こしはスマートフォン上で行われ、バッテリー消費が増えます。';
+  String get cancelConsequenceBattery => '無料のクラウド時間を使い切った後は、対応するスマートフォンで文字起こしできます。';
 
   @override
   String get cancelConsequenceSpeakers => '他の人を声で識別できません。';

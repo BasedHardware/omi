@@ -8417,11 +8417,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get ifYouCancel => 'Se annulli:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Non avrai più accesso illimitato alla fine del periodo di fatturazione.';
+  String get cancelConsequenceNoAccess => 'La trascrizione nel cloud è limitata alle ore mensili del piano gratuito.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'Dopo le ore gratuite del mese, la trascrizione avviene sul tuo telefono e consuma più batteria.';
+  String get cancelConsequenceBattery => 'Dopo le ore cloud gratuite, puoi trascrivere su un telefono supportato.';
 
   @override
   String get cancelConsequenceSpeakers => 'Non può riconoscere altre persone dalla voce.';

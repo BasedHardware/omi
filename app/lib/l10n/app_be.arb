@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Больш няма неабмежаванага доступу ў канцы вашага расчётнага перыяду.",
+    "cancelConsequenceNoAccess": "Воблачная транскрыпцыя абмежаваная штомесячнымі гадзінамі бясплатнага плана.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "Пасля бясплатных гадзін за месяц транскрыпцыя працуе на вашым тэлефоне і расходуе больш батарэі.",
+    "cancelConsequenceBattery": "Пасля бясплатных воблачных гадзін вы можаце рабіць транскрыпцыю на падтрымліваемым тэлефоне.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

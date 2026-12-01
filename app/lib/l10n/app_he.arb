@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "לא יהיה לך גישה unlimited בסוף תקופת החיוב שלך.",
+    "cancelConsequenceNoAccess": "תמלול בענן מוגבל לשעות החודשיות של התוכנית החינמית.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "אחרי השעות החינמיות בחודש, התמלול מתבצע בטלפון שלך וצורך יותר סוללה.",
+    "cancelConsequenceBattery": "אחרי שעות הענן החינמיות, אפשר לתמלל בטלפון נתמך.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

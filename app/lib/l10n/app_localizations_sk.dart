@@ -8359,11 +8359,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get ifYouCancel => 'Ak zrušíte:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Na konci fakturačného obdobia už nebudete mať neobmedzený prístup.';
+  String get cancelConsequenceNoAccess => 'Prepis v cloude je obmedzený na mesačné hodiny bezplatného plánu.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Po vyčerpaní bezplatných hodín v mesiaci beží prepis na vašom telefóne a spotrebuje viac batérie.';
+      'Po vyčerpaní bezplatných cloudových hodín môžete prepisovať na podporovanom telefóne.';
 
   @override
   String get cancelConsequenceSpeakers => 'Nerozpozná ostatných ľudí podľa hlasu.';

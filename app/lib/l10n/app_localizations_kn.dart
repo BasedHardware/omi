@@ -8399,11 +8399,10 @@ class AppLocalizationsKn extends AppLocalizations {
   String get ifYouCancel => 'ನೀವು ರದ್ದುಗೊಳಿಸಿದರೆ:';
 
   @override
-  String get cancelConsequenceNoAccess => 'ನಿಮ್ಮ ಬಿಲಿಂಗ್ ಅವಧಿ ಅಂತ್ಯದಲ್ಲಿ ಅನಿರ್ಬಂಧ ಪ್ರವೇಶವನ್ನು ನಿಲುವು ಹೋಗುತ್ತದೆ.';
+  String get cancelConsequenceNoAccess => 'ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಉಚಿತ ಯೋಜನೆಯ ಮಾಸಿಕ ಗಂಟೆಗಳಿಗೆ ಸೀಮಿತವಾಗಿದೆ.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'ಪ್ರತಿ ತಿಂಗಳ ಉಚಿತ ಗಂಟೆಗಳ ನಂತರ, ಪ್ರತಿಲೇಖನ ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ನಡೆಯುತ್ತದೆ ಮತ್ತು ಹೆಚ್ಚು ಬ್ಯಾಟರಿ ಬಳಸುತ್ತದೆ.';
+  String get cancelConsequenceBattery => 'ಉಚಿತ ಕ್ಲೌಡ್ ಗಂಟೆಗಳ ನಂತರ, ನೀವು ಬೆಂಬಲಿತ ಫೋನ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಬಹುದು.';
 
   @override
   String get cancelConsequenceSpeakers => 'ಇತರರನ್ನು ಧ್ವನಿಯಿಂದ ಗುರುತಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.';

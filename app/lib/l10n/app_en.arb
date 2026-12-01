@@ -10083,13 +10083,13 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "No longer have unlimited access at the end of your billing period.",
+    "cancelConsequenceNoAccess": "Cloud transcription is limited to the free plan's monthly hours.",
     "@cancelConsequenceNoAccess": {
-        "description": "Cancel consequence"
+        "description": "Cancel flow: after canceling, cloud transcription is capped at the free plan's monthly hours"
     },
-    "cancelConsequenceBattery": "After the free monthly hours, transcription runs on your phone and uses more battery.",
+    "cancelConsequenceBattery": "After your free cloud hours, you can transcribe on a supported phone.",
     "@cancelConsequenceBattery": {
-        "description": "Cancel flow: on the free plan, transcription past the monthly cloud hours runs on the phone and uses more battery"
+        "description": "Cancel flow: after the free monthly cloud hours, transcription is available on the phone if the phone supports it"
     },
     "cancelConsequenceSpeakers": "Cannot recognize other people by voice.",
     "@cancelConsequenceSpeakers": {

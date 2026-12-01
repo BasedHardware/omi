@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "در پایان دوره صورت‌حساب دیگر دسترسی نامحدود ندارید.",
+    "cancelConsequenceNoAccess": "رونویسی ابری به ساعت‌های ماهانهٔ طرح رایگان محدود است.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "پس از ساعت‌های رایگان ماهانه، رونویسی روی گوشی شما انجام می‌شود و باتری بیشتری مصرف می‌کند.",
+    "cancelConsequenceBattery": "پس از پایان ساعت‌های ابری رایگان، می‌توانید روی یک گوشی پشتیبانی‌شده رونویسی کنید.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

@@ -8351,11 +8351,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get ifYouCancel => 'यदि आप रद्द करते हैं:';
 
   @override
-  String get cancelConsequenceNoAccess => 'आपके बिलिंग अवधि के अंत में अनलिमिटेड एक्सेस नहीं होगा।';
+  String get cancelConsequenceNoAccess => 'क्लाउड ट्रांसक्रिप्शन मुफ़्त प्लान के मासिक घंटों तक सीमित है।';
 
   @override
-  String get cancelConsequenceBattery =>
-      'हर महीने के मुफ़्त घंटों के बाद ट्रांसक्रिप्शन आपके फ़ोन पर चलता है और ज़्यादा बैटरी खर्च करता है।';
+  String get cancelConsequenceBattery => 'मुफ़्त क्लाउड घंटों के बाद, आप समर्थित फ़ोन पर ट्रांसक्राइब कर सकते हैं।';
 
   @override
   String get cancelConsequenceSpeakers => 'दूसरे लोगों को आवाज़ से पहचान नहीं सकता।';

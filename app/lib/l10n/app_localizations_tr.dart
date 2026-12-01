@@ -8381,11 +8381,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get ifYouCancel => 'İptal ederseniz:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Fatura dönemi sonunda sınırsız erişim olmayacak.';
+  String get cancelConsequenceNoAccess => 'Bulut transkripsiyonu ücretsiz planın aylık saatleriyle sınırlıdır.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Aylık ücretsiz saatler bittikten sonra deşifre telefonunuzda çalışır ve daha fazla pil kullanır.';
+      'Ücretsiz bulut saatlerin bittikten sonra desteklenen bir telefonda yazıya dökebilirsin.';
 
   @override
   String get cancelConsequenceSpeakers => 'Diğer kişileri sesinden tanıyamaz.';

@@ -8379,11 +8379,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get ifYouCancel => 'जर तू रद्द करतोस:';
 
   @override
-  String get cancelConsequenceNoAccess => 'तुमच्या बिलिंग कालावधीच्या शेवटी अधिक असीम प्रवेशाधिकार नाहीत.';
+  String get cancelConsequenceNoAccess => 'क्लाउड ट्रान्सक्रिप्शन मोफत प्लॅनच्या मासिक तासांपुरते मर्यादित आहे.';
 
   @override
-  String get cancelConsequenceBattery =>
-      'दर महिन्याचे मोफत तास संपल्यावर ट्रान्सक्रिप्शन तुमच्या फोनवर चालते आणि जास्त बॅटरी वापरते.';
+  String get cancelConsequenceBattery => 'मोफत क्लाउड तासांनंतर, तुम्ही समर्थित फोनवर ट्रान्सक्राइब करू शकता.';
 
   @override
   String get cancelConsequenceSpeakers => 'इतर लोकांना आवाजावरून ओळखू शकत नाही.';

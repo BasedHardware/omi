@@ -8412,11 +8412,11 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get cancelConsequenceNoAccess =>
-      'Нема да го имаш неограничениот пристап на крајот на твојот период на плаќање.';
+      'Транскрипцијата во облак е ограничена на месечните часови од бесплатниот план.';
 
   @override
   String get cancelConsequenceBattery =>
-      'По бесплатните месечни часови, транскрипцијата работи на вашиот телефон и троши повеќе батерија.';
+      'По бесплатните часови во облак, можете да транскрибирате на поддржан телефон.';
 
   @override
   String get cancelConsequenceSpeakers => 'Не може да препознае други луѓе по гласот.';

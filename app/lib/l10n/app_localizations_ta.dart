@@ -8435,11 +8435,11 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get cancelConsequenceNoAccess =>
-      'உங்கள் பிள் கொணை முடிவிற்கு வரும் வரை unlimited அணுகலை நீங்கள் இனி பெறமாட்டீர்கள்.';
+      'கிளவுட் டிரான்ஸ்கிரிப்ஷன் இலவச திட்டத்தின் மாதாந்திர மணிநேரங்களுக்கு மட்டுமே.';
 
   @override
   String get cancelConsequenceBattery =>
-      'ஒவ்வொரு மாதத்தின் இலவச மணிநேரங்களுக்குப் பிறகு, டிரான்ஸ்கிரிப்ஷன் உங்கள் போனில் இயங்கி அதிக பேட்டரியைப் பயன்படுத்தும்.';
+      'இலவச கிளவுட் மணிநேரங்களுக்குப் பிறகு, ஆதரிக்கப்படும் ஃபோனில் டிரான்ஸ்கிரைப் செய்யலாம்.';
 
   @override
   String get cancelConsequenceSpeakers => 'மற்றவர்களைக் குரலால் அடையாளம் காண முடியாது.';

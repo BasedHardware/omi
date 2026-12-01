@@ -9962,11 +9962,11 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Na koncu obdobja zaračunavanja ne boš več imel neomejenega dostopa.",
+    "cancelConsequenceNoAccess": "Prepis v oblaku je omejen na mesečne ure brezplačnega paketa.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "Po brezplačnih mesečnih urah prepis teče na vašem telefonu in porabi več baterije.",
+    "cancelConsequenceBattery": "Po brezplačnih urah v oblaku lahko prepisujete na podprtem telefonu.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },

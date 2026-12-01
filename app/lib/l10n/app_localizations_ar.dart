@@ -8311,10 +8311,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get ifYouCancel => 'إذا ألغيت:';
 
   @override
-  String get cancelConsequenceNoAccess => 'لن يكون لديك وصول غير محدود بعد نهاية فترة الفوترة.';
+  String get cancelConsequenceNoAccess => 'يقتصر النسخ السحابي على الساعات الشهرية للخطة المجانية.';
 
   @override
-  String get cancelConsequenceBattery => 'بعد الساعات المجانية الشهرية، يتم النسخ على هاتفك ويستهلك بطارية أكثر.';
+  String get cancelConsequenceBattery => 'بعد انتهاء ساعاتك السحابية المجانية، يمكنك النسخ على هاتف مدعوم.';
 
   @override
   String get cancelConsequenceSpeakers => 'لا يمكن التعرف على الأشخاص الآخرين من أصواتهم.';

@@ -8398,11 +8398,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get ifYouCancel => 'Если вы отмените:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Больше не будет безлимитного доступа по окончании расчётного периода.';
+  String get cancelConsequenceNoAccess => 'Облачная расшифровка ограничена ежемесячными часами бесплатного тарифа.';
 
   @override
   String get cancelConsequenceBattery =>
-      'После бесплатных часов в месяц расшифровка идёт на вашем телефоне и расходует больше заряда.';
+      'После бесплатных облачных часов можно расшифровывать на поддерживаемом телефоне.';
 
   @override
   String get cancelConsequenceSpeakers => 'Не может узнавать других людей по голосу.';

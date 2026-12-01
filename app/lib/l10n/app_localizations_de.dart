@@ -8440,11 +8440,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get ifYouCancel => 'Wenn du kündigst:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Kein unbegrenzter Zugang mehr am Ende deines Abrechnungszeitraums.';
+  String get cancelConsequenceNoAccess =>
+      'Die Cloud-Transkription ist auf die monatlichen Stunden des kostenlosen Plans begrenzt.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Nach den kostenlosen Stunden im Monat läuft die Transkription auf deinem Handy und verbraucht mehr Akku.';
+      'Nach deinen kostenlosen Cloud-Stunden kannst du auf einem unterstützten Handy transkribieren.';
 
   @override
   String get cancelConsequenceSpeakers => 'Kann andere Personen nicht an der Stimme erkennen.';

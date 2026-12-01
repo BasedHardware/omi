@@ -8375,11 +8375,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get ifYouCancel => 'Ако отажиш:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Нећеш више имати неограничен приступ на крају твог периода наплате.';
+  String get cancelConsequenceNoAccess => 'Транскрипција у облаку ограничена је на месечне сате бесплатног плана.';
 
   @override
   String get cancelConsequenceBattery =>
-      'После бесплатних сати у месецу транскрипција ради на твом телефону и троши више батерије.';
+      'Након бесплатних сати у облаку можете да транскрибујете на подржаном телефону.';
 
   @override
   String get cancelConsequenceSpeakers => 'Не може да препозна друге људе по гласу.';

@@ -8372,11 +8372,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get ifYouCancel => 'Nếu bạn hủy:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Không còn truy cập không giới hạn khi kết thúc kỳ thanh toán.';
+  String get cancelConsequenceNoAccess => 'Chép lời trên đám mây bị giới hạn trong số giờ hằng tháng của gói miễn phí.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Sau số giờ miễn phí hằng tháng, việc chép lời chạy trên điện thoại của bạn và tốn pin hơn.';
+      'Sau khi hết giờ đám mây miễn phí, bạn có thể chép lời trên điện thoại được hỗ trợ.';
 
   @override
   String get cancelConsequenceSpeakers => 'Không thể nhận ra người khác qua giọng nói.';

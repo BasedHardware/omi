@@ -15645,16 +15645,16 @@ abstract class AppLocalizations {
   /// **'If you cancel:'**
   String get ifYouCancel;
 
-  /// Cancel consequence
+  /// Cancel flow: after canceling, cloud transcription is capped at the free plan's monthly hours
   ///
   /// In en, this message translates to:
-  /// **'No longer have unlimited access at the end of your billing period.'**
+  /// **'Cloud transcription is limited to the free plan\'s monthly hours.'**
   String get cancelConsequenceNoAccess;
 
-  /// Cancel flow: on the free plan, transcription past the monthly cloud hours runs on the phone and uses more battery
+  /// Cancel flow: after the free monthly cloud hours, transcription is available on the phone if the phone supports it
   ///
   /// In en, this message translates to:
-  /// **'After the free monthly hours, transcription runs on your phone and uses more battery.'**
+  /// **'After your free cloud hours, you can transcribe on a supported phone.'**
   String get cancelConsequenceBattery;
 
   /// Cancel consequence

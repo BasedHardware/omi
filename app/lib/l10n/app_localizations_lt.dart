@@ -8377,11 +8377,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get ifYouCancel => 'Jei atšauksite:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Nebeturėsite neriboto prieigos atsiskaitymo laikotarpio pabaigoje.';
+  String get cancelConsequenceNoAccess => 'Transkribavimas debesyje ribojamas nemokamo plano mėnesio valandomis.';
 
   @override
   String get cancelConsequenceBattery =>
-      'Išnaudojus nemokamas mėnesio valandas, transkripcija vyksta jūsų telefone ir naudoja daugiau baterijos.';
+      'Išnaudoję nemokamas debesies valandas, galite transkribuoti palaikomame telefone.';
 
   @override
   String get cancelConsequenceSpeakers => 'Negali atpažinti kitų žmonių pagal balsą.';
