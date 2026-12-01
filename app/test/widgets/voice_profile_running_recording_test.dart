@@ -303,6 +303,42 @@ void main() {
       expect(capture.preview!.phase, LivePreviewPhase.inactive);
     });
 
+    test('a capture end does not start the recogniser again; a new capture does', () async {
+      // #26833 review F2 / #26852 review F2: a capture end's notifications used to put the screen
+      // reason back, also when they arrive before capture's state leaves "recording".
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      await pumpEventQueue();
+      expect(engine.startedLanguages, hasLength(1));
+
+      // A session roll ends the preview first; capture's state still reads deviceRecord.
+      capture.preview!.endCapture();
+      capture.notifyListeners();
+      await pumpEventQueue();
+      expect(capture.preview!.phase, LivePreviewPhase.inactive);
+      expect(engine.startedLanguages, hasLength(1), reason: 'a stale "recording" state does not restart it');
+
+      capture.recordingState = RecordingState.stop;
+      capture.notifyListeners();
+      await pumpEventQueue();
+      expect(engine.startedLanguages, hasLength(1), reason: 'no capture, no recogniser');
+
+      capture.recordingState = RecordingState.deviceRecord;
+      capture.notifyListeners();
+      await pumpEventQueue();
+      expect(capture.preview!.phase, LivePreviewPhase.streaming, reason: 'the next capture brings it back');
+      expect(engine.startedLanguages, hasLength(2));
+
+      // The state moving first ends it too, and the preview end after it starts nothing.
+      capture.recordingState = RecordingState.stop;
+      capture.notifyListeners();
+      capture.preview!.endCapture();
+      await pumpEventQueue();
+      expect(capture.preview!.phase, LivePreviewPhase.inactive);
+      expect(engine.startedLanguages, hasLength(2));
+      await page.cancel();
+    });
+
     test("the server's words lead; the dictation is matched on them alone", () async {
       final conversations = ConversationProvider(isSignedIn: () => false);
       final page = PipelineActivationCapture.withProviders(capture, conversations, HomeProvider(),
@@ -328,6 +364,7 @@ void main() {
           startedAt: began.add(const Duration(seconds: 20)), endedAt: began.add(const Duration(seconds: 22)));
       await pumpEventQueue();
       expect(page.liveText.value, 'Quarterly numbers. zebra quantum marmalade xylophone');
+      expect(page.heardText.value, 'Quarterly numbers.', reason: "the server's words alone finish the dictation");
       // Matched on the shown text, the dictation's conversation would be refused: only 2 of its
       // first 6 words are in it.
       final finishing = page.finish(timeout: const Duration(seconds: 2));
@@ -518,6 +555,8 @@ class _BusyCapture implements ActivationCapture {
   bool get usesDevice => false;
   @override
   ValueListenable<String> get liveText => ValueNotifier('');
+  @override
+  ValueListenable<String> get heardText => ValueNotifier('');
   @override
   ValueListenable<double> get level => ValueNotifier(0);
   @override

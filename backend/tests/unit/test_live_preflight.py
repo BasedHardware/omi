@@ -401,6 +401,87 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(result[2]['serving'], self.a[:7])
         self.assertEqual(result[2]['requires'], self.b[:7])
 
+    def test_pl523_pl870_role_image_cutover_proves_each_serving_arm(self):
+        self.write('backend/utils/rollout/runtime_percent.py', 'def write_ramp(): pass')
+        self.write('backend/config/reader.py', '"utils.rollout.runtime_percent"')
+        reader = self.commit('add the runtime reader')
+        self.write('backend/database/rollout_cohorts.py', 'RAMP_NAMES = ("batch-pipeline",)')
+        schema = self.commit('add the ramp name schema')
+        self.evidence['service']['status']['traffic'] = [
+            {'percent': 90, 'revisionName': 'backend-serving'},
+            {'percent': 10, 'revisionName': 'backend-canary'},
+        ]
+        digest = 'sha256:' + 'f' * 64
+        image = f'us-docker.pkg.dev/fixture/runtime/backend-api@{digest}'
+        canary = {'spec': {'containers': [{'image': image, 'env': []}]}}
+        run_fixture = self.runner
+        fetch_fixture = self.fetch
+
+        def runner(argv, **kwargs):
+            if argv[:5] == ['gcloud', 'run', 'revisions', 'describe', 'backend-canary']:
+                return subprocess.CompletedProcess(argv, 0, json.dumps(canary), '')
+            return run_fixture(argv, **kwargs)
+
+        def fetch(request, **kwargs):
+            path = urlparse(request.full_url).path
+            if '/manifests/' in path:
+                self.assertEqual(path, f'/v2/fixture/runtime/backend-api/manifests/{digest}')
+                self.assertIn('application/vnd.oci.image.manifest.v1+json', request.get_header('Accept'))
+            if '/blobs/' in path:
+                config_digest = self.evidence['manifest']['config']['digest']
+                self.assertEqual(path, f'/v2/fixture/runtime/backend-api/blobs/{config_digest}')
+            return fetch_fixture(request, **kwargs)
+
+        with patch.object(self, 'runner', runner), patch.object(self, 'fetch', fetch):
+            for current_image in ('backend', 'backend-api'):
+                with self.subTest(current_image=current_image):
+                    self.update(
+                        'backend/runtime_images.json',
+                        {
+                            'services': {
+                                'backend': {
+                                    'platform': 'cloud-run',
+                                    'image': 'backend-api',
+                                    'current_image': current_image,
+                                }
+                            }
+                        },
+                    )
+                    self.serving = schema
+                    serving = self.evidence['revision']['spec']['containers'][0]
+                    serving['image'] = f'gcr.io/based-hardware/{current_image}:unbound'
+                    config = self.evidence['config']['config']
+                    config['Labels'] = {'org.opencontainers.image.revision': schema}
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertTrue(ok, (token, detail))
+                    self.assertEqual(detail['oldest_serving'], schema[:7])
+                    scrape_query = 'up{job="cloud-run-application-metrics"}'
+                    self.assertEqual(
+                        self.queries,
+                        [scrape_query, f'timestamp({scrape_query})', 'omi_runtime_percent{name="batch-pipeline"}'],
+                    )
+
+                    self.queries.clear()
+                    self.refresh_scrape_timestamps(age=1200)
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertEqual((ok, token), (False, 'scrape_targets_missing'))
+                    self.assertEqual((detail['expected'], detail['missing'], detail['stale']), (1, 1, 1))
+                    self.assertEqual(self.queries, [scrape_query, f'timestamp({scrape_query})'])
+
+                    self.refresh_scrape_timestamps()
+                    self.queries.clear()
+                    config['Labels'] = {'org.opencontainers.image.revision': reader}
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertEqual((ok, token), (False, 'not_live'))
+                    self.assertEqual((detail['serving'], detail['requires']), (reader[:7], schema[:7]))
+                    self.assertFalse(self.queries)
+
+                    config['Labels'] = {}
+                    ok, token, detail = self.check('batch-pipeline')
+                    self.assertEqual((ok, token), (False, 'commit_unbound'))
+                    self.assertEqual(detail['image'], digest.removeprefix('sha256:')[:12])
+                    self.assertFalse(self.queries)
+
     def test_traffic_arm_without_a_revision_is_unreadable(self):
         self.evidence['service']['status']['traffic'].append({'percent': 10})
         result = self.check()

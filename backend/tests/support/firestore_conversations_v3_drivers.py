@@ -326,5 +326,10 @@ def entries():
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),
+        CoveredByEntry(
+            'utils.conversations.v3.memory.redrive_pending',
+            covered_by=('utils.conversations.v3.service.sweep',),
+            reason='The scheduled v3 sweep always reads the pending-memory collection group.',
+        ),
         DriverEntry('utils.conversations.v3.service.measure_legacy_users'),
     )
