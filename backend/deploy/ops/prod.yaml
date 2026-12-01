@@ -154,10 +154,11 @@ cloud_tasks:
   conversations-v3:
     # Isolate outline/summary latency from capture STT and finalization dispatch.
     # 2026-11-18 incident: 8 slots held ~60 s each (outline + notes inline) let depth reach ~9.5k at beta.
-    # SCA-6050, David GO 2026-12-01T17:52Z: Release raised 64 -> 128 at 17:55:33Z to drain the
-    # ~49k backlog (guarded ramp toward 256). Rollback 64.
-    max_concurrent_dispatches: 128
-    max_dispatches_per_second: 20
+    # SCA-6050, David GO 2026-12-01T17:52Z (speed-up 18:04Z): Release raised 64/20 -> 128 (17:55Z)
+    # -> 192 (18:07Z) -> 256 at 40/s (18:24:44Z) to drain the ~50k backlog; at 192 dispatch sat at
+    # the 20/s rate cap. Rollback 64 / 20.
+    max_concurrent_dispatches: 256
+    max_dispatches_per_second: 40
     max_attempts: 10
     min_backoff: 30s
     max_backoff: 300s
