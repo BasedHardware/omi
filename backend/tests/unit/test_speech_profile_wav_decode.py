@@ -150,7 +150,7 @@ class TestUploadProfileWavDecodeGuard:
         assert exc_info.value.detail == "Audio is empty"
         mock_vad.assert_called_once()
         staged_path = mock_vad.call_args.args[0]
-        assert staged_path.startswith("_temp/test-uid/") and staged_path.endswith(".wav")
+        assert staged_path.startswith("_temp/speech_profile/") and staged_path.endswith(".wav")
         assert mock_vad.call_args.kwargs == {"return_segments": True}
         mock_upload.assert_not_called()
 

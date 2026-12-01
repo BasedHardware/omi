@@ -111,10 +111,10 @@ def get_speech_profile_status(uid: str = Depends(auth.get_current_user_uid)):
 @router.post('/v3/upload-audio', tags=['v3'], response_model=SpeechProfileUploadResponse)
 @max_part_size(SPEECH_PROFILE_MAX_PART_SIZE)
 def upload_profile(file: UploadFile, uid: str = Depends(auth.get_current_user_uid)):
-    os.makedirs(f'_temp/{uid}', exist_ok=True)
-    # Server-chosen, per-request name: the client filename must never reach the path
-    # (traversal), and overlapping uploads for one user must not share a file.
-    file_path = f"_temp/{uid}/{uuid.uuid4().hex}.wav"
+    # Server-chosen, per-request path: no request value (client filename or uid) reaches
+    # it, and overlapping uploads for one user never share a file.
+    os.makedirs('_temp/speech_profile', exist_ok=True)
+    file_path = f"_temp/speech_profile/{uuid.uuid4().hex}.wav"
     try:
         with open(file_path, 'wb') as f:
             f.write(file.file.read())
