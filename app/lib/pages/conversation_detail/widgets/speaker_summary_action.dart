@@ -17,10 +17,9 @@ class SpeakerSummaryAction extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
                   key: const ValueKey('speaker-summary-refresh'),
+                  // Disabled while it runs; the activity strip under the tabs shows the progress.
                   onPressed: provider.loadingReprocessConversation ? null : () => provider.reprocessConversation(),
-                  icon: provider.loadingReprocessConversation
-                      ? const SizedBox(width: 16, height: 16, child: OmiSpinner(size: OmiSpinnerSize.small))
-                      : Icon(Icons.refresh, color: OmiColors.textSecondary),
+                  icon: Icon(Icons.refresh, color: OmiColors.textSecondary),
                   label: Text(context.l10n.updateSummaryWithNewNames, style: TextStyle(color: OmiColors.textPrimary)),
                 )),
       );

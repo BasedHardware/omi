@@ -224,7 +224,13 @@ class CaptureRecordingsSheet extends StatelessWidget {
             key: Key('conversation_detail_recording_separate_${recording.id}'),
             label: context.l10n.captureRecordingSeparate,
             size: OmiButtonSize.compact,
-            onPressed: controller.isBusy ? null : () => onSeparate(recording),
+            // A block body, so the button does not spin through the confirm dialog and beside the
+            // row's own spinner once separation starts.
+            onPressed: controller.isBusy
+                ? null
+                : () {
+                    onSeparate(recording);
+                  },
           ),
         ),
       ],

@@ -290,7 +290,8 @@ class _IMessageConnectSheetState extends State<IMessageConnectSheet>
             key: const ValueKey('chat_apps_open_messages'),
             label: _isIMessage ? l10n.chatAppsOpenMessages : l10n.chatAppsOpenApp(widget.channel.displayName),
             expand: true,
-            isLoading: _minting,
+            // While the first code is minted the bubble above shows the spinner; this one waits disabled.
+            isLoading: _minting && proof != null,
             onPressed: proof == null || _expired ? null : _openMessages,
           ),
         const SizedBox(height: OmiSpacing.xxs),
