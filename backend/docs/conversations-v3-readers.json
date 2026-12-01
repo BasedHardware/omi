@@ -135,6 +135,10 @@
     "policy": "both",
     "reason": "Owner-scoped v3 projection/summary/pending transactions through the explicit recording-aware storage helper."
   },
+  "backend/database/conversations_v3_processing.py:collection_group": {
+    "policy": "conversations",
+    "reason": "Builder sweep, across owners: one bounded page of rows whose memory-extraction marker (armed only by a v3 conversation's summary settle) is past its due time. The rows are used to create each owner's own memory task and are never served to a client."
+  },
   "backend/database/conversations_v3_backfill_runs.py:collection": {
     "policy": "storage",
     "reason": "Live re-derive undo priors: save_priors reads only the protection level of each row it copies, inside its transaction, so no copy is recorded at a level the row has left."
