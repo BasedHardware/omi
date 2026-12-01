@@ -321,7 +321,6 @@ enum RuntimeOwnerIdentity {
         try await RewindStorage.shared.resetForOwnerTransition()
       },
     ownerDidChange: @escaping @Sendable () async -> Void = {
-      await ClientTelemetryTransport.shared.purgeOwnersExceptCurrent()
       await MainActor.run {
         NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
       }
