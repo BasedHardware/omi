@@ -69,6 +69,7 @@ async def _persist_attempt(context: AccountingContext, attempt: ProviderAttempt)
             timeout=accounting_write_timeout_seconds(),
         )
     except GatewayAccountingAccountDeleted:
+        assert event is not None  # The persistence call raises this only after the event is built.
         observe_accounting_event(event, delivery='account_deleted')
         return
     except Exception:
