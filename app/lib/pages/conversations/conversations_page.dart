@@ -707,11 +707,10 @@ class _ConversationsPageState extends State<ConversationsPage>
     final v3 = context.watch<ConversationsV3Provider?>();
     // Only what decides rows: the live row's own content listens for itself, so a capture tick does
     // not rebuild the whole list.
-    final (streaming, captureId, transcribeLater, livePreview) =
-        context.select<CaptureProvider, (bool, String?, bool, LivePreviewController?)>((c) => (
+    final (streaming, captureId, livePreview) =
+        context.select<CaptureProvider, (bool, String?, LivePreviewController?)>((c) => (
               EpisodePresentation.streamingSource(c) != null,
               c.activeRecordingId,
-              c.isPhoneMicBatchRecording || (SharedPreferencesUtil().batchModeEnabled && c.havingRecordingDevice),
               c.livePreview,
             ));
     // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
@@ -775,7 +774,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       // The owner deleted the conversation in progress: nothing stands in for it.
       streaming: streaming && !liveRemoved,
       callActive: callActive,
-      transcribeLater: transcribeLater,
       listeningSuppressed: v3?.suppressListeningAfterFinish(captureId) ?? false,
       finishing: showFinish ? manualFinish : null,
       saved: recordings.recordings,

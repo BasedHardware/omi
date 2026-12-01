@@ -21,8 +21,9 @@ from config.batch_pipeline_language import (
     admission_language_exclusion_enabled,
     admission_language_sample_enabled,
     batch_admission_language,
-    pin_untrusted,
+    declared_language,
     profile_inherited_language,
+    unsupported_declaration_kept,
 )
 from config.batch_pipeline_vendor_overflow import (
     legacy_capacity_fallback_enabled,
@@ -74,11 +75,12 @@ from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from database.outbox import OutboxKind, outbox_for
-from utils.batch_pipeline import gpu_overflow
+from utils.batch_pipeline import fresh_class, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
+from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
 from utils.batch_pipeline.retention import batch_artifact_authorize
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
@@ -146,13 +148,6 @@ def _batch_admission(user: dict, target: dict) -> tuple[str | None, str | None]:
         return language, reason
     logger.info('event=batch_admission_language outcome=reclassified reason=%s', reason)
     return 'multi', 'unknown_multilingual_conversation'
-
-
-def _declared_language(target: dict, user: dict) -> str:
-    """The conversation-or-user declaration; 'multi' for a multilingual-profile user, whose pin is not evidence."""
-    if pin_untrusted(user):
-        return 'multi'
-    return normalized_stt_language(target.get('language') or user.get('language'))
 
 
 def _sampled_refusal(target: dict, user: dict, evidence, reason: str = 'unknown_multilingual_conversation') -> None:
@@ -899,13 +894,16 @@ async def accept_upload(
                     total_files=len(paths),
                     lane=lane,
                 )
-        language = _declared_language(target, user)
+        # Experiment declared_unsupported_language_route: a multilingual-profile user's declared language that
+        # Parakeet cannot serve stays the declaration, so the route below is the vendor's from admission.
+        keep_unsupported = await unsupported_declaration_kept(target, user, uid)
+        language = declared_language(target, user, keep_unsupported)
         # Switch-off retains legacy sync's input; new custody inherits known
         # context. Previous batch receipts above always keep their original lane.
         prefs = user.get('transcription_preferences') or {}
         input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
         inherit = language_inheritance_enabled()
-        inherited = profile_inherited_language(target, user, inherit)
+        inherited = profile_inherited_language(target, user, inherit, keep_unsupported)
         if inherited:
             language = inherited
             if language_class(inherited) == 'supported':
@@ -1105,8 +1103,8 @@ async def accept_upload(
                 capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
             )
 
-        from utils.stt.batch_language import resolve_language
-        from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+        # The conversation's sticky multilingual decision, read at most once for this upload.
+        memo = ConversationLanguageMemo(store, uid, conversation_id, input_language)
 
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
         # speech must be Parakeet-safe vendor audio LID, and every further 30 s of it a Parakeet
@@ -1122,7 +1120,7 @@ async def accept_upload(
                 phase = value
 
             sample = await _sample_language_units(
-                iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase
+                iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase, memo
             )
             if sample is None:
                 future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
@@ -1171,20 +1169,7 @@ async def accept_upload(
                 language_decision = decisions[len(items)]
             else:
                 phase = 'language_probe'
-                probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
-                # Every self/vendor classification gets fresh dispatch authority on CPU.
-                language_decision = await run_blocking(
-                    sync_executor,
-                    resolve_language,
-                    input_language,
-                    unit.wav,
-                    surface='batch',
-                    cohort_key=uid,
-                    before_probe=probe_guard,
-                    before_self_probe=probe_guard,
-                )
-                # Refusal preserves the caller's source; never acknowledge or admit it.
-                probe_guard.raise_if_denied()
+                language_decision, _ = await _classify_unit(memo, store, item, input_language, uid, unit.wav)
             proof = _frozen_language_proof(input_language, language_decision)
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
@@ -1250,6 +1235,7 @@ async def accept_upload(
         )
         outcome = await run_blocking(
             db_executor,
+            fresh_class.admit_served,
             admit,
             store,
             items,
@@ -1282,6 +1268,7 @@ async def accept_upload(
             },
             enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
             overflow_language=overflow_language,
+            served=(lane, recording_age_seconds, seed.priority, provider, release, repair_job_id, _coalescing_group),
             adopt=adopt,
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
@@ -1364,12 +1351,42 @@ async def _upload_failure_response(
     return _sync_unavailable_response()
 
 
+async def _classify_unit(memo, store, item, input_language, uid, wav, *, remember=True):
+    """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
+
+    A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
+    recorded for the conversation when it routes multilingual (``remember``).
+    """
+    from utils.stt.batch_language import resolve_language
+    from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+
+    probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
+    reused = await memo.reusable()
+    if reused is not None:
+        return reused, probe_guard
+    # Every self/vendor classification gets fresh dispatch authority on CPU.
+    decision = await run_blocking(
+        sync_executor,
+        resolve_language,
+        input_language,
+        wav,
+        surface='batch',
+        cohort_key=uid,
+        before_probe=probe_guard,
+        before_self_probe=probe_guard,
+    )
+    # Refusal preserves the caller's source; never acknowledge or admit it.
+    probe_guard.raise_if_denied()
+    if remember:
+        await memo.remember(decision, item)
+    return decision, probe_guard
+
+
 async def _sample_language_units(
-    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase
+    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo
 ) -> tuple[list, dict] | None:
     """Decide a sampled upload whole before staging, preserving phase and privacy fences."""
-    from utils.stt.batch_language import resolve_language, self_language_class
-    from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+    from utils.stt.batch_language import self_language_class
 
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
@@ -1388,19 +1405,18 @@ async def _sample_language_units(
     for index, (unit, speech) in enumerate(zip(queue, speeches)):
         set_phase('language_probe')
         # Every probe of the upload runs here, so any refusal happens before anything is staged.
-        # Authorize each as the exact unit it will replay as (index, derived conversation).
-        probe_guard = ServingLanguageProbeGuard(store, unit_item(unit, index), authorize=batch_artifact_authorize)
-        decision = await run_blocking(
-            sync_executor,
-            resolve_language,
+        # Authorize each as the exact unit it will replay as (index, derived conversation). A conversation
+        # already decided multilingual refuses at its first speech unit without a probe; only a speech
+        # unit's own answer is recorded (a silent unit's audio is not evidence of the conversation's language).
+        decision, probe_guard = await _classify_unit(
+            memo,
+            store,
+            unit_item(unit, index),
             input_language,
+            uid,
             speech[0] if speech is not None else unit.wav,
-            surface='batch',
-            cohort_key=uid,
-            before_probe=probe_guard,
-            before_self_probe=probe_guard,
+            remember=speech is not None,
         )
-        probe_guard.raise_if_denied()
         decisions[index] = decision
         if speech is None:
             continue

@@ -353,6 +353,12 @@ for method in ('legacy', 'script_aware'):
         WORD_FLOOR_COMPLETIONS.labels(method, floor)
 
 MODEL_CALLS = Counter('omi_conversations_v3_model_calls_total', 'Metered model calls', ['kind'])
+# visited: the stored outline was in the list as main writes it. kept: only experiment outline_keep_stored
+# kept it, and the pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
+# that is not ready for an outline, where main shows a placeholder instead.
+OUTLINE_REUSE = Counter(
+    'omi_conversations_v3_outline_reuse_total', 'Stretches answered from the stored outline list', ['source']
+)
 NON_V3 = Gauge(
     'omi_conversations_v3_active_pendant_users_legacy',
     'Daily active pendant users whose latest capture is not a recording',
@@ -372,6 +378,10 @@ UNCERTAIN_SHOWN = Counter(
 TERMINAL_FAILURES = Counter(
     'omi_conversations_v3_terminal_failures_total', 'Committed v3 failure transitions', ['reason']
 )
+
+
+def outline_reused(source):
+    safe_metric(lambda: OUTLINE_REUSE.labels(source).inc())
 
 
 def terminal_failure(reason):

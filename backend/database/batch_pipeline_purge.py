@@ -305,6 +305,7 @@ def purge_batch_owner(
             'coalesce_sources',
             'coalesce_heads',
             'allowance_holds',
+            'language_decisions',
         ):
             after = None
             while True:

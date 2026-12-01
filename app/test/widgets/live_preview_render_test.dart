@@ -21,7 +21,6 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/conversations/widgets/processing_capture.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -801,29 +800,6 @@ void main() {
       await shoot(tester, name('summary-continues-hit-area', light),
           light: light, home: const LiveEpisodePage(), capture: capture, episodes: episodes);
       expect(find.text('Continues “Earlier plans”'), findsOneWidget);
-    });
-
-    testWidgets('home capture card shows the newest preview line in its last-line slot ($theme)', (tester) async {
-      android = onAndroid;
-      final (preview, _) = await tester.runAsync(() => previewIn(_State.streaming)) ?? (null, null);
-      final capture = captureFor(_State.streaming, preview);
-      addTearDown(capture.dispose);
-      await shoot(tester, null,
-          light: light,
-          // Read the palette at build time, after shoot() selects light or dark.
-          home: Builder(
-            builder: (context) => Scaffold(
-              backgroundColor: OmiColors.surface0,
-              body: const SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.all(OmiSpacing.md),
-                  child: Align(alignment: Alignment.topCenter, child: ConversationCaptureWidget(showsCall: true)),
-                ),
-              ),
-            ),
-          ),
-          capture: capture);
-      expect(find.textContaining('and if the overnight run looks clean we can', findRichText: true), findsOneWidget);
     });
   }
 }

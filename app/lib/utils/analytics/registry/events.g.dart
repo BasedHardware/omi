@@ -55,7 +55,8 @@ enum SavedPendantReconnectObservedTrigger {
   resume("resume"),
   adapterOn("adapter_on"),
   backoff("backoff"),
-  nativeRetry("native_retry");
+  nativeRetry("native_retry"),
+  accessoryMigrated("accessory_migrated");
   const SavedPendantReconnectObservedTrigger(this.wireName);
   final String wireName;
 }
