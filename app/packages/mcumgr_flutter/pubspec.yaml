@@ -28,4 +28,3 @@ flutter:
         pluginClass: McumgrFlutterPlugin
       ios:
         pluginClass: McumgrFlutterPlugin
-

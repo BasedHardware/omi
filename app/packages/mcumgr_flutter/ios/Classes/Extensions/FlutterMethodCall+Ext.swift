@@ -10,11 +10,11 @@ import Foundation
 extension FlutterMethodCall {
     var debugDetails: [String:Any] {
         var details: [String:Any] = ["method": method]
-        
+
         if let arguments {
             details["argumentsType"] = String(describing: arguments)
         }
-        
+
         if let str = arguments as? String {
             details["argumentsValue"] = str
         } else if let data = arguments as? FlutterStandardTypedData {
@@ -22,7 +22,7 @@ extension FlutterMethodCall {
         } else {
             details["argumentsDebugDescription"] = arguments.debugDescription
         }
-        
+
         return details
     }
 }

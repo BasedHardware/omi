@@ -13,20 +13,20 @@ extension ImageManager.Image {
         let image = Int(proto.image)
         let slot = Int(proto.slot)
         let data = proto.data
-        
+
         let hash: Data
         if proto.hasHash {
             hash = proto.hash
         } else {
             hash = try! McuMgrImage(data: data).hash
         }
-        
-        
+
+
         if proto.hasSlot {
             self.init(image: image, slot: slot, hash: hash, data: data)
         } else {
             self.init(image: image, hash: hash, data: data)
         }
-        
+
     }
 }

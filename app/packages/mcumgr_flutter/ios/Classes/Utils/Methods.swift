@@ -18,7 +18,7 @@ public enum FlutterMethod: String {
     case isInProgress
     case cancel
     case kill
-    
+
     case readLogs
     case clearLogs
     case readImageList

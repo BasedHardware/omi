@@ -51,7 +51,7 @@ extension FirmwareUpgradeConfiguration {
         let pipelineDepth = Int(proto.pipelineDepth)
         let byteAlignment = ImageUploadAlignment(proto: proto.byteAlignment)
         let mode = FirmwareUpgradeMode(proto: proto.firmwareUpgradeMode)
-        
+
         self.init(
             estimatedSwapTime: estimatedSwapTime,
             eraseAppSettings: eraseAppSettings,

@@ -594,7 +594,8 @@ class OmiBleManager internal constructor(private val application: Application) {
             op.timeoutRunnable = Runnable {
                 val issued = synchronized(opLock) { activeRead === op && !op.settled }
                 if (!op.settled) onTimeout?.invoke()
-                settleRead(op, Result.failure(Exception(timeoutMessage)), releaseCommand = !issued)
+                // A queued read leaves the queue now; an issued one gives way through retirement.
+                settleRead(op, Result.failure(Exception(timeoutMessage)), releaseCommand = false)
                 // An issued read's reply is still owed, and an Android read reply names no
                 // request: it would settle the next read of this link. Retire the link.
                 if (issued && !retireGatt(op.gatt, "Read timed out", READ_TIMEOUT_STATUS)) completeCommand(op.command)

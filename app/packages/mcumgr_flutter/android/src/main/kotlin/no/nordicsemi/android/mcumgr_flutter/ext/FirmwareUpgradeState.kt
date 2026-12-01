@@ -11,7 +11,7 @@ fun State.toProto(): Proto = when (this) {
 	TEST     -> Proto.TEST
 	RESET    -> Proto.RESET
 	CONFIRM  -> Proto.CONFIRM
-	
+
 }
 
 fun State.shouldLog(): Boolean = when (this) {

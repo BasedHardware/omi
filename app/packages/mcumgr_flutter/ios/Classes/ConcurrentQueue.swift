@@ -10,13 +10,13 @@ import Foundation
 class ConcurrentQueue<T> {
     private var array = [T]()
     private let queue = DispatchQueue(label: "com.nrf-connect-device-manager.concurrentQueue", attributes: .concurrent)
-    
+
     func enqueue(_ element: T) {
         queue.async(flags: .barrier) {
             self.array.append(element)
         }
     }
-    
+
     func dequeue() -> T? {
         var result: T?
         queue.sync {
@@ -27,4 +27,3 @@ class ConcurrentQueue<T> {
         return result
     }
 }
-

@@ -24,11 +24,11 @@ class UpdateManager {
     let logStreamHandler: StreamHandler
     let peripheral: CBPeripheral
     let updateLogger: UpdateLogger
-    
+
     let imageManager: ImageManager
-    
+
     private (set) lazy var dfuManager: FirmwareUpgradeManager = FirmwareUpgradeManager(transporter: self.transport, delegate: self)
-    
+
     init(key: String, peripheral: CBPeripheral, progressStreamHandler: StreamHandler, stateStreamHandler: StreamHandler, logStreamHandler: StreamHandler, updateLogger: UpdateLogger) {
         self.key = key
         self.peripheral = peripheral
@@ -39,23 +39,23 @@ class UpdateManager {
         self.logStreamHandler = logStreamHandler
         self.imageManager = ImageManager(transporter: self.transport)
     }
-    
+
     func update(hash: Data, data: Data, config: FirmwareUpgradeConfiguration) throws {
         dfuManager.logDelegate = updateLogger
         try dfuManager.start(hash: hash, data: data, using: config)
     }
-    
+
     func update(images: [ImageManager.Image], config: FirmwareUpgradeConfiguration) throws {
         dfuManager.logDelegate = updateLogger
         try dfuManager.start(images: images, using: config)
     }
-    
+
     func pause() {
         if dfuManager.isInProgress() {
             dfuManager.pause()
         }
     }
-    
+
     func resume() {
         if dfuManager.isPaused() {
             dfuManager.resume()
@@ -78,9 +78,9 @@ class UpdateManager {
 
 extension UpdateManager: FirmwareUpgradeDelegate {
     func upgradeDidStart(controller: FirmwareUpgradeController) {
-        
+
     }
-    
+
     func upgradeStateDidChange(from previousState: FirmwareUpgradeState, to newState: FirmwareUpgradeState) {
         guard !closed else { return }
         do {
@@ -89,7 +89,7 @@ extension UpdateManager: FirmwareUpgradeDelegate {
             var changes = ProtoUpdateStateChanges()
             changes.oldState = oldProtoState
             changes.newState = newProtoState
-            
+
             let arg = ProtoUpdateStateChangesStreamArg(updateStateChanges: changes, key: key)
             let data = try arg.serializedData()
             stateStreamHandler.sink?(FlutterStandardTypedData(bytes: data))
@@ -98,26 +98,26 @@ extension UpdateManager: FirmwareUpgradeDelegate {
             stateStreamHandler.sink?(error)
         }
     }
-    
+
     func upgradeDidComplete() {
         guard !closed else { return }
         var stateChangesArg = ProtoUpdateStateChangesStreamArg(updateStateChanges: nil, key: key)
         stateChangesArg.done = true
-        
+
         var progressArg = ProtoProgressUpdateStreamArg(progressUpdate: nil, key: key)
         progressArg.done = true
-        
+
         var logArg = ProtoLogMessageStreamArg()
         logArg.uuid = key
         logArg.done = true
-        
+
         do {
             let statusData = try stateChangesArg.serializedData()
             stateStreamHandler.sink?(FlutterStandardTypedData(bytes: statusData))
-            
+
             let progressData = try progressArg.serializedData()
             progressStreamHandler.sink?(FlutterStandardTypedData(bytes: progressData))
-            
+
             let logData = try logArg.serializedData()
             logStreamHandler.sink?(FlutterStandardTypedData(bytes: logData))
         } catch let e {
@@ -125,30 +125,30 @@ extension UpdateManager: FirmwareUpgradeDelegate {
             stateStreamHandler.sink?(error)
         }
     }
-    
+
     func upgradeDidFail(inState state: FirmwareUpgradeState, with error: Error) {
         guard !closed else { return }
         var changes = ProtoUpdateStateChanges()
         changes.oldState = state.toProto()
         changes.newState = state.toProto()
-        
+
         var arg = ProtoUpdateStateChangesStreamArg(updateStateChanges: changes, key: key)
         arg.error = ProtoError(localizedDescription: error.localizedDescription)
-        
+
         var progressArg = ProtoProgressUpdateStreamArg(progressUpdate: nil, key: key)
         progressArg.done = true
-        
+
         var logArg = ProtoLogMessageStreamArg()
         logArg.uuid = key
         logArg.done = true
-        
+
         do {
             let data = try arg.serializedData()
             stateStreamHandler.sink?(FlutterStandardTypedData(bytes: data))
-            
+
             let progressData = try progressArg.serializedData()
             progressStreamHandler.sink?(FlutterStandardTypedData(bytes: progressData))
-            
+
             let logData = try logArg.serializedData()
             logStreamHandler.sink?(FlutterStandardTypedData(bytes: logData))
         } catch let e {
@@ -156,7 +156,7 @@ extension UpdateManager: FirmwareUpgradeDelegate {
             stateStreamHandler.sink?(error)
         }
     }
-    
+
     func upgradeDidCancel(state: FirmwareUpgradeState) {
         guard !closed else { return }
         do {
@@ -164,7 +164,7 @@ extension UpdateManager: FirmwareUpgradeDelegate {
             changes.canceled = true
             changes.oldState = state.toProto()
             changes.newState = state.toProto()
-            
+
             let arg = ProtoUpdateStateChangesStreamArg(updateStateChanges: changes, key: key)
             stateStreamHandler.sink?(FlutterStandardTypedData(bytes: try arg.serializedData()))
         } catch let e {
@@ -172,7 +172,7 @@ extension UpdateManager: FirmwareUpgradeDelegate {
             stateStreamHandler.sink?(error)
         }
     }
-    
+
     func uploadProgressDidChange(bytesSent: Int, imageSize: Int, timestamp: Date) {
         guard !closed else { return }
         do {
@@ -180,7 +180,7 @@ extension UpdateManager: FirmwareUpgradeDelegate {
             progressUpdate.bytesSent = UInt64(Int64(bytesSent))
             progressUpdate.imageSize = UInt64(Int64(imageSize))
             progressUpdate.timestamp = timestamp.timeIntervalSince1970
-            
+
             let arg = ProtoProgressUpdateStreamArg(progressUpdate: progressUpdate, key: key)
             let data = try arg.serializedData()
             let flutterData = FlutterStandardTypedData(bytes: data)

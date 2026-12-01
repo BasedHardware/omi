@@ -11,16 +11,16 @@ import iOSMcuManagerLibrary
 class UpdateLogger {
     let logStreamHandler: StreamHandler
     let identifier: String
-    
+
     private var messages: [ProtoLogMessage] = []
-    
+
     private var timer: Timer!
-    
+
     init(identifier: String, streamHandler: StreamHandler) {
         self.identifier = identifier
         self.logStreamHandler = streamHandler
     }
-   
+
     func readLogs(clearMessages: Bool = false) -> ProtoReadMessagesResponse {
         let response = ProtoReadMessagesResponse(uuid: identifier, messages: messages)
         if clearMessages {
@@ -28,7 +28,7 @@ class UpdateLogger {
         }
         return response
     }
-   
+
     func clearLogs() {
         messages.removeAll()
     }
@@ -41,9 +41,9 @@ extension UpdateLogger: McuMgrLogDelegate {
         }
 
         let log = ProtoLogMessage(message: msg, category: category.toProto(), level: level.toProto(), timeInterval: Date().timeIntervalSince1970)
-        
+
         messages.append(log)
-        
+
         do {
             let container = ProtoLogMessageStreamArg(uuid: identifier, msg: log)
             let data = try container.serializedData()
