@@ -1114,7 +1114,7 @@ overlay:
             secret: DREAM_AGENT_FEEDBACK_SALT
             version: latest
         env:
-          # SCA-6050: #26859 pass-budget kill switch, off while the 08:04Z builder-load doubling is diagnosed. Rollback: delete this line.
+          # SCA-6050: #26859 pass-budget kill switch, off while the 08:04Z builder-load doubling is diagnosed. Rollback: delete this entry and rerun backend/deploy/compose_runtime_env.py.
           CONVERSATIONS_V3_PASS_BUDGET: {value: 'off', category: ops_kill}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
