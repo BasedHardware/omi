@@ -152,11 +152,11 @@ func redrive(tx *docstore.Tx, ref docstore.Ref, claim finalization.Claim, grants
 	if !found || readErr != nil || intent != claim.Intent || claim.Epoch != field[int64](job, queueEpochField) {
 		return queue.ErrState
 	}
-	_, row, err := boundConversation(tx, claim)
-	if err != nil {
-		return err
+	source := boundConversation(tx, claim)
+	if source.err != nil {
+		return source.err
 	}
-	if field[string](row, "status") != string(rules.Completed) {
+	if field[string](source.row, "status") != string(rules.Completed) {
 		return queue.ErrState
 	}
 	return redriveJob(tx, jobTarget{ref: ref}, job, claim.Epoch, grants, now)

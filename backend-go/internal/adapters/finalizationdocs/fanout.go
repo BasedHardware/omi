@@ -127,8 +127,10 @@ func fanoutSnapshot(row document) finalization.Conversation {
 // the conversation remains bound, completed and undiscarded.
 func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped bool) (finalization.TerminalState, error) {
 	state := finalization.TerminalPending
+	var noiseRevision int64
 	err := s.withJob(ctx, g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		state = finalization.TerminalPending
+		noiseRevision = 0
 		if !owns(job, claim) {
 			return queue.ErrLease
 		}
@@ -160,8 +162,12 @@ func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finali
 		job["fanout_lease_epoch"] = field[int64](job, "lease_epoch")
 		job["go_fanout_sync_revision"] = field[int64](row, "sync_content_revision")
 		state = success(job)
+		noiseRevision = discardLedgerRevision(job, row)
 		return closeJob(tx, ref, job, state, "", now)
 	})
+	if err == nil {
+		s.observeDiscardLedger(ctx, g, claim, noiseRevision)
+	}
 	return state, err
 }
 
@@ -199,29 +205,29 @@ func owns(job document, claim finalization.Claim) bool {
 		field[int64](job, wireEpochField) == field[int64](job, "lease_epoch")
 }
 
-func boundConversation(tx *docstore.Tx, claim finalization.Claim) (docstore.Ref, document, error) {
+func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot {
 	ref, err := conversationRef(claim.Intent.Ref)
 	if err != nil {
-		return docstore.Ref{}, nil, err
+		return boundSnapshot{err: err}
 	}
 	deleted, err := conversationTombstoned(tx, claim.Intent.Ref)
 	if err != nil || deleted {
-		return ref, nil, err
+		return boundSnapshot{ref: ref, err: err}
 	}
 	var row document
-	found, err := tx.Get(ref, &row)
+	version, err := tx.GetVersion(ref, &row)
 	if err != nil {
-		return ref, nil, err
+		return boundSnapshot{ref: ref, err: err}
 	}
 	// Only the exact Go short-clip discard may finish its existing claim.
 	ownedDiscard := claim.Intent.Trigger == rules.SyncUpdate && ownsSyncMinimum(row) &&
 		field[bool](row, finalization.SyncMinimumDiscardedField)
-	if !found || field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
+	if version.IsZero() || field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
 		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
 		field[string](row, "finalization_job_id") != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
-		return ref, nil, nil
+		return boundSnapshot{ref: ref}
 	}
-	return ref, row, nil
+	return boundSnapshot{ref: ref, row: row, version: version}
 }
 
 func conversationTombstoned(tx *docstore.Tx, ref finalization.Ref) (bool, error) {

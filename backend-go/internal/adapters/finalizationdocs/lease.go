@@ -106,9 +106,10 @@ func begin(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Clai
 }
 
 type boundSnapshot struct {
-	ref docstore.Ref
-	row document
-	err error
+	ref     docstore.Ref
+	row     document
+	err     error
+	version time.Time
 }
 
 type boundReader func() boundSnapshot
@@ -139,10 +140,7 @@ func (s Store) withJob(ctx context.Context, g queue.Guarded, claim finalization.
 		}
 		// The owner fence and the operation use the same transactional
 		// snapshots. A Firestore transaction retry gets a fresh reader.
-		bound := sync.OnceValue(func() boundSnapshot {
-			conversation, row, bindErr := boundConversation(tx, claim)
-			return boundSnapshot{ref: conversation, row: row, err: bindErr}
-		})
+		bound := sync.OnceValue(func() boundSnapshot { return boundConversation(tx, claim) })
 		if s.SyncOnly {
 			if ownerErr := requireSyncOwner(bound, job, claim); ownerErr != nil {
 				return ownerErr

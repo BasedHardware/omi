@@ -58,7 +58,7 @@ type finalizationRuntime struct {
 	gateway   llmgateway.Replayable
 }
 
-func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store) (finalizationRuntime, error) {
+func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (finalizationRuntime, error) {
 	if !cfg.quietRecovery && !cfg.summaryRepair && cfg.privateArchive == "" && cfg.retractionOrigin == "" && cfg.objectBucket == "" &&
 		cfg.gateway.BaseURL == "" {
 		return finalizationRuntime{}, nil
@@ -70,6 +70,8 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 	clk := clock.System{}
 	store := finalizationdocs.Store{
 		Docs: docs, Clock: clk, Codec: crypt.New(cfg.encryptionSecret), SyncOnly: cfg.referenceOrigin != "",
+		NoiseLedgerTTL:            cfg.noiseLedgerTTL,
+		ObserveNoiseLedgerFailure: func() { logger.Warn("could not observe finalization noise ledger") },
 	}
 	runtime := finalizationRuntime{docs: docs, family: &finalization.Service{Queue: q}}
 	if bindErr := runtime.bindMaintenanceAdapters(ctx, startup, cfg, &store); bindErr != nil {

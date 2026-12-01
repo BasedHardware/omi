@@ -67,7 +67,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger)
 	if err != nil {
 		endStartup()
 		store.Close()

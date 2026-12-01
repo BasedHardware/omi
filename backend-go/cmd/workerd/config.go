@@ -33,6 +33,7 @@ type config struct {
 	quietRecovery                        bool
 	summaryRepair                        bool
 	notesDedupe                          bool
+	noiseLedgerTTL                       time.Duration
 	summaryMaxAge                        time.Duration
 	privateArchive, derivedArchive       string
 	objectBucket, objectKMSKey           string
@@ -102,6 +103,7 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
+	c.noiseLedgerTTL = pipelineLedgerTTL(lookup)
 	if raw, set := lookup("WORKER_QUIET_RECOVERY_ENABLED"); set {
 		enabled, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -161,6 +163,22 @@ func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
 	}
 	c.retractionOrigin, c.retractionAudience = origin, audience
 	return nil
+}
+
+// Match the Python pipeline ledger kill switch and terminal retention bounds.
+func pipelineLedgerTTL(lookup lookupEnv) time.Duration {
+	flag, _ := lookup("PIPELINE_LEDGER")
+	switch strings.ToLower(strings.TrimSpace(flag)) {
+	case "0", "false", "off", "no":
+		return 0
+	}
+	const minimum, maximum = 26 * 60 * 60, 7 * 24 * 60 * 60
+	raw, _ := lookup("PIPELINE_LEDGER_TERMINAL_TTL_SECONDS")
+	seconds, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		seconds = minimum
+	}
+	return time.Duration(max(minimum, min(maximum, seconds))) * time.Second
 }
 
 func (c *config) readObjectLake(lookup lookupEnv) error {
