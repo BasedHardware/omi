@@ -1053,8 +1053,11 @@ def assign_in_transaction(
             else incoming['data_protection_level']
         )
         if allow_go_finalization and created and not records and go_finalization.eligible_new_source(result):
-            result['finalization_engine'] = 'pending'
-            result['finalization_owner_epoch'] = 1
+            if processing_hold.FIELD in result:
+                result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
+            else:
+                result['finalization_engine'] = 'pending'
+                result['finalization_owner_epoch'] = 1
         ancestor_updates: dict[str, dict] = {}
         flatten_donors = (
             {cid: raw for cid, raw in matched.items() if cid != canonical} if flatten and smart_live_target else {}

@@ -55,6 +55,11 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	// Python owns the processing-hold lifecycle. Recheck at bind time because
 	// a hold can arrive after the outbox callback reads the source.
 	_, hasProcessingHold := row["sync_processing_hold"]
+	if hasProcessingHold {
+		state := field[map[string]any](row, "sync_processing_hold")
+		held, known := state["held"].(bool)
+		hasProcessingHold = !known || held || state["pending_since"] != nil
+	}
 	pending := owner == "pending" && row[foldedCustodyField] == nil &&
 		!hasProcessingHold &&
 		!field[bool](row, "recording") && !field[bool](row, "v3_derived") &&

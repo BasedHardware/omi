@@ -1,5 +1,6 @@
 """Occasion step 1: paid admission over synthetic content and durable worker wakes."""
 
+from copy import deepcopy
 from unittest.mock import Mock
 
 import pytest
@@ -635,6 +636,39 @@ def test_rollback_processing_settles_hold_before_lazy_effects(monkeypatch):
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', Mock())
     lazy_enrichment.enrich_settled('user-1', 'parent', 'en')
     apply.assert_called_once()
+
+
+def test_non_cohort_hold_keeps_the_python_completion_receipt(monkeypatch):
+    from utils.sync import go_finalization
+
+    world = World(monkeypatch)
+    world.add(
+        'parent',
+        0,
+        5,
+        sync_content_revision=2,
+        **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100, 'held': True}}
+    )
+    current = world.get('user-1', 'parent')
+    expected = deepcopy(world.raw('parent'))
+    expected[hold.FIELD] = hold.completion_patch(current, hold.content_snapshot(current))
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    monkeypatch.setattr(callback.time, 'time', lambda: 100 + hold.quiet_seconds())
+    monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    allow = Mock(side_effect=AssertionError('non-cohort hold performed a rollout lookup'))
+    monkeypatch.setattr(go_finalization, 'allow_new_source', allow)
+    process = Mock(return_value=callback.deserialize_conversation(current))
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    token = PROCESS_CONTEXT.set({'owner': 'worker', 'lease_until': 1000, 'first_pending_at': 100, 'sync_hold': True})
+    try:
+        callback.enrich_conversation('user-1', 'parent', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    allow.assert_not_called()
+    process.assert_called_once()
+    assert world.raw('parent') == expected
 
 
 def test_deferred_effects_wake_respects_settlement_deadline_on_demand(state, monkeypatch):

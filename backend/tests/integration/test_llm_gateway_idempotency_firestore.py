@@ -11,6 +11,7 @@ from pathlib import Path
 import socket
 import subprocess
 from threading import Barrier, BoundedSemaphore, Event, Thread
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -78,12 +79,16 @@ def docs(db, headers, collection):
     return db.collection('users').document(headers['X-Omi-User-Uid']).collection(collection)
 
 
-def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypatch):
+@pytest.mark.parametrize('hold_on', [False, True], ids=['direct', 'quiet-hold'])
+def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypatch, hold_on):
     """Interrupt real Go submission after gateway settlement and resume in Python."""
     import uvicorn
     from database import conversations as conversations_db
     from database.llm_gateway_accounting import USER_DAYS_COLLECTION, _hashed_uid
     from utils.conversations import interrupted_notes
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+    from utils.enrichment import callback
+    from utils.enrichment.retry_reason import FirstSummaryCallbackPending
     from utils.llm import conversation_processing
     from utils.llm.conversation_prompt_context import ConversationPromptPrefix
     from utils.llm.finalization_notes_operation import notes_input_revision, notes_v2_operation_id
@@ -99,8 +104,9 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
     source = firestore.Client(project=project, credentials=AnonymousCredentials())
     monkeypatch.setattr(interrupted_notes, 'get_data_plane_firestore_client', lambda: source)
     monkeypatch.setattr(conversations_db, 'db', source)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: source)
     monkeypatch.setattr(conversations_db, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
-    monkeypatch.setattr(processing_hold, 'enabled', lambda: False)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true' if hold_on else 'false')
     monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.example.invalid', 'fixture'))
     monkeypatch.setattr(go_finalization.users_db, 'is_byok_active', lambda _: False)
     monkeypatch.setattr(rollout, '_switch', rollout._Switch(lambda: {'percents': {rollout.RAMP_NAME: 100}}))
@@ -136,8 +142,44 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
         allow_go_finalization=go_finalization.allow_new_source(uid),
         defer_index=lambda *args: None,
     )
-    assert created and assigned['finalization_engine'] == 'pending'
+    assert created
     row = source.collection('users').document(uid).collection('conversations').document(assigned['id'])
+    if hold_on:
+        original = row.get().to_dict()
+        hold = original[processing_hold.FIELD]
+        assert hold[processing_hold.GO_CANDIDATE] and 'finalization_engine' not in original
+        requests = []
+
+        def post(_origin, _audience, body):
+            # Observe both writes together at the HTTP boundary. The real Go
+            # handler below binds this same persisted pin.
+            pending = row.get().to_dict()
+            assert (pending['finalization_engine'], pending['finalization_owner_epoch']) == ('pending', 1)
+            assert pending[processing_hold.FIELD]['held'] is False
+            assert pending[processing_hold.FIELD]['pending_since'] is None
+            requests.append(body)
+            return 200
+
+        quiet_at = hold['last_content_at'] + processing_hold.quiet_seconds()
+        clock = [quiet_at - 1]
+        context = {'sync_hold': True, 'first_pending_at': hold['pending_since']}
+        with monkeypatch.context() as entered:
+            entered.setattr(callback, 'time', SimpleNamespace(time=lambda: clock[0]))
+            entered.setattr(callback.capture_end_db, 'proven', lambda *args: False)
+            entered.setattr(go_finalization, '_post', post)
+            token = PROCESS_CONTEXT.set(context)
+            try:
+                assert callback.enrich_conversation(uid, row.id, 'en') is None
+                assert context['defer_reason'] == 'quiet_wait' and not requests
+                assert row.get().to_dict() == original
+                clock[0] = quiet_at
+                with pytest.raises(FirstSummaryCallbackPending):
+                    callback.enrich_conversation(uid, row.id, 'en')
+            finally:
+                PROCESS_CONTEXT.reset(token)
+        assert requests == [dict(owner=uid, conversation=row.id, pending_epoch=1, source_revision=1)]
+    else:
+        assert assigned['finalization_engine'] == 'pending'
 
     provider_ref = ProviderRef(provider='openai', model='fixture-notes')
     provider = FakeChatCompletionProvider(

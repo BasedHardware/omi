@@ -13,6 +13,7 @@ from database.conversation_effect_fence import require_active_account
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from utils.byok import has_byok_keys
 from utils.rollout.go_finalization_admission import go_finalization_decision
+from utils.sync import processing_hold
 from utils.sync.worker_client import identity_token
 
 
@@ -64,9 +65,48 @@ def eligible_new_source(row: dict) -> bool:
                 'photos',
             )
         )
-        and 'sync_processing_hold' not in row
         and row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
     )
+
+
+def eligible_held_source(row: dict) -> bool:
+    hold = row.get(processing_hold.FIELD)
+    return (
+        isinstance(hold, dict)
+        and hold.get(processing_hold.GO_CANDIDATE) is True
+        and hold.get('held') is True
+        and not hold.get('full_snapshot')
+        and all(key not in row for key in (ENGINE_FIELD, EPOCH_FIELD, CUSTODY_FIELD))
+        and not any(
+            row.get(key)
+            for key in (
+                'is_deleted',
+                'finalization_job_id',
+                'summary_completed_at',
+                'summary_output_present',
+                'summary_processing_owner',
+                'smart_merge',
+                'sync_merged_from',
+            )
+        )
+        and eligible_new_source(row)
+    )
+
+
+def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
+    """Handoff an eligible hold after the callback's existing readiness check."""
+    if not eligible_held_source(row) or not allow_new_source(uid):
+        return
+    from database import conversations
+    from utils.enrichment.retry_reason import FirstSummaryCallbackPending
+
+    if not conversations.complete_sync_processing_hold(
+        uid, conversation_id, row.get('sync_content_revision'), None, go_hold=row[processing_hold.FIELD]
+    ):
+        raise FirstSummaryCallbackPending('Go hold completion snapshot changed')
+    release_for_python(uid, conversation_id, {**row, ENGINE_FIELD: 'pending', EPOCH_FIELD: 1})
+    # A definitive refusal released the pin. Retry using the new Python epoch.
+    raise FirstSummaryCallbackPending('Go hold admission declined')
 
 
 def _post(origin: str, audience: str, body: dict) -> int:

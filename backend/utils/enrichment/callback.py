@@ -136,6 +136,7 @@ def enrich_conversation(
 
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
         context['sync_hold'] = True
+        hold_enabled = processing_hold.enabled_for(context)
         # Rollback bypasses admission, but still settles stored hold metadata
         # after success so lazy effects do not remain fenced indefinitely.
         outcome, due = (
@@ -145,7 +146,7 @@ def enrich_conversation(
                 now=time.time(),
                 end_proven=lambda: capture_end_db.proven(uid, conversation_data),
             )
-            if processing_hold.enabled_for(context)
+            if hold_enabled
             else ('ready', None)
         )
         processing_hold.record(outcome)
@@ -164,6 +165,8 @@ def enrich_conversation(
                 raise SyncConversationPersistenceFenced('hold completion snapshot changed')
             context['hold_skipped'] = True
             return sync_result('no_op')
+        if hold_enabled and not user_selected and not first_week_forced and REPAIR_CONTEXT.get() is None:
+            go_finalization.admit_ready_hold(uid, conversation_id, conversation_data)
         context['hold_snapshot'] = processing_hold.content_snapshot(conversation_data)
 
     # Intake already discarded a rule-settled fragment; skip the processing

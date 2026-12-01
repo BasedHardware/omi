@@ -5886,14 +5886,16 @@ def complete_sync_processing_hold(
     *,
     automatic: bool = True,
     firestore_client: Any = None,
+    go_hold: dict | None = None,
 ) -> bool:
-    """Finish a hold epoch only after processing and its existing effects succeeded.
+    """Finish a hold after Python processing or transfer the owed work to Go.
 
-    A failure before this receipt leaves normal worker retries owed. A newer
-    append wins; completing an older run cannot clear its quiet/max-hold clock.
+    Transfer clears the hold and writes the pending owner pin together.
+    A newer append wins and keeps its quiet window.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+    user_ref = client.collection('users').document(uid)
+    ref = user_ref.collection('conversations').document(conversation_id)
 
     deletion = client.collection('account_deletions').document(uid)
 
@@ -5914,11 +5916,29 @@ def complete_sync_processing_hold(
         ):
             return False
         state = dict(existing.get(processing_hold.FIELD) or {})
+        if go_hold is not None:
+            from utils.sync.go_finalization import eligible_held_source
+
+            if (
+                type(expected_revision) is not int
+                or expected_revision <= 0
+                or state != go_hold
+                or not eligible_held_source(existing)
+                or user_ref.collection('deleted_conversations')
+                .document(conversation_id)
+                .get(transaction=transaction)
+                .exists
+            ):
+                return False
         if snapshot is not None:
             state = processing_hold.completion_patch(existing, snapshot, automatic=automatic)
         else:
             state.update(pending_since=None, held=False, unprocessed_donor=False)
-        transaction.update(ref, {processing_hold.FIELD: state})
+        state.pop(processing_hold.GO_CANDIDATE, None)
+        updates: dict[str, Any] = {processing_hold.FIELD: state}
+        if go_hold is not None:
+            updates.update(finalization_engine='pending', finalization_owner_epoch=1)
+        transaction.update(ref, updates)
         return True
 
     return run_transactional(client, finish)
