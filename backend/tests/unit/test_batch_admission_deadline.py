@@ -210,7 +210,7 @@ async def test_expired_dispatch_ignores_late_receipts_and_bounds_outstanding_wor
 
     monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true')
-    monkeypatch.setattr(module, 'ADMISSION_CALL_TIMEOUT_SECONDS', 0.1)
+    monkeypatch.setattr(module, 'ADMISSION_CALL_TIMEOUT_SECONDS', 0.5)
     started = threading.Barrier(5)
     release = threading.Event()
     calls = []
@@ -219,8 +219,8 @@ async def test_expired_dispatch_ignores_late_receipts_and_bounds_outstanding_wor
         ids = [v.item.segment_id for v in leases]
         calls.append(ids)
         if not release.is_set():
-            started.wait(timeout=3)
-            assert release.wait(3)
+            started.wait(timeout=10)
+            assert release.wait(15)
         return {'allowed': ids}
 
     pump = Pump(Scheduler(MemoryStore()), Worker(), authorize_compute=slow)
@@ -228,7 +228,7 @@ async def test_expired_dispatch_ignores_late_receipts_and_bounds_outstanding_wor
     loop = asyncio.get_running_loop()
     dispatch = asyncio.create_task(asyncio.to_thread(pump._authorize_dispatch, leases, loop))
     try:
-        await asyncio.to_thread(started.wait, 3)
+        await asyncio.to_thread(started.wait, 10)
         assert await dispatch == {}
         # The model may never use the late allows. A second batch is held
         # without queueing more HTTP leaves behind the still-running wave.

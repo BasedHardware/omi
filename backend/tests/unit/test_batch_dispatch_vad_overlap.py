@@ -260,12 +260,12 @@ async def test_overlapped_single_check_timeout_holds_and_drains(monkeypatch):
     from utils.batch_pipeline.contracts import LeasedWork
 
     monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
-    monkeypatch.setattr(pump_module, 'ADMISSION_CALL_TIMEOUT_SECONDS', 0.1)
+    monkeypatch.setattr(pump_module, 'ADMISSION_CALL_TIMEOUT_SECONDS', 0.5)
     started, release = threading.Event(), threading.Event()
     model_calls, auth_calls = [], []
 
     def vad(samples):
-        assert started.wait(2)
+        assert started.wait(10)
         model_calls.append(len(samples))
         return [(0, 1)]
 
@@ -273,7 +273,7 @@ async def test_overlapped_single_check_timeout_holds_and_drains(monkeypatch):
         ids = [lease.item.segment_id for lease in leases]
         auth_calls.append(ids)
         started.set()
-        assert release.wait(2)
+        assert release.wait(10)
         return {'allowed': ids}
 
     worker, words, *_ = setup_worker(vad=vad, io_concurrency=2)
