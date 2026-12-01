@@ -641,7 +641,8 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
     store, monkeypatch, measure_operations
 ):
     from database import conversations, conversations_v3, conversations_v3_leases, transcript_multipart
-    from database import owner_identity_availability, speaker_resolution_updates, transcript_part_retirement
+    from database import owner_identity_availability, speaker_assignment_effects, speaker_resolution_updates
+    from database import transcript_part_retirement
     from database import transcript_pointer
     from models.transcript_segment import TranscriptSegment
     from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
@@ -845,6 +846,31 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
         assert manifest_after_translation['parts'][:2] == after_repair['parts'][:2]
         assert manifest_after_translation['parts'][3:] == after_repair['parts'][3:]
         assert manifest_after_translation['tail'] == after_repair['tail']
+
+        person = card.parent.parent.collection('people').document('synthetic-speaker')
+        person.set({'name': 'Synthetic speaker'})
+        monkeypatch.setattr(speaker_assignment_effects, 'record_assignment_commit', lambda *_: None)
+        _, resolved, _, _ = conversations.assign_conversation_speaker(
+            uid,
+            card.id,
+            person_id=person.id,
+            segment_ids=[segments[0].id],
+            segment_only=True,
+            use_for_speech_training=False,
+            evidence_source='card',
+            firestore_client=client,
+        )
+        assert resolved == [segments[0].id]
+        assigned = card.get()
+        assignment_receipt = conversations.decode_manual_speaker_assignments(
+            uid, assigned.get('manual_speaker_assignments'), assigned.get('manual_speaker_assignments_compressed')
+        )
+        assert assignment_receipt['label_evidence'][person.id]['kinds'] == ['card_picks']
+        assert assigned.get('transcript_segments')['parts'][1:] == manifest_after_translation['parts'][1:]
+        assert parts.document(transcript_part_retirement.MARKER_ID).get().update_time == assigned.update_time
+        speaker = person.get()
+        assert speaker.update_time == assigned.update_time
+        assert speaker.get('label_evidence')['card_picks'] == 1
     finally:
         transcript_pointer.clear_memo()
 

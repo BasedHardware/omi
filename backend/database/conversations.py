@@ -4917,11 +4917,11 @@ def assign_conversation_speaker(
             decided_at,
             recording_voice_defaults,
         )
-        written = {'transcript_segments': segments, 'manual_speaker_assignments': receipt, **owner_updates}
+        level = raw.get('data_protection_level', 'standard')
         payload = _prepare_conversation_for_write(
-            written,
+            {'transcript_segments': segments, **owner_updates},
             uid,
-            raw.get('data_protection_level', 'standard'),
+            level,
             preserve_transcript_identity=bool(raw.get('has_transcript_corrections')),
             conversation_id=current_id,
             conversation_state=raw,
@@ -4930,8 +4930,6 @@ def assign_conversation_speaker(
         replacement = transcript_part_retirement.plan_replacement(
             transaction, ref, uid, raw, segments, payload, firestore_client=client
         )
-        clear_client_processing(payload)
-        guard_match_score_size(payload, raw, getattr(ref, 'path', None))
         removed, relabeled = persist_assignment_effects(
             transaction,
             user_ref,
@@ -4952,6 +4950,10 @@ def assign_conversation_speaker(
             owner_segment_ids=owner_segment_ids,
         )
         extract_learning_receipt_markers(receipt, current)
+        # Effects add durable label evidence to the receipt after the multipart reads.
+        payload.update(_prepare_conversation_for_write({'manual_speaker_assignments': receipt}, uid, level))
+        clear_client_processing(payload)
+        guard_match_score_size(payload, raw, getattr(ref, 'path', None))
         current.update(owner_updates)
         if replacement is not None:
             replacement.stage(transaction, ref)
