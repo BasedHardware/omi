@@ -16157,11 +16157,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'సేవ్ అయింది. కొత్త సంభాషణ ప్రారంభమైంది.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · అత్యంత సమీపంలో';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'మ్యూట్ / అన్‌మ్యూట్';
 
   @override

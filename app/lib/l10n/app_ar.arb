@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "تحدّث فقط. يستمع Omi بالفعل، ولا حاجة إلى الضغط على أي زر.",
     "deviceOnboardingSkipStep": "تخطَّ هذه الخطوة",
     "playbackSkipForward": "للأمام {seconds} ثانية",
-    "accessoryPickerNearestName": "{name} · الأقرب",
     "voiceProfileNotesOnTheWay": "ملاحظاتك في طريقها إلى الصفحة الرئيسية",
     "permissionPrimingNotificationsBody": "يرسل Omi ملخصات المحادثات وتذكيرات المهام والردود من تطبيقاتك. يمكنك تغيير هذا في أي وقت من الإعدادات.",
     "consentPromiseNoTraining": "شركاؤنا في الذكاء الاصطناعي لا يدرّبون نماذجهم على محادثاتك.",

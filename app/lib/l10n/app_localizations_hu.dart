@@ -16152,11 +16152,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Mentve. Új beszélgetés indult.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Legközelebbi';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Némítás / Feloldás';
 
   @override

@@ -4889,7 +4889,6 @@
     "firstMemoryFreeTalkDevice": "Langsung bicara saja. Omi Anda sudah mendengarkan, tanpa perlu menekan tombol.",
     "deviceOnboardingSkipStep": "Lewati langkah ini",
     "playbackSkipForward": "Maju {seconds} detik",
-    "accessoryPickerNearestName": "{name} · Terdekat",
     "voiceProfileNotesOnTheWay": "Catatan Anda sedang menuju Beranda",
     "permissionPrimingNotificationsBody": "Omi mengirim ringkasan percakapan, pengingat tugas, dan balasan dari aplikasi Anda. Anda bisa mengubahnya kapan saja di Setelan.",
     "consentPromiseNoTraining": "Mitra AI kami tidak melatih model mereka menggunakan percakapan Anda.",
