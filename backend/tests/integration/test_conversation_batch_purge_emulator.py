@@ -2424,7 +2424,9 @@ def workerd_queue(plane):
 
     options = conninfo_to_dict(dsn)
     if options.get('host') not in {'127.0.0.1', 'localhost', '::1'} or options.get('hostaddr') not in {
-        None, '127.0.0.1', '::1'
+        None,
+        '127.0.0.1',
+        '::1',
     }:
         pytest.fail('loopback Postgres required')
     schema = sql.Identifier(f'wipe_replay_{uuid4().hex}')
@@ -2457,7 +2459,9 @@ def workerd_queue(plane):
 
 @pytest.mark.parametrize('commit_ack_lost', [False, True], ids=['pre-commit-crash', 'lost-commit-ack'])
 @pytest.mark.parametrize('with_sql', [False, True], ids=['firestore', 'firestore-and-workerd-queue'])
-def test_account_wipe_fences_late_intake_mark_and_redefer(plane, monkeypatch, tmp_path, request, with_sql, commit_ack_lost):
+def test_account_wipe_fences_late_intake_mark_and_redefer(
+    plane, monkeypatch, tmp_path, request, with_sql, commit_ack_lost
+):
     """Keep stale work in flight across the purge and its delayed sweep."""
     from google.cloud.firestore_v1.services.firestore import FirestoreClient
 
