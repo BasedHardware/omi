@@ -1189,6 +1189,7 @@ overlay:
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
+          BATCH_VENDOR_OVERFLOW_PRIORITIES: {value: 'fresh,recent', category: config}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
