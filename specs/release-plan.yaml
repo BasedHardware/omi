@@ -1,0 +1,9 @@
+# release-plan.yaml — ordered epic list for Omi Coach parity completion
+# Source: specs/product/SCOPE_LATEST.yaml
+epics:
+  - id: e01
+    slug: omi-coach-parity
+    title: "Omi Coach parity completion"
+    capsule: specs/epics/e01-omi-coach-parity
+    wsjf_order: 1
+    stories: [e01s01, e01s02, e01s03, e01s04]

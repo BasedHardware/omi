@@ -1,0 +1,77 @@
+# SCOPE_LATEST.yaml — bounded PRD for Omi Coach parity completion
+# Source: specs/planning-context.yaml (elaborate-spec, confirmed 2026-12-01)
+feature_name: "Omi Coach parity completion"
+
+core_value: >
+  Omi Coach turns one private meeting into a usable record with transcript,
+  reviewed tasks, a saved recap, and navigable citations, using on-device
+  inference or a user-controlled loopback runtime.
+
+summary: >
+  Omi Coach (com.omi.omi-coach, PrivateCoachApp) already captures two-channel
+  audio, transcribes locally, proposes commitments into a Review queue, and
+  answers chat over local evidence. It lags the Omi memory-first loop in
+  three places named by desktop/macos/docs/omi-coach-workflow-parity.md:
+  the model is hard-coded to Apple Foundation Models, no recap artifact is
+  saved after a meeting, and chat citations cannot be navigated to the
+  transcript turn they quote.
+
+  Separately, an uncommitted diff on feat/private-meeting-coach adds dedupe
+  grouping, editable review drafts, bulk accept/dismiss, and task-source
+  tracking. PrivateCoach*Tests pass (25/0); six of seven changed files are
+  unaudited and the manual flow is unexercised.
+
+  This initiative finishes those four items. Privacy boundary: inference
+  runs on-device or on a loopback server the user selects and trusts. A
+  loopback server can still forward prompts, so selecting it authorizes that
+  runtime as a recipient; it is not an on-device guarantee. The explicit Share
+  tab is the only other authorized recipient.
+
+in_scope:
+  - id: S1
+    name: "Verify WIP diff end-to-end"
+    detail: "Audit the six uninspected changed files, run the remaining adapter tests, exercise review/dedupe/bulk-accept in the omi-coach bundle via the synthetic meeting."
+  - id: S2
+    name: "User-selectable local model"
+    detail: "User configures a loopback model endpoint in settings and Coach runs all features on it; a model the user did not pick is never used; an unavailable or incompatible server produces a visible error instead of silent fallback."
+  - id: S3
+    name: "One saved recap per meeting"
+    detail: "Recap generates when recording stops and can be regenerated on demand; it reads as short summary + decisions + open questions that link back to transcript turns; a failed generation leaves transcript and Review usable; recap never creates tasks."
+  - id: S4
+    name: "Navigable citations"
+    detail: "Chat and recap citation labels jump to the exact transcript turn in the session view; citations of a deleted session read as removed and never resolve against a different turn."
+out_of_scope:
+  - item: "Remote or cloud inference and remote transcription"
+    reason: "Violates the private-data boundary; deferred until a product decision authorizes data leaving the Mac."
+  - item: "Bundled model weights or runtime"
+    reason: "User chose an external loopback server; packaging cost and licensing not justified now."
+  - item: "Account sync, cross-meeting memory model, wearable capture"
+    reason: "Explicitly outside the parity comparison per the parity doc."
+  - item: "Mobile STT protocol port"
+    reason: "Coach's speech seam is its own; adopting the Flutter streaming protocol is not equivalent."
+  - item: "Remote-provider API keys or BYOK enrollment"
+    reason: "No remote providers exist in Coach; Share remains manual."
+  - item: "New coach features beyond the four items"
+    reason: "Scope boundary; parity doc lists only these gaps."
+
+constraints:
+  - "Inference endpoints are loopback-only; redirects to other hosts are never followed. A loopback server is user-trusted, not guaranteed on-device."
+  - "A selected model stays fixed for the duration of a session or operation; switching settings mid-operation must not corrupt in-flight work."
+  - "Unstructured or unverifiable model output is rejected visibly; features never degrade into free-text writes into the store."
+  - "Exactly two authorized data recipients: the user-selected loopback inference endpoint (a runtime the user chose and trusts — prompts may be forwarded by it, so it is a trust choice, not an on-device guarantee) and the explicit Share tab. No capture, OCR, extraction, or chat reaches any unselected endpoint."
+  - "Storage stays owner-only and hidden from Spotlight under the bundle's Private directory."
+  - "If a remote share ever needs a key later, it is Coach-scoped Keychain storage, bound to the destination, and covered by Erase Everything."
+
+success_criteria:
+  - "Synthetic meeting (decision + commitment + unrelated line): record, stop, recap appears with resolvable citations; commitment lands in Review; accept creates a task; unrelated line creates nothing."
+  - "With a loopback model selected, the same flow runs against the user's server; server down or incompatible produces a visible error and nothing is sent to any other endpoint."
+  - "Chat question cites transcript text; clicking the citation lands on the exact turn; deleting the session leaves the task marked Source Removed and citations reading removed."
+  - "PrivateCoach*Tests (25 green) plus the adapter tests pass; all seven WIP files audited; manual flow exercised in the omi-coach bundle."
+  - "PrivateCoachApp and OMIApp still dispatch through separate entry points."
+
+references:
+  - "specs/planning-context.yaml"
+  - "desktop/macos/docs/omi-coach-workflow-parity.md"
+  - "desktop/macos/docs/omi-coach-custom-ai-providers.md"
+  - "desktop/macos/docs/ux-contract.md"
+  - "desktop/macos/e2e/flows/private-meeting-coach.yaml"

@@ -1,0 +1,32 @@
+# epic.yaml — e01 Omi Coach parity completion
+id: e01
+slug: omi-coach-parity
+title: "Omi Coach parity completion"
+status: planned
+source_scope: specs/product/SCOPE_LATEST.yaml
+impact_report: specs/IMPACT_LATEST.md
+stories:
+  - id: e01s01
+    title: "Verify WIP diff end-to-end"
+    bcps: 3
+    delta: MODIFIED
+    maps_to_scope: S1
+    spec: e01s01-verify-wip.md
+  - id: e01s02
+    title: "User-selectable local model"
+    bcps: 5
+    delta: ADDED
+    maps_to_scope: S2
+    spec: e01s02-loopback-model.md
+  - id: e01s03
+    title: "One saved recap per meeting"
+    bcps: 5
+    delta: ADDED
+    maps_to_scope: S3
+    spec: e01s03-meeting-recap.md
+  - id: e01s04
+    title: "Navigable citations"
+    bcps: 5
+    delta: MODIFIED
+    maps_to_scope: S4
+    spec: e01s04-navigable-citations.md

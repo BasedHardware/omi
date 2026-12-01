@@ -1,0 +1,44 @@
+# specs/planning-context.yaml — written by elaborate-spec; consumed by scope-work and slice-tasks
+feature_name: "Omi Coach parity completion: verify WIP, loopback model, meeting recap, navigable citations"
+
+problem_statement: >
+  Omi Coach (com.omi.omi-coach, PrivateCoachApp) covers capture, review, and
+  local chat but lags the Omi memory-first loop described in
+  desktop/macos/docs/omi-coach-workflow-parity.md: no selectable local model
+  (hard-coded AFMCoachModel), no saved post-meeting recap artifact, and chat
+  citations a user cannot navigate. The uncommitted diff on
+  feat/private-meeting-coach adds dedupe grouping, editable review drafts,
+  bulk accept/dismiss, and task_source tracking. Status: PrivateCoach*Tests
+  green (25 tests, 0 failures); only CoachWorkspace.swift was audited in
+  detail and reads fully wired — the other six changed files are uninspected
+  and may contain unfinished work; the manual synthetic-meeting flow in the
+  omi-coach bundle has not been exercised.
+
+constraints:
+  - "Private data stays local: loopback-only inference via LocalServerInferenceAdapter, all HTTP redirects refused, no remote endpoints, no raw API keys, no account enrollment (omi-coach-custom-ai-providers.md is binding)."
+  - "Provider fixed per operation/session; CoachCardEngine, CoachMeetingExtraction, CoachChatWindowObserver capture the model at construction; changing the setting must not mutate in-flight instances."
+  - "Structured output required for cards, commitments, recap, and chat steps; incompatible model or unavailable server fails visibly in place and never falls back to a remote endpoint."
+  - "Recap reuses CoachModel and CoachStore (coach.sqlite); no second transcript, vector store, or task writer; recap never creates tasks directly."
+  - "Audit LocalServerInferenceAdapter non-success response-body logging before real meetings; it can echo input prompts."
+  - "External loopback server is user-run (Ollama/LM Studio/llama.cpp); Coach only ships a base-URL + model-name setting."
+  - "Share tab (CoachCodexClient / CoachClaudeHandoff) remains the only data egress; nothing routes capture, OCR, extraction, or chat through it automatically."
+
+out_of_scope:
+  - "Remote or cloud inference, remote transcription, bundled model weights"
+  - "Account sync, cross-meeting memory model, wearable capture"
+  - "Mobile CustomSttConfig protocol port"
+  - "New coach feature code beyond the four items"
+
+key_decisions:
+  - decision: "WIP item = verify-and-fix, not new code"
+    rationale: "PrivateCoach*Tests green (25/0) and CoachWorkspace.swift reads fully wired; remaining is auditing the six uninspected files and the manual flow, not new feature code."
+  - decision: "Loopback model is runtime-agnostic with a settings picker"
+    rationale: "LocalServerInferenceAdapter already enforces loopback + no-redirect; user runs the server, so no vendor or weights lock-in."
+  - decision: "Recap auto-generates on recording stop plus a manual regenerate button"
+    rationale: "User picked both; failed generation must leave transcript and Review usable."
+  - decision: "Recap content = short summary + decisions + open questions, each citing transcript turns"
+    rationale: "User chose scoped content; commitments stay in Review and are not duplicated."
+  - decision: "Citations navigate to the exact transcript turn; deleted sessions read as removed"
+    rationale: "Parity doc gap 3: a removed source must never resolve against a different turn."
+  - decision: "Verification: PrivateCoach*Tests green (done); still owed: LocalServerInferenceAdapterTests plus the synthetic-meeting flow in the omi-coach bundle"
+    rationale: "Doc-defined verification; unit coverage confirmed, end-to-end coverage outstanding."
