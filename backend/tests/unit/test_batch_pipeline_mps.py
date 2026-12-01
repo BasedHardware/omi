@@ -144,3 +144,44 @@ def test_unset_memory_limit_sends_no_cap():
     run = Runner()
     with mps.mps_daemon(2, run=run, which=which):
         assert len(run.calls) == 1
+
+
+def test_pipe_directory_failure_falls_back_without_mps(monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise OSError('no space left on device')
+
+    recorded = []
+    monkeypatch.setattr(mps.tempfile, 'mkdtemp', broken)
+    monkeypatch.setattr(mps, 'record_fallback', lambda **kw: recorded.append(kw))
+    run = Runner()
+    with mps.mps_daemon(2, run=run, which=which) as env:
+        assert env == {}
+    assert run.calls == []
+    assert recorded == [
+        {
+            'component': 'other',
+            'from_mode': 'mps_clients',
+            'to_mode': 'cuda_time_slicing',
+            'reason': 'initialization_failed',
+            'outcome': 'degraded',
+        }
+    ]
+
+
+def test_unavailable_paths_record_a_fallback(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(mps, 'record_fallback', lambda **kw: recorded.append(kw['to_mode']))
+    with mps.mps_daemon(2, run=Runner(), which=lambda *_a, **_k: None):
+        pass
+    with mps.mps_daemon(2, run=Runner(start_code=1), which=which):
+        pass
+    assert recorded == ['cuda_time_slicing', 'cuda_time_slicing']
+
+
+def test_kill_switch_records_no_fallback(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(mps, 'record_fallback', lambda **kw: recorded.append(kw))
+    monkeypatch.setenv(mps.MPS_ENABLED_ENV, 'false')
+    with mps.mps_daemon(2, run=Runner(), which=which):
+        pass
+    assert recorded == []

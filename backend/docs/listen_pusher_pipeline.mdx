@@ -8087,6 +8087,18 @@ There is no early-silence enablement, new wire contract or job-schema migration.
 Details and rollback custody: [worker runtime](../diarizer/batch_pipeline_runtime.md)
 and [worker contract](./batch-pipeline-worker.md).
 
+### Batch worker MPS clients
+
+A multi-process worker pod's supervisor starts one NVIDIA MPS control daemon
+before spawning its pump processes, which become MPS clients and share the L4
+concurrently instead of time-slicing it. `BATCH_PIPELINE_MPS_ENABLED` (default
+on; `false` is the kill switch) and `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`
+(default unset = no cap; e.g. `7G` per client) are worker-only env. A missing
+control binary or failed start keeps time-slicing and records an `other`
+fallback (`mps_clients` to `cuda_time_slicing`). Outputs are unchanged. Rollback:
+`kubectl set env deploy/<worker> BATCH_PIPELINE_MPS_ENABLED=false`. Change note:
+[2026-12-01 batch worker MPS](./listen_pusher_pipeline/changes/2026-12-01-batch-worker-mps.md).
+
 ### Batch worker GPU skips (speech-only diarization, short single speaker)
 
 Two switches decide whether the batch worker runs diarization on the whole

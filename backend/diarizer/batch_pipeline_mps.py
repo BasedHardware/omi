@@ -26,6 +26,8 @@ import subprocess
 import tempfile
 from typing import Callable, Iterator
 
+from utils.observability.fallback import record_fallback
+
 logger = logging.getLogger(__name__)
 
 MPS_ENABLED_ENV = 'BATCH_PIPELINE_MPS_ENABLED'
@@ -45,6 +47,23 @@ def mps_enabled() -> bool:
     return os.getenv(MPS_ENABLED_ENV, 'true').strip().lower() not in {'false', '0', 'off', 'no'}
 
 
+def _time_slicing(cause: str) -> None:
+    """MPS was wanted but is unavailable: the pod keeps today's time-slicing."""
+    logger.warning('event=batch_worker_mps outcome=unavailable reason=%s', cause)
+    try:
+        # The supervisor exposes no registry of its own; the structured fallback
+        # log line is the record, and readback checks every pod's startup event.
+        record_fallback(
+            component='other',
+            from_mode='mps_clients',
+            to_mode='cuda_time_slicing',
+            reason='initialization_failed',
+            outcome='degraded',
+        )
+    except Exception:
+        pass  # Observability cannot stop the pod from starting.
+
+
 @contextmanager
 def mps_daemon(
     processes: int,
@@ -57,16 +76,24 @@ def mps_daemon(
         return
     binary = which(CONTROL) or which(CONTROL, path=DRIVER_BIN)
     if binary is None:
-        logger.warning('event=batch_worker_mps outcome=unavailable reason=no_control_binary')
+        _time_slicing('no_control_binary')
         yield {}
         return
-    root = tempfile.mkdtemp(prefix='omi-mps-')
-    env = {
-        'CUDA_MPS_PIPE_DIRECTORY': os.path.join(root, 'pipe'),
-        'CUDA_MPS_LOG_DIRECTORY': os.path.join(root, 'log'),
-    }
-    for path in env.values():
-        os.makedirs(path, exist_ok=True)
+    root = None
+    try:
+        root = tempfile.mkdtemp(prefix='omi-mps-')
+        env = {
+            'CUDA_MPS_PIPE_DIRECTORY': os.path.join(root, 'pipe'),
+            'CUDA_MPS_LOG_DIRECTORY': os.path.join(root, 'log'),
+        }
+        for path in env.values():
+            os.makedirs(path, exist_ok=True)
+    except OSError:
+        if root is not None:
+            shutil.rmtree(root, ignore_errors=True)
+        _time_slicing('pipe_directory_failed')
+        yield {}
+        return
     daemon_env = {**os.environ, **env}
     try:
         started = run([binary, '-d'], env=daemon_env, capture_output=True, timeout=CONTROL_TIMEOUT_SECONDS)
@@ -74,7 +101,7 @@ def mps_daemon(
     except (OSError, subprocess.SubprocessError):
         ok = False
     if not ok:
-        logger.warning('event=batch_worker_mps outcome=unavailable reason=daemon_start_failed')
+        _time_slicing('daemon_start_failed')
         shutil.rmtree(root, ignore_errors=True)
         yield {}
         return
