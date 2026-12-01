@@ -80,7 +80,11 @@ cloud_run:
     # 2026-11-04 legacy-dark (David e53a35, rev 56 17:55Z): warm floor 5 -> 0. The long
     # in-request legacy pipeline is gone and uploads arrive continuously, so the floor
     # only bit when idle. Live service-level min applied 19:13Z by cl2-deploy. Rollback: 5.
-    max_instances: 50
+    # 2026-12-01 SCA-6050: live maxScale is 60 (ro-prod read 04:31Z, containerConcurrency 20,
+    # minScale 0); declare it so a config train does not silently restore 50. Declaration only,
+    # no change to the serving cap. Sync is queue-slot-bound, not instance-bound (11-30 16-22Z:
+    # 41-45 of 60 instances, mean CPU 0.30 of 2 vCPU).
+    max_instances: 60
     min_instances: 0
   backend-sync-backfill:
     env:
