@@ -758,6 +758,7 @@ and an explicit empty literal renders as `''`.
 | `BATCH_PIPELINE_BACKLOG_RELEASE_WRITER` | Default disabled; enable one fenced serving heartbeat authority after all committers are verified. | backend | env | closed | — | — | — | — | keep | keep | — | quality-12h/Q12-BB |
 | `BATCH_PIPELINE_CONTEXT_SECONDS` | GPU chain internal ASR boundary context seconds; default 2; requires AMI qualification | backend | env | closed | — | — | — | — | keep | keep | — | backlog-refactor |
 | `BATCH_PIPELINE_DIARIZER` | GPU chain diarizer registry selection; default pyannote; unavailable candidates fail closed | backend | env | closed | — | — | — | — | keep | keep | — | backlog-refactor |
+| `BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED` | Default off. Overlap fresh ASR dispatch checks for independent owners and use eligible waits to run one prepared voice detection on the GPU. | backend | env | closed | — | — | — | — | keep | keep | — | batch record lane |
 | `BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED` | Default on; one context-bearing Parakeet retry, independent fenced recovery and retained positive-VAD empty audio | backend | env | closed | {value: 'true', category: rollout} | {value: 'true', category: rollout} | {value: 'true', category: rollout} | — | keep | keep | — | auditfix |
 | `BATCH_PIPELINE_ENRICHMENT_FRESH_SWEEP_MAX_AGE_DAYS` | Maximum durable obligation age for sweep re-wakes; default 14 days; invalid values use 14 | backend | env | closed | — | — | — | — | keep | keep | — | omi-pipeline |
 | `BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED` | Default off; pack pyannote segmentation (shared by VAD and diarization) and per-chunk embedding trunks across one GPU flight | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
@@ -1240,6 +1241,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `BATCH_PIPELINE_DELIVERED_SHARE_ENABLED` — Default on; off/false/0/no stops the per-route, per-language delivered-share page and hides all its gauges. No scheduling or delivery-stamp effect. (fail: open)
 - `BATCH_PIPELINE_DIARIZER` — GPU chain diarizer registry selection; default pyannote; unavailable candidates fail closed (fail: closed)
 - `BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED` — Default on unless false; batch GPU worker diarizes only padded VAD and word evidence and maps turns back to capture clocks (fail: open)
+- `BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED` — Default off. Overlap fresh ASR dispatch checks for independent owners and use eligible waits to run one prepared voice detection on the GPU. (fail: closed)
 - `BATCH_PIPELINE_EMPTY_ASR_RECOVERY_ENABLED` — Default off; hand speech-bearing empty ASR after padded retry to fenced per-segment recovery (fail: closed)
 - `BATCH_PIPELINE_ENRICHMENT_FRESH_SWEEP_MAX_AGE_DAYS` — Maximum durable obligation age for sweep re-wakes; default 14 days; invalid values use 14 (fail: closed)
 - `BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED` — Default off; pack pyannote segmentation (shared by VAD and diarization) and per-chunk embedding trunks across one GPU flight (fail: closed)

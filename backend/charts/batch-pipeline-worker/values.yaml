@@ -87,6 +87,8 @@ worker:
   # Control-loop defaults; rollback independently with 64 / false / 2 / {}.
   controlCandidateFanout: 16
   admissionParallelCalls: true
+  # Opt in a worker canary to overlap fresh dispatch checks.
+  dispatchOverlapEnabled: false
   idlePollMaxSeconds: 10
   firestoreReadLevers: '{}'
   uidAllowlist:
