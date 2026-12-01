@@ -289,6 +289,8 @@ def wake_native_manual_ready(uid: str, cid: str, upload_revision: int, *, rearm:
 
 
 def _wake_held_finish(uid, cid, landed_at):
+    if not finish_landing.measuring():
+        return False
     cut_key = finish_landing.landed(uid, cid, landed_at)
     if cut_key is None or not finish_landing.enabled(uid):
         return False

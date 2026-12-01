@@ -77,6 +77,10 @@ from its loaded revision-one row if the projector callback has yet to run.
 Timeouts with missing or unobserved speech contribute to held-cut counts and are
 excluded from the histogram. Compare coverage to catch differential censoring.
 Measurement adds Redis operations and uses existing Firestore reads and writes.
+Both arms touch Redis only while the experiment runs, that is while `manual_end_landing_wake` has an
+active flag-store rule at any percentage (or a local `OMI_RELIABILITY_EXPERIMENTS` override). A deploy
+before the rule exists, or after the rule is deleted at the end of the rollout, adds no Redis calls to
+the builder or the batch projector (`finish_landing.measuring`).
 
 Use these PromQL queries over the qualified split window. Positive p50/p90
 differences mean treatment is faster.

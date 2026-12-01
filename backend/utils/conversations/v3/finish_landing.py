@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 from config import reliability_experiments
+from utils import omi_flags
 from database.redis_connection import create_bounded_redis_client
 from utils.conversations.v3 import metrics, policy
 from utils.observability.fallback import record_fallback
@@ -20,6 +21,22 @@ FLAG = reliability_experiments.MANUAL_END_LANDING_WAKE_FLAG_KEY
 
 def enabled(uid: str) -> bool:
     return reliability_experiments.enabled(FLAG, uid)
+
+
+def measuring() -> bool:
+    """True while the experiment runs: an active flag-store rule (any percentage) or a local override.
+
+    Both arms touch Redis only then, so deploying with no rule, or after the rule is deleted at the end of
+    the rollout, adds no Redis calls to the builder or the batch projector.
+    """
+    names = reliability_experiments.selected()
+    if FLAG in names or 'all' in names:
+        return True
+    try:
+        rule = omi_flags.snapshot().rules.get(FLAG)
+    except Exception:
+        return False
+    return rule is not None and rule.active
 
 
 @lru_cache(maxsize=1)
@@ -49,6 +66,8 @@ def _measurement_key(uid: str, finishing_id: str) -> str:
 
 def arm(uid: str, finishing_id: str, until: datetime, awaited: tuple[str, ...]) -> None:
     """Register the earliest hold in either arm. Only treatment dispatches on landing."""
+    if not measuring():
+        return
     now = datetime.now(timezone.utc)
     ttl = math.ceil(min(until - now, policy.FINISH_WAIT).total_seconds())
     if ttl <= 0:
@@ -105,6 +124,8 @@ def _measurement_error(error):
 
 def observe_release(uid, cuts, recordings, now):
     """Consume each applied cut once, after its builder commit, using the pass's snapshot clock."""
+    if not measuring():
+        return
     try:
         for finishing_id, cut in dict(cuts).items():
             if not timedelta(0) <= now - cut <= MEASUREMENT_WINDOW:

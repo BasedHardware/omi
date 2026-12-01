@@ -13,6 +13,7 @@ from utils.conversations.v3 import finish_landing, metrics, triggers
 UID = 'owner'
 FINAL = 'last-recording'
 FINISHING = 'finishing'
+_real_measuring = finish_landing.measuring
 
 
 @pytest.fixture
@@ -26,6 +27,8 @@ def projected(monkeypatch):
     monkeypatch.setattr(triggers, 'enqueue_pending', ordinary)
     monkeypatch.setattr(triggers, 'task_base', lambda: 'https://tasks.example')
     monkeypatch.setattr(finish_landing, '_redis', lambda: redis)
+    # A running experiment (an active rule at any percentage) measures both arms.
+    monkeypatch.setattr(finish_landing, 'measuring', lambda: True)
     return pending, ordinary, redis
 
 
@@ -201,3 +204,35 @@ def test_release_racing_projection_callback_uses_only_first_revision(monkeypatch
         release.labels.return_value.observe.assert_called_once_with(12)
     else:
         release.labels.assert_not_called()
+
+
+def test_no_rule_touches_no_redis_and_keeps_the_ordinary_wake(monkeypatch, projected):
+    """Deployed before the rule exists (or after it is deleted): no hint, no measurement, no Redis call."""
+    from utils import omi_flags
+
+    _, ordinary, _ = projected
+    monkeypatch.setattr(finish_landing, 'measuring', _real_measuring)
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.EMPTY)
+    redis = Mock(side_effect=AssertionError('redis must not be called'))
+    monkeypatch.setattr(finish_landing, '_redis', redis)
+    now = datetime.now(timezone.utc)
+    finish_landing.arm(UID, FINISHING, now + timedelta(seconds=60), (FINAL,))
+    triggers.committed_sync_assignment(UID, first_projection(FINAL))
+    finish_landing.observe_release(UID, [(FINISHING, now - timedelta(seconds=30))], {}, now)
+    redis.assert_not_called()
+    ordinary.assert_called_once_with(UID, manual_end_id=None)
+
+
+@pytest.mark.parametrize('active', [True, False])
+def test_measuring_follows_the_rule_not_the_account(monkeypatch, active):
+    from utils import omi_flags
+
+    monkeypatch.delenv(ENV, raising=False)
+    rule = omi_flags.FlagRule(key=MANUAL_END_LANDING_WAKE_FLAG_KEY, active=active, rollout_percentage=0.0)
+    monkeypatch.setattr(
+        omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={MANUAL_END_LANDING_WAKE_FLAG_KEY: rule})
+    )
+    assert _real_measuring() is active
+    monkeypatch.setenv(ENV, MANUAL_END_LANDING_WAKE_FLAG_KEY)
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.EMPTY)
+    assert _real_measuring() is True
