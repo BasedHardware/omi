@@ -1,5 +1,6 @@
 """Boundary and late-speech policy for derived conversations."""
 
+from config.conversations_v3 import uncertain_background_min_words
 from config.conversations_v3 import absorb_late_speech_enabled, transcript_size_cap_enabled
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
@@ -813,7 +814,8 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         words=words,
         finished=window['finished'] and not window.get('_title_preview'),
         manual_end=manual_end or keeps_native_visibility,
-        manual_end_home_visible=manual_end_home_visible and bool(legacy_manual_end),
+        own_words=word_count(segments),
+        uncertain_background_min_words=uncertain_background_min_words(),
     )
     row: dict[str, Any] = {
         **(existing or {}),
