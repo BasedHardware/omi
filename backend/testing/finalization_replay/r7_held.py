@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from config import sync_reprocess
+from database import users
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from models.conversation import CreateConversation
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
@@ -24,6 +25,7 @@ from testing.finalization_replay.ordinary_sync_retry import UNREADABLE
 from testing.finalization_replay.providers import allow_provider_port
 from testing.finalization_replay.r7_assignment import _assign, _assignment_row
 from utils import encryption
+from utils.byok import has_byok_keys, set_byok_keys
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.lifecycle import ingest_sync_conversation
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
@@ -231,6 +233,7 @@ def drive_admission(state, delivery, origin, connect, connect_ex):
     allow = go_finalization.allow_new_source
 
     def observe_candidate(uid):
+        require(not has_byok_keys(), 'queued callback unexpectedly carries request BYOK keys')
         permitted = allow(uid)
         decisions.append(permitted)
         return permitted
@@ -274,12 +277,14 @@ def drive_admission(state, delivery, origin, connect, connect_ex):
                 )
                 with suspend_meter():
                     source = state.conversation.get().to_dict() or {}
-                    active = (state.user.get().to_dict() or {}).get('byok', {}).get('active')
+                    active = users.is_byok_active(state.uid)
                 require(
                     active is True and not source.get(CUSTODY_FIELD) and not source.get(ENGINE_FIELD),
                     'active BYOK orphaned or admitted Go custody',
                 )
-                state.held_assignment.update(byok_serving_refusal=True, admission_posts=0, delivery=outcome)
+                state.held_assignment.update(
+                    byok_serving_refusal=True, stored_byok_active=True, admission_posts=0, delivery=outcome
+                )
                 return None
             require(outcome == 'retry' and len(requests) == 1, f'held delivery did not request Go admission: {outcome}')
             original, response = requests[0]
@@ -300,6 +305,9 @@ def drive_admission(state, delivery, origin, connect, connect_ex):
 def run_worker(
     state, binary, database, key, url, proxy, delivery, wait_for_background, checkpoint, connect, connect_ex
 ):
+    # The shared fixture binds vendor keys for direct Python requests. This
+    # delivery comes from Cloud Tasks and must consult the stored heartbeat.
+    set_byok_keys({})
     with worker(binary, database, key, url, proxy, state) as process:
         origin = read_control(process, 'ORDINARY_SYNC_ORIGIN=')
         binding = drive_admission(state, delivery, origin, connect, connect_ex)

@@ -134,6 +134,7 @@ def test_entrypoint_audit_requires_fresh_assignment_and_serving_refusal():
         'source_revision': 1,
         'outbox_key': 'synthetic-key',
         'byok_serving_refusal': True,
+        'stored_byok_active': True,
         'admission_posts': 0,
     }
     case = {

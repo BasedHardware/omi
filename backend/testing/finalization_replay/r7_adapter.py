@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack, redirect_stdout
+from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 import importlib
 import json
@@ -47,10 +48,13 @@ def candidate_lifecycle(raw_cases, cases, binary, database, key, backend, diag):
             raise ValueError('each case needs its own replay uid')
         for state, raw_case in zip(states, raw_cases, strict=True):
             state.raw_case = raw_case
+            byok = {'active': bool(raw_case.get('own_key'))}
+            if byok['active']:
+                byok['last_seen_at'] = datetime.now(timezone.utc)
             state.user.set(
                 {
                     'data_protection_level': (raw_case.get('document') or {}).get('data_protection_level', 'standard'),
-                    'byok': {'active': bool(raw_case.get('own_key'))},
+                    'byok': byok,
                 }
             )
             state.seed_app_catalog(url)

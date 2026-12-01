@@ -54,8 +54,9 @@ sweep rotates the wake token and the new delivery acknowledges the same
 obligation. The missing-row and unreadable-ciphertext cases inject their
 faults after admission. The two erase cases capture the settled, pre-wipe
 state before the Go queue erase endpoint and the approved Firestore purge
-tail. Active BYOK refuses at the held callback and acknowledges on the
-Python path with zero Workerd admission POSTs.
+tail. The queued callback checks the live stored BYOK heartbeat without
+request keys. Active BYOK refuses Go and acknowledges on the Python path
+with zero Workerd admission POSTs.
 
 The audit still compares the complete ordered entrypoint lists for exact
 equality. It additionally requires evidence of source absence before

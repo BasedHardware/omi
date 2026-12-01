@@ -61,7 +61,11 @@ def audit_entrypoints(report, observations, contract):
             violations.append({'case': case['name'], 'side': 'go', 'problem': 'missing_fresh_held_assignment'})
         else:
             if (case.get('go', {}).get('gateway_r7') or {}).get('own_key_fixture'):
-                valid = held.get('byok_serving_refusal') is True and held.get('admission_posts') == 0
+                valid = (
+                    held.get('byok_serving_refusal') is True
+                    and held.get('stored_byok_active') is True
+                    and held.get('admission_posts') == 0
+                )
             else:
                 valid = (
                     held.get('producer_released') is True
