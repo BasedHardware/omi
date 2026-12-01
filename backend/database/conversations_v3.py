@@ -63,14 +63,12 @@ from config.record_wal_duplicate import (
 )
 from config.refactor_modes import pipeline_ledger_enabled
 from config.conversations_v3 import (
-    DEFAULT_BOUNDARY_SECONDS,
     bounded_pending_enabled,
     boundary_seconds,
     capture_continuity_enabled,
     commit_lease_renewal_enabled,
     multipart_transcript_write_enabled,
-    settle_older_owner,
-    settle_on_landing_enabled,
+    settle_older_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
@@ -1073,13 +1071,8 @@ def load(
         and not conversation_id
         and pending_limit
         and len(pending) >= pending_limit
-        # Only for the builder pass that settles older stretches on landing (service.reconcile's switches).
-        and settle_older_owner(uid)
-        and settle_on_landing_enabled(
-            custom_timing=(silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS),
-            cohesion=stretch_cohesion_enabled(),
-            derive=False,
-        )
+        # Only for an owner the builder settles older stretches for (service.reconcile's switches).
+        and settle_older_enabled(uid)
     ):
         _hold_for_pending_siblings(
             coll,
@@ -1760,7 +1753,7 @@ def commit_projection(
     if len(open_ids) > 1:
         raise Conflict('multiple_open_conversations')
     planned_unlocked = {r['id'] for r in rows if r.get('v3_unlocked') and not r.get('deleted')}
-    deferred_wakes = preview_wakes(rows, recordings) if key == 'builder' else {}
+    deferred_wakes = preview_wakes(rows, recordings, now=datetime.now(timezone.utc)) if key == 'builder' else {}
     # One merge per pass, with all donor redirects in the survivor's batch.
     all_absorbed = [cid for row in rows for cid in row.get('_v3_absorbed', ())]
     absorption_writes = 2 * len(all_absorbed)  # Redirect and task-link marker per donor.
@@ -2044,7 +2037,7 @@ def commit_projection(
             if recording.get('discarded'):
                 continue  # Existing custody is retained even when terminal cleanup is disabled.
             hold_patch = {}
-            if key == 'builder' and final and clear_pending and settle_older_owner(uid):
+            if key == 'builder' and final and clear_pending and settle_older_enabled(uid):
                 # The settlement deadline an older stretch waits for is stored, so the wait survives a pass that
                 # no longer loads the newer speech; a planned or released source clears it.
                 deadline = recording.get(SETTLE_UNTIL)
@@ -2084,11 +2077,6 @@ def commit_projection(
             claims = unique_claims(claims)
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
-            wake_utc = instant(wake_at) if recording.get(SETTLE_UNTIL) is not None else None
-            if key == 'builder' and final and clear_pending and wake_utc is not None and wake_utc <= now:
-                # A source held past its settlement deadline (an unloaded pending sibling) keeps its stored
-                # SETTLE_UNTIL_FIELD and rotates behind fresh pending work instead of heading every page.
-                wake_at = now + timedelta(seconds=30)
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {

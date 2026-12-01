@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterator, Mapping
 
 from omi_logging import trace_context
@@ -54,6 +54,8 @@ SIBLING_READS = 32
 # ... and spends at most SIBLING_SECONDS on those lookups (each query also has its own short timeout), far inside the
 # builder lease (LEASE_SECONDS, 240 s).
 SIBLING_SECONDS = 10.0
+# How soon a source held past its settlement deadline is looked at again (``preview_wakes``).
+SETTLE_RETRY = timedelta(seconds=30)
 
 
 @dataclass
@@ -67,7 +69,7 @@ class SiblingReads:
     deadline: float | None = None  # time.monotonic() by which the pass's lookups stop (set by the first one)
 
 
-def preview_wakes(rows, recordings) -> dict[str, datetime]:
+def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, datetime]:
     """Keep one recording pending per preview, each source a held Finish waits on, and each source of a
     settling older stretch, until its deadline."""
     wakes: dict[str, datetime] = {}
@@ -92,8 +94,13 @@ def preview_wakes(rows, recordings) -> dict[str, datetime]:
         if isinstance(due, datetime) and not recording.get('deleted'):
             wakes[rid] = min(due, wakes.get(rid, due))
     # An older stretch left out while its speech settles (outline.SETTLE_UNTIL) keeps its sources pending until then.
+    # One held past its deadline (an unloaded pending sibling) is looked at again SETTLE_RETRY after ``now`` instead of
+    # heading every page: rotated on its own, before it meets the source's other wakes, so it never moves an earlier
+    # Finish or preview wake.
     for rid, recording in recordings.items():
         due = recording.get('_v3_settle_until')
         if isinstance(due, datetime) and not recording.get('deleted'):
+            if now is not None and due <= now:
+                due = now + SETTLE_RETRY
             wakes[rid] = min(due, wakes.get(rid, due))
     return wakes

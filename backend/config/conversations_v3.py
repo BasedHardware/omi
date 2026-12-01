@@ -201,6 +201,20 @@ def settle_older_owner(uid) -> bool:
     return bool(uid) and ('*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed)
 
 
+def settle_older_enabled(uid) -> bool:
+    """The one gate of #26771's behaviour for this owner (the hold, the sibling lookup, settlement wakes and their
+    task route, has_pending's held sources): on the allowlist, and the live builder settles on landing
+    (``CONVERSATIONS_V3_SETTLE_ON_LANDING`` at the default timing, custom timing always), as ``service.reconcile``
+    decides it."""
+    if not settle_older_owner(uid):
+        return False
+    cohesion = stretch_cohesion_enabled()
+    timing = boundary_seconds(cohesion=cohesion)
+    return settle_on_landing_enabled(
+        custom_timing=timing != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS), cohesion=cohesion, derive=False
+    )
+
+
 DEFAULT_BOUNDARY_SECONDS = 300
 DEFAULT_MAX_WINDOW_SECONDS = 10800
 HISTORICAL_SITDOWN_TIMING = (900, 3600)

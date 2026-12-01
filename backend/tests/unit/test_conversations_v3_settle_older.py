@@ -1846,3 +1846,141 @@ async def test_an_optional_stream_cannot_consume_the_builder_lease(strict, monke
 def test_clock_sums_that_leave_the_sane_range_are_no_result(stamp, delta):
     assert outline.shifted(stamp, delta) is None
     assert outline.shifted(at(0), timedelta(seconds=300)) == at(300)
+
+
+# Round 6 review replays: each failed on 4835648f91.
+
+METRICS_PROBE = """
+import os, sys
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from routers import conversations_v3_tasks, metrics as metrics_routes
+from utils.conversations.v3 import metrics, service
+app = FastAPI()
+app.include_router(conversations_v3_tasks.router)
+app.include_router(metrics_routes.router)
+if sys.argv[1] == 'hold':
+    metrics.settle_older().inc()
+with TestClient(app) as client:
+    text = client.get('/metrics', headers={'Authorization': 'Bearer test-only'}).text
+print('present' if 'omi_conversations_v3_settle_older_total' in text else 'absent')
+"""
+
+
+@pytest.mark.parametrize('owners, step, exported', [('', 'import', 'absent'), ('*', 'hold', 'present')])
+def test_the_settlement_counter_is_exported_only_once_a_hold_counts_it(owners, step, exported):
+    import os
+    import subprocess
+    import sys
+
+    # The counter was registered at import: /metrics exported omi_conversations_v3_settle_older_total 0.0 with the
+    # allowlist empty, a series main does not have. A fresh process, as /metrics serves it.
+    env = {**os.environ, 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS': owners, 'METRICS_SECRET': 'test-only'}
+    backend = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, '-c', METRICS_PROBE, step], cwd=backend, env=env, capture_output=True, text=True, timeout=240
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip().splitlines()[-1] == exported
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('corrupt', [False, True])
+async def test_an_out_of_range_landing_cannot_hide_another_files_valid_landing(strict, monkeypatch, corrupt):
+    from datetime import timezone
+
+    # A year-9999 landing on one of two files of the talk masked the other's recent landing: their card was
+    # committed at once instead of held until the valid landing's deadline.
+    f1 = recording('f1', 0, 1500, client_device_id='same', sync_content_revision=1)
+    f2 = recording('f2', 70, 1500, client_device_id='same', sync_content_revision=1)
+    newer = recording('live', 1300, 1490, client_device_id='same')
+    if corrupt:
+        f2['v3_speech_landed_at'] = datetime.max.replace(tzinfo=timezone.utc)
+    for row in (f1, f2, newer):
+        row['transcript_segments'][0]['text'] *= 3
+        put(strict, row)
+    assert await reconcile_at(strict, monkeypatch, at(1501)) == 'committed'
+    assert not any('f1' in row['v3_recording_ids'] for row in derived(strict))
+    assert [strict.rows[path(rid)].get(policy.SETTLE_UNTIL_FIELD) for rid in ('f1', 'f2')] == [at(1800), at(1800)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('owners', ['', '*'])
+async def test_an_overdue_settlement_hold_keeps_a_shared_finish_deadline(strict, monkeypatch, owners):
+    from copy import deepcopy
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # One source held for a Finish (10:25:02) and past its settlement deadline: the commit rotated the earlier of
+    # the two and moved the Finish deadline 29 s (to 10:25:31).
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    f1 = recording(
+        'f1', 0, 1000, client_device_id='same', sync_content_revision=1, v3_pending_since=at(1300),
+        v3_settle_until=at(1300), recorded_end=at(1350),
+    )  # fmt: skip
+    f1['transcript_segments'][0]['text'] *= 3
+    f1['transcript_segments'].append(dict(f1['transcript_segments'][0], id='after-cut', start=1300, end=1350))
+    finish = recording(
+        'finish', 1100, 1202, length=102, client_device_id='other', status='processing',
+        record_lane_owner=store.LIVE_BATCH_OWNER, v3_manual_end=True, transcript_segments=[],
+        record_sealed_at=at(1202).timestamp(),
+    )  # fmt: skip
+    sibling = recording(
+        'unloaded-sibling', -40, 1500, client_device_id='same', sync_content_revision=1, v3_pending_since=at(1600),
+        recorded_end=at(20),
+    )  # fmt: skip
+    rows = {row['id']: row for row in (f1, finish, sibling)}
+    for row in rows.values():
+        strict.rows[path(row['id'])] = deepcopy(row)
+    loaded = []
+    configure_loader(monkeypatch)
+
+    def load(uid, **kwargs):
+        result = store.load(
+            uid, **{**kwargs, 'pending_limit': 2, 'firestore_client': MemoryQuery(as_documents(rows.values()))}
+        )
+        loaded.append(result[0])
+        return result
+
+    assert await reconcile_at(strict, monkeypatch, at(1501), loader=load) == 'committed'
+    assert loaded[0]['f1'][outline.HOLD_UNTIL] == at(1502)
+    if owners:
+        assert loaded[0]['f1'][outline.SETTLE_UNTIL] == at(1300)
+    assert strict.rows[path('f1')]['v3_pending_since'] <= at(1502)
+
+
+def test_an_overdue_settlement_deadline_is_rotated_before_it_meets_other_wakes():
+    from utils.conversations.v3 import SETTLE_RETRY
+
+    now = at(1501)
+    finish_soon = {'_v3_hold_until': at(1502), '_v3_settle_until': at(1300)}
+    finish_late = {'_v3_hold_until': at(2000), '_v3_settle_until': at(1300)}
+    settle_ahead = {'_v3_hold_until': at(2000), '_v3_settle_until': at(1700)}
+    wakes = preview_wakes([], {'a': finish_soon, 'b': finish_late, 'c': settle_ahead}, now=now)
+    assert wakes == {'a': at(1502), 'b': now + SETTLE_RETRY, 'c': at(1700)}
+    # Without ``now`` (main's callers), nothing is rotated.
+    assert preview_wakes([], {'a': finish_soon})['a'] == at(1300)
+
+
+@pytest.mark.parametrize('owners', ['', '*'])
+def test_the_landing_switch_off_stops_pending_holds_and_their_wakes(monkeypatch, owners):
+    from config import conversations_v3 as cfg
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # CONVERSATIONS_V3_SETTLE_ON_LANDING=off at the default timing: a listed owner's has_pending still skipped a
+    # stored future hold and re-created its settlement wake.
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'off')
+    assert cfg.boundary_seconds(cohesion=True) == (300, 300)
+    assert not cfg.settle_on_landing_enabled(custom_timing=False, cohesion=True, derive=False)
+    assert not cfg.settle_older_enabled(UID)
+    held = recording(
+        'held', 0, 1500, v3_pending_since=at(1800), v3_settle_until=at(1800), sync_content_revision=1,
+        client_device_id='same',
+    )  # fmt: skip
+    db = MemoryQuery(as_documents([held]))
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    wakes = []
+    monkeypatch.setattr(service, 'enqueue', lambda *args, **kwargs: wakes.append(kwargs))
+    assert service.has_pending(UID, now=at(1501)) and wakes == []

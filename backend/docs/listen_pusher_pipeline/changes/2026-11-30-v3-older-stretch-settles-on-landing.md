@@ -2,10 +2,13 @@
 
 ## What changed
 
-Everything below runs only for owners on `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags `sha256(uid)[:12]` or
-`*`, read per pass), and only with `CONVERSATIONS_V3_SETTLE_ON_LANDING` on. The default is empty: no hold, no sibling
-lookup, no settlement wake, and `has_pending` and the projection commit run main's code, so every pass is main's.
-It ships dark and is enabled for a test allowlist first.
+Everything below runs only for owners `config.conversations_v3.settle_older_enabled` admits: on
+`CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags `sha256(uid)[:12]` or `*`, read per pass), with the live builder
+settling on landing (`CONVERSATIONS_V3_SETTLE_ON_LANDING` at the default timing, custom timing always). The default
+is empty: no hold, no sibling lookup, no settlement wake is dispatched, the task route refuses a `settlement_deadline`
+payload with main's own 422, `has_pending` and the projection commit run main's code, and `/metrics` has no
+`omi_conversations_v3_settle_older_total` series (registered on its first use). Every pass is main's. It ships dark
+and is enabled for a test allowlist first.
 
 `utils/conversations/v3/outline.py` `stretches` takes `settle_older`, which only the live builder pass sets
 (`service.reconcile`, never derive or on-open). With `CONVERSATIONS_V3_SETTLE_ON_LANDING`, `_settle_older` leaves out
@@ -24,10 +27,13 @@ an older stretch when all of these hold:
 Live, batch and rotation captures, and synced speech behind only another device's speech, keep their schedule.
 The held recordings stay pending until the lock delay after the stretch's last landing. The commit stores that
 deadline on each recording as `v3_settle_until` and clears it once the stretch is planned, so the wait holds after
-the newer conversation locks and leaves the loaded page. `_after_projection` enqueues a `settlement_deadline` Cloud
+the newer conversation locks and leaves the loaded page. The deadline counts from the latest valid landing of the
+stretch's own sources: an out-of-range stamp is dropped before the maximum, so it cannot hide a valid landing. `_after_projection` enqueues a `settlement_deadline` Cloud
 Task at every distinct deadline it holds (`triggers.enqueue(settlement=True)`, its own per-second task name), so a held
 row keeps its wake whichever page later loads it, and one a minute past a deadline while a sibling is missing; the
-task route answers 503 while the builder lease is busy, so the queue retries it. Each wake is retried briefly; one
+task route answers 503 while the builder lease is busy, so the queue retries it. A source held past its deadline is
+looked at again 30 s later (`preview_wakes` rotates that deadline on its own, before it meets the source's Finish or
+preview wake, so an earlier Finish deadline never moves). Each wake is retried briefly; one
 that still cannot be created makes the pass report more work. `service.has_pending` also re-creates the wake of the
 earliest held source off the page (idempotent by name) and reports more work until that succeeds, so a hold never
 ends up with neither a wake nor a continuation.

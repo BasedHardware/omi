@@ -797,7 +797,14 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         # Only an eligible stretch's clocks are read, and every sum goes through ``shifted``: a stamp it cannot place
         # keeps main's plan.
         end = instant(group['end']) if eligible else None
-        landing_deadline = shifted(instant(group['settle_from']), lock_delay) if eligible else None
+        # The latest valid landing of its own sources: a stamp out of range is dropped before the maximum, so it
+        # cannot hide a valid landing (main's settle_from keeps it).
+        landings = (
+            [due for rid in rids if (due := instant(by_id[rid].get('v3_speech_landed_at'))) is not None]
+            if eligible
+            else []
+        )
+        landing_deadline = shifted(max([end, *landings]), lock_delay) if end is not None else None
         cover_until = shifted(end, silence_gap)
         if end is None or landing_deadline is None or cover_until is None or now - end < lock_delay:
             kept.append(group)

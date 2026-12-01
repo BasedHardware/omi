@@ -91,6 +91,7 @@ async def test_busy_priority_wake_leaves_cloud_task_retryable(monkeypatch, trigg
     from routers import conversations_v3_tasks
 
     lanes = []
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')  # a settlement wake is accepted only when listed
 
     async def reconcile(uid, *, background=False):
         lanes.append(background)
@@ -111,6 +112,7 @@ async def test_busy_priority_wake_leaves_cloud_task_retryable(monkeypatch, trigg
 def test_settlement_deadline_and_arrival_wakes_do_not_share_same_minute_name(monkeypatch):
     tasks = {}
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')
 
     def enqueue(queue, url, name, payload, *, schedule_at):
         tasks.setdefault(name, (payload, schedule_at))
@@ -127,6 +129,67 @@ def test_settlement_deadline_and_arrival_wakes_do_not_share_same_minute_name(mon
         ({'uid': 'owner', 'trigger': 'settlement_deadline'}, epoch + 29),
         ({'uid': 'owner'}, epoch + 10),
     ]
+
+
+def test_no_settlement_wake_is_dispatched_for_an_owner_off_the_allowlist(monkeypatch):
+    sent = []
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **kwargs: sent.append(args) or True)
+    at = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    for owners, landing in (('', 'on'), ('*', 'off')):
+        monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
+        monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', landing)
+        triggers.enqueue('owner', at=at, settlement=True)
+    assert sent == []
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    triggers.enqueue('owner', at=at, settlement=True)  # listed, landing on: dispatched
+    assert [args[3] for args in sent] == [{'uid': 'owner', 'trigger': 'settlement_deadline'}]
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        {'uid': 'owner', 'trigger': 'settlement_deadline'},
+        {'uid': 'owner', 'trigger': 'bogus'},
+        {'uid': '', 'trigger': 'settlement_deadline'},
+        {'uid': 'owner', 'trigger': 'native_manual_ready'},
+        {'uid': 'owner'},
+    ],
+)
+def test_the_task_route_answers_every_payload_as_main_while_the_owner_is_off_the_allowlist(monkeypatch, payload):
+    from typing import Literal
+    from unittest.mock import AsyncMock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel, Field
+
+    from routers import conversations_v3_tasks
+
+    class MainRequest(BaseModel):  # main's model, verbatim
+        uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+        trigger: Literal['native_manual_ready'] | None = None
+        stage: Literal['summary'] | None = None
+        cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
+        lane: Literal['user'] | None = None
+
+    main = FastAPI()
+
+    @main.post('/v1/conversations-v3/reconcile')
+    def main_route(body: MainRequest):
+        return {'outcome': 'committed'}
+
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '')
+    reconcile = AsyncMock(return_value='committed')
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    head = FastAPI()
+    head.include_router(conversations_v3_tasks.router)
+    head.dependency_overrides[conversations_v3_tasks.verify_cloud_tasks_oidc] = lambda: 0
+    expected = TestClient(main).post('/v1/conversations-v3/reconcile', json=payload)
+    answered = TestClient(head).post('/v1/conversations-v3/reconcile', json=payload)
+    assert (answered.status_code, answered.json()) == (expected.status_code, expected.json())
+    if answered.status_code == 422:
+        reconcile.assert_not_awaited()  # refused before the builder runs
 
 
 def test_scheduled_wake_rounds_up_and_coalesces_in_delivery_minute(monkeypatch):

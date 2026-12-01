@@ -9,7 +9,12 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from config import reliability_experiments
-from config.conversations_v3 import SPEECH_LANDED_FIELD, conversations_v3_enabled, v3_intake_held_out
+from config.conversations_v3 import (
+    SPEECH_LANDED_FIELD,
+    conversations_v3_enabled,
+    settle_older_enabled,
+    v3_intake_held_out,
+)
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
@@ -103,6 +108,8 @@ def queue(kind=None):
 def enqueue(
     uid, *, at=None, manual_end_id=None, native_manual_ready=None, native_rearm=False, wake_key=None, settlement=False
 ):
+    if settlement and not settle_older_enabled(uid):
+        return  # #26771 is off for this owner: no settlement wake is dispatched, as on main
     # A fractional silence deadline must have elapsed when reconcile runs.
     # Truncating can wake it early and defer a finished group for another minute.
     scheduled = math.ceil(at.timestamp()) if at is not None else int(datetime.now(timezone.utc).timestamp())

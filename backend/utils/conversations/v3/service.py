@@ -43,7 +43,7 @@ from config.conversations_v3 import (
     live_title_enabled,
     manual_end_home_visible_enabled,
     max_window_seconds,
-    settle_older_owner,
+    settle_older_enabled,
     settle_on_landing_enabled,
     size_quarantine_enabled,
     size_quarantine_filters,
@@ -738,7 +738,7 @@ async def _after_projection(
     unscheduled = False  # a settlement wake that could not be created: the pass reports more work
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
-        metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
+        metrics.safe_metric(lambda: metrics.settle_older().inc())
         # Each held row keeps its own wake, whichever page later loads it (a one-source wake may load another).
         for due in sorted({due for due in settling if due > now}):
             unscheduled |= not await _wake_settlement(uid, due)
@@ -1402,7 +1402,7 @@ async def reconcile(
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=capture_continuity_enabled() and not derive,
-                settle_older=not (derive or on_open) and settle_older_owner(uid),
+                settle_older=not (derive or on_open) and settle_older_enabled(uid),
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
@@ -2432,7 +2432,7 @@ async def measure_legacy_users():
 
 
 def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:
-    if settle_older_owner(uid):
+    if settle_older_enabled(uid):
         return _has_owed_work(uid, deferred, now or datetime.now(timezone.utc))
     # One beyond the deferred sources is enough to find any newly owed work.
     pending = (
