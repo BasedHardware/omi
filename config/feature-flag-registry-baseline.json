@@ -48,8 +48,6 @@
   {"key": "DEMAND_PROCESSING_TOOL_ENABLED", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "DEMAND_PROCESSING_UID_ALLOWLIST", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "DREAM_AGENT_PAID_PERCENT", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
-  {"key": "DREAM_REQUIRED_INTAKE_BACKLOG_COHORT", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
-  {"key": "DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "HELD_CONTENT_COHORT", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "HELD_CONTENT_ENABLED", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},

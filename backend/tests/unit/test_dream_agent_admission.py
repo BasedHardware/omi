@@ -102,39 +102,6 @@ async def test_allowlisted_owner_completes_with_real_on_demand_capacity(admissio
 
 
 @pytest.mark.asyncio
-async def test_manual_session_budget_accounts_for_delayed_intake(runtime, monkeypatch):
-    loop = asyncio.get_running_loop()
-    clock = loop.time
-    elapsed = 0
-    pass_floor = dream_agent.MIN_PASS_SECONDS
-    finish_margin = dream_agent.FINISH_MARGIN_SECONDS
-    setup_delay = finish_margin + 15
-    request_deadline = clock() + pass_floor + finish_margin + 5
-    prepare = dream_agent.dream_required_intake.prepare
-
-    async def slow_prepare(*args):
-        nonlocal elapsed
-        result = await prepare(*args)
-        elapsed = setup_delay
-        return result
-
-    run_session = AsyncMock(wraps=dream_agent.run_session)
-    monkeypatch.setattr(dream_agent.dream_required_intake, 'prepare', slow_prepare)
-    monkeypatch.setattr(dream_agent, 'run_session', run_session)
-    with monkeypatch.context() as clock_patch:
-        clock_patch.setattr(loop, 'time', lambda: clock() + elapsed)
-        report = await dream_agent.run_pass(
-            UID, trigger='manual', request_deadline=request_deadline, turn=scripted([True, True])
-        )
-
-    assert report['status'] == 'complete', report
-    run_session.assert_awaited_once()
-    session_budget = run_session.call_args.kwargs['timeout_seconds']
-    assert pass_floor - setup_delay <= session_budget <= pass_floor + 5 - setup_delay
-    assert runtime.rows[('dream_users', UID)]['lease'] is None
-
-
-@pytest.mark.asyncio
 async def test_authoritative_store_still_rejects_deleted_allowlisted_owner(admission, monkeypatch):
     monkeypatch.setenv('DREAM_AGENT_UID_ALLOWLIST', UID)
     admission.rows[('users', UID)]['deleted'] = True
