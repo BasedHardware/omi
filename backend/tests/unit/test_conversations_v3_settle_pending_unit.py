@@ -246,3 +246,26 @@ def test_a_listed_owners_builder_load_marks_the_held_stretch(monkeypatch):
     recordings = store.load(UID, firestore_client=MemoryQuery(as_documents(rows)))[0]
     assert units.reads == 1
     assert recordings['f1'].get(outline.PENDING_UNIT) is True
+
+
+@pytest.mark.asyncio
+async def test_a_pending_unit_hold_wakes_the_builder_at_its_next_look(monkeypatch):
+    from utils.conversations.v3 import service
+
+    woken = []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is service.enqueue:
+            woken.append(kwargs)
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
+    now = at(F1_DEADLINE)
+    newer = talk('live', at(2402), 90, at(NEWER_LANDED))
+    f1 = held_f1(**{outline.PENDING_UNIT: True})
+    outline.stretches([f1, newer], now, lock_delay=LOCK, settle_on_landing=True, settle_older=True)
+    await service._after_projection(
+        UID, 'builder', 'token', [], {'f1': f1}, [], {}, derive=False, on_open=False, moved=set(),
+        custom_timing=False, silence_gap=LOCK, lock_delay=LOCK, now=now,
+    )  # fmt: skip
+    assert woken == [{'at': now + policy.SETTLE_PENDING_UNIT_RECHECK, 'settlement': True}]
