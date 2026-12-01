@@ -128,12 +128,16 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   void initState() {
     super.initState();
     _voiceGoal?.addListener(_onVoiceProgress);
+    // A full bar waits for the server's words: their arrival can be the finish moment too.
+    if (_voiceGoal != null) _capture.heardText.addListener(_onVoiceProgress);
     unawaited(_start());
   }
 
-  /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own.
+  /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own,
+  /// once the server has heard words too (without them the sample would be dropped).
   void _onVoiceProgress() {
     if (_left || _autoAdvance != null || _phase != _Phase.listening || (_voiceGoal?.value ?? 0) < 1) return;
+    if (!_canContinue(_capture.heardText.value)) return;
     OmiHaptics.success();
     _autoAdvance = Timer(TeachVoiceView.autoAdvanceDelay, () {
       if (mounted) _continue(auto: true);
@@ -145,7 +149,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     final words = _wordCount(text);
     final goal = _voiceGoal;
     if (goal == null) return words >= TeachVoiceView.minWords;
-    return goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords;
+    // Both arms need the server's words: finishing on none drops the voice sample.
+    return words > 0 && (goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords);
   }
 
   void _track(String event, Map<String, Object> properties) {
@@ -192,7 +197,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     _autoAdvance?.cancel();
     if (!auto) OmiHaptics.selection();
     _track(widget.events.completed, {
-      'words': _wordCount(_capture.liveText.value),
+      'words': _wordCount(_capture.heardText.value),
       'source': _capture.usesDevice ? 'device' : 'phone',
       'auto': auto,
     });
@@ -214,6 +219,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   @override
   void dispose() {
     _voiceGoal?.removeListener(_onVoiceProgress);
+    if (_voiceGoal != null) _capture.heardText.removeListener(_onVoiceProgress);
     _autoAdvance?.cancel();
     // System back or a relaunch mid-step: never leave a microphone recording behind.
     if (!_left) unawaited(_capture.cancel());
@@ -275,12 +281,13 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         // Another recording blocks the page: nothing to continue to, only Skip (and back).
         else if (_phase != _Phase.busy)
           ListenableBuilder(
-            listenable: Listenable.merge([_capture.liveText, if (_voiceGoal != null) _voiceGoal!]),
+            // The server's words count, not the phone's own (display only): they are the sample's words.
+            listenable: Listenable.merge([_capture.heardText, if (_voiceGoal != null) _voiceGoal!]),
             builder: (context, _) => OmiButton(
               key: const Key('first_memory_continue'),
               label: l10n.continueButton,
               expand: true,
-              onPressed: _canContinue(_capture.liveText.value) ? _continue : null,
+              onPressed: _canContinue(_capture.heardText.value) ? _continue : null,
             ),
           ),
         const SizedBox(height: OmiSpacing.xxs),
