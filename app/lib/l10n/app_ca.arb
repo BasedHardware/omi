@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Parla i prou. El teu Omi ja t'està escoltant; no cal prémer cap botó.",
     "deviceOnboardingSkipStep": "Omet aquest pas",
     "playbackSkipForward": "Endavant {seconds} segons",
-    "accessoryPickerNearestName": "{name} · Més proper",
     "voiceProfileNotesOnTheWay": "Les teves notes ja van cap a Inici",
     "permissionPrimingNotificationsBody": "Omi envia resums de converses, recordatoris de tasques i respostes de les teves aplicacions. Pots canviar-ho en qualsevol moment a Configuració.",
     "consentPromiseNoTraining": "Els nostres socis d'IA no entrenen els seus models amb les teves converses.",

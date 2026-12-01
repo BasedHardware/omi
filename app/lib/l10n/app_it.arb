@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Parla e basta. Omi è già in ascolto, senza bisogno di premere pulsanti.",
     "deviceOnboardingSkipStep": "Salta questo passaggio",
     "playbackSkipForward": "Avanti di {seconds} secondi",
-    "accessoryPickerNearestName": "{name} · Più vicino",
     "voiceProfileNotesOnTheWay": "Le tue note stanno arrivando alla Home",
     "permissionPrimingNotificationsBody": "Omi invia riepiloghi delle conversazioni, promemoria per le attività e risposte dalle tue app. Puoi modificarlo in qualsiasi momento nelle Impostazioni.",
     "consentPromiseNoTraining": "I nostri partner IA non addestrano i loro modelli con le tue conversazioni.",

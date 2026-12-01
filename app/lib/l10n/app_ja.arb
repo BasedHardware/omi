@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "そのまま話してください。Omiはすでに聞いているので、ボタンを押す必要はありません。",
     "deviceOnboardingSkipStep": "この手順をスキップ",
     "playbackSkipForward": "{seconds}秒進む",
-    "accessoryPickerNearestName": "{name} · 最も近い",
     "voiceProfileNotesOnTheWay": "メモをホームに送信しています",
     "permissionPrimingNotificationsBody": "Omiは会話の要約、タスクのリマインダー、アプリからの返信をお知らせします。この設定はいつでも設定から変更できます。",
     "consentPromiseNoTraining": "AIパートナーがあなたの会話をモデルの学習に使うことはありません。",

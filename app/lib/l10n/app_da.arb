@@ -4896,7 +4896,6 @@
     "firstMemoryFreeTalkDevice": "Bare tal. Din Omi lytter allerede, så du behøver ikke trykke på noget.",
     "deviceOnboardingSkipStep": "Spring dette trin over",
     "playbackSkipForward": "{seconds} sekunder frem",
-    "accessoryPickerNearestName": "{name} · Nærmeste",
     "voiceProfileNotesOnTheWay": "Dine noter er på vej til Start",
     "permissionPrimingNotificationsBody": "Omi sender samtaleoversigter, opgavepåmindelser og svar fra dine apps. Du kan ændre dette når som helst i Indstillinger.",
     "consentPromiseNoTraining": "Vores AI-partnere træner ikke deres modeller på dine samtaler.",

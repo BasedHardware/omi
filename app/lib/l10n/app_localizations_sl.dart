@@ -16121,11 +16121,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Shranjeno. Začel se je nov pogovor.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Najbližja';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Utišaj / Vklopi zvok';
 
   @override
