@@ -1,6 +1,7 @@
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from config.request_clock import started_at
+from utils.observability.sync_failure import mark_sync_failure
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
 from fastapi import Request
@@ -102,6 +103,7 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
         try:
             return await asyncio.wait_for(call_next(request), timeout=timeout)
         except asyncio.TimeoutError:
+            mark_sync_failure(504, 'deadline')
             return Response(status_code=504)
         finally:
             started_at.reset(arrival_token)

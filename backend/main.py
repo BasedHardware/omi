@@ -40,6 +40,7 @@ from utils.stt_cap_cohort import refresh_stt_cap_cohort_forever
 prepare_google_credentials()
 install_firebase_auth_mutation_guard()
 
+from utils.observability.sync_failure import SyncFinalFailureMiddleware
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
 
@@ -216,6 +217,9 @@ app.add_middleware(ExternalListMetricsMiddleware)
 from utils.other.response_gzip import GatedGZipMiddleware
 
 app.add_middleware(GatedGZipMiddleware)
+
+if os.getenv('K_SERVICE') == 'backend-sync':
+    app.add_middleware(SyncFinalFailureMiddleware)
 
 app.add_middleware(DesktopProxyDeadlineMiddleware)
 

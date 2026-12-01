@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from config import record_seal_rules as lease
 from database import record_custody_append, record_token_lease_metrics, record_audio
+from utils.observability.sync_failure import mark_sync_failure, sync_failure_phase
 from utils.executors import db_executor, sync_executor, run_blocking
 
 logger = logging.getLogger(__name__)
@@ -90,6 +91,8 @@ def custody_upload(fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
                     'event=record_token_lease_completion outcome=unavailable exception_type=%s', type(error).__name__
                 )
                 if not state.get('no_append'):
+                    sync_failure_phase('custody')
+                    mark_sync_failure(503, 'custody_unavailable')
                     raise HTTPException(
                         status_code=503, detail='Retain local audio and retry custody admission'
                     ) from error
@@ -117,6 +120,8 @@ async def begin_upload(uid: str, cid: str | None, job_id: str, *, recording_sess
     try:
         acquired = await run_blocking(db_executor, record_custody_append.begin, uid, cid, state['session'])
     except Exception as error:
+        sync_failure_phase('custody')
+        mark_sync_failure(503, 'custody_unavailable')
         raise HTTPException(status_code=503, detail='Retain local audio and retry custody admission') from error
     if not acquired:
         state.pop('session')

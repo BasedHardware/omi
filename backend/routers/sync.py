@@ -16,6 +16,7 @@ from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
 from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
+from utils.observability.sync_failure import mark_sync_failure, sync_failure_phase
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
 import json
@@ -1449,6 +1450,7 @@ async def sync_local_files_v2(
                         received_at=capture_received_at,
                     )
                 return batch_response
+            sync_failure_phase('upload')
             sequencer_registration_started = False
 
         if future_capture:
@@ -2041,6 +2043,8 @@ async def sync_local_files_v2(
                 await run_blocking(db_executor, release_backfill_slot, uid, job_id)
             except Exception:
                 pass
+        sync_failure_phase('upload')
+        mark_sync_failure(500, 'exception')
         raise HTTPException(
             status_code=500,
             detail='Sync upload could not be accepted; local audio remains available.',

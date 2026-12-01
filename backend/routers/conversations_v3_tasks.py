@@ -18,6 +18,7 @@ from utils.conversations.v3 import (
     service,
 )
 from utils.observability.reasons import RetryReason
+from utils.observability.sync_failure import mark_sync_failure, sync_failure_phase
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
 from utils.llm.gateway_error_contract import retryable_provider_failure_http_exception
 from config.conversations_v3 import backfill_enabled
@@ -39,6 +40,7 @@ class ReconcileRequest(BaseModel):
 async def _builder_task(body: ReconcileRequest):
     if body.stage == handoff.SUMMARY and body.cid:
         # One conversation's summary, handed off by the task that grouped the account.
+        sync_failure_phase('summary')
         outcome = await service.run_summary_task(body.uid, body.cid)
     elif body.lane == handoff.USER:
         # A user's End on its own queue: group the account, then write that conversation's summary in
@@ -49,12 +51,14 @@ async def _builder_task(body: ReconcileRequest):
     else:
         outcome = await service.reconcile(body.uid)
     if outcome in ('busy', 'deferred'):
+        mark_sync_failure(503, 'owner_busy')
         raise HTTPException(503, 'Owner busy; retry')
     return {'outcome': outcome}
 
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    sync_failure_phase('reconcile')
     try:
         with bind_request_log_trace(dict(request.headers.raw)):
             return await _builder_task(body)
@@ -75,7 +79,12 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
                 reason = RetryReason.PERSISTENCE_FENCED
             if retry_class is not None:
                 metrics.RACES.labels(retry_class).inc()
-                return retry_response(reason)
+                response = retry_response(reason)
+                mark_sync_failure(
+                    response.status_code,
+                    'persistence_fenced' if reason == RetryReason.PERSISTENCE_FENCED else 'firestore_contention',
+                )
+                return response
         # A gateway-first call (the v3 outline) can raise a provider 5xx. Answer
         # the existing retryable contract so Cloud Tasks retries the task instead
         # of the failure surfacing as an unhandled 500; anything else keeps its
@@ -83,6 +92,7 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_reconcile')
         if retryable is None:
             raise
+        mark_sync_failure(retryable.status_code, 'provider_retry')
         raise retryable from error
 
 

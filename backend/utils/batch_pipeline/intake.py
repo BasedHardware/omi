@@ -46,6 +46,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.privacy_check_metrics import STATUS_SKIP
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_store import FirestoreStore
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.sync_record_wait_cache import cached_decode_failure, remember_decode_failure
 from database.sync_ledger import (
@@ -79,12 +80,14 @@ from utils.batch_pipeline.provider_stt_admission import provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
+from utils.batch_pipeline.language_probe_authorization import LanguageProbeDenied
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
 from utils.batch_pipeline.retention import batch_artifact_authorize
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.fallback import record_fallback
+from utils.observability.sync_failure import mark_sync_failure, sync_failure_phase
 from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
 from utils.sync.admission_responses import sync_content_in_progress_response
 from utils.sync.stage import current_stage
@@ -655,7 +658,7 @@ async def accept_upload(
     iterator = None
     sample_directory = None
     deterministic_key = None
-    phase = 'receipt_read'
+    phase = sync_failure_phase('receipt_read')
     started = time.monotonic()
     try:
         # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
@@ -725,7 +728,7 @@ async def accept_upload(
                 if status:
                     future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                     return start_response(status)
-        phase = 'ownership_fence'
+        phase = sync_failure_phase('ownership_fence')
         mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
         adopt = None
         if previous:
@@ -770,7 +773,7 @@ async def accept_upload(
             privacy_generation=_coalescing_generation(_coalescing_group),
             capture_source_conversation_id=(intake_context or {}).get('capture_source_conversation_id'),
         )
-        phase = 'authorization'
+        phase = sync_failure_phase('authorization')
         snapshots = {}
         context = await run_blocking(db_executor, batch_artifact_authorize, store, seed, snapshots=snapshots)
         user = snapshots['user']
@@ -781,7 +784,7 @@ async def accept_upload(
         # uploads, or accidentally admitting a second GPU job.
         if target.get('record_lane_owner') == 'batch_live_v1':
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-            phase = 'record_routing'
+            phase = sync_failure_phase('record_routing')
             if record_router is None:
                 OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL.labels(reason='record_router_missing').inc()
                 logger.info('event=sync_record_upload outcome=pending reason=record_router_missing')
@@ -798,7 +801,7 @@ async def accept_upload(
                 policy=policy,
                 evidence=evidence,
             )
-        phase = 'route_selection'
+        phase = sync_failure_phase('route_selection')
         admission_language = None
         sampled = False
         if admission_language_exclusion_enabled() and target.get('record_lane_owner') != 'batch_sync_v1':
@@ -968,7 +971,7 @@ async def accept_upload(
             # conversation language must replace, not append beside provisional text.
             and language in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL['nvidia/parakeet-tdt-0.6b-v3']
         )
-        phase = 'artifact_setup'
+        phase = sync_failure_phase('artifact_setup')
         artifacts = await run_blocking(storage_executor, artifacts_for, store)
         upload_arguments = {
             'uid': uid,
@@ -1089,7 +1092,7 @@ async def accept_upload(
 
             def set_sample_phase(value):
                 nonlocal phase
-                phase = value
+                phase = sync_failure_phase(value)
 
             sample = await _sample_language_units(
                 iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase
@@ -1101,7 +1104,7 @@ async def accept_upload(
         # A missing-input repair replays these exact decisions; it never probes again.
         repair_languages: dict[str, dict] = {}
         packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
-        phase = 'decode'
+        phase = sync_failure_phase('decode')
         while unit := (
             queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
         ):
@@ -1140,7 +1143,7 @@ async def accept_upload(
                 # This unit was classified above under fresh authority (silent units on their own audio).
                 language_decision = decisions[len(items)]
             else:
-                phase = 'language_probe'
+                phase = sync_failure_phase('language_probe')
                 probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
                 # Every self/vendor classification gets fresh dispatch authority on CPU.
                 language_decision = await run_blocking(
@@ -1158,7 +1161,7 @@ async def accept_upload(
             proof = _frozen_language_proof(input_language, language_decision)
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
-            phase = 'freeze_audio'
+            phase = sync_failure_phase('freeze_audio')
             frozen = await run_blocking(
                 sync_executor,
                 with_context,
@@ -1179,11 +1182,11 @@ async def accept_upload(
                     **proof,
                 },
             )
-            phase = 'stage_audio'
+            phase = sync_failure_phase('stage_audio')
             uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
             # Provider units are funded by the provider stage, not GPU compute admission.
             items.append(replace(item, audio_uri=uri, requires_compute_admission=not provider))
-            phase = 'decode'
+            phase = sync_failure_phase('decode')
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
             return covered_response()
         binding = ProjectionBinding(
@@ -1203,7 +1206,7 @@ async def accept_upload(
             record_origin=record_origin,
         )
         wakes: dict[str, str] = {}
-        phase = 'admit'
+        phase = sync_failure_phase('admit')
         outbox = await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider else None
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
@@ -1257,7 +1260,7 @@ async def accept_upload(
             packing_observations=packing_observations,
             intake_refusal=intake_refusal,
         )
-        phase = 'wake'
+        phase = sync_failure_phase('wake')
         for row_id, wake_token in wakes.items():
             try:
                 await run_blocking(db_executor, outbox.wake, row_id, wake_token)  # type: ignore[union-attr]
@@ -1274,7 +1277,7 @@ async def accept_upload(
             # job (Luna r2), which is a re-ACK, not a new admission.
             if evidence is not None and outcome.get('job_id') == public_job_id:
                 evidence.batch_accepted = True
-            phase = 'status_read'
+            phase = sync_failure_phase('status_read')
             status = await run_blocking(db_executor, durable_status, store, uid, outcome['job_id'])
             return start_response(status) if status else sync_content_in_progress_response(outcome['job_id'])
         return sync_content_in_progress_response(outcome.get('job_id'))
@@ -1330,6 +1333,16 @@ async def _upload_failure_response(
         'yes' if deterministic else 'no',
         round((time.monotonic() - started) * 1000),
     )
+    if isinstance(error, FirestoreContentionExhausted):
+        mark_sync_failure(503, 'firestore_contention')
+    elif isinstance(error, LanguageProbeDenied):
+        mark_sync_failure(503, 'language_probe_denied')
+    elif isinstance(error, ValueError):
+        mark_sync_failure(503, 'invalid_input')
+    elif isinstance(error, HTTPException):
+        mark_sync_failure(503, 'upstream_http')
+    else:
+        mark_sync_failure(503, 'exception')
     return _sync_unavailable_response()
 
 
