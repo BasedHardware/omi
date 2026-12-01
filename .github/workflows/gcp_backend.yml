@@ -185,7 +185,7 @@ on:
         required: false
         default: ''
       break_glass_lock:
-        description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded). Prod build-only never takes prod-train, so it ignores this'
+        description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded).'
         required: false
         default: false
         type: boolean
@@ -199,7 +199,7 @@ on:
 # Build-only writes no prod surface (it only pushes an immutable <sha7> image), so it takes
 # no deploy lock: one group per source commit, which serializes only duplicate builds of
 # that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
-# closed Listen slots).
+# closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
 concurrency:
   group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
