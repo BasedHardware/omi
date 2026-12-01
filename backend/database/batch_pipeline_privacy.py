@@ -523,7 +523,8 @@ def _assert_batch_write_allowed_memo(
                 metrics.ttl_result('batch', 'hit')
                 if evidence is not None:
                     evidence.source, evidence.certification = 'ttl_hit', 'matched'
-                    evidence.markers.update(cached[2])
+                    for name, fingerprint in cached[2].items():
+                        evidence.markers.setdefault(name, fingerprint)
                 if attempt is not None:
                     attempt.put(key, version, generation)
             else:
