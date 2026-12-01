@@ -35,7 +35,7 @@ from database.transcript_pointer import (
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
-from database import conversations, conversations_v3_leases as leases
+from database import conversations as conversations, conversations_v3_leases as leases
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     DEFERRED_PARTS as _DEFERRED_PARTS,
