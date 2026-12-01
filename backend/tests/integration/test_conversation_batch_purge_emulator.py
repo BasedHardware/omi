@@ -1729,6 +1729,161 @@ def _pending_count(phase):
 
 
 @pytest.mark.parametrize(
+    'initial_state,restore,variant',
+    [
+        ('ready', False, 'attached'),
+        ('ready', True, 'attached'),
+        ('leased', False, 'attached'),
+        ('leased', True, 'attached'),
+        ('ready', True, 'retention-cleaned'),
+        ('ready', True, 'replacement'),
+        ('ready', True, 'different-generation'),
+        ('staged', True, 'attached'),
+    ],
+)
+def test_recording_erasure_retires_queued_and_leased_audio(
+    plane, monkeypatch, tmp_path, initial_state, restore, variant
+):
+    from database.batch_pipeline_intake import admit
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from database.batch_pipeline_staging import artifact_id
+    from database.speaker_auto_enroll import update_privacy
+    from utils.batch_pipeline.contracts import WorkResult
+    from utils.batch_pipeline.scheduler import Scheduler
+
+    namespace = 'batch_pipeline_dev'
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    bucket, segment = 'synthetic-late-batch', 'erased-input'
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', bucket)
+    storage = LocalStorageClient(tmp_path / 'retired-input')
+    monkeypatch.setattr(late_sweeps, 'create_storage_client', lambda: storage)
+    monkeypatch.setattr(late_sweeps, 'purge_owner', lambda *_: 0)
+    store = FirestoreStore(namespace, firestore_client=plane.client)
+    scheduler = Scheduler(store)
+    users = plane.client.collection('users')
+    cid = 'native-recording'
+    users.document(plane.uid).collection('conversations').document(cid).set(
+        {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True}
+    )
+    object_name = f'batch-pipeline/{namespace}/owners/{plane.key}/audio/{segment}/{uuid4().hex}.enc'
+    blob = storage.bucket(bucket).blob(object_name)
+    blob.upload_from_string(b'synthetic staged audio')
+    uri = f'gs://{bucket}/{object_name}#{blob.generation}'
+    now = time.time()
+    receipt = plane.client.collection(f'{namespace}_artifacts').document(artifact_id(segment, uri))
+    receipt.set(
+        {
+            'owner_key': plane.key,
+            'owner_id': plane.uid,
+            'kind': 'audio',
+            'segment_id': segment,
+            'record_origin': True,
+            'privacy_generation': 0,
+            'record_lane_owner': 'batch_live_v1',
+            'uri': uri,
+            'late_erasure_pending_until': datetime.now(timezone.utc) + timedelta(minutes=2),
+        }
+    )
+    active_uri = uri
+    if variant == 'retention-cleaned':
+        blob.delete()
+        receipt.update({'uri': firestore.DELETE_FIELD, 'expires_at': datetime.now(timezone.utc) + timedelta(days=45)})
+    elif variant == 'replacement':
+        replacement_name = f'batch-pipeline/{namespace}/owners/{plane.key}/audio/{segment}/{uuid4().hex}.enc'
+        replacement = storage.bucket(bucket).blob(replacement_name)
+        replacement.upload_from_string(b'synthetic replacement audio')
+        active_uri = f'gs://{bucket}/{replacement_name}#{replacement.generation}'
+    elif variant == 'different-generation':
+        # A different pinned generation may still be attached to this job.
+        # The local storage fixture only contains the generation being swept.
+        active_uri = f'gs://{bucket}/{object_name}#{int(blob.generation) + 1}'
+    job = WorkItem(segment, plane.uid, now, active_uri, 30, Priority.FRESH, conversation_id=cid, privacy_generation=0)
+    sibling_before = replace(job, segment_id='before', conversation_id=None, audio_uri='gs://synthetic/before')
+    sibling_after = replace(job, segment_id='after', conversation_id=None, audio_uri='gs://synthetic/after')
+    if initial_state == 'ready':
+        assert scheduler.enqueue(sibling_before, now)
+    if initial_state != 'staged':
+        assert scheduler.enqueue(job, now)
+    lease = scheduler.pull(now + 1, 1)[0] if initial_state == 'leased' else None
+    if lease:
+        assert lease.item.segment_id == segment
+    assert scheduler.enqueue(sibling_after, now)
+
+    update_privacy(plane.uid, {'private_cloud_sync_enabled': False}, firestore_client=plane.client)
+    [intent] = plane.client.collection(late_intents.COLLECTION).stream()
+    if restore:
+        update_privacy(plane.uid, {'private_cloud_sync_enabled': True}, firestore_client=plane.client)
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client) == {'scope_verified': 1}
+
+    clock = [intent.get('changed_at') + late_intents.DELAY + timedelta(seconds=10)]
+    monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
+    ref = plane.client.collection(f'{namespace}_jobs').document(segment)
+    original_delete = late_sweeps.delete_batch_object
+
+    def check_before_delete(*args, **kwargs):
+        assert receipt.get().get('erasure_requested') is True
+        if initial_state == 'staged':
+            assert not ref.get().exists
+            binding = ProjectionBinding(plane.uid, 'bp_late_admission', 'late-admission', (segment,))
+            with pytest.raises(ValueError, match='audio staging reservation missing or reclaimed'):
+                admit(
+                    store,
+                    [job],
+                    binding,
+                    now,
+                    namespace=namespace,
+                    require_artifacts=True,
+                    policy=BatchUnitPolicy(batch_enabled=True),
+                )
+            return original_delete(*args, **kwargs)
+        row = ref.get().to_dict()
+        if variant in {'replacement', 'different-generation'}:
+            assert row['state'] == 'ready' and row['audio_uri'] == active_uri
+            return original_delete(*args, **kwargs)
+        assert row['state'] == 'privacy_blocked' and not row['merge_pending']
+        assert not row['token'] and not row['lease_until']
+        if lease:
+            # Even a holder acting with a still-current clock can't publish.
+            assert not scheduler.complete(WorkResult(segment, 'gs://synthetic/out'), lease.token, now + 2)
+        return original_delete(*args, **kwargs)
+
+    monkeypatch.setattr(late_sweeps, 'delete_batch_object', check_before_delete)
+    for _ in range(12):
+        late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.client)
+        if not intent.reference.get().exists:
+            break
+        clock[0] += late_sweeps.PAGE_RETRY
+    assert not intent.reference.get().exists and not receipt.get().exists and not blob.exists()
+    if initial_state == 'staged':
+        assert not ref.get().exists
+        return
+    if variant == 'replacement':
+        assert replacement.exists()
+    if variant in {'replacement', 'different-generation'}:
+        row = ref.get().to_dict()
+        assert row['state'] == 'ready' and row['audio_uri'] == active_uri and 'audio_erased_at' not in row
+        return
+    assert ref.get().get('audio_erased_at') is not None
+
+    # A fresh scheduler and a repeated attempt against the same input cannot
+    # resurrect it. The neighboring ready jobs still drain in their order.
+    scheduler = Scheduler(store)
+    scheduler.recover(clock[0].timestamp() + 180)
+    if restore:
+        assert not scheduler.enqueue(job, clock[0].timestamp() + 180)
+    expected = ['before', 'after'] if initial_state == 'ready' else ['after']
+    assert [entry.item.segment_id for entry in scheduler.pull(clock[0].timestamp() + 180, 2)] == expected
+    assert not plane.client.collection(f'{namespace}_results').document(segment).get().exists
+
+    intake_id = 'bp_erased_audio'
+    plane.client.collection(f'{namespace}_intakes').document(intake_id).set(
+        {'owner_id': plane.uid, 'content_id': 'synthetic-content', 'segment_ids': [segment]}
+    )
+    with pytest.raises(BatchPrivacyBlocked, match='recording_privacy_changed'):
+        intake.durable_status(store, plane.uid, intake_id, poll=True)
+
+
+@pytest.mark.parametrize(
     'path', ['same-commit-restore', 'later-restore', 'history-unreadable', 'history-transient', 'unverified-retry']
 )
 def test_account_recording_erasures_require_a_denial_at_the_policy_commit(plane, monkeypatch, tmp_path, path):
@@ -2198,10 +2353,10 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
     pending_audits.clear()
 
     ref.set(row)
-    shadow = cache.TOKENLESS_SHADOW.labels('lease', 'match')
+    shadow = cache.tokenless_shadow_counter('lease', 'match')
     before = shadow._value.get()
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100,"bpp_tokenless_write_shadow":100}')
-    probe_shadow = cache.TOKENLESS_SHADOW.labels('probe', 'match')._value
+    probe_shadow = cache.tokenless_shadow_counter('probe', 'match')._value
     before_probe = probe_shadow.get()
     assert store.run(lambda tx: tx._probe_write_privacy(plane.uid, ('source',), 0)) == 0
     assert probe_shadow.get() == before_probe + 1

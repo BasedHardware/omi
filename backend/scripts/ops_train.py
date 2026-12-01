@@ -675,6 +675,9 @@ def main(argv: Sequence[str] | None = None, *, gcloud: Gcloud | None = None, ops
         render = sub.add_parser(name)
         render.add_argument('--env', choices=ENVIRONMENTS, required=True)
         render.add_argument('--service', required=True)
+    queue_flags = sub.add_parser('render-queue-flags')
+    queue_flags.add_argument('--env', choices=ENVIRONMENTS, required=True)
+    queue_flags.add_argument('--queue', required=True)
     args = parser.parse_args(argv)
 
     try:
@@ -684,6 +687,12 @@ def main(argv: Sequence[str] | None = None, *, gcloud: Gcloud | None = None, ops
                 print(f'{environment}: ok ({len(spec.services)} services, {len(spec.queues)} queues)')
             return EXIT_OK
         spec = load_ops(args.env, ops_dir)
+        if args.command == 'render-queue-flags':
+            queue = next((item for item in spec.queues if item.name == args.queue and item.enabled), None)
+            if queue is None:
+                raise OpsError(f'{args.queue}: no enabled queue declaration in {spec.environment}')
+            print(' '.join(_queue_flags(queue, list(queue.fields))))
+            return EXIT_OK
         if args.command == 'render-env':
             for line in render_env(spec, args.service):
                 print(line)

@@ -595,11 +595,11 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     'BATCH_VENDOR_OVERFLOW_ENABLED': ('B', 'ops_kill, on unless false; false never moves a capable unit off GPU'),
     'BATCH_VENDOR_OVERFLOW_PRIORITIES': (
         'B',
-        'vendor overflow priorities fresh|recent|deep; default fresh, always included',
+        'backend-sync immediate overflow priorities fresh|recent|deep; default fresh, always included',
     ),
     'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS': (
         'B',
-        'per-priority GPU backlog age that starts overflow (stops at half); 1200',
+        'GPU wait after which a unit may move to a free vendor slot, any priority; 1200',
     ),
     'BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS': (
         'B',
@@ -645,5 +645,9 @@ METRIC_OVERFLOW_AUDIO: Final = 'omi_batch_pipeline_vendor_overflow_audio_seconds
 METRIC_SHORT_SPEECH_SKIPPED_AUDIO: Final = (
     'omi_batch_pipeline_vendor_short_speech_skipped_audio_seconds_total'  # {provider}
 )
+# Units the overflow pump moved from the GPU ring to a vendor slot after waiting past the threshold.
+METRIC_OVERFLOW_DIVERTED: Final = 'omi_batch_pipeline_vendor_overflow_diverted_total'  # {provider, priority}
+# Provider-stage deliveries that found every candidate vendor at its in-flight bound and waited.
+METRIC_SLOT_WAITS: Final = 'omi_batch_pipeline_vendor_slot_waits_total'  # {provider}
 BREAKER_STATES: Final[frozenset[str]] = frozenset({'closed', 'degraded', 'open', 'half_open'})
 LATE_RESULT_OUTCOMES: Final[frozenset[str]] = frozenset({'ignored', 'reconciled'})

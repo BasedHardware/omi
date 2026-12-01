@@ -42,8 +42,12 @@ class _InertDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get havingNewFirmware => false;
 
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
   @override
-  BtDevice? get pairedDevice => null;
+  BtDevice? get pairedDevice => BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
+  @override
+  bool get hasRememberedDevice => true;
 
   @override
   bool get isConnected => false;

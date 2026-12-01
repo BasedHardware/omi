@@ -12591,6 +12591,18 @@
       },
       "CreateCheckoutRequest": {
         "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
           "price_id": {
             "maxLength": 255,
             "minLength": 1,
@@ -55669,7 +55681,7 @@
             "description": "Conversation processing failed"
           },
           "502": {
-            "description": "The selected app produced no summary (detail code app_result_failed)"
+            "description": "The selected app produced no summary (detail code app_result_failed with failure_class empty_context or empty_model_output)"
           },
           "503": {
             "content": {
@@ -70796,6 +70808,22 @@
           },
           {
             "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -70883,6 +70911,22 @@
             "schema": {
               "title": "X-App-Platform",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
             }
           },
           {
@@ -89718,6 +89762,22 @@
           },
           {
             "in": "header",
+            "name": "X-Omi-Storefront-Region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Storefront-Region"
+            }
+          },
+          {
+            "in": "header",
             "name": "authorization",
             "required": false,
             "schema": {
@@ -90195,6 +90255,22 @@
               ],
               "description": "Original batch job for an exact custody repair bundle",
               "title": "Repair Job Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Id"
             }
           },
           {

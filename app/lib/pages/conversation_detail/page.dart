@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -25,6 +26,7 @@ import 'package:omi/pages/conversation_detail/widgets/outline_menu_icon.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/pages/episodes/live_preview_setup_row.dart';
 import 'package:omi/pages/episodes/live_transcript_view.dart' show LivePreviewTail;
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
@@ -1779,8 +1781,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           capture?.verifiedLiveServerRecordingId,
         ));
     final capture = context.read<CaptureProvider?>();
+    final needsPreviewSetup = context.select<CaptureProvider?, bool>((c) => c?.livePreviewNeedsSetup ?? false);
     context.select<ConversationsV3Provider?, bool>((provider) => provider?.v3 ?? false);
-    if (ReliabilityExperiments.enabled('instant_live_text') ||
+    if (needsPreviewSetup ||
+        ReliabilityExperiments.enabled('instant_live_text') ||
         ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
       // The device stamp arrives on the live read; rebuild when it does.
       context.select<ConversationsV3Provider?, (String?, String?)>(
@@ -1832,6 +1836,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
             // the reader opened this one. Report only this page's own failure, and retry only it.
             final failedId = detailProvider.lastFailedReprocessConversationId;
             if (failedId == null || failedId != detailProvider.conversationOrNull?.id) break;
+            final failure = detailProvider.summaryFailure;
+            if (failure != null && failure.kind == SummaryFailureKind.providerAccount) {
+              OmiFeedback.error(context, failure.providerAccountMessage(context.l10n));
+              break;
+            }
             final appId = detailProvider.lastFailedReprocessAppId;
             OmiFeedback.error(
               context,
@@ -1918,6 +1927,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
                     ConversationDetailHeader(onOpenRecordings: _openRecordings, ended: _endKeepsPage),
+                    if (Platform.isIOS && needsPreviewSetup && capture != null && !_endKeepsPage && !_liveEndRequested)
+                      LivePreviewSetupRow(active: _showsOpenConversationThisPhoneFeeds(conversation, capture)),
                     if (conversation.processingDeferred)
                       const Padding(padding: EdgeInsets.all(OmiSpacing.xs), child: ProcessingDeferredMarker()),
                     // Only a page that replaced the Listening layout animates its tabs in; any
@@ -2032,7 +2043,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               if (MediaQuery.of(context).viewInsets.bottom == 0 && hasBar)
                 _DetailBarBackdrop(
                     barBottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
-                    soft: ExperimentalDesign.of(context)),
+                    soft: ExperimentalDesign.of(context),
+                    playback: selectedTab == ConversationTab.transcript && conversation.hasAudio()
+                        ? _playbackController
+                        : null),
               if (MediaQuery.of(context).viewInsets.bottom == 0)
                 Positioned(
                   // Stable key so the body Stack's collection-`if` diff matches
@@ -2134,7 +2148,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 /// Solid page colour from the screen edge up through the floating bar, fading out above it. Paint
 /// only; a [Stack] child placed before the bar.
 class _DetailBarBackdrop extends StatelessWidget {
-  const _DetailBarBackdrop({required this.barBottom, this.soft = false});
+  const _DetailBarBackdrop({required this.barBottom, this.soft = false, this.playback});
+
+  /// The Transcript tab's player: while audio plays the bar grows to two rows, and the fade reaches
+  /// up past it over the bar's own animation. The solid part stays at the one-row height, so text
+  /// beside the taller bar softens rather than disappearing.
+  final ConversationPlaybackController? playback;
 
   /// Under a glass bar: the text fades out towards the bar over a longer run and is never fully
   /// covered, so the bar has something behind it and no sharp line of text at its edge.
@@ -2148,8 +2167,24 @@ class _DetailBarBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final playback = this.playback;
+    if (playback == null) return _backdrop(0);
+    return ListenableBuilder(
+      listenable: playback,
+      builder: (context, _) => TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: playback.playerExpanded ? kDetailPlayerExpandedExtra : 0),
+        duration: OmiMotion.of(context).standard,
+        curve: OmiMotion.standardCurve,
+        builder: (context, raised, _) => _backdrop(raised),
+      ),
+    );
+  }
+
+  Widget _backdrop(double raised) {
     final fade = soft ? 72.0 : _fade;
-    final height = barBottom + _barHeight + fade;
+    final height = barBottom + _barHeight + raised + fade;
+    // The fade spans [raised] too: only the one-row bar's height is solid page colour.
+    final fadeEnd = (fade + raised) / height;
     final page = OmiColors.surface0;
     return Positioned(
       key: const ValueKey('detail_bar_backdrop'),
@@ -2163,7 +2198,7 @@ class _DetailBarBackdrop extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: [0, fade / height, 1],
+              stops: [0, fadeEnd, 1],
               colors: soft
                   ? [page.withValues(alpha: 0), page.withValues(alpha: 0.7), page.withValues(alpha: 0.9)]
                   : [page.withValues(alpha: 0), page, page],

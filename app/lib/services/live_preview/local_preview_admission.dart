@@ -31,9 +31,13 @@ class AudioTapListeners {
 /// One pendant frame bound for the socket: its payload and, when the safety WAL
 /// positioned it, the evidence frame that carries the same bytes.
 class HeldPendantFrame {
-  const HeldPendantFrame(this.payload, [this.positioned, this.walAccepted = false, this.capturedAt]);
+  const HeldPendantFrame(this.payload, [this.positioned, this.walAccepted = false, this.capturedAt, this.packetIndex]);
 
   final List<int> payload;
+
+  /// The pendant's 16-bit transport index for this frame, when it came from one BLE packet. An End
+  /// checkpoint follows the frame that carries its closing index onto the socket.
+  final int? packetIndex;
   final WalFrame? positioned;
 
   /// When capture saw the frame (journal timestamps if it must be preserved).
@@ -186,6 +190,9 @@ class LocalPreviewAdmission {
   final List<HeldPendantFrame> _held = [];
   int get heldFramesForTesting => _held.length;
 
+  /// Frames are waiting for this socket's first answer.
+  bool get holdsFrames => _held.isNotEmpty;
+
   LivePreviewController? preview;
   bool admitted = false;
 
@@ -238,7 +245,13 @@ class LocalPreviewAdmission {
 
   void _report(LocalPreviewVerdictOutcome outcome) {
     final declaredAt = _socketDeclaredAt;
-    if (declaredAt == null) return; // Not a declaring socket, or already reported.
+    if (declaredAt == null) {
+      // Not a declaring socket, or already reported. A socket held only for its mode (awaitMode)
+      // counted its held frames too; they must not reach the next declaring socket's report.
+      _firstHeldAt = null;
+      _heldThisSocket = 0;
+      return;
+    }
     _socketDeclaredAt = null;
     final at = now();
     int ms(DateTime from) => at.difference(from).inMilliseconds.clamp(0, 1 << 31);
@@ -265,14 +278,12 @@ class LocalPreviewAdmission {
   BleAudioCodec pendantCodec = BleAudioCodec.opus;
 
   /// Wires [live] to both taps. Returns the matching teardown.
-  void Function() install(LivePreviewController live, AudioTapListeners device, AudioTapListeners phone) {
+  void Function() install(LivePreviewController live, AudioTapListeners device) {
     preview = live;
     void onPendant(List<int> packet) => live.onPendantPacket(packet, pendantCodec);
     device.add(onPendant);
-    phone.add(live.onPhonePcm);
     return () {
       device.remove(onPendant);
-      phone.remove(live.onPhonePcm);
       if (identical(preview, live)) preview = null;
       live.dispose();
     };
@@ -291,15 +302,23 @@ class LocalPreviewAdmission {
   /// Frames still held from an unresolved earlier socket carry over and are
   /// resolved against this socket's verdict; a socket that did not ask is a
   /// refusal, so they are [send] to it now, before any newer frame.
-  void socketPublished({required bool declared, required void Function(HeldPendantFrame frame) send}) {
+  ///
+  /// [awaitMode] (reliability experiment one_capture_transport): a socket that did not ask is held the
+  /// same way until the server's first answer, because that answer also says whether the socket's audio
+  /// is recognised live. It stays refused for the preview and reports no verdict.
+  void socketPublished({
+    required bool declared,
+    required void Function(HeldPendantFrame frame) send,
+    bool awaitMode = false,
+  }) {
     if (admitted) _set(false);
     _report(LocalPreviewVerdictOutcome.socketClosed); // An unsettled predecessor.
     _cancelDeadline();
     _refusedForSocket = !declared;
     _socketSend = send;
-    if (declared) {
+    if (declared || awaitMode) {
       _verdictPendingSince = now();
-      _socketDeclaredAt = _verdictPendingSince;
+      if (declared) _socketDeclaredAt = _verdictPendingSince;
       _deadline = _schedule(verdictHold, () {
         _deadline = null;
         if (_verdictPendingSince != null) _latchTimeout(_socketSend);

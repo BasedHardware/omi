@@ -767,6 +767,10 @@ class _HarnessBle implements CaptureBleListeners {
 
 /// Hardware boundaries only; Home still renders its production capture widget.
 class _NoDevice extends ChangeNotifier implements DeviceProvider {
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   @override
   bool get havingNewFirmware => false;
   @override

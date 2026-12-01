@@ -202,6 +202,21 @@ def entries():
             body_digest='293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
         ),
         DriverEntry(
+            'database.batch_pipeline_store.aged_ready',
+            domains={'namespace': namespaces},
+            neutrals={
+                'now': (1.0, 'due-clock bound operand only'),
+                'limit': (100, 'bounded page size only'),
+            },
+        ),
+        CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.aged_ready',
+            covered_by=('database.batch_pipeline_store.aged_ready',),
+            reason='thin adapter forwards the client, namespace, cutoff and page bound',
+            expect_observed=False,
+            body_digest='62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
+        ),
+        DriverEntry(
             'utils.batch_pipeline.redrive_scope.owner_jobs',
             base={'collection': ref_collection('batch_pipeline_prod_jobs'), 'uid': 'synthetic-owner'},
             neutrals={
@@ -307,6 +322,14 @@ def entries():
                 'after_id': [None, 'held-09'],
             },
             neutrals={'limit': (10, 'bounded page size')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates',
+            domains={'namespace': namespaces, 'after': [None, {'at': 1.0, 'id': 'held-09'}]},
+            neutrals={
+                'since': (1.0, 'admission-time lower bound operand only'),
+                'limit': (10, 'bounded page size'),
+            },
         ),
         DriverEntry(
             'utils.batch_pipeline.parked_sweep.parked_page',

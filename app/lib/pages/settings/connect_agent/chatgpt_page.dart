@@ -59,7 +59,7 @@ class _ChatGptPageState extends State<ChatGptPage> {
         children: [
           Row(
             children: [
-              const AgentMonogram('GPT', size: 56),
+              AgentLogo(AgentLogos.chatGpt, size: 56),
               const SizedBox(width: OmiSpacing.md),
               Expanded(
                 child: Column(

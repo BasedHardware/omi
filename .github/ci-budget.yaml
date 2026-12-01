@@ -68,13 +68,13 @@
       "display_name": "Backend emulator proofs",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day-plus-provisional-replay-path-forecast",
-      "expected_runs_per_day": 64,
+      "expected_runs_per_day": 65,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Retain the existing standard Linux runner and 18 expected daily runs; allow one extra p50 minute above the prior three for 26 summary recovery/expiry checks (11 seconds locally) and their test imports. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). WP1 replay forecasts one additional PR run/day for widened replay/batch-owner paths (19 to 20 total, including the unchanged one nightly call), adding 4 Linux runner-minutes/day within existing caps. This incremental frequency is provisional, not a production measurement. Pushes to main matching the new replay paths provisionally add at most one run per merged PR touching those paths, at the same 4-minute p50 on the same standard Linux runner and within the existing caps; this push forecast is unmeasured. Retain the existing 4-minute p50 target and standard runner; the new five-test emulator proof took 50.40 seconds locally (28.27 seconds in the scoped native-contention case). The job timeout and global caps are unchanged; terminal CI durations/frequency remain unmeasured for this new path coverage. L1 custody/nojob and lifecycle path coverage provisionally adds one PR run/day (20 to 21 total, with the existing one nightly call unchanged), or 4 Linux runner-minutes/day within existing caps. The existing lifecycle-services install step supports these proofs; retain the 4-minute p50 target and standard runner pending terminal CI measurements. M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises p50 from 4 to 6 minutes for its two new emulator proofs and test imports. SCA-3176 forecasts one additional daily invocation for LLM gateway paths and their direct emulator test, adding six Linux runner-minutes/day at the existing p50. The seven focused proofs took 3.54 seconds locally; CI frequency and timing remain provisional. 2026-11-25 #26303 path-filter audit (after #23919): the PR/push paths now cover the static import closure of every proof in run-emulator-proofs.sh (979 of 1878 reached files, including 31 of the proofs' own test files, were outside the old filter), so the job runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+246 PR Linux minutes/day). SCA-4737 provisionally budgets one additional daily PR run for changes limited to the age-gate unpark paths (63 to 64 total runs including one nightly call), adding six Linux runner-minutes/day at the existing p50.",
+      "rationale": "Retain the existing standard Linux runner and 18 expected daily runs; allow one extra p50 minute above the prior three for 26 summary recovery/expiry checks (11 seconds locally) and their test imports. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). WP1 replay forecasts one additional PR run/day for widened replay/batch-owner paths (19 to 20 total, including the unchanged one nightly call), adding 4 Linux runner-minutes/day within existing caps. This incremental frequency is provisional, not a production measurement. Pushes to main matching the new replay paths provisionally add at most one run per merged PR touching those paths, at the same 4-minute p50 on the same standard Linux runner and within the existing caps; this push forecast is unmeasured. Retain the existing 4-minute p50 target and standard runner; the new five-test emulator proof took 50.40 seconds locally (28.27 seconds in the scoped native-contention case). The job timeout and global caps are unchanged; terminal CI durations/frequency remain unmeasured for this new path coverage. L1 custody/nojob and lifecycle path coverage provisionally adds one PR run/day (20 to 21 total, with the existing one nightly call unchanged), or 4 Linux runner-minutes/day within existing caps. The existing lifecycle-services install step supports these proofs; retain the 4-minute p50 target and standard runner pending terminal CI measurements. M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises p50 from 4 to 6 minutes for its two new emulator proofs and test imports. SCA-3176 forecasts one additional daily invocation for LLM gateway paths and their direct emulator test, adding six Linux runner-minutes/day at the existing p50. The seven focused proofs took 3.54 seconds locally; CI frequency and timing remain provisional. 2026-11-25 #26303 path-filter audit (after #23919): the PR/push paths now cover the static import closure of every proof in run-emulator-proofs.sh (979 of 1878 reached files, including 31 of the proofs' own test files, were outside the old filter), so the job runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+246 PR Linux minutes/day). SCA-4737 provisionally budgets one additional daily PR run for changes limited to the age-gate unpark paths (63 to 64 total runs including one nightly call), adding six Linux runner-minutes/day at the existing p50. 2026-12-01 push-wakes whole chain: one more proof in the same job (worker and two writing instances as separate processes on the emulator and the existing redis-server, about one minute compressed); one more forecast run a day for changes limited to the new harness paths (backend/testing/batch_push_chain/**, its test file). The sampled p50 is left as it is until the next reseed measures the added minute. No new runner, matrix or timeout.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1146,13 +1146,13 @@
       "budget_p50_minutes": 7,
       "display_name": "deploy",
       "expected_runs_class": "estimated-non-pr-push-day",
-      "expected_runs_per_day": 1,
+      "expected_runs_per_day": 1.1,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-763 budgets two additional minutes above the prior five-minute p50 for digest-bound Linux image admission, network-disabled synthetic checks and exact-candidate helper GETs before promotion. Forecast remains one non-PR path-matched deployment/day; new probe-script triggers are included in that estimate and the app concurrency group is unchanged.",
+      "rationale": "SCA-763 budgets two additional minutes above the prior five-minute p50 for digest-bound Linux image admission, network-disabled synthetic checks and exact-candidate helper GETs before promotion. SCA-2471 adds the low-churn app_candidate_probe helper verify_desktop_backend_image_lineage.py to the push path filter so a helper-only fix redeploys the app; the forecast moves from one to 1.1 non-PR path-matched deployments/day for that extra trigger opportunity, with the same p50, runner and app concurrency group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1813,7 +1813,7 @@
       "matrix_size": 1,
       "needs": "plan_pr_indexes",
       "owner": "CI maintainers",
-      "rationale": "2026-10-29 wifidx: replaces the two PR prebuild jobs (prebuild_pr_prod_indexes + prebuild_pr_development_indexes, 2+2 minutes at the same 2 runs/day class), which have failed at Google Auth on every eligible PR since the 10-22 WIF tightening restricted both deploy pools to refs/heads/main. Read-only dry-run against prod with a dedicated index-reader identity: same trusted-main steps as the writer, one gcloud index list instead of provisioning in two projects. Same frequency and a 2-minute ceiling under the old pair's combined budget.",
+      "rationale": "SCA-2225: credential-free local add-only validation using trusted main controls and candidate declarations as data. contents: read only; no GCP authentication, gcloud calls, production reads or schema writes. The 2/day frequency is a planning sentinel, not observed demand or a schedule; the 2-minute budget covers local validation only. Production readiness remains pending a separately approved dispatch and source-pinned readiness proof.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1842,14 +1842,14 @@
     "gcp_firestore_indexes.yml/reconcile_composite_indexes": {
       "budget_p50_minutes": 5,
       "display_name": "reconcile_composite_indexes",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.1,
-      "if": "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event.inputs.operation == 'composite-indexes')",
+      "expected_runs_class": "non-pr-manual-planning-sentinel",
+      "expected_runs_per_day": 0.2,
+      "if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'composite-indexes'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. The workflow-level budget validator requires a positive PR sentinel for every job once a PR trigger exists; 0.1/day conservatively accounts for these skipped jobs.",
+      "rationale": "Explicit typed-confirmed dispatch only; production push is local validation outside writer concurrency (SCA-2225 run 43613610960). Same create-only reconcile/readiness operations and timeout; no added schema cadence. Manual dev uses the automatic dev writer lock. Inventory-only planning sentinel 0.2/day accounts for both manual environment paths, not measured demand or a new dispatch schedule; production automatic writes are removed.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1886,6 +1886,24 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. The workflow-level budget validator requires a positive PR sentinel for every job once a PR trigger exists; 0.1/day conservatively accounts for these skipped jobs.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_firestore_indexes.yml/validate_merged_prod_indexes": {
+      "budget_p50_minutes": 5,
+      "display_name": "validate_merged_prod_indexes",
+      "expected_runs_class": "non-pr-or-unsampled",
+      "expected_runs_per_day": 0.1,
+      "if": "github.ref == 'refs/heads/main' && github.event_name == 'push'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release system owner (SCA-2225)",
+      "rationale": "Local manifest validation and explicit pending owner/deadline replace the production push writer that blocked pinned reconcile run 43613610960; zero GCP calls, no cloud credentials or schema lock. This job has no pull-request path. The 0.1/day entry is the positive sentinel required by the workflow-level budget validator.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2092,7 +2110,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_plugins.yml/deploy": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -2101,7 +2119,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Allow one extra minute for full Git history, registry digest lookup and Cloud Run readback in the manual prod lane. No PR runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3344,24 +3362,6 @@
       },
       "runs_on": "windows-latest"
     },
-    "reid_onboarding_vercel.yml/deploy": {
-      "budget_p50_minutes": 8,
-      "display_name": "Build web and deploy",
-      "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "kodjima33",
-      "rationale": "Flutter SDK setup plus a release web build of a small prototype and one Vercel CLI upload; runs only on main pushes touching the prototype, roughly a few times a month",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "release-eligibility.yml/release-eligibility": {
       "budget_p50_minutes": 7,
       "display_name": "Release Eligibility",
@@ -3852,7 +3852,7 @@
     "backend-emulator-proofs.yml": {
       "name": "Backend Emulator Proofs",
       "owner": "CI maintainers",
-      "rationale": "Run canonical-memory and task recovery proofs when their production owners, runner or direct emulator tests change; the two task-test paths close the unexecuted recovery/expiry guard gap. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. WP1 replay adds the admission harness, its emulator tests and production input owners to the existing path filters so record-lane changes run the same offline proof; no new workflow, runner or matrix is added. L1 adds the custody-append/nojob emulator tests and lifecycle simulation/property paths to PR and main-push filters, with the existing lifecycle-services install step supplying redis-server, ffmpeg and libopus0; the job forecast explicitly includes one additional daily PR run. SCA-3176 covers the keyed LLM gateway protocol and its direct Firestore proof on PRs and main pushes, with no new runner, matrix or timeout. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). SCA-4737 adds the age-gate unpark emulator test and operator script to the pull request and main-push filters so changes limited to either file run the proofs. Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entries; no runner, matrix or command change.",
+      "rationale": "Run canonical-memory and task recovery proofs when their production owners, runner or direct emulator tests change; the two task-test paths close the unexecuted recovery/expiry guard gap. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. WP1 replay adds the admission harness, its emulator tests and production input owners to the existing path filters so record-lane changes run the same offline proof; no new workflow, runner or matrix is added. L1 adds the custody-append/nojob emulator tests and lifecycle simulation/property paths to PR and main-push filters, with the existing lifecycle-services install step supplying redis-server, ffmpeg and libopus0; the job forecast explicitly includes one additional daily PR run. SCA-3176 covers the keyed LLM gateway protocol and its direct Firestore proof on PRs and main pushes, with no new runner, matrix or timeout. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). SCA-4737 adds the age-gate unpark emulator test and operator script to the pull request and main-push filters so changes limited to either file run the proofs. Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entries; no runner, matrix or command change. 2026-12-01: the push-wakes whole-chain proof joins run-emulator-proofs.sh; its harness directory and test file are added to the pull request and main-push filters so a change limited to them runs the proofs. No runner, matrix or timeout change.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -3912,6 +3912,7 @@
             "backend/scripts/reconcile_batch_projection_ghost_holds.py",
             "backend/services/*.py",
             "backend/services/users/**",
+            "backend/testing/batch_push_chain/**",
             "backend/testing/firestore_read_budget.py",
             "backend/testing/listen_pusher_stack/**",
             "backend/testing/outbox_sim.py",
@@ -3928,6 +3929,7 @@
             "backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py",
             "backend/tests/integration/test_batch_projection_ghost_holds_firestore.py",
             "backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py",
+            "backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py",
             "backend/tests/integration/test_conversation_batch_purge_emulator.py",
             "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
             "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
@@ -4053,6 +4055,7 @@
             "backend/scripts/reconcile_batch_projection_ghost_holds.py",
             "backend/services/*.py",
             "backend/services/users/**",
+            "backend/testing/batch_push_chain/**",
             "backend/testing/firestore_read_budget.py",
             "backend/testing/listen_pusher_stack/**",
             "backend/testing/outbox_sim.py",
@@ -4069,6 +4072,7 @@
             "backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py",
             "backend/tests/integration/test_batch_projection_ghost_holds_firestore.py",
             "backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py",
+            "backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py",
             "backend/tests/integration/test_conversation_batch_purge_emulator.py",
             "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
             "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
@@ -5107,7 +5111,7 @@
     "gcp_app.yml": {
       "name": "Deploy App to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "The app follows the frontend's main/development auto-deploy pattern for app, shared-package, and public-build configuration changes. The no-traffic candidate, browser smoke, and automatic rollback pipeline addresses the 2026-09-29 rejected-production-deploy concern; expect one path-matched main/development push run per day, outside the PR run budget. SCA-763 adds an approved ancestor product-source input and two app-only probe script paths; the exact Linux candidate gate now precedes promotion, with the same app/environment concurrency and no new PR trigger.",
+      "rationale": "The app follows the frontend's main/development auto-deploy pattern for app, shared-package, and public-build configuration changes. The no-traffic candidate, browser smoke, and automatic rollback pipeline addresses the 2026-09-29 rejected-production-deploy concern; expect one path-matched main/development push run per day, outside the PR run budget. SCA-763 adds an approved ancestor product-source input and two app-only probe script paths; the exact Linux candidate gate now precedes promotion, with the same app/environment concurrency and no new PR trigger. SCA-2471 adds the probe's lineage helper path so a helper-only fix on main redeploys the app; no new event, branch or environment is added.",
       "triggers": {
         "push": {
           "branches": [
@@ -5129,6 +5133,7 @@
             ".github/scripts/smoke_public_build_browser.py",
             ".github/scripts/public_build_acceptance_route.py",
             ".github/scripts/app_candidate_probe.py",
+            ".github/scripts/verify_desktop_backend_image_lineage.py",
             ".github/scripts/app_candidate_probe_preload.ts",
             "backend/scripts/wait_cloud_run_candidate_readiness.py",
             "backend/scripts/resolve_cloud_run_tagged_url.py"
@@ -5914,7 +5919,7 @@
     "gcp_firestore_indexes.yml": {
       "name": "Reconcile Firestore Indexes",
       "owner": "CI maintainers",
-      "rationale": "P65 planned additive index PRs during review; since the 10-22 WIF tightening the deploy pools admit only refs/heads/main, so 2026-10-29 wifidx converts the PR lane to a read-only dry-run plan under a dedicated index-reader identity (check_pr_prod_indexes) and drops the dev prebuild job. Main/manual reconciliation and required prod approval remain unchanged. No new images or vendor calls.",
+      "rationale": "Pull requests plan additive index changes locally, and main pushes validate the production declarations locally and report pending reconciliation. Both checks run without cloud credentials or a schema writer lock. Production reconciliation runs only through confirmed manual dispatches under the shared production schema writer lock. Development push reconciliation uses its own writer lock.",
       "triggers": {
         "pull_request": {
           "branches": [
@@ -6324,13 +6329,13 @@
     "gcp_plugins.yml": {
       "name": "Deploy Plugins to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Manual dispatch takes independent workflow and source commit pins for prod candidate staging.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
             "branch": {
               "default": "main",
-              "description": "Branch to deploy from",
+              "description": "Development source branch (ignored for prod)",
               "required": "true"
             },
             "environment": {
@@ -6347,6 +6352,16 @@
               "default": "",
               "description": "Release version (optional)",
               "required": "false"
+            },
+            "source_sha": {
+              "description": "Prod only: full plugins source commit SHA on main",
+              "required": "false",
+              "type": "string"
+            },
+            "workflow_sha": {
+              "description": "Prod only: expected full workflow commit SHA at main dispatch",
+              "required": "false",
+              "type": "string"
             }
           }
         }
@@ -6990,23 +7005,6 @@
             }
           }
         }
-      }
-    },
-    "reid_onboarding_vercel.yml": {
-      "name": "Deploy Reid onboarding prototype to Vercel",
-      "owner": "kodjima33",
-      "rationale": "Publishes prototypes/device_first_onboarding to omi-reid-onboarding.vercel.app (the reid arm of the onboarding-variant flag) only when that path changes on main; Vercel cannot build Flutter",
-      "triggers": {
-        "push": {
-          "branches": [
-            "main"
-          ],
-          "paths": [
-            "prototypes/device_first_onboarding/**",
-            ".github/workflows/reid_onboarding_vercel.yml"
-          ]
-        },
-        "workflow_dispatch": ""
       }
     },
     "release-eligibility.yml": {

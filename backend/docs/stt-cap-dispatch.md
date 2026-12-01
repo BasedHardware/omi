@@ -420,7 +420,28 @@ exhausted acknowledgment; v2 adds `held_audio` to its durable result.
 
 Batch compute authorization checks current funded allowance. The worker calls
 that authority again after decode/VAD, before each ASR microbatch and immediately
-before the full-capture empty-ASR recovery dispatch. With enforcement on,
+before the full-capture empty-ASR recovery dispatch. With
+`worker.dispatchOverlapEnabled=true` in the worker chart (`BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED=true`) and
+`BATCH_ADMISSION_PARALLEL_CALLS=true`, a recheck spanning multiple capped
+calls can check independent owners together on the shared admission executor.
+A worker with multiple pump lanes and serial VAD can use a pending dispatch
+check to run voice detection for one already-admitted waiting unit. The unit
+must have a ready decode within the existing memory budget, be at most 30
+seconds long and still own its prepared attempt. The same model thread runs
+the VAD and synchronizes CUDA. The waiting flight reuses only its own VAD
+spans and still undergoes its own fresh dispatch check before ASR. Workers
+using packed segmentation skip the VAD overlap.
+
+The current microbatch waits for the actual decision. If any grant arrived
+during the borrowed VAD, a new policy request checks those leases after CUDA
+synchronizes. An earlier denial remains held. Each request uses the existing
+lease and segment reservation. Refreshes share the original dispatch deadline.
+Timeout holds the unapproved work and suppresses
+new dispatch requests until any expired in-flight wave drains. Observe the
+`dispatch_vad`, `dispatch_refresh` and `dispatch_admission` worker stages
+alongside completions per pod-minute, policy service latency and request rate,
+and allowance holds. The chart value defaults to false. Restoring it to false
+returns dispatch checks to their original serial behavior. With enforcement on,
 oversized recovery returns held work without spending a provider-failure attempt;
 the unflagged path retains main's empty-result/failure behavior. Oversized recovery
 does not reauthorize or record audio it never submits; accepted recovery counts actual

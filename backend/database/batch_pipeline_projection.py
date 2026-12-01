@@ -27,12 +27,8 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from config.server_batch import manual_end_marker_enabled
 from utils.conversations.v3 import metrics as v3_metrics, triggers as v3_triggers
 from utils.conversations.v3.live import (
-    FINISH_FIELDS,
     FINISH_RECORDING_FIELD,
     FINISH_SOURCE_FIELDS,
-    FINISH_WINDOW_FIELD,
-    active,
-    has_finish_content,
 )
 from utils.batch_pipeline.empty_transcription import EMPTY_OUTCOMES
 from database.batch_pipeline_policy import load_stage_policy
@@ -78,6 +74,7 @@ from database.batch_pipeline_projection_protocol import (
     binding_from_hint,
     normalized_binding,
 )
+from utils.batch_pipeline import tail_priority_metrics
 from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
 
 logger = logging.getLogger(__name__)
@@ -260,11 +257,13 @@ class ProjectionStore:
         self._mirror(binding)
         return receipt
 
-    def check(self, session):
+    def check(self, session, *, precheck=False):
         @firestore.transactional
         def read(transaction):
             session.prepare(
-                transaction, lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id)
+                transaction,
+                lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id),
+                precheck=precheck,
             )
 
         self.run(read, policy=session.policy)
@@ -452,7 +451,11 @@ class ProjectionStore:
                 session.job.get('record_notes_after_complete') is True
                 or session.ledger.get('record_notes_after_complete') is True
             )
-            if record_notes_eager_enabled() and (complete_notes or recent_native_record_notes(session.job, now)):
+            if (
+                not receipt.get('end_tail')
+                and record_notes_eager_enabled()
+                and (complete_notes or recent_native_record_notes(session.job, now))
+            ):
                 # One recording-wide dispatch is owned by complete(), after
                 # every sibling receipt is ready in that same transaction.
                 # A missing/held sibling must not strand this owner forever.
@@ -502,7 +505,8 @@ class ProjectionStore:
                 reprocess.key(binding.owner_id, output_id),
                 binding.owner_id,
                 {'conversation_id': output_id, 'language': language},
-                now + settle_seconds(),
+                now + (10 if receipt.get('end_tail') else settle_seconds()),
+                processing_hold_deadline=bool(receipt.get('end_tail')),
                 tx=_ClientTransaction(self.client, transaction),
                 now=now,
                 new_dispatch=self._backfill_dispatch if backfill else None,
@@ -716,6 +720,7 @@ class ProjectionStore:
         seconds = 0.0
         source = 'sync_backfill'
         source_deleted = False
+        sibling_jobs = []
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -741,6 +746,8 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
+            if len(binding.segment_ids) > 1:
+                sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
                 source = 'sync_fresh'
         ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
@@ -799,6 +806,7 @@ class ProjectionStore:
         return {
             'seconds': seconds,
             'source': source,
+            'tail_sibling_order': tail_priority_metrics.sibling_order(sibling_jobs),
             'updates': updates,
             'hour': f'{stamp.year}-{stamp.month:02d}-{stamp.day:02d}-{stamp.hour:02d}',
             'completed': ledger.get('status') == 'completed',
@@ -953,6 +961,25 @@ class ProjectionStore:
             # This is a job-wide decision after collecting every sibling/part.
             # A no-text receipt must suppress IDs from parts assigned earlier.
             source_deleted = any(receipt.get('disposition') == 'source_deleted' for receipt in receipts)
+            native_silent_finish = bool(
+                native_manual_candidate
+                and not (erased_count or terminal_empty_count)
+                and silent_count == len(binding.segment_ids)
+                and receipts
+                and all(
+                    receipt.get('conversation_id') in (None, target)
+                    and not any(
+                        receipt.get(key)
+                        for key in (
+                            'disposition',
+                            'privacy_reason',
+                            'size_rollover_outputs',
+                            'speech_seconds',
+                        )
+                    )
+                    for receipt in receipts
+                )
+            )
             native_manual_candidate = (
                 native_manual_candidate
                 and not (source_deleted or erased_count or terminal_empty_count)
@@ -962,6 +989,21 @@ class ProjectionStore:
             new, updated = (
                 ([], []) if zero_speech else self._visible(transaction, binding, receipts, rows_out=conversation_rows)
             )
+            if native_silent_finish:
+                # Silence produces no destination receipt. Re-read the sealed target and its deletion
+                # fence before binding the Finish to the same immutable upload revision.
+                try:
+                    session.guard(transaction, (target,))
+                except BatchPrivacyBlocked:
+                    native_silent_finish = False
+            if native_silent_finish:
+                target_ref = (
+                    self.client.collection('users')
+                    .document(binding.owner_id)
+                    .collection('conversations')
+                    .document(target)
+                )
+                conversation_rows[target] = {**(target_ref.get(transaction=transaction).to_dict() or {}), 'id': target}
             superseded_count = sum(receipt.get('disposition') == 'superseded' for receipt in receipts)
             deleted_output_count = sum(receipt.get('disposition') == 'output_deleted' for receipt in receipts)
             # Re-read canonical deletion fences before publishing any visible IDs.
@@ -1063,7 +1105,9 @@ class ProjectionStore:
                             recording_ref.get(transaction=transaction, field_paths=FINISH_SOURCE_FIELDS).to_dict() or {}
                         )
                     if silent or len(binding.segment_ids) > 1 or row.get(FINISH_RECORDING_FIELD):
-                        finish_update = self._v3_finish_update(transaction, collection, cid, row, silent, session, now)
+                        finish_update = native_finish.requested_finish_patch(
+                            transaction, collection, cid, row, silent, session, now
+                        )
                     if finish_update.get('v3_manual_end'):
                         finish_outcome = 'whole_record_consumed'
                     elif row.get('sync_merged_into'):
@@ -1193,11 +1237,13 @@ class ProjectionStore:
                 for ref, data in writes:
                     transaction.set(ref, data)
             if (
-                native_manual_candidate
+                (native_manual_candidate or native_silent_finish)
                 and target
                 and upload_revision is not None
-                and set(new + updated) == {target}
-                and seconds > 0
+                and (
+                    (set(new + updated) == {target} and seconds > 0)
+                    or (native_silent_finish and seconds == 0 and set(new + updated) <= {target})
+                )
             ):
                 ready_patch = native_finish.ready_patch(
                     conversation_rows.get(target) or {}, upload_revision, sealed_at, now
@@ -1268,6 +1314,18 @@ class ProjectionStore:
             else writing('usage_month_cache', binding.owner_id)
         ):
             result, changed, seconds = self.run(commit, policy=policy)
+        if completion_upload.get('end_checkpoint') and is_valid_completed_sync_content_result(result):
+            from utils.conversations.end_checkpoint_receipt import batch_completed
+
+            batch_completed(
+                dict(
+                    uid=binding.owner_id,
+                    target_conversation_id=binding.target_conversation_id,
+                    **completion_upload['end_checkpoint'],
+                ),
+                result,
+                result['total_segments'],
+            )
         # Only a first durable publication owns the upload sample. Observe it
         # before post-commit work that could fail and leave a replay to finish.
         observe_completion(
@@ -1291,6 +1349,9 @@ class ProjectionStore:
         if changed:
             # Before any notes wake: the woken callback's seal proof reads this stage.
             self._observe_transcription(binding, now, completion_accounting, result)
+            order = completion_accounting.get('tail_sibling_order')
+            if order and not completion_accounting.get('source_deleted'):
+                tail_priority_metrics.SIBLING_ORDER.labels(order).inc()
         if changed and native_manual_wakes:
             from utils.conversations.v3.triggers import wake_native_manual_ready
 
@@ -1309,54 +1370,6 @@ class ProjectionStore:
                 logger.info('event=batch_projection action=completion outcome=source_deleted')
             record_correctness('projection_completed', seconds=seconds)
         return result
-
-    def _v3_finish_update(self, transaction, collection, cid, row, silent, session, now):
-        window_id = row.get(FINISH_WINDOW_FIELD)
-        upload_revision = session.job.get('record_input_upload_revision')
-        if (
-            (not silent and row.get(native_finish.NATIVE_MANUAL_STOP))
-            or not (window_id or row.get(FINISH_RECORDING_FIELD))
-            or not row.get('v3_manual_end_requested')
-            or row.get('v3_manual_end')
-            or any(row.get(k) for k in ('record_audio_partial', 'record_upload_failed', 'is_locked'))
-            or row.get('data_protection_level') == 'private'
-            or (upload_revision is not None and upload_revision != row.get('record_upload_revision'))
-        ):
-            return {}
-        if row.get('sync_merged_into'):
-            # A redirect proves custody, but the survivor may contain speech beyond this recording's cut.
-            return {'v3_manual_end_requested': False} if row.get(FINISH_RECORDING_FIELD) is True else {}
-        if (
-            row.get('deleted')
-            or not row.get('recording')
-            or row.get('status') != 'completed'
-            or not row.get('finished_at')
-        ):
-            return {}
-        clock = datetime.fromtimestamp(now, timezone.utc)
-        if silent and not window_id:
-            if row.get('discarded') or not has_finish_content(row, {}, cid):
-                return {'v3_manual_end_requested': False}
-        elif silent:
-            window = (
-                collection.document(window_id).get(transaction=transaction, field_paths=FINISH_FIELDS).to_dict() or {}
-            )
-            if (
-                row.get('discarded')
-                or not active([window], clock)
-                or window.get('is_locked')
-                or row['finished_at'] < (window.get('finished_at') or row['finished_at'])
-                or cid not in (window.get('v3_recording_ids') or ())
-                or not has_finish_content(row, window, cid)
-            ):
-                return {'v3_manual_end_requested': False}
-        elif row.get('discarded') or not row.get('record_projection_revision'):
-            return {}
-        return {
-            'v3_manual_end': True,
-            'v3_pending': True,
-            'v3_pending_since': row.get('v3_pending_since') or clock,
-        }
 
     def _visible(
         self, transaction, binding: ProjectionBinding, receipts, *, source_deleted=False, rows_out=None

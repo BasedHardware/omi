@@ -343,6 +343,10 @@
     "policy": "storage",
     "reason": "Hydrates only verified transcript children under the owner and conversation of a committed manifest."
   },
+  "backend/database/transcript_part_retirement.py:collection": {
+    "policy": "storage",
+    "reason": "Retirement validates the marker path and rereads the owner-scoped parent and account erasure fence in its bounded deletion transaction."
+  },
   "backend/database/user_data_deletion.py:collection": {
     "policy": "storage",
     "reason": "Account erasure enumerates owner-scoped conversation references to purge speaker evidence children, including orphaned parents."
@@ -827,6 +831,10 @@
     "policy": "conversations",
     "reason": "Owner-scoped re-read of one claimed v3-derived conversation (claim requires v3_derived and not recording) for its conversation-created webhook payload."
   },
+  "backend/utils/conversations/v3/memory.py:collection_group": {
+    "policy": "operator",
+    "reason": "Scheduled memory redrive projects only pending-work and finalization ownership metadata. The owner-scoped memory claim checks current eligibility before reading content."
+  },
   "backend/utils/conversations/v3/service.py:collection_group": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -1034,5 +1042,9 @@
   "backend/utils/batch_pipeline/live.py:get_conversation": {
     "policy": "both",
     "reason": "Record admission's manual-finish first transcript re-reads one owner-scoped recording, decoded, to decide whether it still has no transcript before any provider call and again before the provisional write; recording-layer access by its capture owner."
+  },
+  "backend/utils/conversations/end_checkpoint.py:get_conversation": {
+    "policy": "both",
+    "reason": "End checkpoint finalization metadata: reads only whether the in-progress conversation already holds transcript segments, to choose which conversation a batch End waits on; no model or derived work."
   }
 }

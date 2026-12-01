@@ -86,6 +86,7 @@ on:
       - 'backend/scripts/reconcile_batch_projection_ghost_holds.py'
       - 'backend/services/*.py'
       - 'backend/services/users/**'
+      - 'backend/testing/batch_push_chain/**'
       - 'backend/testing/firestore_read_budget.py'
       - 'backend/testing/listen_pusher_stack/**'
       - 'backend/testing/outbox_sim.py'
@@ -102,6 +103,7 @@ on:
       - 'backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py'
       - 'backend/tests/integration/test_batch_projection_ghost_holds_firestore.py'
       - 'backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py'
+      - 'backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py'
       - 'backend/tests/integration/test_conversation_batch_purge_emulator.py'
       - 'backend/tests/integration/test_conversation_purge_coalescing_emulator.py'
       - 'backend/tests/integration/test_conversation_purge_mixed_version_emulator.py'
@@ -225,6 +227,7 @@ on:
       - 'backend/scripts/reconcile_batch_projection_ghost_holds.py'
       - 'backend/services/*.py'
       - 'backend/services/users/**'
+      - 'backend/testing/batch_push_chain/**'
       - 'backend/testing/firestore_read_budget.py'
       - 'backend/testing/listen_pusher_stack/**'
       - 'backend/testing/outbox_sim.py'
@@ -241,6 +244,7 @@ on:
       - 'backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py'
       - 'backend/tests/integration/test_batch_projection_ghost_holds_firestore.py'
       - 'backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py'
+      - 'backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py'
       - 'backend/tests/integration/test_conversation_batch_purge_emulator.py'
       - 'backend/tests/integration/test_conversation_purge_coalescing_emulator.py'
       - 'backend/tests/integration/test_conversation_purge_mixed_version_emulator.py'
@@ -318,7 +322,7 @@ jobs:
   emulator-proofs:
     name: Backend emulator proofs
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout code
@@ -352,7 +356,46 @@ jobs:
           uv pip sync pylock.toml --python .venv/bin/python
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: Identify runner audio package cache
+        id: lifecycle-image
+        run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native audio replay packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/native-audio-apt/*.deb
+          key: native-audio-apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.lifecycle-image.outputs.imageos }}-ffmpeg-libopus0
+
+      - name: Provision from existing package indexes
+        id: lifecycle-warm
+        timeout-minutes: 3
+        run: |
+          shopt -s nullglob
+          archives=("$HOME"/.cache/native-audio-apt/*.deb)
+          if (( ${#archives[@]} == 0 )); then exit 0; fi
+          # Resolve the full dependency set with apt. A stale image index or an
+          # incomplete cache falls through to the signed refresh below. Only the download is timed.
+          sudo cp -t /var/cache/apt/archives/ -- "${archives[@]}"
+          # Keep the signed image indexes and their source URI. Only choose another
+          # official mirror for the missing archives; APT checks SHA256 on download.
+          mirrorlist=/etc/apt/apt-mirrors.txt
+          if [[ -f "$mirrorlist" ]]; then
+            saved="$RUNNER_TEMP/lifecycle-apt-mirrors.orig"
+            cp "$mirrorlist" "$saved"
+            trap 'sudo cp "$saved" "$mirrorlist"' EXIT
+            {
+              printf '%s\tpriority:1\n' https://mirror.math.princeton.edu/pub/ubuntu/ https://mirror.arizona.edu/ubuntu/
+              sed -E 's/priority:[0-9]+/priority:10/' "$saved"
+            } | sudo tee "$mirrorlist" >/dev/null
+          fi
+          if sudo timeout --kill-after=5s 45s \
+            apt-get -o Acquire::ForceHash=SHA256 -o Acquire::Retries=0 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --download-only --no-install-recommends -y redis-server ffmpeg libopus0; then
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --no-download --no-install-recommends -y redis-server ffmpeg libopus0
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Refresh lifecycle package indexes
+        if: steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
@@ -381,15 +424,23 @@ jobs:
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
 
       - name: Download lifecycle packages
+        if: steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 4
         run: |
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --download-only -y redis-server ffmpeg libopus0
 
       - name: Install lifecycle local services
+        if: steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive \
             apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-download -y redis-server ffmpeg libopus0
+
+      - name: Verify lifecycle dependencies
+        run: |
+          redis-server --version
+          ffmpeg -version >/dev/null
+          python -c 'from ctypes import CDLL; CDLL("libopus.so.0")'
 
       - name: Install firebase-tools
         run: npm install -g firebase-tools@15

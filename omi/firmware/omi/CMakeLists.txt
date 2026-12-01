@@ -3,6 +3,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 enable_language(C ASM) # OPUS
 
 project(omi)
+zephyr_ld_options(-Wl,--wrap=nrfx_pdm_init)
 include(cmake/safe-mode-build.cmake)
 zephyr_linker_sources(SECTIONS src/safe_mode.ld)
 

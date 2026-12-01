@@ -7,7 +7,7 @@ import zlib
 from typing import Any
 
 from fastapi import HTTPException
-from database import conversations, action_items, users, candidates
+from database import conversations, action_items, users, candidates, transcript_multipart
 from utils.entity_pages import _facts, resolve_entity  # pyright: ignore[reportPrivateUsage]
 from utils.memory.canonical_memory_adapter import read_canonical_memory_item, memory_item_to_memorydb
 from utils.memory.memory_service import MemoryService
@@ -80,8 +80,9 @@ def search_hydration_unavailable(error):
     return not unavailable_is_transient(error)
 
 
+@transcript_multipart.bounded_read_attempt
 def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_available=False, budget=None):
-    """One owner-scoped record, at most one document read.
+    """One owner-scoped record. Multipart conversation speech may also read its child documents.
 
     With a request ``budget`` the read runs at its per-RPC timeout with no
     retry and is charged to it, so a blocked read stops the caller's sequence
@@ -107,11 +108,12 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
         if raw.get('is_locked'):
             raise HTTPException(423, 'Dream record locked')
         try:
-            conversations.decode_transcript_segments_verified(
-                uid,
-                copy.deepcopy(raw.get('transcript_segments') or []),
-                bool(raw.get('transcript_segments_compressed')),
-            )
+            with transcript_multipart.use_document_budget(budget):
+                conversations.decode_transcript_segments_verified(
+                    uid,
+                    copy.deepcopy(raw.get('transcript_segments') or []),
+                    bool(raw.get('transcript_segments_compressed')),
+                )
             privacy_kwargs: dict[str, Any] = {'read_budget': budget} if budget is not None else {}
             row = conversations.prepare_conversation_for_read(raw, uid, **privacy_kwargs)
             if row is None or not isinstance(row.get('transcript_segments', []), list):

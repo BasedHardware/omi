@@ -164,6 +164,8 @@ async def offer(store, artifacts, seed, *, arguments, context, language, policy,
         return None
     now = time.time() if now is None else now
     upload_context = arguments.get('intake_context') or {}
+    if upload_context.get('end_id'):
+        return None
     session = upload_context.get('recording_session_id')
     if not (
         arguments['conversation_id']
