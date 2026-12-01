@@ -10,8 +10,13 @@ from uuid import uuid4
 import zlib
 
 
-def _assignment_row(case, state, seed_document, encryption):
+def _assignment_row(case, state, seed_document, encryption, *, recent_end=None):
     row = seed_document({**case, 'document': case.get('document') or {}}, state.cid)
+    if recent_end is not None:
+        offset = recent_end - row['finished_at']
+        for field in ('created_at', 'started_at', 'finished_at', 'updated_at'):
+            if field in row:
+                row[field] += offset
     segments = row['transcript_segments']
     if case['name'] == 'unreadable-ciphertext-dead-letters':
         segments = seed_document({**case, 'document': {}}, state.cid)['transcript_segments']

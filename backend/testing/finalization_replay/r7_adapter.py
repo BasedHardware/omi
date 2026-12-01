@@ -27,7 +27,7 @@ SETTINGS = {
 }
 
 
-def candidate_lifecycle(cases, binary, database, key, backend, diag):
+def candidate_lifecycle(raw_cases, cases, binary, database, key, backend, diag):
     metrics = importlib.import_module('testing.finalization_replay.metrics')
     if 'database._client' in sys.modules:
         raise RuntimeError('Firestore meter must be installed before database imports')
@@ -41,11 +41,25 @@ def candidate_lifecycle(cases, binary, database, key, backend, diag):
         cleanup.callback(client.close)
         cleanup.callback(diag._clear, client)
         url = f'http://127.0.0.1:{server.server_port}'
-        states = diag._seed(client, cases, url)
-        for state in states:
+        state_module = importlib.import_module('testing.finalization_replay.state')
+        states = [state_module.CaseState(client, case) for case in cases]
+        if len({state.uid for state in states}) != len(states):
+            raise ValueError('each case needs its own replay uid')
+        for state, raw_case in zip(states, raw_cases, strict=True):
+            state.raw_case = raw_case
+            state.user.set(
+                {
+                    'data_protection_level': (raw_case.get('document') or {}).get('data_protection_level', 'standard'),
+                    'byok': {'active': bool(raw_case.get('own_key'))},
+                }
+            )
+            state.seed_app_catalog(url)
             state.replay_fence = state.case.get('delete_before_worker_read', False)
             state.replay_erase = state.case.get('erase_after', False)
             state.compare_full_derived_documents = True
+        seeded = state_module.seeded_token_hashes(client)
+        for state in states:
+            state.seeded_token_hashes = seeded
         with (
             patch.object(diag.store_fixtures, '_emulator_client', lambda: client),
             diag.replay_environment(diag._ReplayKey(key, client.project, url)),
@@ -64,7 +78,17 @@ def candidate_lifecycle(cases, binary, database, key, backend, diag):
                     raise RuntimeError('candidate automatic profile refresh is disabled')
                 with bridge.gateway_bridge(client, server, connect, connect_ex) as gateway:
                     return runtime.run_cases(
-                        states, 'go', binary, database, key, backend, server, client, url, bridge=gateway
+                        states,
+                        'go',
+                        binary,
+                        database,
+                        key,
+                        backend,
+                        server,
+                        client,
+                        url,
+                        bridge=gateway,
+                        held_transport=(connect, connect_ex),
                     )
 
 
@@ -84,11 +108,20 @@ def run_child(backend, side, phase, binary):
             result = assignment['measure_assignment'](raw_cases, side)
         else:
             cases = diag._stored_sync_cases(raw_cases, paired_lifecycle=True)
-            with diag.replay_database(os.environ['TEST_DATABASE_URL']) as database:
+            privacy = run_path(str(Path(__file__).with_name('r7_privacy_trace.py')))
+            metrics = importlib.import_module('testing.finalization_replay.metrics')
+            state = importlib.import_module('testing.finalization_replay.state')
+            with (
+                diag.replay_database(os.environ['TEST_DATABASE_URL']) as database,
+                privacy['observe_python'](metrics, state.CaseState) as annotate_privacy,
+            ):
                 if side == 'python':
                     result = diag._run_side(cases, side, binary, database, diag.DEFAULT_TEST_KEY, backend, SETTINGS)
                 else:
-                    result = candidate_lifecycle(cases, binary, database, diag.DEFAULT_TEST_KEY, backend, diag)
+                    result = candidate_lifecycle(
+                        raw_cases, cases, binary, database, diag.DEFAULT_TEST_KEY, backend, diag
+                    )
+                annotate_privacy(result, side)
     json.dump(result, sys.stdout, ensure_ascii=True, allow_nan=False)
 
 
@@ -188,6 +221,7 @@ def run(args):
         'backend-go',
         ':(exclude)backend/testing/finalization_replay',
         ':(exclude)backend-go/tools/replay',
+        ':(exclude)backend-go/cmd/workerd/ordinary_sync_replay_test.go',
     )
     if git(repo, 'status', '--porcelain', '--untracked-files=all', '--', *serving_paths):
         raise ValueError('candidate serving files must match the reported Git revision')
@@ -217,7 +251,11 @@ def run(args):
         )
         subprocess.run(['tar', '-xf', str(archive), '-C', str(work)], check=True)
         binary = build_workerd(repo / 'backend-go', work)
+        amendment = repo / 'backend-go/tools/replay/r7-manifest-entrypoint.patch'
+        subprocess.run(['git', 'apply', str(amendment)], cwd=work, check=True)
         manifest = json.loads((work / 'backend-go/tools/replay/r7-manifest.json').read_text())
+        if manifest['corpus_sha256'] != CORPUS or manifest['settings'] != SETTINGS:
+            raise ValueError('R7 settings or corpus digest differ from the frozen manifest')
         report_tools = importlib.import_module('testing.finalization_replay.r7_report')
 
         with binary.open('rb') as source:
@@ -237,6 +275,11 @@ def run(args):
                 'corpus_sha256': CORPUS,
                 'bridge_source_sha256': digest_files(work / 'backend' / harness, bridge_files),
                 'candidate_bridge_source_sha256': digest_files(backend / harness, bridge_files),
+                'held_driver_sha256': sha256((backend / harness / 'r7_held.py').read_bytes()).hexdigest(),
+                'workerd_test_source_sha256': sha256(
+                    (repo / 'backend-go/cmd/workerd/ordinary_sync_replay_test.go').read_bytes()
+                ).hexdigest(),
+                'manifest_amendment_sha256': sha256(amendment.read_bytes()).hexdigest(),
                 'worker_binary_sha256': file_digest(source, 'sha256').hexdigest(),
                 'replay_settings': SETTINGS,
                 'hold': 'on',
@@ -265,9 +308,18 @@ def run(args):
         write_json(args.output / 'observations.json', provenance | {'cases': observations})
         print(
             f"Assignment {assignment['status']} ({len(assignment['cases'])} cases). "
-            f"Gateway measurement {report['measurement_status']} ({len(report['cases'])} cases)."
+            f"Gateway measurement {report['measurement_status']} ({len(report['cases'])} cases). "
+            f"Entrypoint audit {report['entrypoint_audit']}."
         )
-        return 0 if assignment['status'] == 'pass' and report['complete_pairs'] == len(report['cases']) else 2
+        return (
+            0
+            if (
+                assignment['status'] == 'pass'
+                and report['complete_pairs'] == len(report['cases'])
+                and report['entrypoint_audit'] == 'pass'
+            )
+            else 2
+        )
 
 
 def main():

@@ -20,6 +20,7 @@ from models.conversation import Structured
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from routers.sync_finalization_reference import ReferenceRequest, _adapt
 from testing.finalization_replay import reference as reference_module
+from testing.finalization_replay import r7_held
 from testing.finalization_replay.corpus import FIXED_DATE, unpack
 from testing.finalization_replay.driver import _observe
 from testing.finalization_replay.firestore_proxy import FirestoreProxy
@@ -96,6 +97,8 @@ def _apply_go_checkpoint(state, lifecycle, proxy):
     cost = state.before_erasure['cost']['firestore_operations']
     for key, count in proxy.counts().items():
         cost[key] += count
+    if hasattr(state, 'held_assignment'):
+        state.before_erasure['go_batch_privacy_operation_sources'] = proxy.privacy_sources.rows()
 
 
 def _run_go_replay(state, binary, database, key, url, proxy, wait_for_background):
@@ -155,6 +158,11 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
         _seed_pending_sync_owner(state)
     firestore_proxy.reset()
     process = _run_go_replay(state, binary, database, key, url, firestore_proxy, wait_for_background)
+    _add_go_operations(state, firestore_proxy)
+    return _observe_go_result(state, process, firestore_proxy, original)
+
+
+def _add_go_operations(state, firestore_proxy):
     state.add_firestore_operations(**firestore_proxy.counts())
     state.firestore_operation_sources = firestore_proxy.operation_sources()
     state.go_read_sources = firestore_proxy.read_sources.rows()
@@ -162,6 +170,9 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
         value = {'set_true': True, 'set_false': False, 'deleted': 'deleted'}.get(bucket)
         for _ in range(count):
             state.record_home_dirty_receipt_write(value)
+
+
+def _observe_go_result(state, process, firestore_proxy, original):
     result = re.search(r'^ORDINARY_SYNC_RESULT=(\w+)$', process.stdout, re.MULTILINE)
     cause = re.search(r'^ORDINARY_SYNC_CAUSE=(\w+)$', process.stdout, re.MULTILINE)
     if process.returncode or result is None:
@@ -192,6 +203,7 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
     state.queue_fanout_key = fanout
     state.go_evidence = {
         'firestore_rpc_failures': firestore_proxy.rpc_failures(),
+        'batch_privacy_operation_sources': firestore_proxy.privacy_sources.rows(),
         'job': {
             'state': row.get('status', ''),
             'outcome': result[1],
@@ -222,6 +234,19 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
             raise UnexpectedGoOutcome('serving erasure had no completed queue receipt')
         erasure = reference_module.erase_reference(state)
         erasure['jobs_for_uid'], erasure['tenants_for_uid'] = map(int, receipt.groups())
+        if hasattr(state, 'held_delivery'):
+            retained = state.held_delivery.read_outbox()
+            if (
+                not erasure['user_document_absent']
+                or not erasure['conversation_absent']
+                or erasure['jobs_for_uid'] != 0
+                or erasure['tenants_for_uid'] != 0
+                or retained.get('uid')
+                or retained.get('conversation_id')
+                or retained.get('dispatch')
+            ):
+                raise UnexpectedGoOutcome('serving wipe retained source or outbox custody')
+            state.held_assignment['wipe_confirmed'] = True
         state.effects['erasure'] = erasure
         state.go_evidence['erasure'] = erasure
         with suspend_meter():
@@ -283,7 +308,9 @@ def _observe_sync(state, run, leaves, url):
         wait_for_background()
 
 
-def run_cases(states, side, binary, database, key, worker_backend, server, client, url, *, bridge=None):
+def run_cases(
+    states, side, binary, database, key, worker_backend, server, client, url, *, bridge=None, held_transport=None
+):
     with patch.object(analytics, 'datetime', HourlyUsageReplayClock):
         if side == 'go':
             server.reference = _receiver(client)
@@ -305,6 +332,35 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
                     if bridge:
                         bridge.drain()
 
+                if held_transport:
+
+                    def checkpoint(event):
+                        if event == 'erase':
+                            before_erase()
+                        _apply_go_checkpoint(state, event, proxy)
+
+                    try:
+                        output = r7_held.run_worker(
+                            state,
+                            binary,
+                            database,
+                            key,
+                            url,
+                            proxy,
+                            state.held_delivery,
+                            wait_for_background,
+                            checkpoint,
+                            *held_transport,
+                        )
+                    finally:
+                        _add_go_operations(state, proxy)
+                    if state.held_assignment.get('byok_serving_refusal'):
+                        state.go_evidence['batch_privacy_operation_sources'] = proxy.privacy_sources.rows()
+                        with suspend_meter():
+                            final = state.conversation.get().to_dict()
+                        return 'discarded' if final.get('discarded') else final['status']
+                    process = subprocess.CompletedProcess([], 0, output, '')
+                    return _observe_go_result(state, process, proxy, getattr(state, 'expected_ciphertext', None))
                 return _go_sync(state, binary, database, key, url, proxy, before_erase)
 
         outputs = []
@@ -331,7 +387,16 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
 
                 def run_paired_lifecycle(target):
                     try:
+                        if held_transport:
+                            leaves.enter_context(r7_held.fixture_controls(target))
+                            target.held_delivery = r7_held.HeldDelivery(
+                                target, *r7_held.assign_and_enqueue(target, leaves)
+                            )
                         status = _observe_sync(target, invoke, leaves, url)
+                    except Exception as error:
+                        if held_transport:
+                            print(f"{target.case['name']}: {type(error).__name__}: {error}")
+                        raise
                     finally:
                         if gateway_case and not gateway_case.drained:
                             bridge.drain()
@@ -353,7 +418,11 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
                     out[side]['firestore_read_sources'] = state.read_sources.rows() + getattr(
                         state, 'go_read_sources', []
                     )
-                    out[side]['replay_entrypoints'] = ['go_serving_sync_admission_from_seeded_pending']
+                    if held_transport:
+                        out[side]['held_assignment'] = getattr(state, 'held_assignment', None)
+                        out[side]['replay_entrypoints'] = [r7_held.ENTRYPOINT] if not out['errors'] else []
+                    else:
+                        out[side]['replay_entrypoints'] = ['go_serving_sync_admission_from_seeded_pending']
                     if state.replay_erase:
                         out[side]['replay_entrypoints'].extend(['go_serving_queue_erase', 'go_fixture_erase_tail'])
                 out[side]['ordinary_sync_diagnostic'] = True

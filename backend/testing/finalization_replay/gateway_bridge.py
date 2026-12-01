@@ -38,7 +38,6 @@ class GatewayCase:
         self.upstream = Counter()
         self.lock = Lock()
         self.drained = False
-        self.injected_byok_requests = 0
         self.v2_posts = 0
 
     def add_firestore_operations(self, **counts):
@@ -63,7 +62,7 @@ class GatewayCase:
             },
             'gateway_requests': sum(self.requests.values()),
             'v2_notes_posts': self.v2_posts,
-            'bridge_injected_byok_requests': self.injected_byok_requests,
+            'bridge_injected_byok_requests': 0,
             'gateway_request_statuses': dict(self.requests),
             'upstream_provider_calls': sum(self.upstream.values()),
             'upstream_provider_calls_by_payer': dict(Counter(payer for _, _, payer in self.upstream.elements())),
@@ -134,13 +133,6 @@ class GatewayBridge:
             for name, value in headers.items()
             if name.lower() not in {'host', 'connection', 'content-length', 'accept-encoding'}
         }
-        # Workerd's stored-row seam skips BYOK eligibility. This fixture marks
-        # the payer at the gateway boundary, as in the archived replay.
-        if path.startswith('/v1/chat/completions') and self.fixture.state.case.get('own_key'):
-            if 'X-Omi-Byok-Openai-Key' not in headers:
-                forwarded['X-Omi-Byok-Openai-Key'] = BYOK_KEY
-                with self.case.lock:
-                    self.case.injected_byok_requests += 1
         connection = HTTPConnection('127.0.0.1', self.port, timeout=25)
         try:
             connection.request(method, path, body=body, headers=forwarded)

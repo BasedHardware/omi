@@ -11,7 +11,13 @@ import pytest
 from testing.finalization_replay.gateway_v2 import is_notes_submission, ledger_path
 from testing.finalization_replay.providers import provider_server
 from testing.finalization_replay.r7_assignment import _assignment_row
-from testing.finalization_replay.r7_report import ARCHIVED_TOTALS, assignment_report, gateway_report, pair_cases
+from testing.finalization_replay.r7_report import (
+    ARCHIVED_TOTALS,
+    assignment_report,
+    audit_entrypoints,
+    gateway_report,
+    pair_cases,
+)
 
 
 def assignments():
@@ -104,7 +110,7 @@ def test_gateway_report_preserves_metered_delta_when_attribution_is_incomplete()
     }
     go = {'gateway_r7': evidence | {'upstream_provider_calls': 2}, 'replay_entrypoints': ['go_fixture']}
     report = gateway_report(
-        [{'name': 'fixture', 'errors': {}, 'python': python, 'go': go, 'assignment': {}}],
+        [{'name': 'fixture', 'errors': {}, 'python': python, 'go': go, 'assignment': {'python': {}}}],
         {'default': {'python': ['python_fixture'], 'go': ['go_fixture']}, 'shortcuts': {}, 'overrides': {}, 'rule': ''},
     )
     assert report['status'] == 'invalid'
@@ -112,3 +118,40 @@ def test_gateway_report_preserves_metered_delta_when_attribution_is_incomplete()
     assert report['complete_pairs'] == 1
     assert report['cases'][0]['errors'] == {'go': 'UnexplainedFirestoreRead'}
     assert report['cases'][0]['go_provider_call_increase'] == 1
+
+
+def test_entrypoint_audit_requires_fresh_assignment_and_serving_refusal():
+    contract = {
+        'default': {'go': ['go_held'], 'python': ['python_serving']},
+        'shortcuts': {},
+        'overrides': {},
+        'rule': '',
+    }
+    held = {
+        'source_existed_before_assignment': False,
+        'owner_present_at_assignment': False,
+        'hold_pending_at_assignment': True,
+        'source_revision': 1,
+        'outbox_key': 'synthetic-key',
+        'byok_serving_refusal': True,
+        'admission_posts': 0,
+    }
+    case = {
+        'name': 'own-key-case',
+        'python': {'replay_entrypoints': ['python_serving']},
+        'go': {'replay_entrypoints': ['go_held'], 'held_assignment': held, 'gateway_r7': {'own_key_fixture': True}},
+    }
+    report = {'cases': [{}]}
+    audit_entrypoints(report, [case], contract)
+    assert report['entrypoint_audit'] == 'pass'
+    held['owner_present_at_assignment'] = True
+    audit_entrypoints(report, [case], contract)
+    assert [violation['problem'] for violation in report['entrypoint_violations']] == ['missing_fresh_held_assignment']
+    held['owner_present_at_assignment'] = False
+    held['admission_posts'] = 1
+    case['go']['replay_entrypoints'].append('go_extra_shortcut')
+    audit_entrypoints(report, [case], contract)
+    assert [violation['problem'] for violation in report['entrypoint_violations']] == [
+        'incomplete_serving_admission',
+        'entrypoint_mismatch',
+    ]

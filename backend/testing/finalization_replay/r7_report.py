@@ -49,6 +49,33 @@ def audit_entrypoints(report, observations, contract):
         expected = contract['overrides'].get(case['name'], contract['default'])
         paths = {side: case.get(side, {}).get('replay_entrypoints', []) for side in ('go', 'python')}
         report_case['entrypoints'] = paths
+        held = case.get('go', {}).get('held_assignment') or {}
+        report_case['held_assignment'] = held
+        if (
+            held.get('source_existed_before_assignment') is not False
+            or held.get('owner_present_at_assignment') is not False
+            or held.get('hold_pending_at_assignment') is not True
+            or not held.get('source_revision')
+            or not held.get('outbox_key')
+        ):
+            violations.append({'case': case['name'], 'side': 'go', 'problem': 'missing_fresh_held_assignment'})
+        else:
+            if (case.get('go', {}).get('gateway_r7') or {}).get('own_key_fixture'):
+                valid = held.get('byok_serving_refusal') is True and held.get('admission_posts') == 0
+            else:
+                valid = (
+                    held.get('producer_released') is True
+                    and held.get('admission_posts') == 2
+                    and held.get('lost_response_recovered') is True
+                    and bool(held.get('binding'))
+                    and (
+                        case['name'] in {'worker-missing-row-fence', 'unreadable-ciphertext-dead-letters'}
+                        or held.get('guarded_acknowledgement') is True
+                    )
+                    and (not case['name'].startswith('erase-') or held.get('wipe_confirmed') is True)
+                )
+            if not valid:
+                violations.append({'case': case['name'], 'side': 'go', 'problem': 'incomplete_serving_admission'})
         for side, actual in paths.items():
             if actual != expected[side]:
                 violations.append({'case': case['name'], 'side': side, 'problem': 'entrypoint_mismatch'})
@@ -64,6 +91,7 @@ def audit_entrypoints(report, observations, contract):
                     )
     report['entrypoint_rule'] = contract['rule']
     report['entrypoint_violations'] = violations
+    report['entrypoint_audit'] = 'fail' if violations else 'pass'
     if violations:
         report['status'] = 'invalid'
 
@@ -90,12 +118,19 @@ def gateway_report(observations, contract):
                 )
                 if evidence['v2_notes_posts'] != managed_notes:
                     row['errors'].setdefault(side, 'IncompleteV2NotesCoverage')
+            if evidence:
+                row[side] = evidence | {
+                    'serving_operations': {
+                        key: evidence['finalization_operations'][key]
+                        + evidence['gateway_operations'][key]
+                        + (case['assignment'][side].get(key, 0) if side == 'python' else 0)
+                        for key in ('reads', 'writes', 'deletes')
+                    }
+                }
         if all(row[side] and row[side]['accounting_drained'] for side in ('python', 'go')):
 
             def operations(side):
-                return sum(row[side]['gateway_operations'].values()) + sum(
-                    row[side]['finalization_operations'].values()
-                )
+                return sum(row[side]['serving_operations'].values())
 
             row['go_operation_increase'] = operations('go') - operations('python')
             row['go_provider_call_increase'] = (
@@ -124,7 +159,16 @@ def gateway_report(observations, contract):
         ),
         'cases': rows,
     }
+    report['totals'] = {
+        side: {
+            key: sum(row[side]['serving_operations'][key] for row in rows if row[side])
+            for key in ('reads', 'writes', 'deletes')
+        }
+        | {'upstream_provider_calls': sum(row[side]['upstream_provider_calls'] for row in rows if row[side])}
+        for side in ('python', 'go')
+    }
     audit_entrypoints(report, observations, contract)
+    report['byok_serving_refusals'] = sum(row['held_assignment'].get('byok_serving_refusal') is True for row in rows)
     report['qualifying'] = False
     report['complete_pairs'] = sum(
         not case['errors'] and all(row[side] and row[side]['accounting_drained'] for side in ('python', 'go'))
