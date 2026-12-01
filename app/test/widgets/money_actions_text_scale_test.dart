@@ -300,7 +300,7 @@ void main() {
         // (Arabic tanween on iOS) stays out of the line shown whole above it.
         if (_drawnScale(tester, find.byKey(const Key('trial_upsell_title'))) >= 1.6) {
           expect(tester.widget<Text>(find.byKey(const Key('trial_upsell_title'))).style?.height,
-              greaterThanOrEqualTo(1.4));
+              greaterThanOrEqualTo(1.7));
         }
 
         await tester.tap(find.byKey(const Key('trial_upsell_claim')));

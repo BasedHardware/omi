@@ -199,7 +199,7 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
   /// (Arabic tanween, Japanese fallback glyphs) otherwise reaches into the last whole line on show.
   static TextStyle _titleStyle(TextScaler scaler) => scaler.scale(1) < _accessibilityScale
       ? OmiType.title2
-      : OmiType.title2.copyWith(height: 1.4, leadingDistribution: TextLeadingDistribution.even);
+      : OmiType.title2.copyWith(height: 1.7, leadingDistribution: TextLeadingDistribution.even);
   static const double _accessibilityScale = 1.6;
 
   /// The whole title when it fits in [area], else as many of its whole lines as fit.
