@@ -8375,19 +8375,14 @@ class AppLocalizationsSr extends AppLocalizations {
   String get ifYouCancel => 'Ако отажиш:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Нећеш више имати неограничен приступ на крају твог периода наплате.';
+  String get cancelConsequenceNoAccess => 'Транскрипција у облаку ограничена је на месечне сате бесплатног плана.';
 
   @override
-  String get cancelConsequenceBattery => '7х више трошења батерије (обработка на уређају)';
+  String get cancelConsequenceBattery =>
+      'Након бесплатних сати у облаку можете да транскрибујете на подржаном телефону.';
 
   @override
-  String get cancelConsequenceQuality => '30% нижи квалитет трансцирпције (модели на уређају)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 секундна кашњења у обработци (модели на уређају)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Не могу препознати говорнике.';
+  String get cancelConsequenceSpeakers => 'Не може да препозна друге људе по гласу.';
 
   @override
   String get confirmAndCancel => 'Потврди и откази';
@@ -14392,12 +14387,15 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Dobili ste $days dana besplatno';
+    return 'Isprobajte Omi Pro besplatno $days dana';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dana Omi Pro na naš račun. Podsetićemo vas pre naplate. Otkažite bilo kada.';
+  String get trialUpsellCardNote => 'Dodajte karticu da biste počeli. Danas ne plaćate ništa.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Posle $days dana počinje plaćeni plan po ceni ispod, osim ako ranije ne otkažete. Otkažite u „Подешавања > План и употреба“.';
   }
 
   @override

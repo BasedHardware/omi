@@ -8367,19 +8367,14 @@ class AppLocalizationsCs extends AppLocalizations {
   String get ifYouCancel => 'Pokud zrušíte:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Na konci fakturačního období již nebudete mít neomezený přístup.';
+  String get cancelConsequenceNoAccess => 'Přepis v cloudu je omezen na měsíční hodiny bezplatného tarifu.';
 
   @override
-  String get cancelConsequenceBattery => '7x větší spotřeba baterie (zpracování na zařízení)';
+  String get cancelConsequenceBattery =>
+      'Po vyčerpání bezplatných cloudových hodin můžete přepisovat na podporovaném telefonu.';
 
   @override
-  String get cancelConsequenceQuality => 'O 30 % nižší kvalita přepisu (modely na zařízení)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundové zpoždění zpracování (modely na zařízení)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nelze identifikovat mluvčí.';
+  String get cancelConsequenceSpeakers => 'Nerozpozná ostatní lidi podle hlasu.';
 
   @override
   String get confirmAndCancel => 'Potvrdit a zrušit';
@@ -14385,12 +14380,15 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Získali jste $days dní zdarma';
+    return 'Vyzkoušejte Omi Pro zdarma na $days dní';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dní Omi Pro na nás. Připomeneme se před účtováním. Zrušte kdykoli.';
+  String get trialUpsellCardNote => 'Pro začátek přidejte kartu. Dnes nic neplatíte.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Po $days dnech začne placený plán za cenu níže, pokud předtím nezrušíte. Zrušit můžete v „Nastavení > Plán a využití“.';
   }
 
   @override
