@@ -2385,7 +2385,7 @@ class CaptureController extends ChangeNotifier
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
-      _socket?.state == SocketServiceState.connected ? _sendRoutedPendant : null;
+      _socket?.state == SocketServiceState.connected ? _sendPendantToSocket : null;
 
   void _sendPendantToSocket(HeldPendantFrame frame) {
     final socketPayload = frame.payload;
@@ -3111,7 +3111,10 @@ class CaptureController extends ChangeNotifier
 
   void updateRecordingState(RecordingState state) {
     recordingState = state;
-    if (state == RecordingState.stop) _localPreview.end(send: _openSocketSender);
+    if (state == RecordingState.stop) {
+      _retireEndBarrier();
+      _localPreview.end(send: _openSocketSender);
+    }
     if (state == RecordingState.deviceRecord) _reconcileTranscriptionKeepAlive();
     notifyListeners();
   }
