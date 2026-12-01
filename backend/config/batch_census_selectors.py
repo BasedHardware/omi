@@ -139,6 +139,16 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Select explicitly recoverable due debt',
         '9fb189fd290b893b22a2aad89f5f8442d0b30467532ea2a98c4d8018d7e27951',
     ),
+    'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
+        'Goal: Pipeline',
+        'Lately admitted quarantines with no recovery intent; the lower bound on admission time keeps older '
+        'stock out, and a handed-over unit leaves the page by its recovery_state',
+        64,
+        'recovery window pass (every 5 s on the leader) while BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS is set',
+        date(2026, 12, 18),
+        'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
+        'f18f48762c33163b7ac6987041b1987306132c907523fa09e5c65933a9bb9144',
+    ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
         64,
