@@ -189,3 +189,15 @@ def test_committed_native_notes_keep_only_the_written_window_visible_without_man
 
     media = planner.build('owner', {**fallback, 'kind': 'media'}, recordings, retained)
     assert media['home_hidden']
+
+
+def test_manual_finish_publishes_title_without_calling_the_outline_a_summary():
+    recordings = {'recording': recording('recording', 0, 30)}
+    (window,) = planner.windows([group([line('recording', 0, 30)])], [[entry(1)]])
+    row = planner.build('owner', window, recordings)
+    assert row['structured']['title'] == 'Test'
+    assert row['structured']['overview'] == ''
+    preview = {**row, 'structured': {**row['structured'], 'overview': 'Old outline topic'}}
+    assert planner.build('owner', window, recordings, preview)['structured']['overview'] == ''
+    row.update(v3_notes_written=True, structured={**row['structured'], 'overview': 'Actual notes'})
+    assert planner.build('owner', window, recordings, row)['structured']['overview'] == 'Actual notes'
