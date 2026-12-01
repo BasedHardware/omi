@@ -250,13 +250,13 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
             'synthetic-worker',
             'synthetic-worker-t4',
         ]
-        assert deployment['spec']['replicas'] == 6  # Preserve the approved live floor for HPA.
+        assert deployment['spec']['replicas'] == 12  # Preserve the approved live floor for HPA.
         hpa = next(
             doc['spec']
             for doc in yaml.safe_load_all(result.stdout)
             if doc and doc['kind'] == 'HorizontalPodAutoscaler' and doc['metadata']['name'] == 'synthetic-worker'
         )
-        assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 16
+        assert hpa['minReplicas'] == 12 and hpa['maxReplicas'] == 16
         assert 'omi.ai/required-companion-deployment' not in deployment['metadata'].get('annotations', {})
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
@@ -461,18 +461,19 @@ def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
 
-def test_production_cutover_preserves_live_single_od_hpa_min6_max16():
-    # The approved live shape (floor 6 David 2026-11-20, superseding D4; ceiling 16
-    # David 2026-11-16): one HPA pinned to the on-demand pool; no -spot deployment.
+def test_production_cutover_preserves_live_single_od_hpa_min12_max16():
+    # The production shape (floor 12 of 2026-12-01, superseding floor 6 of 2026-11-20;
+    # ceiling 16 David 2026-11-16): one HPA pinned to the on-demand pool; no -spot deployment.
+    # 12 is the on-demand pool's total maximum; a floor above it leaves workers Pending.
     # The floor is config: replicaCount and minReplicas move together.
     # The stockout borrower (below) is extra and never part of this floor.
     values = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
-    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 6
+    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 12
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     hpas = by_name(docs, 'HorizontalPodAutoscaler')
-    assert hpas['synthetic-worker']['spec']['minReplicas'] == 6
+    assert hpas['synthetic-worker']['spec']['minReplicas'] == 12
     assert hpas['synthetic-worker']['spec']['maxReplicas'] == 16
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
@@ -691,9 +692,9 @@ def test_production_worker_policy_binding_matches_accepted_identity():
     assert env['BATCH_PIPELINE_ENABLED'] == 'false'
     assert env['BATCH_PIPELINE_API_URL'] == config['worker']['apiUrl'] == config['worker']['audience']
     assert env['BATCH_PIPELINE_WORKER_AUDIENCE'] == config['worker']['audience']
-    assert docs['Deployment']['spec']['replicas'] == 6  # Keep the HPA floor through Helm upgrades.
+    assert docs['Deployment']['spec']['replicas'] == 12  # Keep the HPA floor through Helm upgrades.
     hpa = docs['HorizontalPodAutoscaler']['spec']
-    assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 16
+    assert hpa['minReplicas'] == 12 and hpa['maxReplicas'] == 16
 
 
 @pytest.mark.parametrize('enabled', [False, True])

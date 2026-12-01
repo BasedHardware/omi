@@ -1255,6 +1255,28 @@ def test_projection_reads_hydrated_segments_with_speaker_corrections(monkeypatch
     assert store.decode_row('u', snapshot)['transcript_segments'] == corrected
 
 
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_inline_reconcile_hydrates_the_original_sidecar(level):
+    import json
+    import zlib
+    from types import SimpleNamespace
+
+    from database import conversations_v3 as store
+    from utils.conversations import speaker_grouping_storage as grouping
+    from utils.encryption import encrypt
+
+    uid = 'synthetic'
+    sidecar = encrypt(json.dumps({'id': 's', 'values': {'provider_speaker': {'id': '1'}}}), uid)
+    compressed = zlib.compress(json.dumps([{'id': 's', 'text': 'test', grouping.FIELD: sidecar}]).encode())
+    stored = encrypt(compressed.hex(), uid) if level == 'enhanced' else compressed
+    row = {'data_protection_level': level, 'transcript_segments_compressed': True, 'transcript_segments': stored}
+    snapshot = SimpleNamespace(exists=True, id='r', update_time=1, to_dict=lambda: dict(row))
+    expected = db.prepare_conversation_for_read(dict(row, id='r'), uid)
+    decoded = store.decode_row(uid, snapshot)
+    assert decoded['transcript_segments'] == expected['transcript_segments']
+    assert decoded['transcript_segments'][0]['provider_speaker'] == {'id': '1'}
+
+
 # The classification gate discovers new raw readers, including imported aliases.
 READER_GUARD = Path(__file__).resolve().parents[2] / 'scripts' / 'check_conversation_readers.py'
 

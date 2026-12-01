@@ -12,8 +12,8 @@ ladder, the failover drills and the guard interlocks. Numbers marked
 
 | Setting | Where | Owner | Rollback |
 | --- | --- | --- | --- |
-| GPU floor (HPA min and baseline) | `charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml` `replicaCount` + `autoscaling.minReplicas` | Release, live HPA patch plus the next worker Helm roll | Keep 6 for tuning rollbacks |
-| L4 node pool minimum | GKE `batch-pipeline-pool` total minimum (operator-managed, not in this repo) | Release / op1 | Keep 6 for tuning rollbacks |
+| GPU floor (HPA min and baseline) | `charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml` `replicaCount` + `autoscaling.minReplicas` | Release, live HPA patch plus the next worker Helm roll | Tuning rollbacks keep 12. To roll back the floor itself, restore `replicaCount` and `autoscaling.minReplicas` to 6 (values-only) |
+| L4 node pool minimum | GKE `batch-pipeline-pool` total minimum (operator-managed, not in this repo) | Release / op1 | Not part of a values-only rollback: it stays where it is until a separate operator step lowers it to the floor (until then the pool keeps its nodes) |
 | Worker roll strategy | `templates/deployment.yaml` (RollingUpdate, `maxSurge: 0`) + `rollout.maxUnavailable` | Release, live Deployment patch plus the next worker Helm roll | `rollout.maxUnavailable: 100%`; Recreate only by reverting the chart change |
 | GPU floor share of routed units | route table `gpu_floor_percent`, cohort `batch-vendor-gpu-floor` | lead, runtime config (slice B) | 0 |
 | `provider-stt` queue size | `deploy/ops/prod.yaml` `cloud_tasks.provider-stt` | lead, config-train | previous size |
@@ -29,12 +29,43 @@ The pre-November 20 settings were HPA/baseline 4 and node minimum 0
 explicit rollback of #25842’s capacity policy approved by the Pipeline owner.
 That rollback removes the six-node stockout protection.
 
-**Current bounds (2026-11-20, David, superseding D4's floor 4 of 2026-11-06):
-baseline/min 6, max 16, and a `batch-pipeline-pool` node minimum of 6.** Over the
-three days before the change the HPA never asked for fewer than 6 workers, so the
-floor adds about zero machine-hours at that demand. Its job is stockout insurance:
-an L4 stockout fails scale-up but does not take back running on-demand nodes,
-so whatever is standing when it starts is what batch has until it ends.
+**Target bounds (2026-12-01, superseding the floor 6 of 2026-11-20):
+baseline/min 12, max 16, and a `batch-pipeline-pool` node minimum of 12.**
+Merging the chart applies nothing: they are live only once the HPA minimum is
+patched (or a worker Helm roll applies the chart) and the operator has raised
+the pool minimum. Until then the live bounds are min 6 / max 16 and a pool
+minimum of 6. The floor is now sized for the weekday peak, not only for
+stockout insurance:
+
+- **Need.** The busiest hour of each normal weekday (16-30 Nov, 12:00-24:00Z)
+  needs 12.5 to 14.7 workers at the yield measured at saturation.
+- **Nodes cannot be bought on the day.** Workers were Pending on all 15 days.
+  While they were, the fleet gained about one node an hour on 16-23 Nov and
+  less than half a node an hour on 24-30 Nov; on 28 Nov it gained none for
+  eight hours. Demand doubles between 11:00Z and 16:00Z, about one and a half
+  workers' worth an hour, so a fleet that starts that ramp at 7-10 workers
+  (23, 24, 25 and 30 Nov) stays short for the whole working day.
+- **So the capacity has to be standing before the ramp.** An L4 stockout fails
+  scale-up but does not take back running on-demand nodes, so whatever is
+  standing when it starts is what batch has until it ends.
+- **Why 12 and not more.** 12 is the pool's total maximum today. A floor above
+  the pool maximum leaves the extra workers Pending for good, so raise the pool
+  maximum first. Until it is raised the HPA may ask for up to 16 but the pool
+  has no node for a 13th worker: the fleet is a fixed 12 and the ceiling of 16
+  is not reachable.
+- **Cost and effect.** About 27% more worker node-hours than ran over 16-30 Nov.
+  In a replay of those weekdays the mean wait for a lease in the peak window
+  about halves against what really ran. It does not reach zero: the three
+  busiest days still need 14-15 workers for a few hours. Closing that gap takes
+  a higher pool maximum (floor 14, about 48% more node-hours) or more units per
+  worker.
+- **Applying it.** Raise the HPA minimum while 12 nodes are already standing
+  (a weekday evening), then the pool minimum. Raised at the nightly low, the
+  extra nodes must be bought from GCE at the rates above.
+
+The floor of 6 (2026-11-20, David, superseding D4's floor 4 of 2026-11-06) was
+stockout insurance only: over the three days before that change the HPA never
+asked for fewer than 6 workers, so it added about zero machine-hours.
 
 Incident SCA-3274 (2026-11-20) is why the node minimum and the roll strategy sit
 beside the HPA floor. A preserve-live image roll under `Recreate` stopped all ten
@@ -63,11 +94,11 @@ throughput before expansion; do not change the live bounds to clear a replay.
 
 Current operator checklist:
 
-1. Before a worker roll, confirm HPA min 6 / max 16, the pool's total minimum 6,
-   the Deployment strategy RollingUpdate with `maxSurge: 0`, and at least 6 Ready
+1. Once the target bounds are applied: before a worker roll, confirm HPA min 12 / max 16, the pool's total minimum 12,
+   the Deployment strategy RollingUpdate with `maxSurge: 0`, and at least 12 Ready
    on-demand L4 nodes. If workers are Pending on an L4 stockout, a roll still keeps
    its nodes, but prefer to wait: a hung drain holds that slot for up to 1500 s.
-2. Keep chart `replicaCount` and `autoscaling.minReplicas` at 6 together, with
+2. Keep chart `replicaCount` and `autoscaling.minReplicas` at 12 together, with
    `maxReplicas` 16, and keep the node minimum equal to the floor. Let Helm
    preserve the live replica count; never force it to the baseline during an outage.
 3. Use the current chart's scale-in policy. The older sizing, prices,

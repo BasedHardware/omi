@@ -4310,6 +4310,10 @@ environments:
               category: service_discovery
             ANDROID_PLAY_BILLING_MIN_BUILD: {value: '1617', category: rollout}
             ANDROID_PLAY_BILLING_COHORT: {value: '', category: rollout}
+            STOREFRONT_LOCAL_CURRENCY: {value: android, category: rollout}
+            STOREFRONT_LOCAL_CURRENCY_TABLE:
+              value: '{"countries":{"AE":"aed","AT":"eur","AU":"aud","BE":"eur","BG":"eur","BR":"brl","CA":"cad","CH":"chf","CY":"eur","DE":"eur","EE":"eur","ES":"eur","FI":"eur","FR":"eur","GB":"gbp","GR":"eur","HR":"eur","IE":"eur","IN":"inr","IT":"eur","JP":"jpy","LT":"eur","LU":"eur","LV":"eur","MT":"eur","MX":"mxn","NL":"eur","NZ":"nzd","PT":"eur","SG":"sgd","SI":"eur","SK":"eur"},"currencies":{"aed":{"annual":99099,"monthly":10999},"aud":{"annual":40699,"monthly":4499},"brl":{"annual":160000,"monthly":17799},"cad":{"annual":38699,"monthly":4299},"chf":{"annual":22699,"monthly":2499},"eur":{"annual":24599,"monthly":2699},"gbp":{"annual":20599,"monthly":2299},"inr":{"annual":2500000,"monthly":275000},"jpy":{"annual":43000,"monthly":4750},"mxn":{"annual":515000,"monthly":57299},"nzd":{"annual":49299,"monthly":5499},"sgd":{"annual":34799,"monthly":3899}}}'
+              category: config
             BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
@@ -4421,6 +4425,7 @@ environments:
               value: omi-flags
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+            MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '0', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery

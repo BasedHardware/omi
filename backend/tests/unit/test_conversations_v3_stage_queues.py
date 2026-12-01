@@ -11,6 +11,7 @@ import os
 os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 
+import asyncio  # noqa: E402
 import re  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -30,7 +31,17 @@ from database import conversations_v3_processing as writers  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
 from utils.conversations import finalizer, lifecycle, process_conversation as processor  # noqa: E402
 from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
-from utils.conversations.v3 import created, handoff, memory, policy, service, summary_wake, triggers  # noqa: E402
+from utils.conversations.v3 import (
+    created,
+    handoff,
+    live_tail,
+    memory,
+    pass_budget,
+    policy,
+    service,
+    summary_wake,
+    triggers,
+)  # noqa: E402
 from utils.metrics import OMI_FALLBACK_TOTAL  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from tests.unit.test_duplicate_capture_policy import (
@@ -518,10 +529,11 @@ def test_on_a_missing_summary_queue_leaves_the_sweep_to_wake_the_builder(monkeyp
 
 
 class SweepQuery:
-    """The sweep's three collection-group scans: only the owed-summary scan returns rows."""
+    """The sweep's collection-group scans."""
 
-    def __init__(self, owed):
-        self.owed, self.field = owed, None
+    def __init__(self, owed, memory_owed=()):
+        self.rows = {'v3_process_pending': owed, writers.MEMORY_PENDING_FIELD: memory_owed}
+        self.field = None
 
     def collection_group(self, name):
         return self
@@ -533,14 +545,17 @@ class SweepQuery:
     def order_by(self, *args):
         return self
 
-    limit = start_after = order_by
+    limit = select = start_after = order_by
 
     def stream(self):
-        return list(self.owed) if self.field == 'v3_process_pending' else []
+        return list(self.rows.get(self.field, ()))
 
 
 @pytest.mark.asyncio
-async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch, inline, tasks):
+@pytest.mark.parametrize(('reclaim', 'retirement_fails'), [('off', False), ('on', False), ('on', True)])
+async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
+    monkeypatch, inline, tasks, reclaim, retirement_fails
+):
     def doc(uid, cid, **row):
         path = f'users/{uid}/conversations/{cid}'
         return SimpleNamespace(
@@ -551,18 +566,67 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch,
     monkeypatch.setattr(store, 'get_firestore_client', lambda: SweepQuery(owed))
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
     off(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_RECLAIM', reclaim)
     reliability_experiments.configure_resolver(lambda key, uid: (key, uid) == (handoff.FLAG, 'staged'))
     woken = []
+    retirement_calls = []
     monkeypatch.setattr(service, 'enqueue', woken.append)
+
+    def retire(now):
+        retirement_calls.append(now)
+        if retirement_fails:
+            raise ValueError('invalid retirement checkpoint')
+
+    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
     try:
         assert await service.sweep() == 2  # both owners had work started for them
     finally:
         reliability_experiments.configure_resolver(None)
+    assert len(retirement_calls) == (1 if reclaim == 'on' else 0)
     assert woken == ['plain']  # the builder is woken only for the owner outside the rollout
     assert [(queue, payload['cid']) for queue, _, _, payload, _ in tasks.seen] == [
         ('conversations-v3-summary', 'a'),
         ('conversations-v3-summary', 'b'),
     ]
+
+
+@pytest.mark.asyncio
+async def test_sweep_redrives_an_old_memory_marker_with_the_flag_off(monkeypatch, inline, tasks):
+    now = datetime.now(timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now
+
+    monkeypatch.setattr(triggers, 'datetime', Clock)
+
+    def doc(cid, age, **updates):
+        path = f'users/{UID}/conversations/{cid}'
+        row = derived(**writers.memory_patch('h1'))
+        return SimpleNamespace(
+            reference=SimpleNamespace(path=path),
+            update_time=now - timedelta(minutes=age),
+            to_dict=lambda: {**row, **updates},
+        )
+
+    off(monkeypatch)
+    triggers.enqueue_memory(UID, 'old', 'h1', 0)
+    owed = [
+        doc('old', 20),
+        doc('fresh', 1),
+        doc('rewriting', 20, v3_process_pending=True),
+        doc('claimed', 20, v3_memory_claim_until=now + timedelta(minutes=1)),
+    ]
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: SweepQuery([], owed))
+    await service.sweep()
+    await service.sweep()
+    original, redrive, duplicate = tasks.seen
+    assert redrive[0:2] == ('conversations-v3-memory', triggers.MEMORY_PATH)
+    assert redrive[3] == original[3] == {'uid': UID, 'cid': 'old'}
+    assert redrive[2] != original[2] and duplicate[2] == redrive[2]
 
 
 @pytest.mark.parametrize(
@@ -1013,6 +1077,104 @@ async def test_the_route_runs_a_user_lane_wake_in_the_foreground_and_retries_a_b
     with pytest.raises(HTTPException) as raised:
         await route.reconcile(body, request_, _retry=1)
     assert raised.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_reconcile_yields_between_summaries_and_retries_only_remaining_work(monkeypatch, request_, drain):
+    off(monkeypatch)
+    monkeypatch.delenv('CONVERSATIONS_V3_PASS_BUDGET', raising=False)
+    now = 0.0
+    monkeypatch.setattr(pass_budget, 'monotonic', lambda: now)
+    rows = [derived(id=cid, v3_process_pending=True) for cid in ('auto', 'later')]
+    monkeypatch.setattr(service, 'pending_processing', lambda uid: rows.copy())
+    monkeypatch.setattr(service, '_load_processing_row', lambda uid, cid: next(row for row in rows if row['id'] == cid))
+    released = []
+    monkeypatch.setattr(leases, 'release', lambda uid, key, token: released.append(key))
+
+    async def process(uid, row, token):
+        nonlocal now
+        now += 60
+        rows.remove(row)
+
+    async def reconcile(uid, *, background):
+        await service.drain_processing(uid)
+        return 'committed'
+
+    monkeypatch.setattr(service, '_process_leased', process)
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    body = route.ReconcileRequest(uid=UID)
+    yielded = await route.reconcile(body, request_, _retry=0)
+    assert yielded.status_code == 409 and b'policy_defer' in yielded.body
+    assert [row['id'] for row in rows] == ['later']
+    assert released == ['summary-auto', 'summary-later']
+
+    assert await route.reconcile(body, request_, _retry=1) == {'outcome': 'committed'}
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_settles(monkeypatch, request_, strict):
+    off(monkeypatch)
+    monkeypatch.delenv('CONVERSATIONS_V3_PASS_BUDGET', raising=False)
+    row = owed_row()
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = {**row, 'v3_process_attempts': 1, 'v3_process_fingerprint': writers.processing_hash(row)}
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
+    monkeypatch.setattr(created, 'deliver', AsyncMock())
+    now = 0.0
+    monkeypatch.setattr(pass_budget, 'monotonic', lambda: now)
+
+    def notes(uid, language, conversation, *, persistence_observer, **kwargs):
+        nonlocal now
+        assert strict.rows[key]['v3_process_attempts'] == 2
+        if now == 0.0:
+            now += pass_budget.PASS_SECONDS
+            asyncio.run(service.models.within_notes_admission(AsyncMock()))
+        strict.rows[key]['status'] = 'completed'
+        persistence_observer(True)
+        return SimpleNamespace(status='completed')
+
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+    body = route.ReconcileRequest(uid=UID, stage='summary', cid=row['id'])
+    yielded = await route.reconcile(body, request_, _retry=0)
+    assert yielded.status_code == 409 and b'policy_defer' in yielded.body
+    assert strict.rows[key]['v3_process_pending']
+    assert strict.rows[key]['v3_process_attempts'] == 1
+
+    assert await route.reconcile(body, request_, _retry=1) == {'outcome': 'done'}
+    assert not strict.rows[key]['v3_process_pending']
+    assert not strict.rows[key]['v3_process_failed']
+    assert strict.rows[key]['v3_process_attempts'] == 0
+
+
+@pytest.mark.asyncio
+async def test_provider_wait_is_cancelled_at_budget_before_returning_retry(monkeypatch):
+    monkeypatch.setattr(pass_budget, 'PASS_SECONDS', 0.01)
+    cancelled = asyncio.Event()
+
+    async def stalled():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    with pass_budget.limit(), pytest.raises(pass_budget.PassBudgetSpent):
+        await pass_budget.bound_provider(stalled)
+    assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_reconcile_budget_kill_switch_runs_without_a_deadline(monkeypatch, request_):
+    monkeypatch.setenv('CONVERSATIONS_V3_PASS_BUDGET', 'off')
+    monkeypatch.setattr(pass_budget, 'PASS_SECONDS', 0)
+
+    async def reconcile(uid, *, background):
+        pass_budget.checkpoint()
+        return 'committed'
+
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    assert await route.reconcile(route.ReconcileRequest(uid=UID), request_, _retry=0) == {'outcome': 'committed'}
 
 
 def test_the_route_refuses_a_payload_it_does_not_know():

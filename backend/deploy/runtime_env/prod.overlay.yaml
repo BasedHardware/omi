@@ -688,6 +688,12 @@ overlay:
           ANDROID_PLAY_BILLING_MIN_BUILD: {value: '1617', category: rollout}
           # Empty: cohort members come from the android-play-billing rollout cohort document instead.
           ANDROID_PLAY_BILLING_COHORT: {value: '', category: rollout}
+          # Local-currency prices for new Android buyers (SCA-3088; David 2026-12-01: on by default; only major markets
+          # where we have buyers or Play is likely to review: 12 currencies, 32 countries, no high-volatility currencies).
+          # Kill switch: STOREFRONT_LOCAL_CURRENCY=off. A buyer sees a local price only where the Stripe Price carries
+          # the same currency_options amount; otherwise USD (logged). Old builds send no region and keep USD.
+          STOREFRONT_LOCAL_CURRENCY: {value: android, category: rollout}
+          STOREFRONT_LOCAL_CURRENCY_TABLE: {value: '{"countries":{"AE":"aed","AT":"eur","AU":"aud","BE":"eur","BG":"eur","BR":"brl","CA":"cad","CH":"chf","CY":"eur","DE":"eur","EE":"eur","ES":"eur","FI":"eur","FR":"eur","GB":"gbp","GR":"eur","HR":"eur","IE":"eur","IN":"inr","IT":"eur","JP":"jpy","LT":"eur","LU":"eur","LV":"eur","MT":"eur","MX":"mxn","NL":"eur","NZ":"nzd","PT":"eur","SG":"sgd","SI":"eur","SK":"eur"},"currencies":{"aed":{"annual":99099,"monthly":10999},"aud":{"annual":40699,"monthly":4499},"brl":{"annual":160000,"monthly":17799},"cad":{"annual":38699,"monthly":4299},"chf":{"annual":22699,"monthly":2499},"eur":{"annual":24599,"monthly":2699},"gbp":{"annual":20599,"monthly":2299},"inr":{"annual":2500000,"monthly":275000},"jpy":{"annual":43000,"monthly":4750},"mxn":{"annual":515000,"monthly":57299},"nzd":{"annual":49299,"monthly":5499},"sgd":{"annual":34799,"monthly":3899}}}', category: config}
           # Unlimited backfill day cap, enforced only at sync upload (retryable 503 backfill_capacity until the
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
@@ -761,6 +767,8 @@ overlay:
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
           OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          # SCA-4372: Release replaces 0 with the verified public iOS build.
+          MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '0', category: rollout}
           # Margin-40 O2b stage 2, 2026-11-17: API owner-memo enforcement 100,
           # shadow 0; decision/negative/TTL60 caches 0. Preserve all other map entries.
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,

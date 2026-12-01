@@ -184,6 +184,20 @@ def test_duplicate_capture_needs_overlapping_time():
     assert [line['start'] for line in groups[0]['lines']] == [NOW, NOW + timedelta(seconds=10)]
 
 
+@pytest.mark.parametrize(('offset', 'count'), [(20, 2), (20.000001, 3)])
+def test_duplicate_window_includes_exact_boundary_with_unsorted_segments(offset, count):
+    first = recording(
+        'a',
+        segments=[
+            {'text': 'later', 'start': 90, 'end': 91},
+            {'text': 'same words', 'start': 0, 'end': 40},
+        ],
+    )
+    second = recording('b', segments=[{'text': 'same words', 'start': offset, 'end': offset + 1}])
+    groups = outline.stretches([first, second], NOW + timedelta(hours=1))
+    assert sum(len(group['lines']) for group in groups) == count
+
+
 def test_finished_fingerprint_invalidated_by_late_speech():
     row = recording()
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]

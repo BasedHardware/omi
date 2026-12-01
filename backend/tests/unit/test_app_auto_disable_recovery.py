@@ -169,7 +169,7 @@ class TestReEnableHealthCheckMatchesDelivery:
 
     def test_health_check_does_not_follow_redirects(self):
         app = {'external_integration': {'webhook_url': 'https://dev.example.com/omi/webhook'}}
-        with patch('utils.apps.httpx.request', return_value=httpx.Response(200)) as request:
+        with patch('utils.apps._pinned_request', return_value=httpx.Response(200)) as request:
             validate_app_endpoints_for_reenable(app, {}, 'app-1')
 
         assert request.call_args.kwargs['follow_redirects'] is False, (
@@ -189,7 +189,7 @@ class TestReEnableHealthCheckMatchesDelivery:
     def test_transport_app_is_probed_by_health_never_an_unsigned_delivery(self, monkeypatch):
         self._transport(monkeypatch)
         app = {'external_integration': {'webhook_url': self.TRANSPORT_BASE + '/conversation'}}
-        with patch('utils.apps.httpx.request', return_value=httpx.Response(200)) as request:
+        with patch('utils.apps._pinned_request', return_value=httpx.Response(200)) as request:
             validate_app_endpoints_for_reenable(app, {}, self.TRANSPORT_APP)
 
         (method, url), kwargs = request.call_args
@@ -199,7 +199,7 @@ class TestReEnableHealthCheckMatchesDelivery:
     def test_unhealthy_transport_app_stays_disabled(self, monkeypatch):
         self._transport(monkeypatch)
         app = {'external_integration': {'webhook_url': self.TRANSPORT_BASE + '/conversation'}}
-        with patch('utils.apps.httpx.request', return_value=httpx.Response(503)):
+        with patch('utils.apps._pinned_request', return_value=httpx.Response(503)):
             with pytest.raises(HTTPException) as exc:
                 validate_app_endpoints_for_reenable(app, {}, self.TRANSPORT_APP)
         assert exc.value.status_code == 400
@@ -207,7 +207,7 @@ class TestReEnableHealthCheckMatchesDelivery:
     def test_transport_webhook_off_its_trusted_origin_is_rejected(self, monkeypatch):
         self._transport(monkeypatch)
         app = {'external_integration': {'webhook_url': 'https://elsewhere.example.invalid/conversation'}}
-        with patch('utils.apps.httpx.request', return_value=httpx.Response(200)) as request:
+        with patch('utils.apps._pinned_request', return_value=httpx.Response(200)) as request:
             with pytest.raises(HTTPException) as exc:
                 validate_app_endpoints_for_reenable(app, {}, self.TRANSPORT_APP)
         assert exc.value.status_code == 400
@@ -215,7 +215,7 @@ class TestReEnableHealthCheckMatchesDelivery:
 
     def test_redirecting_webhook_is_rejected_with_an_actionable_reason(self):
         app = {'external_integration': {'webhook_url': 'https://dev.example.com/omi/webhook'}}
-        with patch('utils.apps.httpx.request', return_value=httpx.Response(307)):
+        with patch('utils.apps._pinned_request', return_value=httpx.Response(307)):
             with pytest.raises(HTTPException) as exc:
                 validate_app_endpoints_for_reenable(app, {}, 'app-1')
 
@@ -224,12 +224,12 @@ class TestReEnableHealthCheckMatchesDelivery:
 
     def test_healthy_webhook_still_passes(self):
         app = {'external_integration': {'webhook_url': 'https://dev.example.com/omi/webhook'}}
-        with patch('utils.apps.httpx.request', return_value=httpx.Response(200)):
+        with patch('utils.apps._pinned_request', return_value=httpx.Response(200)):
             validate_app_endpoints_for_reenable(app, {}, 'app-1')
 
     def test_redirecting_mcp_server_is_rejected(self):
         app = {'external_integration': {'mcp_server_url': 'https://mcp.example.com/mcp'}}
-        with patch('utils.apps.httpx.request', return_value=httpx.Response(307)):
+        with patch('utils.apps._pinned_request', return_value=httpx.Response(307)):
             with pytest.raises(HTTPException) as exc:
                 validate_app_endpoints_for_reenable(app, {}, 'app-1')
 

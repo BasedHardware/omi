@@ -655,6 +655,15 @@ FS_PORT=8296 REDIS_PORT=6392 SMOKE_MODULE=testing.pipeline_lab.v3.smoke \
 `test_pipeline_lab_integration_e2e.py` drives the CLI end to end on a synthetic snapshot with
 the fake engine; the smoke runs the real product chain against a Firestore emulator.
 
+For concurrent day replays on one emulator stack, export a different
+`OMI_PIPELINE_LAB_PROJECT_ID` (beginning with `demo-`) and
+`OMI_PIPELINE_LAB_REDIS_DB` in each replay process. Both processes can use the
+same Firestore and Redis ports. Each replay resets its lab user's state before
+seeding the day, so reserve each project and database until its replay exits.
+For a base/head timing comparison, launch each command from its own revision's
+`backend/`: the launcher supplies the lab harness and `--ref` selects the
+product code.
+
 ## Runbook: replay a real day (lead, on the lab host)
 
 Private paths are environment variables; nothing below goes in git.

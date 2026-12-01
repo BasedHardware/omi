@@ -172,8 +172,8 @@ def enqueue(
             logger.info('event=v3_wake action=late_follow_up outcome=enqueued')
 
 
-def _stage_task_id(stage, uid, cid, stamp):
-    slot = int(datetime.now(timezone.utc).timestamp()) // STAGE_NAME_SLOT_SECONDS
+def _stage_task_id(stage, uid, cid, stamp, *, slot_seconds=STAGE_NAME_SLOT_SECONDS):
+    slot = int(datetime.now(timezone.utc).timestamp()) // slot_seconds
     owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
     conversation = hashlib.sha256(cid.encode()).hexdigest()[:16]
     return f'conversations-v3-{stage}-{owner}-{conversation}-{stamp}-{slot}'
@@ -206,19 +206,24 @@ def enqueue_summary(uid, row, *, user_ended=False):
     )
 
 
-def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None):
+def enqueue_memory(uid, cid, content_hash, attempts, *, retry_at=None, redrive=False):
     """One task that extracts one conversation's memories. Raises when the task cannot be created.
 
     Its own route: a revision that predates the split cannot do this stage, so it answers 404 and the
     queue retries the task on a revision that can. ``retry_at`` schedules a later try for an extraction
     that could not be started on the memory queue and did not finish in the caller's task; it goes to
-    the builder queue, which always exists.
+    the builder queue, which always exists. The sweep uses a separate name so an exhausted delivery's
+    retained task name cannot suppress redrive.
     """
     stamp = f'{str(content_hash or "")[:16] or "none"}-{int(attempts or 0)}'
+    if redrive:
+        task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp + '-redrive', slot_seconds=600)
+    else:
+        task_id = _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry')
     return enqueue_named_task(
         queue(handoff.MEMORY if retry_at is None else None),
         task_base() + MEMORY_PATH,
-        _stage_task_id(handoff.MEMORY, uid, cid, stamp if retry_at is None else stamp + '-retry'),
+        task_id,
         {'uid': uid, 'cid': cid},
         **({} if retry_at is None else {'schedule_at': math.ceil(retry_at.timestamp())}),
     )

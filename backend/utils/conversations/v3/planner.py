@@ -1,9 +1,9 @@
 """Boundary and late-speech policy for derived conversations."""
 
-from config.conversations_v3 import absorb_late_speech_enabled, transcript_size_cap_enabled
+from config.conversations_v3 import SPEECH_LANDED_FIELD, absorb_late_speech_enabled, transcript_size_cap_enabled
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
-from utils.conversations.v3 import policy, sync_repeats, visibility
+from utils.conversations.v3 import metrics, policy, sync_repeats, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
@@ -12,7 +12,7 @@ import logging
 
 from collections.abc import Iterator
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 from difflib import SequenceMatcher
 from itertools import groupby
@@ -898,6 +898,17 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
     }
+    # Keep the latest transcript-commit stamp of the contributing sources on the derived row for
+    # summary latency. Retained windows can also keep speech whose recording is outside this load.
+    if metrics.first_summary_store(row):
+        sources = [recordings[rid] for rid in recording_ids]
+        if retained or window.get('_held_provisional'):
+            sources.append(prior)
+        landed = [at for source in sources if isinstance(at := source.get(SPEECH_LANDED_FIELD), datetime)]
+        if landed:
+            row[SPEECH_LANDED_FIELD] = max(at if at.tzinfo else at.replace(tzinfo=timezone.utc) for at in landed)
+        else:
+            row.pop(SPEECH_LANDED_FIELD, None)
     if existing:
         # A card keeps what it was published with: speech absorbed before its first line never re-derives these.
         kept = ('source', 'language', 'private_cloud_sync_enabled')
