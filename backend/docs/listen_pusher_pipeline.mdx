@@ -10393,14 +10393,12 @@ Details, aggregate readback query and ramp:
 
 ### Batch vendor overflow priorities
 
-`BATCH_VENDOR_OVERFLOW_PRIORITIES` is a comma-separated list of `fresh`, `recent`, and `deep`,
-read at each admission. Unset, empty, or malformed lists allow only `fresh`; FRESH is always
-included. `fresh,recent` also permits RECENT units to overflow from GPU to the route table's
-next healthy primary vendor, inside the existing vendor-routing cohort with legacy sync draining
-or dark. Each priority must independently pass the backlog age and admissible-ready count gates.
-`BATCH_VENDOR_OVERFLOW_ENABLED` remains the kill switch. The legacy-sync capacity fallback remains
-FRESH-only. Saturation gauges retain their names and add the bounded `priority=fresh|recent|deep`
-label. No production setting is changed; expanding the list requires a separate spend decision.
+Retired 2026-11-30 (SCA-5986). `BATCH_VENDOR_OVERFLOW_PRIORITIES` is no longer read. Overflow now
+follows one rule for every recording: inside the vendor-routing cohort, a GPU unit that has waited
+past `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves to a vendor, oldest first and whatever its priority,
+only into a free fleet-wide vendor in-flight slot (`max_in_flight` in
+`BATCH_VENDOR_HEALTH_THRESHOLDS`; defaults Modulate 16, Soniox 6). `BATCH_VENDOR_OVERFLOW_ENABLED`
+remains the kill switch. The legacy-sync capacity fallback remains FRESH-only.
 See the [capacity runbook](./runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
 
 ### Conversation deletion owner-scan switch
