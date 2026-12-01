@@ -15,6 +15,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/storefront_region.dart';
 
 Future<String> simulateGetAuthHeader({required bool isSignedIn, required String token}) async {
   if (token.isEmpty && isSignedIn) {
@@ -52,6 +53,35 @@ void main() {
     final headers = await buildHeaders(requireAuthCheck: false);
     expect(headers['X-Omi-Plan-Identity'], '1');
     expect(headers['X-App-Version'], '1.0.0+1');
+  });
+
+  group('storefront region header', () {
+    tearDown(resetPlayStorefrontRegion);
+
+    test('sends Play\'s billing country once read, ahead of the locale', () async {
+      await loadPlayStorefrontRegion(read: () async => 'gb');
+      final headers = await buildHeaders(requireAuthCheck: false);
+      expect(headers[storefrontRegionHeader], 'GB');
+    });
+
+    test('falls back to the locale region when Play cannot answer', () async {
+      await loadPlayStorefrontRegion(read: () async => throw StateError('no Play'));
+      final headers = await buildHeaders(requireAuthCheck: false);
+      expect(headers[storefrontRegionHeader], deviceStorefrontRegion());
+    });
+
+    test('reads Play once', () async {
+      var reads = 0;
+      Future<String> read() async {
+        reads++;
+        return 'JP';
+      }
+
+      await loadPlayStorefrontRegion(read: read);
+      await loadPlayStorefrontRegion(read: read);
+      expect(reads, 1);
+      expect(storefrontRegion(), 'JP');
+    });
   });
 
   group('auth header guards', () {

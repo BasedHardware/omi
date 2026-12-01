@@ -232,7 +232,7 @@ Future<Map<String, String>> buildHeaders({
     'X-Omi-Plan-Identity': '1',
     'X-App-Build': PlatformManager.instance.appBuild,
     appChannelHeader: currentAppChannel().wire,
-    if (deviceStorefrontRegion() case final region?) storefrontRegionHeader: region,
+    if (storefrontRegion() case final region?) storefrontRegionHeader: region,
     ...fromHeaders,
   };
 

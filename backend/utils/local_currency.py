@@ -93,6 +93,9 @@ def load_table() -> Table:
         return Table({}, {})
     if not isinstance(payload, dict):
         return Table({}, {})
+    if not isinstance(payload.get('currencies') or {}, dict) or not isinstance(payload.get('countries') or {}, dict):
+        logger.warning('%s currencies/countries must be objects; local currency stays off', TABLE_ENV)
+        return Table({}, {})
     amounts: dict[str, dict[str, int]] = {}
     for currency, row in (payload.get('currencies') or {}).items():
         if not isinstance(currency, str) or not _CURRENCY.fullmatch(currency) or not isinstance(row, dict):

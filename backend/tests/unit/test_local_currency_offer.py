@@ -132,7 +132,17 @@ def test_offer_decision(env, mode, platform, region, expected):
     assert local_currency.offer_for(platform, region) == expected
 
 
-@pytest.mark.parametrize('raw', ['', 'not json', '[]', json.dumps({'countries': {'JP': 'jpy'}})])
+@pytest.mark.parametrize(
+    'raw',
+    [
+        '',
+        'not json',
+        '[]',
+        json.dumps({'countries': {'JP': 'jpy'}}),
+        json.dumps({'countries': {'JP': 'jpy'}, 'currencies': []}),
+        json.dumps({'countries': ['JP'], 'currencies': {'jpy': {'monthly': 4750, 'annual': 43000}}}),
+    ],
+)
 def test_empty_or_malformed_table_is_off(env, raw):
     env.monkeypatch.setenv(local_currency.MODE_ENV, 'android')
     env.monkeypatch.setenv(local_currency.TABLE_ENV, raw)
