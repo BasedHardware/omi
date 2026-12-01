@@ -286,3 +286,12 @@ owner acknowledged before this shipped has no stored `authority` and keeps the
 legacy release once; every active owner is rechecked within minutes, so all
 held owners carry it well before 2027-01-01T00:00Z. Rollback: set the switch
 `off` on backend-integration; the next rollover then re-offers as before.
+
+Accumulation and expiry (panel F1/F3): with the switch on, held stock is no
+longer drained monthly; until the manual Process path (SCA-6157 C) ships it
+leaves only through an authority change. David's policy (2026-12-01) is warn,
+then expire: staged audio is deleted by the 60-day bucket lifecycle. This PR
+must not merge before the bounded exit for `allowance_held` staged input
+(#26512: age alert at 51 days and a reasoned dead-letter before deletion) and
+its `retention_contract.json` hold declaration. Watch
+`omi_batch_allowance_held_units`; it is expected to grow between rollovers.
