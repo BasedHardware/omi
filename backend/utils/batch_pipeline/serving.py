@@ -14,6 +14,7 @@ from config.batch_pipeline import (
     batch_held_dead_letter_enabled,
     held_partial_enabled,
     owner_chain_projection_enabled,
+    owner_drain_enabled,
     recovered_merge_release_enabled,
     recovery_owner_only_enabled,
     recovery_dispatch_interval_seconds,
@@ -31,9 +32,10 @@ from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_pri
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
+from utils.batch_pipeline import commit_wake
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
-from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, error_type
+from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, Walk, error_type
 from utils.batch_pipeline.projection_outbox import ProjectionOutbox
 from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
@@ -149,33 +151,52 @@ class Serving:
                 self.drain_owner(job['owner_id'])
         return accepted
 
-    def drain_owner(self, owner_id: str, *, recovered: str | None = None):
+    def drain_owner(self, owner_id: str, *, recovered: str | None = None) -> int:
         """Commit the owner's ready rows. ``recovered`` (a recovery wake) also
         releases that unit and its content's ready siblings past the head wait
-        (the unit itself also past the catch-up depth hold)."""
+        (the unit itself also past the catch-up depth hold). Returns the rows committed."""
         release = (
             self.merge.release_set(recovered) if recovered is not None and recovered_merge_release_enabled() else None
         )
+        committed = 0
         for _ in range(100):
             entry = self.merge.commit_next(owner_id, time.time(), release=release)
             if entry is None:
                 break
+            committed += 1
             if self.outbox is not None:
                 self.outbox.wake(entry)
+        return committed
+
+    def drain_owner_in_maintenance(self, owner_id: str) -> int:
+        """``drain_owner`` for a maintenance pass, which is followed by no walk of that owner.
+
+        Reliability experiment commit_wake: these commits are made here, so no worker sends a wake
+        for them. For an admitted owner the in-process drain is asked instead (it starts when the
+        pass ends). Off for the owner, the sweep finds the rows as before.
+        """
+        committed = self.drain_owner(owner_id)
+        if committed and owner_drain_enabled():
+            commit_wake.note_maintenance_commit(owner_id, self.projector)
+        return committed
 
     @with_batch_privacy_attempt
-    async def drain_settled_async(self, owner_id: str) -> None:
+    async def drain_settled_async(self, owner_id: str, *, origin: str = 'provider', started=None) -> Walk:
         """A provider unit of ``owner_id`` settled: commit the owner's ready rows and walk its chain.
 
         The owner-only half of a recovery wake without a recovered unit, so no row skips the head
         wait or the catch-up depth hold. Global maintenance stays with the periodic owner.
+
+        A commit wake uses the same walk with ``origin='wake'``. ``started`` is called on the worker
+        thread as the walk begins. The walk is returned so the caller can see a busy owner claim.
         """
-        priority = await run_blocking(sync_executor, self._reconcile_owner, owner_id, None)
+        walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started)
         if self.projector:
-            if priority:
-                await self.projector.start_followups(priority, discover=False)
+            if walk.followups:
+                await self.projector.start_followups(walk.followups, discover=False)
             if getattr(self.projector, 'owes_index', False) is True:
                 self.projector.schedule_index_flush(owner_id)
+        return walk
 
     @with_batch_privacy_attempt
     async def reconcile_async(
@@ -247,6 +268,21 @@ class Serving:
         """Use the same lease as the serving loop, which leaves expiry to its supervisor."""
         return self.refresh_fresh_guard(leader=self._maintenance_leader(run_held_expiry=False))
 
+    def _walk_settled(self, owner_id: str, origin: str, started) -> Walk:
+        """``_reconcile_owner`` without a recovered unit, keeping the walk's stop reason."""
+        try:
+            if started is not None:
+                started()
+            self.drain_owner(owner_id)
+            if self.projector and owner_chain_projection_enabled():
+                return self.projector.walk_owner(owner_id, origin=origin)
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                'event=batch_projection action=owner_chain outcome=retry exception_type=%s', error_type(error)
+            )
+            return Walk([], [], stop='error')
+        return Walk([], [], stop='chain_off')
+
     def _reconcile_owner(self, owner_id: str, recovered: str | None) -> list[str]:
         # The settled job remains result_ready/merge_pending until the fenced
         # commit; pending/persisted receipts then own projection/follow-up retry.
@@ -306,7 +342,7 @@ class Serving:
         # Catch-up rows this instance held for projection depth may now fit.
         for held_owner in list(self.merge.held_owners):
             try:
-                self.drain_owner(held_owner)
+                self.drain_owner_in_maintenance(held_owner)
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_merge action=held_drain outcome=retry exception_type=%s', type(error).__name__
@@ -489,7 +525,7 @@ class Serving:
             for _, owner_id in self.ready_discovery.owners(page):
                 try:
                     if owner_id:
-                        self.drain_owner(owner_id)
+                        self.drain_owner_in_maintenance(owner_id)
                 except Exception as error:
                     logging.getLogger(__name__).warning(
                         'event=batch_merge action=ready_drain outcome=retry exception_type=%s count=1',
@@ -498,7 +534,7 @@ class Serving:
         if page is None or not self.ready_discovery.finish(page):
             self._drain_ready_page()
         # Held owners by durable marker: the page above can be all one held backlog.
-        self.merge.reoffer_marked(self.drain_owner)
+        self.merge.reoffer_marked(self.drain_owner_in_maintenance)
 
     def _drain_ready_page(self):
         owners = set()
@@ -507,7 +543,7 @@ class Serving:
             if job and job['owner_id'] not in owners:
                 owners.add(job['owner_id'])
                 try:
-                    self.drain_owner(job['owner_id'])
+                    self.drain_owner_in_maintenance(job['owner_id'])
                 except Exception as error:
                     # One fenced head must not stop the other owners or the held re-offer.
                     logging.getLogger(__name__).warning(

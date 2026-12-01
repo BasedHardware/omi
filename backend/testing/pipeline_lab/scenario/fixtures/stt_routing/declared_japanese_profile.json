@@ -1,0 +1,10 @@
+{
+  "_note": "Synthetic STT routing inputs (stt_routing/routing.py). A multi-language user who declares Japanese, whose recent live sessions were mostly Japanese (config/batch_pipeline_language.py pin_untrusted), and whose legacy sync is dark: the owner state in which batch intake chooses between the GPU and the vendor route.",
+  "user": {
+    "language": "ja",
+    "transcription_preferences": {"single_language_mode": false},
+    "live_stt_language_sessions": [{"en": 4, "ja": 21}, {"ja": 33}, {"en": 17, "ja": 30}]
+  },
+  "default_conversation": {},
+  "legacy_sync": "dark"
+}

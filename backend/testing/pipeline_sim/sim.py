@@ -50,6 +50,7 @@ from database import batch_pipeline_intake
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from diarizer.batch_pipeline import PipelineWorker, padded_retry_fits, padded_retry_seconds
 from config.batch_pipeline_providers import ProviderConfig
+from utils.batch_pipeline import fresh_class
 from utils.batch_pipeline import pump as pump_module
 from utils.batch_pipeline import quarantine_recovery as recovery_module
 from utils.batch_pipeline import serving as serving_module
@@ -127,6 +128,9 @@ DEFAULT_FLAGS = {
     'STT_CAP_DISPATCH_ENFORCEMENT': 'false',
     # Synthetic owners have no subscription ledger; never consult real funding.
     'STT_CAP_OFFLINE_ENFORCEMENT': 'false',
+    # The local override of the per-account experiments: a value left in the shell or in CI must not turn
+    # one on in a run that did not ask for it. A scenario turns an experiment on through its own flags.
+    'OMI_RELIABILITY_EXPERIMENTS': '',
 }
 
 BACKFILL_SPEECH_SECONDS_PER_UID_DAY = 4 * 3600  # backend/AGENTS.md: four processed speech hours per UID/day
@@ -207,6 +211,8 @@ class SimConfig:
     vendor_failover_routes: tuple[str, ...] = ()
     vendor_health_aware: bool = True
     vendor_routing_armed: bool = False  # a configured route table is served (failover and holds arm)
+    # Experiment fresh_class_for_new_audio: waiting fresh units at which promotion pauses (the product default).
+    fresh_class_pause_units: int = fresh_class.MAX_READY_UNITS
 
     def __post_init__(self):
         if isinstance(self.policy, dict):
@@ -255,6 +261,7 @@ class SimResult:
     truth: dict[str, dict]
     ended_at: float
     polls: list[tuple[float, str, int]] = field(default_factory=list)
+    first_worker_at: dict[str, float] = field(default_factory=dict)  # segment -> when a worker first took it
 
 
 class ArtifactsModel:
@@ -328,6 +335,8 @@ class SimWorker:
         sim.counters[f'asr_{first or "skipped_silence"}'] += 1
 
     async def process_async(self, items, **kwargs):
+        for item in items:  # When a worker first took the unit: the end of its wait for a GPU.
+            self.sim.first_worker_at.setdefault(item.segment_id, self.sim.clock.now)
         await asyncio.sleep(self.sim.config.gpu_seconds_per_item * len(items))
         await asyncio.gather(*(self._plan(item) for item in items))
         return self.worker.process_batch(items, **kwargs)
@@ -365,6 +374,8 @@ class Simulation:
         self.by_job: dict[str, UploadRecord] = {}
         self.by_segment: dict[str, UploadRecord] = {}
         self.counters: collections.Counter = collections.Counter()
+        self.first_worker_at: dict[str, float] = {}
+        self.fresh_class_gate = fresh_class.Gate(config.fresh_class_pause_units)
         self.sequencer: SequencerModel | None = None
         self.backfill_used: dict[tuple[str, int], float] = {}
         self.backfill_reserved: dict[tuple[str, str], bool] = {}
@@ -749,6 +760,22 @@ class Simulation:
         try:
             generation = self.customer.check(upload.owner, (target,) if target else ())
             items = self._items_for(upload, generation, compute=not provider)
+            # Experiment fresh_class_for_new_audio, as intake asks it: None unless it is on for the owner.
+            served = (
+                None
+                if provider
+                else fresh_class.service_priority(
+                    self.store,
+                    upload.owner,
+                    lane=upload.lane,
+                    recording_age_seconds=upload.recording_age,
+                    admitted=items[0].priority,
+                    now=self.clock.now,
+                    gate=self.fresh_class_gate,
+                )
+            )
+            if served is not None:
+                self.counters['fresh_class_promoted_uploads'] += 1
             binding = ProjectionBinding(
                 owner_id=upload.owner,
                 job_id='bp_' + (upload.duplicate_of or upload.upload_id),
@@ -773,6 +800,7 @@ class Simulation:
                     'lane': upload.lane,
                 },
                 enqueue=provider_enqueue(route, _ProviderOutbox(), wakes) if provider else None,
+                service_priority=served,
             )
         except BatchPrivacyBlocked:
             record.status = 'rejected_privacy'  # accept_upload -> 409 sync_batch_privacy_blocked
@@ -1182,6 +1210,7 @@ class Simulation:
             truth=self.truth,
             ended_at=ended,
             polls=list(self.polls),
+            first_worker_at=dict(self.first_worker_at),
         )
 
 
