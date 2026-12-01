@@ -25,7 +25,11 @@ from config.batch_pipeline_language import (
     profile_inherited_language,
     unsupported_declaration_kept,
 )
-from config.batch_pipeline_vendor_overflow import legacy_capacity_fallback_enabled
+from config.batch_pipeline_vendor_overflow import (
+    legacy_capacity_fallback_enabled,
+    overflow_enabled,
+    overflow_priorities,
+)
 from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.batch_pipeline_coverage_wait import decode_failure_memo_enabled
 from config.batch_pipeline_providers import provider_config
@@ -72,9 +76,9 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import fresh_class, gpu_overflow
-from utils.batch_pipeline.provider_stt_admission import provider_enqueue
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
-from utils.sync import legacy_dark
+from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.batch_pipeline.language_metrics import record_admission_exclusion, record_route, record_sample_window
 from utils.batch_pipeline.retention import batch_artifact_authorize
@@ -608,6 +612,41 @@ async def _probe_upload_allowance(
         return None
 
 
+def _select_intake_route(
+    language: str,
+    *,
+    uid: str,
+    byok: bool,
+    policy: BatchUnitPolicy,
+    mode: LegacySyncMode,
+    vendor_table: bool,
+    store: FirestoreStore,
+    priority: int,
+    sync_predecessor: bool,
+) -> tuple[SttRoute, bool, str | None]:
+    """Restore immediate overflow at the backend-sync upload boundary only."""
+    saturated = (
+        (lambda: overflow_enabled() and gpu_overflow.saturated(store, priority))
+        if sync_predecessor and priority in overflow_priorities()
+        else None
+    )
+    decision = select_route(
+        language,
+        byok=byok,
+        uid=uid,
+        batch_percent=policy.batch_percent,
+        vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
+        immediate_gpu_overflow=saturated,
+    )
+    provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
+    deferred = (
+        None
+        if sync_predecessor or provider or mode is LegacySyncMode.ON
+        else route_overflow_language(decision, language)
+    )
+    return decision.route, provider, deferred
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -630,6 +669,7 @@ async def accept_upload(
     evidence: IntakeRouteEvidence | None = None,
     repair_job_id: str | None = None,
     vendor_table: bool = True,
+    sync_predecessor: bool = False,
     release: str | None = None,
     _coalescing_group: dict | None = None,
 ) -> JSONResponse | None:
@@ -908,24 +948,16 @@ async def accept_upload(
             return None
         if inherited:
             input_language = inherited
-        # All-vendor routing: outside its cohort, with its kill switch off, or while this
-        # owner's legacy is on, this is resolve_route exactly (today's routing). A GPU unit
-        # never starts on a vendor for capacity here: one that waits past the threshold moves
-        # later, oldest first, into a free vendor slot (overflow_pump), if stamped below.
-        decision = select_route(
+        route, provider, overflow_language = _select_intake_route(
             language,
-            byok=byok_enabled,
             uid=uid,
-            batch_percent=policy.batch_percent,
-            vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
-        )
-        route = decision.route
-        # C8: with legacy draining or dark, a language Parakeet cannot serve goes
-        # to the batch provider-STT stage instead of the legacy fallback; inside the
-        # vendor-routing cohort a supported language may also take a vendor route.
-        provider = mode is not LegacySyncMode.ON and route.stt_route == 'provider'
-        overflow_language = (
-            None if provider or mode is LegacySyncMode.ON else route_overflow_language(decision, language)
+            byok=byok_enabled,
+            policy=policy,
+            mode=mode,
+            vendor_table=vendor_table,
+            store=store,
+            priority=int(seed.priority),
+            sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
         )
         # Contract (c): admission records the route it actually takes. A unit that
         # stays on Parakeet keeps only the BYOK funding decision (lane 6's dispatch
