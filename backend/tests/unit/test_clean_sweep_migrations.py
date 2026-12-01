@@ -265,7 +265,7 @@ class TestWrappedExecutorMigration:
 
 
 class TestChatUtilsExecutorMigration:
-    """Verify utils/chat.py keeps deferred cleanup off executor-sleeping threads."""
+    """Verify utils/chat.py uses storage_executor for file cleanup."""
 
     def test_no_threading_thread(self):
         src = _read_source('utils/chat.py')
