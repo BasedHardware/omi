@@ -6639,19 +6639,20 @@ keeps transcript-only conversations in the account-owned local WAL index.
 `/reprocess` processes the existing transcript and does not re-transcribe audio;
 mobile therefore hides the cloud re-transcription action for these recordings.
 
-### Continued iOS from-segments processing
+### Continued iOS and macOS from-segments processing
 
 `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off` and controls the
 async notes path. Release can use `shadow` with
 `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
 or `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` (default empty)
-to enable the behavior for a cohort. `serve` enables it for keyed iOS uploads.
+to enable the behavior for a cohort. `serve` enables it for keyed iOS and macOS uploads.
 The Backend revision needs CPU available between HTTP requests for the worker
 to continue after a response.
 
 The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
-An admitted keyed iOS worker keeps its existing processing claim while enrichment
-runs under a separate budget, including with the continuation rollout off. An HTTP budget cut uses
+An admitted continuation worker keeps its existing processing claim while enrichment
+runs under a separate budget. Keyed iOS workers also use a separate budget with the
+continuation rollout off. An HTTP budget cut uses
 `request_budget_exhausted`. A keyed replay that finds a live claim uses
 `from_segments_processing_in_flight` with the same retryable 503 body and
 headers in every rollout mode. A replay of a completed row returns the existing
