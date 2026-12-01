@@ -324,7 +324,9 @@ class ConversationsV3Provider extends ChangeNotifier {
         !ReliabilityExperiments.enabled('fast_end_feedback') ||
         conversationId == null ||
         response.discarded ||
-        response.status == ConversationStatus.in_progress) return;
+        response.status == ConversationStatus.in_progress) {
+      return;
+    }
     final title = response.structured.title.trim();
     if (title.isEmpty) return;
     _endTitles.remove(conversationId);
