@@ -34,11 +34,12 @@ def _control_endpoint() -> tuple[str, str] | None:
     return None
 
 
+def select_new_source(uid: str) -> bool:
+    return _control_endpoint() is not None and not has_byok_keys() and go_finalization_decision(uid)[0] == 'go'
+
+
 def allow_new_source(uid: str) -> bool:
-    if _control_endpoint() is None or has_byok_keys() or go_finalization_decision(uid)[0] != 'go':
-        return False
-    # No extra user read on the incumbent path or for users outside the cohort.
-    return not users_db.is_byok_active(uid)
+    return select_new_source(uid) and not users_db.is_byok_active(uid)
 
 
 def eligible_new_source(row: dict) -> bool:

@@ -237,7 +237,7 @@ def ingest_sync_conversation(
     if recovery_checkpoint is not None:
         before, after = sync_cap_recovery.ingest_hooks(uid, recovery_checkpoint, incoming)
         checkpoint_hooks = {'before_assign': before, 'after_assign': after}
-    if target_id is None and recovery_checkpoint is None and go_finalization.allow_new_source(uid):
+    if target_id is None and recovery_checkpoint is None and go_finalization.select_new_source(uid):
         checkpoint_hooks['allow_go_finalization'] = True
     assigned, created, survivors = conversations_db.assign_sync_conversation(
         uid, incoming, candidate_id=candidate_id, target_id=target_id, **checkpoint_hooks
@@ -1319,14 +1319,43 @@ def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | 
     if not isinstance(job_id, str) or not job_id:
         return None
     custody = conversation.get(CUSTODY_FIELD)
-    if conversation.get('finalization_engine') == 'go' and isinstance(custody, dict):
-        job = custody if custody.get('generation') == 'conversation_v1' and custody.get('job_id') == job_id else None
+    engine = conversation.get('finalization_engine')
+    folded = (
+        isinstance(custody, dict) and custody.get('generation') == 'conversation_v1' and custody.get('job_id') == job_id
+    )
+    if engine == 'go' and isinstance(custody, dict):
+        job = custody if folded else None
+    elif engine == 'python' and folded:
+        # Completed handback leaves the public pointer bound to the settled
+        # Go receipt. The standalone Python job was never created.
+        revision = conversation.get('finalization_revision')
+        epoch = conversation.get('finalization_owner_epoch')
+        prior_epoch = custody.get('finalization_owner_epoch')
+        handed_back = custody.get('handed_back_sync_revision')
+        if (
+            custody.get('finalization_engine') != 'go'
+            or custody.get('processing_trigger') != 'sync_update'
+            or custody.get('status') != 'completed'
+            or custody.get('fanout_status') != 'completed'
+            or type(handed_back) is not int
+            or handed_back <= 0
+            or handed_back != custody.get('go_fanout_sync_revision')
+            or type(revision) is not int
+            or revision <= 0
+            or revision != custody.get('finalization_revision')
+            or type(epoch) is not int
+            or type(prior_epoch) is not int
+            or prior_epoch <= 0
+            or epoch != prior_epoch + 1
+        ):
+            return None
+        job = custody
     else:
         job = jobs_db.get_finalization_job(job_id)
     if not job or job.get('uid') != uid or job.get('conversation_id') != conversation_id:
         return None
     fallback = False
-    if conversation.get('finalization_engine') == 'go':
+    if engine == 'go':
         from utils.conversations import workerd_finalization_status
 
         epoch = conversation.get('finalization_owner_epoch')

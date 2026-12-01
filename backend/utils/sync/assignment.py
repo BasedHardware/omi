@@ -249,7 +249,7 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
-    allow_go_finalization: bool = False,
+    can_pin_go_source: Callable[[], bool] | None = None,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
 
@@ -1052,10 +1052,11 @@ def assign_in_transaction(
             if any((row.get('data_protection_level') or 'enhanced') == 'enhanced' for row in [incoming, *records])
             else incoming['data_protection_level']
         )
-        if allow_go_finalization and created and not records and go_finalization.eligible_new_source(result):
+        if can_pin_go_source is not None and created and not records and go_finalization.eligible_new_source(result):
             if processing_hold.FIELD in result:
+                # The hold callback checks BYOK when the source is ready to pin.
                 result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
-            else:
+            elif can_pin_go_source():
                 result['finalization_engine'] = 'pending'
                 result['finalization_owner_epoch'] = 1
         ancestor_updates: dict[str, dict] = {}
