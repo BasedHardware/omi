@@ -117,5 +117,11 @@ def reset() -> None:
         _refreshing.clear()
 
 
+def rule_active(key: str) -> bool:
+    """Whether ``key`` has an active rule in the current snapshot, whoever it admits."""
+    rule = omi_flags.snapshot().rules.get(key)
+    return rule is not None and rule.active
+
+
 def configure() -> None:
-    reliability_experiments.configure_resolver(admits, warm, rule_warmer=warm)
+    reliability_experiments.configure_resolver(admits, warm, rule_warmer=warm, rule_active=rule_active)

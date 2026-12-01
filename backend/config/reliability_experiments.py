@@ -277,16 +277,19 @@ EXPERIMENTS = {
 _resolver: Callable[[str, str], bool] | None = None
 _warmer: Callable[[str], Awaitable[Any]] | None = None
 _rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
+_rule_active: Callable[[str], bool] | None = None
 
 
 def configure_resolver(
     resolver: Callable[[str, str], bool] | None,
     warmer: Callable[[str], Awaitable[Any]] | None = None,
     rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
+    rule_active: Callable[[str], bool] | None = None,
 ) -> None:
-    """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account."""
-    global _resolver, _warmer, _rule_warmer
-    _resolver, _warmer, _rule_warmer = resolver, warmer, rule_warmer
+    """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account, and
+    ``rule_active(key)`` whether the key has an active rule at all."""
+    global _resolver, _warmer, _rule_warmer, _rule_active
+    _resolver, _warmer, _rule_warmer, _rule_active = resolver, warmer, rule_warmer, rule_active
 
 
 def selected() -> frozenset[str]:
@@ -308,6 +311,21 @@ def enabled(name: str, uid: str | None = None) -> bool:
         return False
     try:
         return _resolver(name, uid) is True
+    except Exception:
+        return False  # A switch never fails the path it guards.
+
+
+def running(name: str) -> bool:
+    """True while ``name`` is being run for anyone: an active flag store rule at any percentage, or the local
+    override. Lets an experiment measure its control arm only while it runs."""
+    _check(name)
+    names = selected()
+    if name in names or 'all' in names:
+        return True
+    if _rule_active is None:
+        return False
+    try:
+        return _rule_active(name) is True
     except Exception:
         return False  # A switch never fails the path it guards.
 

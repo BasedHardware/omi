@@ -7,7 +7,9 @@ import fakeredis
 import pytest
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
+from config import reliability_experiments
 from config.reliability_experiments import ENV, MANUAL_END_LANDING_WAKE_FLAG_KEY
+from utils import omi_flags, reliability_flags
 from utils.conversations.v3 import finish_landing, metrics, triggers
 
 UID = 'owner'
@@ -206,13 +208,23 @@ def test_release_racing_projection_callback_uses_only_first_revision(monkeypatch
         release.labels.assert_not_called()
 
 
-def test_no_rule_touches_no_redis_and_keeps_the_ordinary_wake(monkeypatch, projected):
-    """Deployed before the rule exists (or after it is deleted): no hint, no measurement, no Redis call."""
-    from utils import omi_flags
+@pytest.fixture
+def flag_store(monkeypatch):
+    """Bind the real flag-store hooks over a snapshot the test sets."""
+    monkeypatch.delenv(ENV, raising=False)
+    reliability_flags.configure()
+    try:
+        yield lambda rules: monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, rules))
+    finally:
+        reliability_experiments.configure_resolver(None)
+        reliability_flags.reset()
 
+
+def test_no_rule_touches_no_redis_and_keeps_the_ordinary_wake(monkeypatch, projected, flag_store):
+    """Deployed before the rule exists (or after it is deleted): no hint, no measurement, no Redis call."""
     _, ordinary, _ = projected
+    flag_store({})
     monkeypatch.setattr(finish_landing, 'measuring', _real_measuring)
-    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.EMPTY)
     redis = Mock(side_effect=AssertionError('redis must not be called'))
     monkeypatch.setattr(finish_landing, '_redis', redis)
     now = datetime.now(timezone.utc)
@@ -224,15 +236,22 @@ def test_no_rule_touches_no_redis_and_keeps_the_ordinary_wake(monkeypatch, proje
 
 
 @pytest.mark.parametrize('active', [True, False])
-def test_measuring_follows_the_rule_not_the_account(monkeypatch, active):
-    from utils import omi_flags
-
-    monkeypatch.delenv(ENV, raising=False)
-    rule = omi_flags.FlagRule(key=MANUAL_END_LANDING_WAKE_FLAG_KEY, active=active, rollout_percentage=0.0)
-    monkeypatch.setattr(
-        omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={MANUAL_END_LANDING_WAKE_FLAG_KEY: rule})
+def test_measuring_follows_the_rule_not_the_account(monkeypatch, flag_store, active):
+    flag_store(
+        {
+            MANUAL_END_LANDING_WAKE_FLAG_KEY: omi_flags.FlagRule(
+                key=MANUAL_END_LANDING_WAKE_FLAG_KEY, active=active, rollout_percentage=0.0
+            )
+        }
     )
     assert _real_measuring() is active
+    flag_store({})
+    assert _real_measuring() is False
     monkeypatch.setenv(ENV, MANUAL_END_LANDING_WAKE_FLAG_KEY)
-    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.EMPTY)
     assert _real_measuring() is True
+
+
+def test_running_without_a_bound_store_is_off(monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    reliability_experiments.configure_resolver(None)
+    assert reliability_experiments.running(MANUAL_END_LANDING_WAKE_FLAG_KEY) is False

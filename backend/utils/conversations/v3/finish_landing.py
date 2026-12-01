@@ -28,17 +28,7 @@ def measuring() -> bool:
     Both arms touch Redis only then, so deploying with no rule, or after the rule is deleted at the end of
     the rollout, adds no Redis calls to the builder or the batch projector.
     """
-    names = reliability_experiments.selected()
-    if FLAG in names or 'all' in names:
-        return True
-    try:
-        # Imported here: the flag store pulls in Firestore query types, and many routers import this module.
-        from utils import omi_flags
-
-        rule = omi_flags.snapshot().rules.get(FLAG)
-    except Exception:
-        return False
-    return rule is not None and rule.active
+    return reliability_experiments.running(FLAG)
 
 
 @lru_cache(maxsize=1)
