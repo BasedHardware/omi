@@ -35,6 +35,13 @@
       "description": "Round 2: per-month line in the 4.5:1 grey; at the largest text the first charge date sits above the button (English Yearly and Monthly, Arabic default and largest text).",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-trial-paywall-r3-start-today-date.png",
+      "platform": "mobile-ios",
+      "description": "Round 3, largest text: English Yearly and Monthly, Arabic Yearly and Monthly. \"If you start today, first charge on <date>\" above the button; legal links stay on screen.",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
