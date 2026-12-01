@@ -811,7 +811,13 @@ FIELD_SITES = {
         ('ProjectionSession.write_receipt', 'state', "'ready'", ('state',)),
     ],
     'database/batch_pipeline_purge.py': [
-        ('_write_erased_result', 'projection_state', "'erased'", ('previous_segment_id', 'projection_state'))
+        ('_write_erased_result', 'projection_state', "'erased'", ('previous_segment_id', 'projection_state')),
+        (
+            'retire_recording_audio_job',
+            'state',
+            "'privacy_blocked'",
+            ('audio_erased_at', 'compute_admission_token', 'lease_until', 'merge_pending', 'next', 'state', 'token'),
+        ),
     ],
     'database/batch_pipeline_record_dead_letter.py': [
         (
