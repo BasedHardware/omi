@@ -2110,7 +2110,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_plugins.yml/deploy": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -2119,7 +2119,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Allow one extra minute for full Git history, registry digest lookup and Cloud Run readback in the manual prod lane. No PR runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6325,13 +6325,13 @@
     "gcp_plugins.yml": {
       "name": "Deploy Plugins to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Manual dispatch takes independent workflow and source commit pins for prod candidate staging.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
             "branch": {
               "default": "main",
-              "description": "Branch to deploy from",
+              "description": "Development source branch (ignored for prod)",
               "required": "true"
             },
             "environment": {
@@ -6348,6 +6348,16 @@
               "default": "",
               "description": "Release version (optional)",
               "required": "false"
+            },
+            "source_sha": {
+              "description": "Prod only: full plugins source commit SHA on main",
+              "required": "false",
+              "type": "string"
+            },
+            "workflow_sha": {
+              "description": "Prod only: expected full workflow commit SHA at main dispatch",
+              "required": "false",
+              "type": "string"
             }
           }
         }
