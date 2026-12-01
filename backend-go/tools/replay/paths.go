@@ -145,7 +145,7 @@ func loadCorpus(path string) (data []byte, err error) {
 	return data, err
 }
 
-func loadObservationFile(path string) (data []byte, resultErr error) {
+func loadObservationFile(path string, private bool) (data []byte, resultErr error) {
 	canonical, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve diagnostic observations: %w", err)
@@ -168,6 +168,9 @@ func loadObservationFile(path string) (data []byte, resultErr error) {
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxObservationBytes {
 		return nil, errors.New("diagnostic observations must be a regular file of at most 128 MiB")
+	}
+	if private && info.Mode().Perm() != 0o600 {
+		return nil, errors.New("private observations must have mode 0600")
 	}
 	data, err = io.ReadAll(io.LimitReader(file, maxObservationBytes+1))
 	if len(data) > maxObservationBytes {

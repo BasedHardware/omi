@@ -95,23 +95,8 @@ and closure of every stock comparator row. The issue and harness specify
 no external non-production gateway URL or credential contract. Obtain
 Platform approval for that evidence before assigning R7 credit.
 
-The stock CLI accepts two digest-pinned synthetic corpora in
-`tools/replay/corpus/`. The archived 42-case corpus is external to that
-list. `paths.go` requires the external corpus, key and report paths outside
-Git, `m5-mbp` outside CI, and a value-free report. The owner corpus option
-additionally accepts only 15–25 cases. The stock `-observations` importer
-rejects external test keys in `main.go`, so moving to the authorized host
-alone leaves the archived observation import blocked. The stock external
-`-jobd` command below demonstrates the authorized host, path and key
-contract and runs the conformance driver. The 42-case serving comparison
-requires its own reviewed provenance and importer support.
-
-```sh
-# On m5-mbp, outside CI, from backend-go with authorized synthetic inputs.
-# All supplied paths must be outside Git worktrees.
-/Users/david/workspace/omi-workspace/bin/omi-heavy run --timeout 3000 -- \
-   ./scripts/with-postgres.sh ./scripts/with-firestore.sh \
-   /absolute/path/replay -backend "$PWD/../backend" -jobd /absolute/path/jobd \
-   -corpus /absolute/path/pinned-corpus.json -test-key-file /absolute/path/replay.key \
-   -commit "$(git rev-parse HEAD)" -output /absolute/path/stock-report.json
-```
+The adapter writes `stock-observations.json` with mode 0600 for the guarded
+stock import. The capture pins the candidate commit and the 42-case corpus
+digest. Run the [external paired observation import](README.md#external-paired-observation-import)
+on the authorized host with that file. Keep all captured observations on the
+authorized host and use `gateway-r7.json` for the separate R7 audit.
