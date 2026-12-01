@@ -1054,7 +1054,6 @@ def assign_in_transaction(
         )
         if can_pin_go_source is not None and created and not records and go_finalization.eligible_new_source(result):
             if processing_hold.FIELD in result:
-                # The hold callback checks BYOK when the source is ready to pin.
                 result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
             elif can_pin_go_source():
                 result['finalization_engine'] = 'pending'

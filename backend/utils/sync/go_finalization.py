@@ -1,5 +1,7 @@
 """Pin fresh ordinary sync and deliver its durable pending admission to workerd."""
 
+from collections.abc import Callable
+from functools import cache
 import os
 from urllib.parse import urlsplit
 
@@ -36,6 +38,16 @@ def _control_endpoint() -> tuple[str, str] | None:
 
 def select_new_source(uid: str) -> bool:
     return _control_endpoint() is not None and not has_byok_keys() and go_finalization_decision(uid)[0] == 'go'
+
+
+def new_source_byok_check(uid: str) -> Callable[[], bool]:
+    """Delay the lookup until an eligible pin, sharing it across transaction retries."""
+
+    @cache
+    def can_pin() -> bool:
+        return not users_db.is_byok_active(uid)
+
+    return can_pin
 
 
 def allow_new_source(uid: str) -> bool:

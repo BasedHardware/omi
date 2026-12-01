@@ -120,6 +120,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
         rollout.policy, 'in_rollout_cohort', lambda owner, cohort, **_: owner == uid and cohort == rollout.COHORT
     )
     assert not go_finalization.select_new_source('outside-fixture-allowlist')
+    assert go_finalization.select_new_source(uid)
     now = datetime.now(timezone.utc)
     start = now - timedelta(minutes=1)
     incoming = {
@@ -145,7 +146,7 @@ def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypa
         uid,
         incoming,
         firestore_client=source,
-        allow_go_finalization=go_finalization.select_new_source(uid),
+        can_pin_go_source=go_finalization.new_source_byok_check(uid),
         defer_index=lambda *args: None,
     )
     assert created

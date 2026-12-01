@@ -27,7 +27,7 @@ import os
 import uuid
 import zlib
 from collections.abc import Mapping
-from functools import cache, partial, wraps
+from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
 from time import time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
@@ -5556,7 +5556,7 @@ def assign_sync_conversation(
     timing: bool = False,
     defer_index: Callable[[str, str, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
-    allow_go_finalization: bool = False,
+    can_pin_go_source: Callable[[], bool] | None = None,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
@@ -5570,12 +5570,6 @@ def assign_sync_conversation(
     from utils.sync.assignment import assign_in_transaction
     from config.sync_lineage import sync_lineage_resolve_enabled
     from utils.sync.intake_completion import log_assignment_observations
-
-    @cache
-    def can_pin_go_source() -> bool:
-        from database import users
-
-        return not users.is_byok_active(uid)
 
     # The coordinator/projection already validated S1 and cohort admission.
     # Rechecking membership here can refresh its Firestore cache on the hot path.
@@ -5654,7 +5648,7 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
-                can_pin_go_source=can_pin_go_source if allow_go_finalization else None,
+                can_pin_go_source=can_pin_go_source,
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
             )
