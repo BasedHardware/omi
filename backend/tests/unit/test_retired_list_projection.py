@@ -60,6 +60,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
         lambda uid, client: retirements.append((uid, client)),
     )
     monkeypatch.setattr(user_data_deletion, 'purge_keyed_notes_attempts', lambda uid, data_plane: None)
+    monkeypatch.setattr(user_data_deletion, 'purge_enrichment_outbox', lambda uid, client: None)
     assert user_data_deletion.purge_user_subtree('owner', client, recursive)['status'] == 'ok'
     assert retirements == [('owner', client)]
     assert all(not values for values in rows.values())
