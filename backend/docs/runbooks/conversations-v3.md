@@ -447,7 +447,8 @@ past one while a sibling is missing) and is retried while the builder lease is b
 cannot be created keeps the pass chain going until a later pass creates it. `omi_conversations_v3_settle_older_total` counts passes that hold an
 older stretch. Custom timing (either setting differs from 300) always uses this clock.
 At the default timing, `CONVERSATIONS_V3_SETTLE_ON_LANDING` (default on) selects it;
-set it to `off` to count from the last speech again. Backfill and re-derive keep the
+set it to `off` to count from the last speech again. At any timing, `off` also turns the
+older-stretch settlement off (no hold, no settlement wake, `has_pending` is main's). Backfill and re-derive keep the
 recorded clock.
 
 The recording-speaker picker for a derived conversation reads and edits only

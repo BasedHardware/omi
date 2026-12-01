@@ -221,10 +221,10 @@ def settle_older_owner(uid) -> bool:
 
 def settle_older_enabled(uid) -> bool:
     """The one gate of #26771's behaviour for this owner (the hold, the sibling lookup, settlement wakes and their
-    task route, has_pending's held sources): on the allowlist, and the live builder settles on landing
-    (``CONVERSATIONS_V3_SETTLE_ON_LANDING`` at the default timing, custom timing always), as ``service.reconcile``
-    decides it."""
-    if not settle_older_owner(uid):
+    task route, has_pending's held sources): on the allowlist, ``CONVERSATIONS_V3_SETTLE_ON_LANDING`` not off (at
+    any timing: off is #26771's kill switch, while main's builder keeps landing at custom timing), and the live
+    builder settles on landing, as ``service.reconcile`` decides it."""
+    if not settle_older_owner(uid) or not default_on('CONVERSATIONS_V3_SETTLE_ON_LANDING'):
         return False
     cohesion = stretch_cohesion_enabled()
     timing = boundary_seconds(cohesion=cohesion)

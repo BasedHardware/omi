@@ -4,7 +4,7 @@
 
 Everything below runs only for owners `config.conversations_v3.settle_older_enabled` admits: on
 `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags `sha256(uid)[:12]` or `*`, read per pass), with the live builder
-settling on landing (`CONVERSATIONS_V3_SETTLE_ON_LANDING` at the default timing, custom timing always). The default
+settling on landing and `CONVERSATIONS_V3_SETTLE_ON_LANDING` not `off` (at any timing, custom timing included). The default
 is empty: no hold, no sibling lookup, no settlement wake is dispatched, the task route refuses a `settlement_deadline`
 payload with main's own 422, `has_pending` and the projection commit run main's code, and `/metrics` has no
 `omi_conversations_v3_settle_older_total` series (registered on its first use). Every pass is main's. It ships dark

@@ -1963,18 +1963,31 @@ def test_an_overdue_settlement_deadline_is_rotated_before_it_meets_other_wakes()
     assert preview_wakes([], {'a': finish_soon})['a'] == at(1300)
 
 
+@pytest.mark.parametrize('lock', [None, '900'])
 @pytest.mark.parametrize('owners', ['', '*'])
-def test_the_landing_switch_off_stops_pending_holds_and_their_wakes(monkeypatch, owners):
+def test_the_landing_switch_off_stops_pending_holds_and_their_wakes(monkeypatch, owners, lock):
     from config import conversations_v3 as cfg
     from tests.unit.test_conversations_v3_review import MemoryQuery
 
-    # CONVERSATIONS_V3_SETTLE_ON_LANDING=off at the default timing: a listed owner's has_pending still skipped a
-    # stored future hold and re-created its settlement wake.
+    # CONVERSATIONS_V3_SETTLE_ON_LANDING=off at the default timing, and at custom timing (a 900 s lock), where the
+    # builder itself still settles on landing as on main: a listed owner's has_pending still skipped a stored
+    # future hold and re-created its settlement wake.
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'off')
-    assert cfg.boundary_seconds(cohesion=True) == (300, 300)
-    assert not cfg.settle_on_landing_enabled(custom_timing=False, cohesion=True, derive=False)
+    if lock is None:
+        monkeypatch.delenv('CONVERSATIONS_V3_LOCK_SECONDS', raising=False)
+        assert cfg.boundary_seconds(cohesion=True) == (300, 300)
+        assert not cfg.settle_on_landing_enabled(custom_timing=False, cohesion=True, derive=False)
+    else:
+        monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', lock)
+        assert cfg.boundary_seconds(cohesion=True) == (300, 900)
+        assert cfg.settle_on_landing_enabled(custom_timing=True, cohesion=True, derive=False)  # main's builder
     assert not cfg.settle_older_enabled(UID)
+    sent = []
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **kwargs: sent.append(args) or True)
+    triggers.enqueue(UID, at=at(1800), settlement=True)
+    assert sent == []
     held = recording(
         'held', 0, 1500, v3_pending_since=at(1800), v3_settle_until=at(1800), sync_content_revision=1,
         client_device_id='same',
