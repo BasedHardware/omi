@@ -1062,6 +1062,10 @@ class DueQuery:
         self.calls.append(('limit', count))
         return self
 
+    def select(self, fields):
+        self.calls.append(('select', tuple(fields)))
+        return self
+
     def stream(self):
         return list(self.docs)
 
@@ -1088,8 +1092,19 @@ def test_the_sweep_query_is_one_bounded_page_of_overdue_markers_across_owners():
         ('order_by', 'v3_memory_due_at'),
         ('order_by', '__name__'),
         ('limit', writers.MEMORY_SWEEP_PAGE),
+        ('select', writers.MEMORY_SWEEP_FIELDS),
     ]
     assert writers.MEMORY_SWEEP_PAGE == 500
+    # The page carries the marker's own fields and the owner fence, never a conversation's content.
+    assert set(writers.MEMORY_SWEEP_FIELDS) == {
+        'v3_memory_hash',
+        'v3_memory_attempts',
+        'v3_memory_claim_until',
+        'v3_memory_sweeps',
+        'v3_process_pending',
+        'finalization_engine',
+        'finalization_owner_epoch',
+    }
 
 
 @pytest.fixture
@@ -1105,8 +1120,13 @@ def swept(stage, strict, monkeypatch):
             and isinstance(row.get('v3_memory_due_at'), datetime)
             and row['v3_memory_due_at'] <= now
         ]
-        return sorted(rows, key=lambda item: (item[2]['v3_memory_due_at'], item[0], item[1]))[
+        page = sorted(rows, key=lambda item: (item[2]['v3_memory_due_at'], item[0], item[1]))[
             : writers.MEMORY_SWEEP_PAGE
+        ]
+        # As the projected query answers: only the selected fields, and only those the row has.
+        return [
+            (uid, cid, {field: row[field] for field in writers.MEMORY_SWEEP_FIELDS if field in row})
+            for uid, cid, row in page
         ]
 
     monkeypatch.setattr(writers, 'due_memory', due_memory)

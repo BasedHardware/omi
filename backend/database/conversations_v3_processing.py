@@ -24,7 +24,7 @@ from database.transcript_pointer import run_preloaded_transaction_with_contentio
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversation_processing_result import cleared_native_visibility
-from models.finalization_owner import python_owns_finalization
+from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
@@ -700,6 +700,17 @@ MEMORY_SWEEP_MAX_WAIT = timedelta(hours=6)
 # an obligation that cannot be met must not stay in the due index and schedule no-op work forever.
 MEMORY_MAX_SWEEPS = 10
 MEMORY_SWEEP_PAGE = 500
+# All the sweep reads of a row it found: what decides whether the row gets a task (the owner fence, an owed
+# summary, a live claim) and what names and fences that task and the move. Never the conversation's content.
+MEMORY_SWEEP_FIELDS = (
+    'v3_memory_hash',
+    'v3_memory_attempts',
+    'v3_memory_claim_until',
+    'v3_memory_sweeps',
+    'v3_process_pending',
+    ENGINE_FIELD,
+    EPOCH_FIELD,
+)
 
 
 def memory_patch(content_hash):
@@ -884,7 +895,8 @@ def due_memory(now, *, firestore_client=None):
     The one cross-owner read of the memory stage, for ``memory.sweep``. Oldest due first and at most
     ``MEMORY_SWEEP_PAGE`` rows a call, so its cost is bounded whatever is owed; ``defer_memory`` moves each row it
     returned out of the next call's range. Normally empty: an extraction clears its marker long before
-    ``MEMORY_SWEEP_GRACE``. Needs the collection-group index on the marker and the due time
+    ``MEMORY_SWEEP_GRACE``. Each row carries only ``MEMORY_SWEEP_FIELDS``: a page of conversations is never
+    loaded with its transcript and notes. Needs the collection-group index on the marker and the due time
     (``conversations_v3_memory_due_sweep``).
     """
     client = firestore_client or store.get_firestore_client()
@@ -895,6 +907,7 @@ def due_memory(now, *, firestore_client=None):
         .order_by(MEMORY_DUE_FIELD)
         .order_by('__name__')
         .limit(MEMORY_SWEEP_PAGE)
+        .select(MEMORY_SWEEP_FIELDS)
     )
     due = []
     for snapshot in query.stream():
