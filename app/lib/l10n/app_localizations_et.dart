@@ -16151,85 +16151,86 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Kasutate muud seadet? Vaadake kõiki toetatud seadmeid';
 
   @override
-  String get connectAgentChatApps => 'Chat Apps';
+  String get connectAgentChatApps => 'Vestlusrakendused';
 
   @override
-  String get connectClaudeTitle => 'Connect Claude';
+  String get connectClaudeTitle => 'Ühenda Claude';
 
   @override
   String get connectClaudeSubtitle =>
-      'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.';
+      'See võtab umbes minuti. Lisa Omi üks kord Claude\'i ja see töötab nii telefonis kui ka arvutis.';
 
   @override
-  String get connectClaudeStepCopy => 'We copy Omi\'s server link';
+  String get connectClaudeStepCopy => 'Kopeerime Omi serverilingi';
 
   @override
-  String get connectClaudeStepCopyBody => 'It\'s on your clipboard when Claude opens.';
+  String get connectClaudeStepCopyBody => 'Link on lõikelaual, kui Claude avaneb.';
 
   @override
-  String get connectClaudeStepAdd => 'Paste it into a custom connector';
+  String get connectClaudeStepAdd => 'Kleebi see kohandatud konnektorisse';
 
   @override
-  String get connectClaudeStepAddBody => 'Claude opens to Add custom connector. Name it Omi and paste the link.';
+  String get connectClaudeStepAddBody =>
+      'Claude avaneb vormil „Lisa kohandatud konnektor“. Pane nimeks Omi ja kleebi link.';
 
   @override
-  String get connectClaudeStepApprove => 'Tap Add, then Connect, and sign in to Omi';
+  String get connectClaudeStepApprove => 'Puuduta „Lisa“, seejärel „Ühenda“ ja logi Omi sisse';
 
   @override
   String get connectClaudeStepApproveBody =>
-      'Use the same account you use here, then come back. We check the connection automatically.';
+      'Kasuta sama kontot mis siin ja naase siis siia. Kontrollime ühendust automaatselt.';
 
   @override
-  String get connectClaudeOpen => 'Copy Link and Open Claude';
+  String get connectClaudeOpen => 'Kopeeri link ja ava Claude';
 
   @override
-  String get disconnectClaude => 'Disconnect Claude';
+  String get disconnectClaude => 'Katkesta Claude\'i ühendus';
 
   @override
-  String get disconnectClaudeQuestion => 'Disconnect Claude?';
+  String get disconnectClaudeQuestion => 'Katkesta Claude\'i ühendus?';
 
   @override
-  String get disconnectClaudeMessage =>
-      'Claude will no longer be able to read your Omi memories, conversations, or tasks.';
+  String get disconnectClaudeMessage => 'Claude ei saa enam lugeda sinu Omi mälestusi, vestlusi ega ülesandeid.';
 
   @override
-  String get connectAiPromptTitle => 'Bring Omi into the AI you already use';
+  String get connectAiPromptTitle => 'Too Omi tehisintellekti juurde, mida juba kasutad';
 
   @override
-  String get connectAiPromptSubtitle => 'Connect once, then ask about your conversations, memories, and tasks.';
+  String get connectAiPromptSubtitle =>
+      'Ühenda üks kord ja küsi seejärel oma vestluste, mälestuste ja ülesannete kohta.';
 
   @override
-  String get connectAiPromptChatGptDetail => 'One tap';
+  String get connectAiPromptChatGptDetail => 'Ühe puudutusega';
 
   @override
-  String get connectAiPromptClaudeDetail => 'About a minute';
+  String get connectAiPromptClaudeDetail => 'Umbes minut';
 
   @override
-  String get connectAiPromptNoAiTools => 'I Don\'t Use AI Tools';
+  String get connectAiPromptNoAiTools => 'Ma ei kasuta tehisintellekti tööriistu';
 
   @override
   String connectClaudeClientIdHint(String clientId) {
-    return 'If Claude asks for an OAuth Client ID, enter $clientId and leave the client secret blank.';
+    return 'Kui Claude küsib OAuthi kliendi ID-d, sisesta $clientId ja jäta kliendi saladus tühjaks.';
   }
 
   @override
   String connectAiPromptSettingsHint(String destination) {
-    return 'You can connect anytime in Settings › $destination.';
+    return 'Saad ühenduse luua igal ajal: Seaded › $destination.';
   }
 
   @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, and more';
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ja muud';
 
   @override
-  String get connectAiPromptGearHint => 'Connect ChatGPT, Claude, or your agents anytime in Settings.';
+  String get connectAiPromptGearHint => 'Ühenda ChatGPT, Claude või oma agendid igal ajal seadetes.';
 
   @override
-  String get recapNotifyTitle => 'Your daily recap is ready';
+  String get recapNotifyTitle => 'Sinu päevaülevaade on valmis';
 
   @override
   String get recapNotifyBody =>
-      'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.';
+      'Igal õhtul teeb Omi sinu päevast kokkuvõtte: tähtsamad hetked, otsused ja ülesanded. Lülita märguanded sisse, et saada ülevaade kohe, kui see valmis saab.';
 
   @override
-  String get recapNotifyAllow => 'Turn On Notifications';
+  String get recapNotifyAllow => 'Lülita märguanded sisse';
 }

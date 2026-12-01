@@ -16218,85 +16218,88 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Másik eszközt használsz? Nézd meg az összes támogatott eszközt';
 
   @override
-  String get connectAgentChatApps => 'Chat Apps';
+  String get connectAgentChatApps => 'Chatalkalmazások';
 
   @override
-  String get connectClaudeTitle => 'Connect Claude';
+  String get connectClaudeTitle => 'Claude csatlakoztatása';
 
   @override
   String get connectClaudeSubtitle =>
-      'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.';
+      'Körülbelül egy percet vesz igénybe. Add hozzá egyszer az Omit a Claude-hoz, és működni fog a telefonodon és a számítógépeden.';
 
   @override
-  String get connectClaudeStepCopy => 'We copy Omi\'s server link';
+  String get connectClaudeStepCopy => 'Lemásoljuk az Omi szerverhivatkozását';
 
   @override
-  String get connectClaudeStepCopyBody => 'It\'s on your clipboard when Claude opens.';
+  String get connectClaudeStepCopyBody => 'A Claude megnyitásakor a vágólapon lesz.';
 
   @override
-  String get connectClaudeStepAdd => 'Paste it into a custom connector';
+  String get connectClaudeStepAdd => 'Illeszd be egy egyéni csatlakozóba';
 
   @override
-  String get connectClaudeStepAddBody => 'Claude opens to Add custom connector. Name it Omi and paste the link.';
+  String get connectClaudeStepAddBody =>
+      'A Claude megnyitja az „Egyéni csatlakozó hozzáadása” űrlapot. Nevezd el Ominak, majd illeszd be a hivatkozást.';
 
   @override
-  String get connectClaudeStepApprove => 'Tap Add, then Connect, and sign in to Omi';
+  String get connectClaudeStepApprove => 'Koppints a Hozzáadás, majd a Csatlakozás gombra, és jelentkezz be az Omiba';
 
   @override
   String get connectClaudeStepApproveBody =>
-      'Use the same account you use here, then come back. We check the connection automatically.';
+      'Használd az ittivel azonos fiókot, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.';
 
   @override
-  String get connectClaudeOpen => 'Copy Link and Open Claude';
+  String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';
 
   @override
-  String get disconnectClaude => 'Disconnect Claude';
+  String get disconnectClaude => 'Claude leválasztása';
 
   @override
-  String get disconnectClaudeQuestion => 'Disconnect Claude?';
+  String get disconnectClaudeQuestion => 'Leválasztod a Claude-ot?';
 
   @override
   String get disconnectClaudeMessage =>
-      'Claude will no longer be able to read your Omi memories, conversations, or tasks.';
+      'A Claude ezután nem fér hozzá az Omi-emlékeidhez, beszélgetéseidhez és feladataidhoz.';
 
   @override
-  String get connectAiPromptTitle => 'Bring Omi into the AI you already use';
+  String get connectAiPromptTitle => 'Vidd be az Omit a már használt MI-be';
 
   @override
-  String get connectAiPromptSubtitle => 'Connect once, then ask about your conversations, memories, and tasks.';
+  String get connectAiPromptSubtitle =>
+      'Csatlakozz egyszer, aztán kérdezz a beszélgetéseidről, emlékeidről és feladataidról.';
 
   @override
-  String get connectAiPromptChatGptDetail => 'One tap';
+  String get connectAiPromptChatGptDetail => 'Egy koppintás';
 
   @override
-  String get connectAiPromptClaudeDetail => 'About a minute';
+  String get connectAiPromptClaudeDetail => 'Kb. egy perc';
 
   @override
-  String get connectAiPromptNoAiTools => 'I Don\'t Use AI Tools';
+  String get connectAiPromptNoAiTools => 'Nem használok MI-eszközöket';
 
   @override
   String connectClaudeClientIdHint(String clientId) {
-    return 'If Claude asks for an OAuth Client ID, enter $clientId and leave the client secret blank.';
+    return 'Ha a Claude OAuth Client ID-t kér, add meg ezt: $clientId, a Client Secret mezőt pedig hagyd üresen.';
   }
 
   @override
   String connectAiPromptSettingsHint(String destination) {
-    return 'You can connect anytime in Settings › $destination.';
+    return 'Bármikor csatlakozhatsz a Beállítások › $destination menüpontban.';
   }
 
   @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, and more';
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor és még sok más';
 
   @override
-  String get connectAiPromptGearHint => 'Connect ChatGPT, Claude, or your agents anytime in Settings.';
+  String get connectAiPromptGearHint =>
+      'Bármikor csatlakoztasd a ChatGPT-t, a Claude-ot vagy az ügynökeidet a Beállításokban.';
 
   @override
-  String get recapNotifyTitle => 'Your daily recap is ready';
+  String get recapNotifyTitle => 'Elkészült a napi összefoglalód';
 
   @override
   String get recapNotifyBody =>
-      'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.';
+      'Az Omi minden este összefoglalja a napodat: a fontos pillanatokat, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy azonnal megkapd, amint elkészült.';
 
   @override
-  String get recapNotifyAllow => 'Turn On Notifications';
+  String get recapNotifyAllow => 'Értesítések bekapcsolása';
 }

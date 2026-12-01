@@ -15892,85 +15892,81 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
 
   @override
-  String get connectAgentChatApps => 'Chat Apps';
+  String get connectAgentChatApps => '聊天应用';
 
   @override
-  String get connectClaudeTitle => 'Connect Claude';
+  String get connectClaudeTitle => '连接 Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.';
+  String get connectClaudeSubtitle => '大约需要一分钟。只需在 Claude 中添加一次 Omi，就能在手机和电脑上使用。';
 
   @override
-  String get connectClaudeStepCopy => 'We copy Omi\'s server link';
+  String get connectClaudeStepCopy => '我们会复制 Omi 的服务器链接';
 
   @override
-  String get connectClaudeStepCopyBody => 'It\'s on your clipboard when Claude opens.';
+  String get connectClaudeStepCopyBody => '打开 Claude 时，链接已在剪贴板中。';
 
   @override
-  String get connectClaudeStepAdd => 'Paste it into a custom connector';
+  String get connectClaudeStepAdd => '将链接粘贴到自定义连接器中';
 
   @override
-  String get connectClaudeStepAddBody => 'Claude opens to Add custom connector. Name it Omi and paste the link.';
+  String get connectClaudeStepAddBody => 'Claude 会打开“Add custom connector”表单。将其命名为 Omi，然后粘贴链接。';
 
   @override
-  String get connectClaudeStepApprove => 'Tap Add, then Connect, and sign in to Omi';
+  String get connectClaudeStepApprove => '点击 Add，再点击 Connect，然后登录 Omi';
 
   @override
-  String get connectClaudeStepApproveBody =>
-      'Use the same account you use here, then come back. We check the connection automatically.';
+  String get connectClaudeStepApproveBody => '使用你在此处使用的同一账号，然后返回。我们会自动检查连接。';
 
   @override
-  String get connectClaudeOpen => 'Copy Link and Open Claude';
+  String get connectClaudeOpen => '复制链接并打开 Claude';
 
   @override
-  String get disconnectClaude => 'Disconnect Claude';
+  String get disconnectClaude => '断开 Claude';
 
   @override
-  String get disconnectClaudeQuestion => 'Disconnect Claude?';
+  String get disconnectClaudeQuestion => '要断开 Claude 吗？';
 
   @override
-  String get disconnectClaudeMessage =>
-      'Claude will no longer be able to read your Omi memories, conversations, or tasks.';
+  String get disconnectClaudeMessage => 'Claude 将无法再读取你的 Omi 记忆、对话或任务。';
 
   @override
-  String get connectAiPromptTitle => 'Bring Omi into the AI you already use';
+  String get connectAiPromptTitle => '将 Omi 接入你正在使用的 AI';
 
   @override
-  String get connectAiPromptSubtitle => 'Connect once, then ask about your conversations, memories, and tasks.';
+  String get connectAiPromptSubtitle => '连接一次，即可询问有关对话、记忆和任务的内容。';
 
   @override
-  String get connectAiPromptChatGptDetail => 'One tap';
+  String get connectAiPromptChatGptDetail => '一键即可';
 
   @override
-  String get connectAiPromptClaudeDetail => 'About a minute';
+  String get connectAiPromptClaudeDetail => '大约一分钟';
 
   @override
-  String get connectAiPromptNoAiTools => 'I Don\'t Use AI Tools';
+  String get connectAiPromptNoAiTools => '我不使用 AI 工具';
 
   @override
   String connectClaudeClientIdHint(String clientId) {
-    return 'If Claude asks for an OAuth Client ID, enter $clientId and leave the client secret blank.';
+    return '如果 Claude 要求填写 OAuth Client ID，请输入 $clientId，并将 client secret 留空。';
   }
 
   @override
   String connectAiPromptSettingsHint(String destination) {
-    return 'You can connect anytime in Settings › $destination.';
+    return '你可以随时在“设置”›“$destination”中连接。';
   }
 
   @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, and more';
+  String get connectAgentOtherAgentDetail => 'Claude Code、Codex、Cursor 等';
 
   @override
-  String get connectAiPromptGearHint => 'Connect ChatGPT, Claude, or your agents anytime in Settings.';
+  String get connectAiPromptGearHint => '你可以随时在“设置”中连接 ChatGPT、Claude 或你的智能体。';
 
   @override
-  String get recapNotifyTitle => 'Your daily recap is ready';
+  String get recapNotifyTitle => '每日回顾已准备好';
 
   @override
-  String get recapNotifyBody =>
-      'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.';
+  String get recapNotifyBody => '每天晚上，Omi 都会回顾你的一天：精彩时刻、决定和任务。开启通知，在回顾准备好后立即收到。';
 
   @override
-  String get recapNotifyAllow => 'Turn On Notifications';
+  String get recapNotifyAllow => '开启通知';
 }

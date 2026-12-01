@@ -15925,85 +15925,81 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingHelpOtherDevices => '다른 기기를 사용하시나요? 지원되는 기기 모두 보기';
 
   @override
-  String get connectAgentChatApps => 'Chat Apps';
+  String get connectAgentChatApps => '채팅 앱';
 
   @override
-  String get connectClaudeTitle => 'Connect Claude';
+  String get connectClaudeTitle => 'Claude 연결';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.';
+  String get connectClaudeSubtitle => '약 1분이면 됩니다. Claude에 Omi를 한 번 추가하면 휴대폰과 컴퓨터에서 모두 사용할 수 있습니다.';
 
   @override
-  String get connectClaudeStepCopy => 'We copy Omi\'s server link';
+  String get connectClaudeStepCopy => 'Omi 서버 링크를 복사합니다';
 
   @override
-  String get connectClaudeStepCopyBody => 'It\'s on your clipboard when Claude opens.';
+  String get connectClaudeStepCopyBody => 'Claude가 열릴 때 링크가 클립보드에 복사되어 있습니다.';
 
   @override
-  String get connectClaudeStepAdd => 'Paste it into a custom connector';
+  String get connectClaudeStepAdd => '맞춤 커넥터에 붙여넣기';
 
   @override
-  String get connectClaudeStepAddBody => 'Claude opens to Add custom connector. Name it Omi and paste the link.';
+  String get connectClaudeStepAddBody => 'Claude에서 맞춤 커넥터 추가 화면이 열립니다. 이름을 Omi로 지정하고 링크를 붙여넣으세요.';
 
   @override
-  String get connectClaudeStepApprove => 'Tap Add, then Connect, and sign in to Omi';
+  String get connectClaudeStepApprove => '추가를 누른 다음 연결을 누르고 Omi에 로그인하세요';
 
   @override
-  String get connectClaudeStepApproveBody =>
-      'Use the same account you use here, then come back. We check the connection automatically.';
+  String get connectClaudeStepApproveBody => '여기서 사용하는 계정으로 로그인한 다음 앱으로 돌아오세요. 연결은 자동으로 확인됩니다.';
 
   @override
-  String get connectClaudeOpen => 'Copy Link and Open Claude';
+  String get connectClaudeOpen => '링크 복사 후 Claude 열기';
 
   @override
-  String get disconnectClaude => 'Disconnect Claude';
+  String get disconnectClaude => 'Claude 연결 해제';
 
   @override
-  String get disconnectClaudeQuestion => 'Disconnect Claude?';
+  String get disconnectClaudeQuestion => 'Claude 연결을 해제할까요?';
 
   @override
-  String get disconnectClaudeMessage =>
-      'Claude will no longer be able to read your Omi memories, conversations, or tasks.';
+  String get disconnectClaudeMessage => 'Claude에서 더 이상 Omi의 기억, 대화, 작업을 읽을 수 없습니다.';
 
   @override
-  String get connectAiPromptTitle => 'Bring Omi into the AI you already use';
+  String get connectAiPromptTitle => '이미 사용 중인 AI에 Omi 연결하기';
 
   @override
-  String get connectAiPromptSubtitle => 'Connect once, then ask about your conversations, memories, and tasks.';
+  String get connectAiPromptSubtitle => '한 번 연결하면 대화, 기억, 작업에 대해 물어볼 수 있습니다.';
 
   @override
-  String get connectAiPromptChatGptDetail => 'One tap';
+  String get connectAiPromptChatGptDetail => '한 번 탭';
 
   @override
-  String get connectAiPromptClaudeDetail => 'About a minute';
+  String get connectAiPromptClaudeDetail => '약 1분';
 
   @override
-  String get connectAiPromptNoAiTools => 'I Don\'t Use AI Tools';
+  String get connectAiPromptNoAiTools => 'AI 도구를 사용하지 않아요';
 
   @override
   String connectClaudeClientIdHint(String clientId) {
-    return 'If Claude asks for an OAuth Client ID, enter $clientId and leave the client secret blank.';
+    return 'Claude에서 OAuth 클라이언트 ID를 요청하면 $clientId를 입력하고 클라이언트 시크릿은 비워 두세요.';
   }
 
   @override
   String connectAiPromptSettingsHint(String destination) {
-    return 'You can connect anytime in Settings › $destination.';
+    return '설정 › $destination에서 언제든지 연결할 수 있습니다.';
   }
 
   @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, and more';
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor 등';
 
   @override
-  String get connectAiPromptGearHint => 'Connect ChatGPT, Claude, or your agents anytime in Settings.';
+  String get connectAiPromptGearHint => '설정에서 언제든지 ChatGPT, Claude 또는 에이전트를 연결할 수 있습니다.';
 
   @override
-  String get recapNotifyTitle => 'Your daily recap is ready';
+  String get recapNotifyTitle => '오늘의 요약이 준비됐어요';
 
   @override
-  String get recapNotifyBody =>
-      'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.';
+  String get recapNotifyBody => '매일 저녁 Omi가 하루의 주요 내용, 결정 사항, 작업을 요약해 드립니다. 준비되는 즉시 받으려면 알림을 켜세요.';
 
   @override
-  String get recapNotifyAllow => 'Turn On Notifications';
+  String get recapNotifyAllow => '알림 켜기';
 }
