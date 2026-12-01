@@ -1,0 +1,70 @@
+"""Firestore compare-and-swap for enrichment outbox rows."""
+
+from __future__ import annotations
+
+import random
+import time
+from typing import Any, Callable, TypeAlias, TypeVar
+
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
+from google.cloud import firestore
+
+from database.conversation_effect_fence import require_active_account
+
+COLLECTION = 'sync_reprocess_outbox'
+Row: TypeAlias = dict[str, Any]
+ResultT = TypeVar('ResultT')
+
+
+def compare_and_swap(
+    client: Any,
+    document_id: str,
+    operation: Callable[[Row | None], tuple[Row | None, ResultT]],
+    *,
+    guard_deletion: bool = False,
+) -> ResultT:
+    ref = client.collection(COLLECTION).document(document_id)
+
+    # All state for one obligation is in one document. Optimistic conditional
+    # writes avoid read-lock upgrade deadlocks under simultaneous appends while
+    # fencing claims, extension and completion against the exact read revision.
+    for attempt in range(10):
+        snapshot = ref.get()
+        old = snapshot.to_dict() if snapshot.exists else None
+        new, result = operation(old)
+        if new == old:
+            return result
+        try:
+            uid = new.get('uid') if new is not None else None
+            if uid and (guard_deletion or old is None or old.get('uid') != uid):
+                _write_live_binding(client, ref, uid, new, snapshot.update_time if old is not None else None)
+            elif old is None:
+                ref.create(new)
+            else:
+                fence = firestore.LastUpdateOption(snapshot.update_time)
+                if new is None:
+                    ref.delete(option=fence)
+                else:
+                    ref.update(new, option=fence)
+            return result
+        except (AlreadyExists, FailedPrecondition, NotFound):
+            if attempt == 9:
+                raise
+            time.sleep(random.uniform(0.005, min(0.2, 0.01 * 2**attempt)))
+    raise AssertionError('outbox CAS loop must return or raise within its retry budget')
+
+
+def _write_live_binding(client, ref, uid: str, row: Row, update_time) -> None:
+    from database._client import run_transactional
+
+    @firestore.transactional
+    def commit(transaction):
+        require_active_account(transaction, client, uid)
+        # Keep the optimistic outbox CAS. The row version and live marker
+        # constrain the same commit without taking a read lock on the row.
+        if update_time is None:
+            transaction.create(ref, row)
+        else:
+            transaction.update(ref, row, option=firestore.LastUpdateOption(update_time))
+
+    run_transactional(client, commit)

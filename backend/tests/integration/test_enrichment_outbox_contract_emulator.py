@@ -403,15 +403,17 @@ def test_invalid_redirect_topology_keeps_the_debt(outbox):
 
 
 def test_delayed_mark_cannot_recreate_a_purged_outbox_binding(outbox, monkeypatch):
+    from utils.enrichment import row_cas
+
     client, uid, tasks = outbox
     key = reprocess.key(uid, 'c')
-    write_live_binding = reprocess._write_live_binding
+    write_live_binding = row_cas._write_live_binding
 
     def wipe_before_commit(*args):
         client.collection('account_deletions').document(uid).set({'wipe_status': 'completed'})
         return write_live_binding(*args)
 
-    monkeypatch.setattr(reprocess, '_write_live_binding', wipe_before_commit)
+    monkeypatch.setattr(row_cas, '_write_live_binding', wipe_before_commit)
     reprocess.mark(uid, 'c', 'en', now=600)
     assert not client.collection(reprocess.COLLECTION).document(key).get().exists
     assert not owned(tasks, uid, 'c')

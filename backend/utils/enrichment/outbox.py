@@ -15,18 +15,17 @@ import hashlib
 import math
 import logging
 import os
-import random
 import threading
 import time
 import uuid
 from contextlib import contextmanager, nullcontext
 from collections.abc import Iterator
-from typing import Any, Callable, Literal, TypeVar, TypeAlias, TypeGuard
+from typing import Any, Callable, Literal, TypeGuard
 from urllib.parse import urlsplit
 from time import monotonic
 
 from google.cloud import firestore
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition, InvalidArgument, NotFound
+from google.api_core.exceptions import InvalidArgument
 from prometheus_client import Counter
 
 from utils.conversations import summary_delivery
@@ -41,13 +40,14 @@ from config.summary_guarantee import (
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
 from config.sync_reprocess import settle_seconds
+from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
 from utils.sync import processing_hold
 
 from config.record_latency import record_notes_eager_enabled
 from database import record_notes_hold
 from database._client import get_firestore_client
-from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
+from database.conversation_effect_fence import ConversationEffectFenced
 from database import users as users_db
 from database.summary_processing import (
     EmptyFailureOutcome,
@@ -56,12 +56,8 @@ from database.summary_processing import (
 )
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 
-Row: TypeAlias = dict[str, Any]
-ResultT = TypeVar('ResultT')
-
 logger = logging.getLogger(__name__)
 
-COLLECTION = 'sync_reprocess_outbox'
 LEASE_SECONDS = 1800  # Greater than the Cloud Tasks dispatch deadline.
 FIRST_SUMMARY_LEASE_SECONDS = 120
 FIRST_SUMMARY_HEARTBEAT_SECONDS = 30
@@ -223,60 +219,6 @@ def _mutate(
     if not owns_runtime():
         raise RuntimeError('sync reprocess outbox requires production or a Firestore emulator')
     return _cas(get_firestore_client(), document_id, operation, guard_deletion=guard_deletion)
-
-
-def _cas(
-    client: Any,
-    document_id: str,
-    operation: Callable[[Row | None], tuple[Row | None, ResultT]],
-    *,
-    guard_deletion: bool = False,
-) -> ResultT:
-    ref = client.collection(COLLECTION).document(document_id)
-
-    # All state for one obligation is in one document. Optimistic conditional
-    # writes avoid read-lock upgrade deadlocks under simultaneous appends while
-    # fencing claims, extension and completion against the exact read revision.
-    for attempt in range(10):
-        snapshot = ref.get()
-        old = snapshot.to_dict() if snapshot.exists else None
-        new, result = operation(old)
-        if new == old:
-            return result
-        try:
-            uid = new.get('uid') if new is not None else None
-            if uid and (guard_deletion or old is None or old.get('uid') != uid):
-                _write_live_binding(client, ref, uid, new, snapshot.update_time if old is not None else None)
-            elif old is None:
-                ref.create(new)
-            else:
-                fence = firestore.LastUpdateOption(snapshot.update_time)
-                if new is None:
-                    ref.delete(option=fence)
-                else:
-                    ref.update(new, option=fence)
-            return result
-        except (AlreadyExists, FailedPrecondition, NotFound):
-            if attempt == 9:
-                raise
-            time.sleep(random.uniform(0.005, min(0.2, 0.01 * 2**attempt)))
-    raise AssertionError('outbox CAS loop must return or raise within its retry budget')
-
-
-def _write_live_binding(client, ref, uid: str, row: Row, update_time) -> None:
-    from database._client import run_transactional
-
-    @firestore.transactional
-    def commit(transaction):
-        require_active_account(transaction, client, uid)
-        # Keep the optimistic outbox CAS. The row version and live marker
-        # constrain the same commit without taking a read lock on the row.
-        if update_time is None:
-            transaction.create(ref, row)
-        else:
-            transaction.update(ref, row, option=firestore.LastUpdateOption(update_time))
-
-    run_transactional(client, commit)
 
 
 def mutate_row(
