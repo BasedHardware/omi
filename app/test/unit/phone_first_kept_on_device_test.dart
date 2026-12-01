@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -89,12 +88,10 @@ void main() {
     });
 
     test('a synchronous upload answer can carry kept_on_device', () {
-      expect(
-          keptOnDeviceUploadResult('{"status":"kept_on_device","reason_code":"keep_on_device"}')?.keptOnDevice, isTrue);
-      expect(keptOnDeviceUploadResult('{"job_id":"j","status":"queued","reason_code":"keep_on_device"}')?.keptOnDevice,
-          isTrue);
-      expect(keptOnDeviceUploadResult('{"job_id":"j","status":"queued","poll_after_ms":3000}'), isNull);
-      expect(keptOnDeviceUploadResult('not json'), isNull);
+      expect(PhoneFirst.isKeptOnDeviceBody('{"status":"kept_on_device","reason_code":"keep_on_device"}'), isTrue);
+      expect(PhoneFirst.isKeptOnDeviceBody('{"job_id":"j","status":"queued","reason_code":"keep_on_device"}'), isTrue);
+      expect(PhoneFirst.isKeptOnDeviceBody('{"job_id":"j","status":"queued","poll_after_ms":3000}'), isFalse);
+      expect(PhoneFirst.isKeptOnDeviceBody('not json'), isFalse);
     });
 
     test('the header is advertised only when the phone can honour the answer', () async {

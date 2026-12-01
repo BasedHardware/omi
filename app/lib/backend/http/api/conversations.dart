@@ -1092,8 +1092,7 @@ class UploadFilesResult {
   final SyncLocalFilesResponse? completed;
   final int pollAfterMs;
 
-  /// Phone-first (SCA-6157 C): the server refused this upload for the monthly allowance and kept
-  /// nothing. The recording stays on the phone for on-device transcription.
+  /// Phone-first (SCA-6157 C): over the monthly allowance, the server kept nothing; the phone does.
   final bool keptOnDevice;
 
   const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs, {this.keptOnDevice = false});
@@ -1103,23 +1102,6 @@ class UploadFilesResult {
   factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
-}
-
-/// A synchronous `kept_on_device` answer in a 200/202 upload body (contract §2), or null.
-UploadFilesResult? keptOnDeviceUploadResult(String body) {
-  try {
-    // omi-perf-allow: history-json-on-ui -- one small upload status object, read once per upload; not history
-    final decoded = jsonDecode(body);
-    if (decoded is! Map<String, dynamic>) return null;
-    final status = decoded['status'];
-    final reason = decoded['reason_code'];
-    return PhoneFirst.isKeptOnDevice(
-            status: status is String ? status : null, reasonCode: reason is String ? reason : null)
-        ? UploadFilesResult.kept()
-        : null;
-  } catch (_) {
-    return null;
-  }
 }
 
 class SyncUploadHttpException implements Exception {
@@ -1577,12 +1559,11 @@ Future<UploadFilesResult> uploadLocalFilesV2(
 
     if (response.statusCode == 200 || response.statusCode == 202) {
       // Phone-first: over this month's cloud minutes, the server kept nothing (contract §2).
-      final kept = keptOnDeviceUploadResult(response.body);
-      if (kept != null) {
+      if (PhoneFirst.isKeptOnDeviceBody(response.body)) {
         if (coverageClaims != null && coverageKey != null) {
           await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
         }
-        return kept;
+        return UploadFilesResult.kept();
       }
     }
     if (response.statusCode == 200) {

@@ -1,4 +1,6 @@
 import 'package:omi/services/experiments/phone_first_gate.dart';
+import 'dart:convert';
+
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/wal.dart';
 
@@ -22,6 +24,19 @@ abstract final class PhoneFirst {
   /// Whether a sync answer (upload or job status) tells the phone to keep the recording.
   static bool isKeptOnDevice({String? status, String? reasonCode}) =>
       status == keptStatus || reasonCode == keptReasonCode;
+
+  /// A synchronous `kept_on_device` answer in a 200/202 upload body (contract §2, wire v2: 202).
+  static bool isKeptOnDeviceBody(String body) {
+    try {
+      // omi-perf-allow: history-json-on-ui -- one small upload status object, read once per upload; not history
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) return false;
+      final status = decoded['status'], reason = decoded['reason_code'];
+      return isKeptOnDevice(status: status is String ? status : null, reasonCode: reason is String ? reason : null);
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Last capability the on-device controller computed, persisted so an upload that starts before
   /// the controller loads still carries the right header.
