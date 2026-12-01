@@ -255,6 +255,9 @@ class MobileBatchBuffer {
     });
   }
 
+  /// The file being written, relative to [directory]; null when none is open.
+  String? get openFilePath => _wal?.filePath;
+
   void seal() {
     final writer = _writer, wal = _wal, journal = _journal;
     if (writer == null || wal == null || journal == null) return;

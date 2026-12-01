@@ -12,6 +12,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 abstract final class ReliabilityFlags {
   static const Map<String, String> keys = {
     'end_open_conversation': _EndOpenConversation.enabledFlag,
+    'end_checkpoint': _EndCheckpoint.enabledFlag,
     'fast_end_feedback': _FastEndFeedback.enabledFlag,
     'end_button_by_device': _EndButtonByDevice.enabledFlag,
     'instant_live_text': _InstantLiveText.enabledFlag,
@@ -40,6 +41,10 @@ abstract final class ReliabilityFlags {
 // One class per key: the flag registry check reads `enabledFlag` literals in this folder.
 abstract final class _EndOpenConversation {
   static const enabledFlag = 'end_open_conversation';
+}
+
+abstract final class _EndCheckpoint {
+  static const enabledFlag = 'end_checkpoint';
 }
 
 abstract final class _FastEndFeedback {

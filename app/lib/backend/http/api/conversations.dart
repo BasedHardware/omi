@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as action_items_wire;
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as apps_wire;
@@ -87,6 +88,17 @@ const endedAtHeader = 'X-Omi-Ended-At';
 Map<String, String> endedAtHeaders(DateTime? endedAt) =>
     endedAt == null ? const {} : {endedAtHeader: (endedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
 
+/// Reliability experiment `end_checkpoint`: the End's id and the lane that carried its last audio.
+/// The server waits (bounded) until that audio is transcribed before finalizing.
+const endIdHeader = 'X-Omi-End-Id';
+const endLaneHeader = 'X-Omi-End-Lane';
+
+Map<String, String> endCheckpointHeaders({DateTime? endedAt, String? endId, EndLane? endLane}) => {
+      ...endedAtHeaders(endedAt),
+      if (endId != null) endIdHeader: endId,
+      if (endId != null) endLaneHeader: (endLane ?? EndLane.none).wire,
+    };
+
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   String? liveConversationId,
   DateTime? endedAt,
@@ -94,13 +106,15 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
   // conversation's first summary only. Null (the experiment is off, or no words): the field is not sent.
   Map<String, Object?>? liveTail,
+  String? endId,
+  EndLane? endLane,
   InProgressConversationRequestSender? sendRequest,
   @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
   @visibleForTesting void Function(http.Response)? reportUnexpectedResponse,
 }) async {
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
-    headers: endedAtHeaders(endedAt),
+    headers: endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane),
     method: 'POST',
     body: jsonEncode({
       if (liveConversationId != null) 'live_conversation_id': liveConversationId,
@@ -1345,7 +1359,11 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   try {
     assertWalSyncFilesAreFramedBins(files.map((file) => file.path));
     var url = '${Env.apiBaseUrl}v2/sync-local-files';
+    // A batch file sealed at an End names it, so the server finalizes that conversation once the
+    // file is transcribed (end checkpoint).
+    final endId = EndCheckpointUploads.endIdFor(files.map((file) => file.path));
     final query = <String, String>{
+      if (endId != null) 'end_id': endId,
       if (conversationId != null && conversationId.isNotEmpty) 'conversation_id': conversationId,
       if (recordingSessionId != null && recordingSessionId.isNotEmpty) 'recording_session_id': recordingSessionId,
       if (audioStartSeconds != null) 'audio_start_seconds': audioStartSeconds.toString(),
