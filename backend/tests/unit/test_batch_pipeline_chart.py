@@ -1153,9 +1153,33 @@ def test_mps_client_memory_limit_renders_only_when_set(processes, setting, expec
     assert env.get('BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT') == expected
 
 
-def test_three_processes_without_an_mps_memory_cap_do_not_render():
+@pytest.mark.parametrize('cap', [None, '7Gi', '7000Mi', '7', '0G', '7 G'])
+def test_three_processes_without_a_valid_mps_memory_cap_do_not_render(cap):
     # The worker refuses to start three MPS clients without a confirmed cap (batch_pipeline_mps);
     # the chart refuses the same shape at render time so a roll cannot ship it.
-    result = render(*enabled_arguments(), '--set', 'worker.processes=3')
+    setting = () if cap is None else ('--set-string', f'worker.mpsClientMemoryLimit={cap}')
+    result = render(*enabled_arguments(), '--set', 'worker.processes=3', *setting)
     assert result.returncode != 0
     assert 'requires worker.mpsClientMemoryLimit' in result.stderr
+
+
+def test_three_processes_require_a_process_resources_entry():
+    result = render(
+        *enabled_arguments(),
+        '--set',
+        'worker.processes=3,processResources.3=null',
+        '--set-string',
+        'worker.mpsClientMemoryLimit=7G',
+    )
+    assert result.returncode != 0 and 'processResources.3 must size the pod' in result.stderr
+
+
+def test_t4_fallback_refuses_three_processes():
+    result = render(
+        *enabled_arguments(),
+        '--set',
+        't4Fallback.enabled=true,t4Fallback.processes=3',
+        '--set-string',
+        'worker.mpsClientMemoryLimit=7G',
+    )
+    assert result.returncode != 0 and 't4Fallback.processes must be in [1,2]' in result.stderr

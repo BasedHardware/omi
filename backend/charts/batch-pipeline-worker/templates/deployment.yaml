@@ -14,8 +14,9 @@
 {{- if or (lt $processes 1) (gt $processes 3) }}
 {{- fail "worker.processes must be in [1,3]" }}
 {{- end }}
-{{- if and (ge $processes 3) (not .Values.worker.mpsClientMemoryLimit) }}
-{{- fail "worker.processes 3 runs MPS clients and requires worker.mpsClientMemoryLimit (the worker refuses to start without it)" }}
+{{- /* The worker accepts only ^[1-9][0-9]{0,4}[MG]$ (batch_pipeline_mps) and refuses three clients without it. */}}
+{{- if and (ge $processes 3) (not (regexMatch "^[1-9][0-9]{0,4}[MG]$" (upper (toString (.Values.worker.mpsClientMemoryLimit | default ""))))) }}
+{{- fail "worker.processes 3 runs MPS clients and requires worker.mpsClientMemoryLimit like 7G (digits then M or G; the worker refuses to start without it)" }}
 {{- end }}
 {{- $resources := .Values.resources }}
 {{- if gt $processes 1 }}
