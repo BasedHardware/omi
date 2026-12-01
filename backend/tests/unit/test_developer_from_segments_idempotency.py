@@ -1261,7 +1261,8 @@ def test_ios_retryable_cut_retains_claim_and_fast_retry_returns_completed(
         for record in caplog.records
         if getattr(record, 'event', None) == 'from_segments_503'
     ]
-    assert attributions == [(raise_site, 'timeout')]
+    failure_class = 'request_budget_exhausted' if failure == 'admission_budget' else 'timeout'
+    assert attributions == [(raise_site, failure_class)]
     assert not any('synthetic' in record.getMessage() or record.exc_info for record in caplog.records)
 
     replay = _request(

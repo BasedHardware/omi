@@ -268,6 +268,7 @@ from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
+    call_from_segments_enrichment,
     future_result_within_request_deadline,
     require_request_budget,
 )
@@ -437,20 +438,24 @@ def _get_structured_steps(
                 user_kept=user_kept,
                 client_supports_discarded=getattr(conversation, 'client_platform', None) in ('ios', 'android'),
             )
-            hidden = hidden and not occasion_reason()
+            hidden = hidden and not call_from_segments_enrichment(occasion_reason)
             if relevance_observer is not None:
                 relevance_observer(RelevanceDecision('discard' if hidden else 'keep', 'rule', 'content_kind', trigger))
             return media_minimum, hidden
         require_request_budget()
         task_intelligence_capture = not live_recap and _proposes_task_candidates(conversation)
-        tz: Optional[str] = notification_db.get_user_time_zone(uid)
+        tz = call_from_segments_enrichment(notification_db.get_user_time_zone, uid)
         tz_str: str = tz or ''
         require_request_budget()
-        user_language = resolve_output_language(uid, language_code, getattr(conversation, 'transcript_segments', None))
+        user_language = call_from_segments_enrichment(
+            resolve_output_language, uid, language_code, getattr(conversation, 'transcript_segments', None)
+        )
         yield
         require_request_budget()
         if not live_recap:
-            summary_app_selected = selected_summary_app(uid, summary_app_selected, redis_db.get_user_preferred_app)
+            summary_app_selected = call_from_segments_enrichment(
+                selected_summary_app, uid, summary_app_selected, redis_db.get_user_preferred_app
+            )
         minimum = (
             None
             if full_v3_notes
@@ -463,7 +468,9 @@ def _get_structured_steps(
             )
         )
         if minimum is not None:
-            decision = short_clip_relevance(uid, conversation, trigger, _calendar_overlap_retains_conversation)
+            decision = call_from_segments_enrichment(
+                short_clip_relevance, uid, conversation, trigger, _calendar_overlap_retains_conversation
+            )
             if relevance_observer is not None:
                 relevance_observer(decision)
             if not decision.discard and is_recovery_trigger(trigger) and recovery_minimum_fallback_observer is not None:
@@ -592,7 +599,9 @@ def _get_structured_steps(
             for segment_id in (getattr(segment, 'id', None) for segment in (main_conv.transcript_segments or []))
             if isinstance(segment_id, str) and segment_id
         ]
-        transcript_text, action_items_transcript, speaker_map = conversation_transcripts_for_llm(uid, main_conv, people)
+        transcript_text, action_items_transcript, speaker_map = call_from_segments_enrichment(
+            conversation_transcripts_for_llm, uid, main_conv, people
+        )
         has_wake_word_marker = has_structural_wake_word_marker(action_items_transcript)
 
         # Use transcript span: session wall windows inflate short clips (#4056).
@@ -678,7 +687,8 @@ def _get_structured_steps(
 
         yield
         require_request_budget()
-        decision = decide_relevance(
+        decision = call_from_segments_enrichment(
+            decide_relevance,
             trigger=trigger,
             texts=[segment.text for segment in segments],
             speech_seconds=sum(max(0.0, segment.end - segment.start) for segment in segments) if segments else None,
@@ -725,13 +735,16 @@ def _get_structured_steps(
             require_request_budget()
             before_notes(uid, main_conv, trigger, finalization_fence=finalization_fence)
             require_request_budget()
-            roster, meeting_context_block, desktop_capture, screen_frames, screen_frame_count = rich_notes_inputs(
-                uid,
-                main_conv,
-                calendar_context,
-                tz_str,
-                include_background=not v3_policy.flag(conversation, 'v3_derived'),
-                include_screen_text=True,
+            roster, meeting_context_block, desktop_capture, screen_frames, screen_frame_count = (
+                call_from_segments_enrichment(
+                    rich_notes_inputs,
+                    uid,
+                    main_conv,
+                    calendar_context,
+                    tz_str,
+                    include_background=not v3_policy.flag(conversation, 'v3_derived'),
+                    include_screen_text=True,
+                )
             )
         if not live_recap and v3_policy.flag(conversation, 'v3_derived'):
             from utils.conversations.v3 import context as v3_context
@@ -740,12 +753,14 @@ def _get_structured_steps(
             meeting_context_block = (
                 meeting_context_override
                 if isinstance(meeting_context_override, str)
-                else v3_context.summary(uid, conversation, user_language, tz_str)
+                else call_from_segments_enrichment(v3_context.summary, uid, conversation, user_language, tz_str)
             ) + corrections_block
         yield
         require_request_budget()
-        prefix = build_conversation_prompt_prefix(
-            known_spellings=conversation_known_spellings(uid),
+        known_spellings = call_from_segments_enrichment(conversation_known_spellings, uid)
+        prefix = call_from_segments_enrichment(
+            build_conversation_prompt_prefix,
+            known_spellings=known_spellings,
             uid=uid,
             conversation_id=prompt_conversation_id,
             # Reliability experiment live_words_cascade: while the v3 summary pass writes the notes of a
@@ -779,7 +794,11 @@ def _get_structured_steps(
                 tz=tz_str,
                 task_intelligence_capture=task_intelligence_capture,
                 existing_action_items=(
-                    [] if live_recap else _fetch_dedup_candidates_for_query(uid, transcript_text, conversation)
+                    []
+                    if live_recap
+                    else call_from_segments_enrichment(
+                        _fetch_dedup_candidates_for_query, uid, transcript_text, conversation
+                    )
                 ),
                 trusted_wake_word_markers=has_wake_word_marker,
                 meeting_context=meeting_context_block,
@@ -2721,26 +2740,31 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     stored_supplier = once('stored', _stored) if _stored_meeting_lookup_enabled() else None
     calendar_supplier = once('calendar', _calendar) if has_window else None
     screen_supplier = once('screen', _screen) if has_window else None
-    direct_context = _stored_meeting_context(conversation)
-    on_error = lambda source, exc: logger.error(
-        'Error reading %s meeting context before summarization: %s', source, exc
-    )
-    own_context = resolve_meeting_context(
-        direct=direct_context,
-        stored=stored_supplier,
-        calendar=calendar_supplier,
-        screen=screen_supplier,
-        on_error=on_error,
-    )
-    member_context = merged_member_contexts(uid, conversation)
-    context = resolve_meeting_context(
-        direct=direct_context,
-        stored=stored_supplier,
-        member_contexts=lambda: member_context,
-        calendar=calendar_supplier,
-        screen=screen_supplier,
-        on_error=on_error,
-    )
+
+    def resolve_context():
+        direct_context = _stored_meeting_context(conversation)
+        on_error = lambda source, exc: logger.error(
+            'Error reading %s meeting context before summarization: %s', source, exc
+        )
+        own_context = resolve_meeting_context(
+            direct=direct_context,
+            stored=stored_supplier,
+            calendar=calendar_supplier,
+            screen=screen_supplier,
+            on_error=on_error,
+        )
+        member_context = merged_member_contexts(uid, conversation)
+        context = resolve_meeting_context(
+            direct=direct_context,
+            stored=stored_supplier,
+            member_contexts=lambda: member_context,
+            calendar=calendar_supplier,
+            screen=screen_supplier,
+            on_error=on_error,
+        )
+        return own_context, member_context, context
+
+    own_context, member_context, context = call_from_segments_enrichment(resolve_context)
     if own_context:
         _store_meeting_context(conversation, own_context)
     if isinstance(conversation, Conversation):
@@ -3055,7 +3079,7 @@ def _process_conversation_steps(
     person_ids = conversation.get_person_ids()
     people: List[Person] = []
     if person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(person_ids)))
+        people_data = call_from_segments_enrichment(users_db.get_people_by_ids, uid, list(set(person_ids)))
         people = Person.deserialize_many_safe(people_data)
 
     decisions: list[RelevanceDecision] = []
