@@ -36,9 +36,22 @@ The cache key is unchanged. A stretch whose lines, prompt or context changed is 
 before, and a reused entry is the model's own answer to exactly that key. Backfill and re-derive passes
 are untouched. Off, the list is written as on main.
 
-One visible difference: a stretch that was outlined while finished and is later loaded while it is not
-ready for an outline (it became the last stretch of the pass) keeps showing its outline. On main it
-keeps it for one such pass and then falls back to the placeholder until it is ready again.
+Two visible differences, both where main loses the model's outline and the experiment still has it:
+
+- A stretch that was outlined while finished and is later loaded while it is not ready for an outline
+  (it became the last stretch of the pass) keeps showing its outline. On main it keeps it for one such
+  pass and then falls back to the placeholder until it is ready again.
+- The third visit. On main a third visit to an unchanged stretch finds both model attempts of its key
+  spent and plans from the fallback outline, whose title is the stretch's first seven words. A published
+  conversation keeps its own title, but that stand-in title is what the model is given as the preceding
+  conversation when the next stretch is outlined in the same pass. On, the model's outline is still
+  stored, so the next stretch's prompt carries the real title. The wording of a title outlined after
+  that point can therefore differ between the two; which conversations exist, their cuts, transcripts,
+  statuses, summaries owed and deliveries do not.
+
+A model that answers a repeated prompt differently has the same effect one visit earlier: main's second
+answer replaces the first as the preceding conversation of the next stretch, while the experiment keeps
+the first answer.
 
 ## Readout
 
@@ -51,6 +64,19 @@ difference described above. Compare `kept` with `omi_conversations_v3_model_call
 - `tests/unit/test_reliability_experiment_outline_keep_stored.py`: off, the unchanged stretch is sent
   again with the same prompt after another pass or an app open; on, it is not, changed lines still are,
   the bounds hold, a backfill pass keeps nothing.
+- `tests/integration/test_conversations_v3_outline_keep_stored_firestore.py` (Firestore emulator, part
+  of the emulator proofs): two accounts in one database, one admitted through the per-account resolver,
+  are told the same story and everything stored under them is compared after every builder pass, the
+  builder's lease document apart. Real: the builder pass, its lease and attempt counters, the summary
+  stage's begin, persist and settle writes, the created-delivery claim, the speaker field write. Faked:
+  the outline, live-title and summary models, Cloud Tasks, the integrations fanout. Stories: a late piece
+  that reloads an unchanged stretch, a speaker named on a line, an app open, speech the model cannot
+  outline, an outline aged out of the bounds, a capture in progress. With a model that gives the same
+  answer to the same prompt, nothing stored differs in any of them. The third visit and a model that
+  answers a repeat differently are the two stories where only the model's wording is left out of the
+  comparison; both are pinned as described above. The same stories run on main's own
+  `service.py`, `outline.py`, `metrics.py` and `reliability_experiments.py` left the baseline account
+  with exactly what it has on this branch, at every pass.
 - Pipeline lab scenario `outline_kept_across_passes` (the experiment on, model-call budget at the new
   count). `scenario compare` of main, this branch with the experiment off, and on, over the 20
   scenarios: off equals main on every operation count; on, every conversation is the same and the new
@@ -64,6 +90,9 @@ difference described above. Compare `kept` with `omi_conversations_v3_model_call
   finished stretch until its lines stop arriving, which delays that stretch's first title.
 - A stretch loaded without its predecessor has another context block and another key.
 - The lease document grows by the kept rows (bounded above). Operation counts do not change.
+- The integration stories run under default timing only (no custom silence or lock seconds, so no
+  timing previews) and at one instant: a stretch crossing its lock delay between passes is not in them
+  (the pipeline lab's virtual clock covers that). The not-ready case above is covered by a unit test only.
 
 ## Rollout and rollback
 
