@@ -125,7 +125,7 @@ flowchart LR
     end
 
     subgraph Payload["Audio Payload"]
-        DATA[Audio Samples<br/>160 samples/packet]
+        DATA[Audio Samples<br/>160 or 320 samples/packet]
     end
 
     Header --> Payload
@@ -141,7 +141,7 @@ flowchart LR
     | 2 | Index | Position of this value within the current packet |
   </Accordion>
   <Accordion title="Packet fragmentation" icon="puzzle-piece">
-    Each audio packet contains 160 samples. If the packet exceeds `(negotiated BLE MTU - 3 bytes)`, it will be split across multiple value notifications.
+    Each audio packet contains one frame: 320 samples for codec 21 (Omi CV1), and 160 samples for all other codecs. If the packet exceeds `(negotiated BLE MTU - 3 bytes)`, it will be split across multiple value notifications.
 
     **Example:** PCM 16-bit at 16 kHz
     - 160 samples × 2 bytes = 320 bytes per packet
