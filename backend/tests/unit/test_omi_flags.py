@@ -284,6 +284,7 @@ def test_client_flags_endpoint_requires_one_exact_platform(store, monkeypatch, p
         pytest.param('uid-43', ('1665', '1665'), '1665', False, id='duplicate-header'),
         pytest.param('uid-43', ('1665,1665',), '1665', False, id='coalesced-duplicate-header'),
         pytest.param('uid-43', ('1665.0',), '1665', False, id='malformed-header'),
+        pytest.param('uid-43', ('1665',), '0', False, id='production-placeholder'),
         pytest.param('uid-43', ('1665',), None, False, id='unset-floor'),
         pytest.param('uid-43', ('1665',), 'invalid', False, id='invalid-floor'),
     ],

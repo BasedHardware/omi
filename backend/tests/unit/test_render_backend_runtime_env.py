@@ -1353,7 +1353,7 @@ def test_cli_emits_only_resource_metadata_never_runtime_credential_value(
 
 # Ops keys the lead re-set by hand after every Cloud Run train until the prod overlay carried them.
 _TRAIN_DRIFT_KEYS = {
-    'backend': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED',),
+    'backend': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED', 'MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'),
     'backend-sync': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED', 'SUMMARY_DEBT_REPAIR_ENABLED'),
     'backend-sync-backfill': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED',),
     'backend-integration': ('BATCH_PIPELINE_RECOVERY_ALL_ADMITTED', 'BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED'),
