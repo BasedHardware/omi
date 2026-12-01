@@ -58,7 +58,7 @@ from utils.executors import db_executor, storage_executor, run_blocking, sync_ex
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
 from utils.sync.stage import current_stage
-from utils.sync.capture_manifest import RECOVERY_HEADER
+from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
 from utils.sync.record_token_lease import handoff_committed
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -91,6 +91,7 @@ class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
     retry_coverage: tuple[str, str, int] | None = None
     coverage_wait: bool = False
+    coverage_wait_conversation: str | None = None
 
 
 def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str = '-', memo: str = '-'):
@@ -336,7 +337,7 @@ async def registered_record_response(
     evidence: IntakeRouteEvidence | None = None,
     before_coverage=None,
     capture_claims=None,
-    coverage_recovery=False,
+    coverage_recovery_handle: str | None = None,
 ) -> JSONResponse | RecordUploadRoute | None:
     policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
@@ -468,8 +469,18 @@ async def registered_record_response(
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
+    # Authorize against the same resolved target used for the read and handoff.
+    coverage_recovery = (
+        coverage_recovery_handle is not None
+        and client_device_id
+        and conversation_id
+        and verify_coverage_recovery_handle(
+            coverage_recovery_handle, uid, client_device_id, conversation_id, content_id
+        )
+    )
     if retained_merge:
         response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+        response.coverage_wait_conversation = conversation_id
         if coverage_recovery:
             response.headers[RECOVERY_HEADER] = 'retain'
         return response
@@ -511,6 +522,8 @@ async def registered_record_response(
         before_coverage,
         envelope_allowed=envelope_allowed,
     )
+    if isinstance(response, _WaitResponse) and response.coverage_wait:
+        response.coverage_wait_conversation = conversation_id
     if coverage_recovery and getattr(response, 'coverage_wait', False):
         try:
             held = await record_wal_handoff.handoff(

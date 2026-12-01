@@ -221,6 +221,8 @@ def _recovery_signature(uid: str, device: str, target: str, content_id: str, exp
 
 
 def issue_coverage_recovery_handle(uid: str, device: str, target: str, claim: dict[str, str]) -> str:
+    if not target or target == '-':
+        raise ValueError('WAL recovery requires a resolved conversation')
     canonical = validate_file_claims([claim])[0]
     content_id = sync_content_id_from_claims(uid, [(canonical['name'], canonical['sha256'])])
     expiry = str(int(time.time()) + RETRY_HANDLE_SECONDS)
@@ -228,7 +230,7 @@ def issue_coverage_recovery_handle(uid: str, device: str, target: str, claim: di
 
 
 def verify_coverage_recovery_handle(handle: str, uid: str, device: str, target: str, content_id: str) -> bool:
-    if not is_coverage_recovery_handle(handle):
+    if not target or target == '-' or not is_coverage_recovery_handle(handle):
         return False
     expiry, signature = handle.split('.')
     now = time.time()

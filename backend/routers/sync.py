@@ -287,6 +287,7 @@ from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
 )
+from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import (
     cached_coverage_wait,
     coverage_wait_remaining_seconds,
@@ -306,7 +307,6 @@ from utils.sync.capture_manifest import (
     RECOVERY_HEADER,
     is_coverage_recovery_handle,
     issue_coverage_recovery_handle,
-    verify_coverage_recovery_handle,
     coverage_names_supported,
     issue_coverage_ticket,
     verify_coverage_ticket,
@@ -462,6 +462,7 @@ async def create_sync_capture_manifest(
 )
 async def check_sync_retry(
     payload: SyncCaptureManifestRequest,
+    recording_session_id: Optional[str] = Query(None, include_in_schema=False),
     uid: str = Depends(auth.get_current_user_uid),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
     x_device_id_hash: Optional[str] = Header(None, alias='X-Device-Id-Hash'),
@@ -478,17 +479,20 @@ async def check_sync_retry(
                 claim = validate_file_claims(claims)[0]
                 name = claim['name']
                 capture_at = get_timestamp_from_path(name)
+                session = recording_session_id.strip() if isinstance(recording_session_id, str) else None
+                explicit_target = None if payload.conversation_id == '-' else payload.conversation_id
+                target = await run_blocking(db_executor, resolve_target, uid, explicit_target, session)
+                if not target or target == '-':
+                    return Response(status_code=204)
                 content_id = sync_content_id_from_claims(uid, [(name, claim['sha256'])])
                 first_wait = await run_blocking(
-                    db_executor, first_recovery_wait, device.client_device_id, payload.conversation_id, content_id
+                    db_executor, first_recovery_wait, device.client_device_id, target, content_id
                 )
                 now = time.time()
                 if first_wait is not None and 0 < first_wait <= now:
                     due = min(first_wait + 86400, capture_at + 28 * 86400)
                     if not is_early_capture_time(capture_at) and now >= due:
-                        grant = issue_coverage_recovery_handle(
-                            uid, device.client_device_id, payload.conversation_id, claim
-                        )
+                        grant = issue_coverage_recovery_handle(uid, device.client_device_id, target, claim)
                         return Response(status_code=204, headers={RECOVERY_HEADER: grant})
             except (ValueError, RuntimeError):
                 pass
@@ -1317,7 +1321,6 @@ async def sync_local_files_v2(
             )
 
         recovery_device = client_device_context.client_device_id
-        recovery_target = supplied_conversation_id or '-'
         recovery_eligible = (
             repair_identity is None
             and not (recovery_hint or future_capture or estimated_capture or retained_capture)
@@ -1334,19 +1337,12 @@ async def sync_local_files_v2(
             content_id, recovery_file_ids = await run_blocking(sync_executor, compute_sync_content_ids, uid, paths)
         else:
             content_id = await run_blocking(sync_executor, compute_sync_content_id, uid, paths)
-        coverage_recovery = (
-            recovery_eligible
+        coverage_recovery_handle = (
+            x_omi_wal_coverage_recovery
+            if recovery_eligible
             and len(paths) == len(files) == 1
-            and recovery_device is not None
-            and isinstance(x_omi_wal_coverage_recovery, str)
             and is_coverage_recovery_handle(x_omi_wal_coverage_recovery)
-            and verify_coverage_recovery_handle(
-                x_omi_wal_coverage_recovery,
-                uid,
-                recovery_device,
-                recovery_target,
-                content_id,
-            )
+            else None
         )
         if repair_identity is not None and not await run_blocking(
             db_executor, repair_upload_owner_matches, uid, content_id, repair_identity
@@ -1424,14 +1420,16 @@ async def sync_local_files_v2(
                 # A legacy_final_pass_v1 owner is re-homed once legacy is dark.
                 legacy_mode=legacy_mode,
                 evidence=intake_evidence,
-                **({'coverage_recovery': True} if coverage_recovery else {}),
+                **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             )
         if isinstance(record_response, JSONResponse):
             coverage = getattr(record_response, 'retry_coverage', None)
             if getattr(record_response, 'coverage_wait', False):
                 compatible = x_omi_wal_coverage == '1'
                 OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
-                if recovery_device and recovery_file_ids:
+                recovery_target = getattr(record_response, 'coverage_wait_conversation', None)
+                recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
+                if recovery_device and recovery_wait_observed:
                     await run_blocking(
                         db_executor,
                         remember_recovery_waits,
@@ -1440,7 +1438,7 @@ async def sync_local_files_v2(
                         recovery_file_ids,
                         int(time.time()),
                     )
-                if compatible and (coverage_precheck_enabled(uid) or recovery_file_ids):
+                if compatible and (coverage_precheck_enabled(uid) or recovery_wait_observed):
                     record_response.headers['X-Omi-Wal-Coverage'] = 'pending'
             if (
                 x_omi_wal_coverage == '1'

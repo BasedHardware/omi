@@ -7,7 +7,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from database.batch_pipeline_store import FirestoreStore
+from database import record_custody_append
 from routers import sync
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_poll_limit import poll_client, poll_lua, poll_redis  # noqa: F401
 from utils.batch_pipeline import live_upload
 from utils.sync import capture_manifest
@@ -79,11 +82,26 @@ def test_live_manifest_and_probe_recheck_state_independently(poll_client, monkey
     assert miss.status_code == 200 and 'x-omi-wal-retry' not in miss.headers
 
 
+@pytest.fixture
+def multipart_sync(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sync, 'memoized_record_wait', AsyncMock(return_value=None))
+    monkeypatch.setattr(sync, 'get_sync_ledger_fence_mode', lambda: sync.SyncLedgerFenceMode.ACTIVE)
+    monkeypatch.setattr(sync, '_capture_matches_server_conversation', lambda *a, **kw: True)
+    monkeypatch.setattr(sync.legacy_dark, 'current_mode', lambda *_: sync.legacy_dark.LegacySyncMode.ON)
+    monkeypatch.setattr(sync, 'get_hard_restriction_status', lambda *_: (False, None))
+    monkeypatch.setattr(sync, 'is_daily_audio_ceiling_exceeded', lambda *_: False)
+    monkeypatch.setattr(sync, 'lever_enabled', lambda *_: True)
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', lambda *_: SimpleNamespace(managed=True))
+    monkeypatch.setattr(sync, 'retained_source_offsets', lambda *a, **kw: {})
+    monkeypatch.setattr(sync, 'ramp_admission_policy', lambda uid, policy, **kw: policy)
+    monkeypatch.setattr(live_upload, 'remember_record_wait', lambda *_: None)
+
+
 @pytest.mark.parametrize(
     'case', ['exact', 'legacy', 'mixed_torn', 'stale_manifest', 'coverage', 'coverage_opt_in', 'empty', 'future']
 )
-def test_handle_only_after_exact_nonempty_verified_post(case, poll_client, monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+def test_handle_only_after_exact_nonempty_verified_post(case, poll_client, monkeypatch, multipart_sync):
     monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
     stamp = int(time.time()) + (40 if case == 'future' else -10)
     name = f'audio_omi_{stamp}.bin'
@@ -105,21 +123,12 @@ def test_handle_only_after_exact_nonempty_verified_post(case, poll_client, monke
     monkeypatch.setattr(sync, 'coverage_wait_remaining_seconds', lambda key: 900)
     if case == 'stale_manifest':
         parts[0] = (name, audio + b'y')
-    monkeypatch.setattr(sync, 'memoized_record_wait', AsyncMock(return_value=None))
-    monkeypatch.setattr(sync, 'get_sync_ledger_fence_mode', lambda: sync.SyncLedgerFenceMode.ACTIVE)
-    monkeypatch.setattr(sync, '_capture_matches_server_conversation', lambda *a, **kw: True)
-    monkeypatch.setattr(sync.legacy_dark, 'current_mode', lambda *_: sync.legacy_dark.LegacySyncMode.ON)
-    monkeypatch.setattr(sync, 'get_hard_restriction_status', lambda *_: (False, None))
-    monkeypatch.setattr(sync, 'is_daily_audio_ceiling_exceeded', lambda *_: False)
-    monkeypatch.setattr(sync, 'lever_enabled', lambda *_: True)
-    monkeypatch.setattr(sync, 'resolve_transcription_allowance', lambda *_: SimpleNamespace(managed=True))
-    monkeypatch.setattr(sync, 'retained_source_offsets', lambda *a, **kw: {})
-    monkeypatch.setattr(sync, 'ramp_admission_policy', lambda uid, policy, **kw: policy)
-    monkeypatch.setattr(live_upload, 'remember_record_wait', lambda *_: None)
 
     async def decide(**kwargs):
         if case in {'coverage', 'coverage_opt_in'}:
-            return live_upload._coverage_pending('owner', 'target', 'a' * 64, 'b' * 64, (1, len(audio)), memo='hit')
+            response = live_upload._coverage_pending('owner', 'target', 'a' * 64, 'b' * 64, (1, len(audio)), memo='hit')
+            response.coverage_wait_conversation = 'target'
+            return response
         return await live_upload.conversation_pending(
             live_upload.RecordUploadWait.RECORD_JOBS_MISSING, 'owner', 'target'
         )
@@ -222,7 +231,7 @@ def test_recovery_prepare_defaults_off_and_only_permits_one_exact_file(poll_clie
     monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
     monkeypatch.delenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', raising=False)
     headers = {'X-App-Platform': 'android', 'X-Device-Id-Hash': 'abcdef01', capture_manifest.RECOVERY_HEADER: 'prepare'}
-    payload = {'conversation_id': '-', 'files': CLAIMS}
+    payload = {'conversation_id': 'target', 'files': CLAIMS}
     assert capture_manifest.RECOVERY_HEADER not in poll_client.put(URL, headers=headers, json=payload).headers
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
     now = 1790000000 + 3600
@@ -231,7 +240,7 @@ def test_recovery_prepare_defaults_off_and_only_permits_one_exact_file(poll_clie
     first_seen = None
 
     def first_wait(device, target, content_id):
-        return first_seen if (device, target, content_id) == (DEVICE, '-', content) else None
+        return first_seen if (device, target, content_id) == (DEVICE, 'target', content) else None
 
     monkeypatch.setattr(sync, 'first_recovery_wait', first_wait)
     assert capture_manifest.RECOVERY_HEADER not in poll_client.put(URL, headers=headers, json=payload).headers
@@ -245,15 +254,95 @@ def test_recovery_prepare_defaults_off_and_only_permits_one_exact_file(poll_clie
         capture_manifest.RECOVERY_HEADER
         not in poll_client.put(URL, headers=headers, json={**payload, 'conversation_id': 'other'}).headers
     )
-    assert capture_manifest.verify_coverage_recovery_handle(handle, 'owner', DEVICE, '-', content)
-    assert not capture_manifest.verify_coverage_recovery_handle(handle, 'owner', DEVICE, '-', 'b' * 64)
-    assert not capture_manifest.verify_coverage_recovery_handle(handle, 'owner', 'ios_abcdef01', '-', content)
-    assert not capture_manifest.verify_coverage_recovery_handle(handle, 'other', DEVICE, '-', content)
+    assert capture_manifest.verify_coverage_recovery_handle(handle, 'owner', DEVICE, 'target', content)
+    assert not capture_manifest.verify_coverage_recovery_handle(handle, 'owner', DEVICE, 'target', 'b' * 64)
+    assert not capture_manifest.verify_coverage_recovery_handle(handle, 'owner', 'ios_abcdef01', 'target', content)
+    assert not capture_manifest.verify_coverage_recovery_handle(handle, 'other', DEVICE, 'target', content)
     assert not capture_manifest.verify_coverage_recovery_handle(handle, 'owner', DEVICE, 'other', content)
     assert (
         capture_manifest.RECOVERY_HEADER
         not in poll_client.put(URL, headers=headers, json={**payload, 'files': CLAIMS * 2}).headers
     )
+
+
+def test_recovery_grant_refuses_replay_on_a_different_session(poll_client, monkeypatch, multipart_sync):
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
+    owner = ('users', 'owner')
+    row = {
+        'record_lane_owner': live_upload.OWNER,
+        'source': 'omi',
+        'client_device_id': DEVICE,
+        'private_cloud_sync_enabled': True,
+    }
+    firestore = StrictFirestore(
+        {
+            owner: {'private_cloud_sync_enabled': True},
+            (*owner, 'recording_sessions', 'session-a'): {'conversation_id': 'target-a'},
+            (*owner, 'recording_sessions', 'session-b'): {'conversation_id': 'target-b'},
+            (*owner, 'conversations', 'target-a'): row,
+            (*owner, 'conversations', 'target-b'): row,
+        }
+    )
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=firestore)
+    monkeypatch.setattr(record_custody_append, 'get_firestore_client', lambda: firestore)
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    policy = SimpleNamespace(live_admission_enabled=True, live_record_enabled=True)
+    monkeypatch.setattr(sync, 'resolve_batch_policy', lambda _: policy)
+
+    async def uncovered(*args, **kwargs):
+        return live_upload._pending(live_upload.RecordUploadWait.AUDIO_COVERAGE_UNPROVEN)
+
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', uncovered)
+    monkeypatch.setattr(live_upload.record_wal_sample, 'observe', AsyncMock())
+    handoff = AsyncMock(return_value=None)
+    monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', handoff)
+
+    observed = {}
+
+    def remember_waits(device, target, content_ids, observed_at):
+        for content_id in content_ids:
+            observed.setdefault((device, target, content_id), observed_at)
+
+    monkeypatch.setattr(sync, 'remember_recovery_waits', remember_waits)
+    monkeypatch.setattr(sync, 'first_recovery_wait', lambda *args: observed.get(args))
+
+    name = f'audio_omi_{int(time.time()) - 10}.bin'
+    audio = b'\0\0\0\x01x'
+    claim = {'name': name, 'sha256': hashlib.sha256(audio).hexdigest()}
+    content = capture_manifest.sync_content_id_from_claims('owner', [(name, claim['sha256'])])
+    headers = {'X-App-Platform': 'android', 'X-Device-Id-Hash': 'abcdef01', 'X-Omi-Wal-Coverage': '1'}
+    recovery_header = capture_manifest.RECOVERY_HEADER
+    prepare_headers = {**headers, recovery_header: 'prepare'}
+    payload = {'conversation_id': '-', 'files': [claim]}
+    files = [('files', (name, audio))]
+    session_a = URL + '?recording_session_id=session-a'
+    session_b = URL + '?recording_session_id=session-b'
+
+    wait = poll_client.post(session_a, headers=headers, files=files)
+    assert wait.status_code == 503, wait.text
+    evidence_key = (DEVICE, 'target-a', content)
+    assert set(observed) == {evidence_key}
+    observed[evidence_key] -= 86400
+    for url in (URL, URL + '?recording_session_id=unknown', session_b):
+        response = poll_client.put(url, headers=prepare_headers, json=payload)
+        assert response.status_code == 204 and recovery_header not in response.headers
+    response = poll_client.put(session_a, headers=prepare_headers, json=payload)
+    assert response.status_code == 204
+    grant = response.headers[recovery_header]
+    replay_headers = {**headers, recovery_header: grant}
+
+    replay = poll_client.post(session_b, headers=replay_headers, files=files)
+    assert replay.status_code == 503 and replay.json()['code'] == 'record_capture_pending'
+    assert recovery_header not in replay.headers
+    handoff.assert_not_awaited()
+
+    assert poll_client.post(session_a, headers=replay_headers, files=files).status_code == 503
+    handoff.assert_awaited_once()
+    assert handoff.await_args.kwargs['cid'] == 'target-a'
 
 
 def test_recovery_header_cannot_bypass_conversation_memo(poll_client, monkeypatch):

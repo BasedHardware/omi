@@ -1151,7 +1151,7 @@ String _syncProbeBody(String target, List<Map<String, String>> claims) => jsonEn
     );
 
 Future<String?> _probeWalCoverage(
-    String owner, String target, List<Map<String, String>> claims, String bundleKey) async {
+    String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {
   final nowMs = DateTime.now().millisecondsSinceEpoch;
   var retryAt = nowMs;
   var recoveryAt = nowMs + WalCoverageWaits.recoveryAfter.inMilliseconds;
@@ -1178,8 +1178,11 @@ Future<String?> _probeWalCoverage(
   if (!recovering && ticket == null) return null;
   const deadline = Duration(seconds: 3);
   final elapsed = Stopwatch()..start();
+  final probeUrl = Uri.parse('${Env.apiBaseUrl}v2/sync-local-files').replace(
+    queryParameters: recovering && recordingSessionId != null ? {'recording_session_id': recordingSessionId} : null,
+  );
   final probe = await makeApiCall(
-    url: '${Env.apiBaseUrl}v2/sync-local-files',
+    url: probeUrl.toString(),
     method: 'PUT',
     headers: recovering ? {WalCoverageWaits.recoveryHeader: 'prepare'} : {WalCoverageWaits.header: ticket!},
     body: _syncProbeBody(target, claims),
@@ -1466,7 +1469,8 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     if (owner.isNotEmpty && files.any((file) => _walCoverageWaits.hasTrackedName(owner, file.uri.pathSegments.last))) {
       coverageClaims = await _syncFileClaims(files);
       coverageKey = WalCoverageWaits.bundleKey(device, url, coverageClaims);
-      recoveryGrant = await _probeWalCoverage(owner, target, coverageClaims, coverageKey);
+      recoveryGrant =
+          await _probeWalCoverage(owner, target, coverageClaims, coverageKey, query['recording_session_id']);
     }
     if (SharedPreferencesUtil().uid != owner) {
       throw const SyncUploadHttpException(401, 'Upload account changed');
