@@ -1,0 +1,98 @@
+# 2026-12-01: the ordered merge's head wait gets a retry when it ends, and is skipped behind units that cannot arrive
+
+Behaviour and switches:
+[head wait: retry timer and gone-head skip](../../listen_pusher_pipeline.mdx#head-wait-retry-timer-and-gone-head-skip-per-account-rules).
+Both rules are per account in the Omi flag store and default off. With no rule nothing changes.
+
+## Why
+
+Production, one weekday, a sample of committed units read back by time and state fields only:
+
+- About three in ten speech units in quiet hours, and four in ten at the peak, committed through the head
+  wait. Their median time from "result ready" to "committed" was 65 s; for units that did not wait it was
+  under a second.
+- Six in ten of those waiting units committed later than 62 s after becoming ready, and about one in
+  twenty later than five minutes. The 60 s rule does not hold them that long: nothing tries the owner again
+  when the wait ends. The commit happens when another unit of the owner finishes, or when the ready
+  discovery pass (20 owners a pass, one shared cursor) reaches the owner.
+- For more than half of the waiting units (about seven in ten in quiet hours) the unit ahead still had no
+  result a day later. Two groups make up nearly all of these: vendor-route units that never finished, and
+  `dead` units that still hold their place in the owner's log. In the sample no unit that had been without a
+  result for a day got one within the wait of the unit behind it.
+- Capture order in the log is already loose: more than a third of committed rows were marked
+  `late_capture` that day.
+
+So the wait keeps order only when the unit ahead is seconds or minutes old. Behind the rest it is a fixed
+minute, often more, for nothing.
+
+## What changed
+
+**`merge_wait_timer`.** `OrderedMerge.commit_next` records, for an admitted owner, the instant at which the
+owner's longest-waiting ready row will have waited out the head wait, when that is the only reason the call
+committed nothing (`wait_due`, taken once). The GPU pump's `drain_owner` sets a timer for that instant plus
+one second and drains the owner again (`utils/batch_pipeline/merge_wait.py`, one timer per owner, at most
+4,096, in memory). The same rule retries once, two seconds later, a drain that failed outright after
+publication (transaction contention), which today also waits for the owner's next unit or for discovery.
+The transaction that decides a commit is untouched, so the log is what it would have been, only sooner.
+
+**`merge_gone_head_skip`.** A ready row commits without the head wait when every pending row captured
+before it is gone:
+
+| Reason | Row |
+|---|---|
+| `dead` | state `dead`, still pending |
+| `not_due` | `ready` or `retry` whose `available_at` is later than now plus the head wait: it cannot be leased inside it |
+| `aged` | admitted at least a day ago and still without a result; a row in `ready`, `retry` or `leased` must also have sat that long on its own clock (due that long, or its lease expired that long ago) |
+
+Never gone: a row `leased` with a live lease, `provider_running`, `privacy_blocked`, and any row requeued,
+released or leased within the last day. The rows ahead are re-read inside the commit transaction: on the
+strict path through the same 129-row pending page the stale-head canary uses, on the fresh-first path
+through the fresh probe page with each passed row read again in the transaction. A longer backlog keeps the
+wait. The committed row carries `gone_head_skip: true` instead of `head_wait_bypass`. The passed rows keep
+their place and append later as `late_capture`, exactly as after an expired wait. Units of one sealed
+native recording still commit in order, head wait off still means strict order, and the stale-head canary
+(`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) is unchanged and takes precedence for its listed owners.
+
+Outcome against today, by the age of the unit ahead: when it is seconds or minutes old, identical (the wait
+runs). When it cannot arrive, the same rows are committed in the same order with the same late marks, a
+minute or more earlier.
+
+## Counters and logs
+
+- `omi_batch_pipeline_merge_wait_timer_total{outcome}`: `armed`, `fired`, `dropped_full`, `error` (GPU worker).
+- `omi_batch_pipeline_merge_gone_head_skips_total{reason, source}`: `dead`, `not_due`, `aged` by committing
+  process (`gpu_pump`, `ordered_merge`).
+- `event=batch_merge outcome=gone_head_skip source= head_state= reason= wait_bucket=`.
+- A timer's reads carry the Firestore origin `task:batch_merge_wait_timer`.
+- Result rows: `gone_head_skip` beside `head_wait_bypass`, so a sample of rows separates the two.
+
+## Failure cases
+
+| Case | What happens |
+|---|---|
+| Timer lost (worker restart, table full) | The owner waits for its next unit or for ready discovery, as today. `dropped_full` counts the second case. |
+| Timer fires early or twice | The merge transaction refuses or commits as it would for any drain; the refusal sets the next timer. |
+| Two worker processes hold a timer for one owner | Both drain; the per-owner transaction serialises them. |
+| A unit judged gone gets a result later | It appends as `late_capture`, as it would after an expired wait. |
+| A unit ahead changes state between the read and the commit (leased by a GPU, released) | The commit transaction re-reads it and keeps the wait. |
+| Flag store unreadable | Both rules read off. |
+
+## Verification
+
+- `tests/unit/test_reliability_experiment_merge_wait.py`: every reason and every exempt state, off and on,
+  strict and fresh-first paths (transactional fresh gate on and off), transaction re-check on both paths,
+  page bounds, sealed-recording order, per-account isolation, the timer's bound, close and failure handling,
+  and the pump committing on time with the rule on and not with it off.
+- `scripts/merge_gone_head_emulator_test.py` (sim and Firestore emulator, wired into
+  `scripts/run-emulator-proofs.sh`): heads produced by the scheduler itself (a failed unit backing off, a
+  lease left to expire), a unit on a GPU keeping the wait and order, the privacy fence still refusing.
+- Existing merge, pump and publication suites pass unchanged with the rules off.
+- Whole-chain run on a private emulator with production's batch settings: the production pump with a fake
+  GPU, two serving instances with their real scans, commit wake over HTTP. Results are in the pull request.
+
+## Rollout and rollback
+
+Allow list first (internal accounts), then 5 %, 25 %, 100 % per the registry rows. The skip changes when the
+ordering rule applies, so it needs the pipeline owners' agreement before any account outside the allow list.
+Rollback: deactivate the rule. Nothing durable depends on either rule: timers are in memory, and a row
+committed through a skip is an ordinary committed row.

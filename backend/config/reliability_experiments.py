@@ -49,6 +49,8 @@ OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
+MERGE_WAIT_TIMER_FLAG_KEY = 'merge_wait_timer'
+MERGE_GONE_HEAD_SKIP_FLAG_KEY = 'merge_gone_head_skip'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -129,6 +131,25 @@ EXPERIMENTS = {
         'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
         'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
         'the window unset, a refused unit waits until the document-order sweep reaches its id.'
+    ),
+    MERGE_WAIT_TIMER_FLAG_KEY: (
+        'Ordered merge, head wait. A result that is ready behind an earlier unit of the same owner with no '
+        'result yet commits only once it has been ready for the head wait (60 s), and nothing tries again at '
+        'that moment: the commit happens when another unit of the owner finishes or a discovery pass reaches '
+        'the owner. On, the GPU worker that was refused for that reason alone tries the owner again when the '
+        'wait ends (one timer per owner, held in memory, bounded), and tries once more two seconds after a '
+        'drain that failed outright (transaction contention). The rule that decides the commit is '
+        'unchanged, so the order of the log is what it would have been; a lost timer is found by ready '
+        'discovery as before. Off, no timer is set.'
+    ),
+    MERGE_GONE_HEAD_SKIP_FLAG_KEY: (
+        'Ordered merge, head wait. A ready result does not wait the head wait behind earlier units of the '
+        'owner that cannot get a result within it: a dead unit, a queued or retrying unit that is not due '
+        'for longer than the wait, or a unit still without a result a day after admission (a unit on a GPU '
+        'or in a vendor call right now, and a privacy-blocked unit, always keep the wait). Every earlier '
+        'pending unit must be one of those, re-read inside the commit transaction. The skipped units append '
+        'later as late_capture, exactly as they do today after the wait; units of one sealed recording '
+        'still commit in order. Off, every unready head makes later results wait.'
     ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '

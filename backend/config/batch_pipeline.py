@@ -1135,6 +1135,11 @@ def merge_head_wait_seconds() -> float:
 MERGE_STALE_HEAD_SECONDS = 1800.0
 
 
+# A head still without text this long after admission is not coming within any head wait.
+# Production, 2026-11-30: none of the sampled heads this old got its text within the wait.
+MERGE_GONE_HEAD_SECONDS = 86400.0
+
+
 def merge_stale_head_skip(owner_id: str) -> bool:
     """Canary: listed owners skip the head wait behind a stale head. Unset or empty: nobody."""
     raw = os.getenv('BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST', '')
