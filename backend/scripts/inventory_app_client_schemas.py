@@ -737,6 +737,10 @@ def _called_function_ranges(
     if function is None:
         return ()
     called: list[tuple[str, int, int]] = []
+    # Collapse whitespace after a member-access dot so a chain broken across
+    # lines (`Type\n  .fromJson(...)`, the tree's prevailing style) still reads
+    # as a qualified call.
+    normalized = re.sub(r'\.\s+', '.', function.text)
     for candidate in functions:
         if candidate.name == function.name:
             continue
@@ -745,7 +749,7 @@ def _called_function_ranges(
         # method on that receiver, so attributing a same-file function that
         # happens to share the method name would drag unrelated decoders into
         # this route's scope.
-        if re.search(rf'(?<![.\w]){re.escape(candidate.name)}\s*\(', function.text):
+        if re.search(rf'(?<![.\w]){re.escape(candidate.name)}\s*\(', normalized):
             called.append((candidate.name, candidate.start_line, candidate.end_line))
     return tuple(called)
 
