@@ -98,7 +98,8 @@ def i(v):
 
 class Api:
     def __init__(self, project, collection, timeout=300):
-        self.base = "https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents" % project
+        database = os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+        self.base = "https://firestore.googleapis.com/v1/projects/%s/databases/%s/documents" % (project, database)
         self.collection = collection
         self.timeout = timeout
         self.token = get_token()

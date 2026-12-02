@@ -17,7 +17,8 @@ else:
 PROJECT = gcpauth.PROJECT
 TOKEN = gcpauth.TOKEN
 
-BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents"
+DATABASE = os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/{DATABASE}/documents"
 
 
 def token(force=False):
