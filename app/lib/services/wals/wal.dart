@@ -6,6 +6,7 @@
 // that backend sync intake decodes on, and a mislabeled codec token silently
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
+import 'custody_index.dart';
 import 'dart:math';
 import 'dart:convert';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -267,7 +268,10 @@ class WalStats {
   }
 }
 
-class Wal {
+class Wal implements CustodyIndexRow {
+  @override
+  String get custodyPath => filePath ?? getFileName();
+
   /// Runtime ordinal from a validated index load, used to seed the index owner
   /// without sending or serializing the unchanged history back to it.
   int? loadedIndexToken;

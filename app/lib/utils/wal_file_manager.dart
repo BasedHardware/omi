@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/custody_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -49,9 +50,16 @@ class WalFileManager {
   static int _indexRevision = 0;
   static int get indexRevision => _indexRevision;
 
-  static Future<void> init() async {
-    _cancelLiveWalReceiptMaintenance();
+  static void _invalidateIndex() {
+    _custody = null;
     _indexRevision++;
+  }
+
+  static Future<void> init() => _saveLock.withResource(_initLocked);
+
+  static Future<void> _initLocked() async {
+    _cancelLiveWalReceiptMaintenance();
+    _invalidateIndex();
     final directory = await getApplicationDocumentsDirectory();
     _walFile = File('${directory.path}/$_walFileName');
     _walBackupFile = File('${directory.path}/$_walBackupFileName');
@@ -157,26 +165,57 @@ class WalFileManager {
     return MobileBatchBuffer.recover(_walFile!.parent, indexed);
   }
 
-  static Future<List<Wal>> _loadIndexedWals() async {
-    if (_walFile == null) {
-      await init();
-    }
+  static List<Wal> _identity(List<Wal> rows) => rows;
+  static Future<List<Wal>> _loadIndexedWals() => _readIndexed(_identity);
 
-    final loaded = _walFile != null && await _walFile!.exists() ? await _loadIndex(_walFile!) : null;
-    return loaded ?? await _loadFromBackup();
+  static ({int revision, CustodyIndex index})? _custody;
+  @visibleForTesting
+  static int custodyLoads = 0;
+
+  static Future<({int revision, CustodyIndex index})> loadCustodyIndex() => _saveLock.withResource(() async {
+        if (_walFile == null) await _initLocked();
+        final revision = _indexRevision;
+        final cached = _custody;
+        if (cached != null && cached.revision == revision) return cached;
+        custodyLoads++;
+        final index = await _readIndexed(CustodyIndex.new);
+        final result = (revision: revision, index: index);
+        if (revision == _indexRevision) {
+          _custody = result;
+          return result;
+        }
+        // This read may itself quarantine a source and return its readable rows.
+        // Preserve that one read's authority without installing a cache entry.
+        // An admitted save still has to acquire this lock and invalidate again.
+        return (revision: _indexRevision, index: index);
+      });
+
+  static Future<T> _readIndexed<T>(T Function(List<Wal>) project) async {
+    if (_walFile == null) await _initLocked();
+    final main = _walFile!;
+    final loaded = await main.exists() ? await _loadIndex(main, project) : null;
+    if (loaded != null) return loaded;
+    final backup = _walBackupFile!;
+    if (await backup.exists()) {
+      final recovered = await _loadIndex(backup, project);
+      if (recovered != null) return recovered;
+    }
+    return project([]);
   }
 
-  /// Null means the index is unusable; a partially valid index retains every
-  /// readable entry and archives the original bytes before writing the repair.
-  static Future<List<Wal>?> _loadIndex(File file) async {
+  // Capture only sendable inputs in the isolate closure.
+  static Future<({T value, List<Wal>? repair})> _readIndexFile<T>(String path, T Function(List<Wal>) project) =>
+      offUiIsolate(() {
+        // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
+        final result = _decodeIndex(File(path).readAsStringSync(), path);
+        return (value: project(result.wals), repair: result.invalid ? result.wals : null);
+      }, size: 1, threshold: 0, debugName: 'wal_index_decode');
+
+  static Future<T?> _loadIndex<T>(File file, T Function(List<Wal>) project) async {
     try {
-      final content = await file.readAsString();
-      final path = file.path;
-      final result = await offUiIsolate(() => _decodeIndex(content, path),
-          size: content.length, threshold: 0, debugName: 'wal_index_decode');
-      final loaded = result.wals;
-      final invalid = result.invalid;
-      if (invalid) {
+      final result = await _readIndexFile(file.path, project);
+      final loaded = result.repair;
+      if (loaded != null) {
         await _quarantineIndex(file, 'invalid_entry');
         if (identical(file, _walFile)) {
           try {
@@ -186,7 +225,7 @@ class WalFileManager {
           }
         }
       }
-      return loaded;
+      return result.value;
     } catch (error) {
       await _quarantineIndex(
           file, error is FormatException && error.message == 'invalid_schema' ? 'invalid_schema' : 'unreadable');
@@ -200,13 +239,13 @@ class WalFileManager {
     @visibleForTesting SendPort? beforeWriteForTesting,
   }) =>
       _saveLock.withResource(() async {
-        if (_walFile == null) await init();
+        if (_walFile == null) await _initLocked();
         return WalIndexWorker.start(_walFile!.path,
             seedFromDisk: seedFromDisk,
             seedPath: seedPath,
             beforeWriteForTesting: beforeWriteForTesting, serialize: (write) async {
           await _saveLock.withResource(() async {
-            _indexRevision++;
+            _invalidateIndex();
             await write();
           });
           _scheduleLiveWalReceiptRetirement();
@@ -240,7 +279,7 @@ class WalFileManager {
   static Future<void> Function(File file)? quarantineRenameForTesting;
 
   static Future<void> _quarantineIndex(File file, String reason) async {
-    _indexRevision++;
+    _invalidateIndex();
     try {
       if (await file.exists()) {
         final rename = quarantineRenameForTesting;
@@ -277,7 +316,7 @@ class WalFileManager {
   static ({String path, int length, DateTime modified})? _lastWritten;
 
   static Future<bool> saveWals(List<Wal> wals) {
-    _indexRevision++;
+    _invalidateIndex();
     final queued = _queued;
     if (queued != null) {
       queued.superseded = queued.wals;
@@ -294,9 +333,9 @@ class WalFileManager {
   }
 
   static Future<bool> _saveWals(List<Wal> wals, {List<Wal>? superseded}) async {
-    _indexRevision++;
+    _invalidateIndex();
     if (_walFile == null) {
-      await init();
+      await _initLocked();
     }
 
     if (_walFile == null) {
@@ -380,14 +419,6 @@ class WalFileManager {
     }
   }
 
-  /// Load WALs from backup file
-  static Future<List<Wal>> _loadFromBackup() async {
-    if (_walBackupFile == null || !_walBackupFile!.existsSync()) {
-      return [];
-    }
-    return await _loadIndex(_walBackupFile!) ?? [];
-  }
-
   static Future<bool> migrateFromPreferences(List<Wal> prefsWals) async {
     if (prefsWals.isEmpty) {
       Logger.debug('No WALs to migrate from preferences');
@@ -401,16 +432,16 @@ class WalFileManager {
     return success;
   }
 
-  static Future<void> clearAll() async {
-    _indexRevision++;
-    if (_walFile != null && _walFile!.existsSync()) {
-      await _walFile!.delete();
-    }
-    if (_walBackupFile != null && _walBackupFile!.existsSync()) {
-      await _walBackupFile!.delete();
-    }
-    Logger.debug('Cleared all WAL files');
-  }
+  static Future<void> clearAll() => _saveLock.withResource(() async {
+        _invalidateIndex();
+        if (_walFile != null && _walFile!.existsSync()) {
+          await _walFile!.delete();
+        }
+        if (_walBackupFile != null && _walBackupFile!.existsSync()) {
+          await _walBackupFile!.delete();
+        }
+        Logger.debug('Cleared all WAL files');
+      });
 
   static Future<Map<String, int>> getFileInfo() async {
     int mainFileSize = 0;
