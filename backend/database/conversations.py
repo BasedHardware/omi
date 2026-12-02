@@ -2354,16 +2354,12 @@ def get_conversation(
     include_transcript_decode_status: bool = False,
     source_snapshot: firestore.DocumentSnapshot | None = None,
 ):
-    if source_snapshot is None:
-        client = firestore_client if firestore_client is not None else db
-        user_ref = client.collection('users').document(uid)
-        conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-        conversation_data = document_data_with_revision(conversation_ref.get())
-        record_document_read(
-            read_site, FirestoreReadOutcome.HIT if conversation_data is not None else FirestoreReadOutcome.MISS
-        )
-    else:
-        conversation_data = document_data_with_revision(source_snapshot)
+    snapshot = source_snapshot
+    if snapshot is None:
+        owner = (firestore_client if firestore_client is not None else db).collection('users').document(uid)
+        snapshot = owner.collection(conversations_collection).document(conversation_id).get()
+        record_document_read(read_site, FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS)
+    conversation_data = document_data_with_revision(snapshot)
     if conversation_data is not None and include_transcript_decode_status:
         _mark_transcript_decode_status(uid, conversation_data)
     return conversation_data
