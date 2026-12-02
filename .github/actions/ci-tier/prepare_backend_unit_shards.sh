@@ -17,7 +17,8 @@ selection_dir="$RUNNER_TEMP/backend-unit-selection"
 changed_files="$selection_dir/changed-files.txt"
 
 emit() {
-  printf 'mode=%s\nhas_changed_files=%s\nshard_count=%s\nshards=%s\n' "$1" "$2" "$3" "$4" >> "$GITHUB_OUTPUT"
+  printf 'mode=%s\nhas_changed_files=%s\nshard_count=%s\nshards=%s\nhistory_required=%s\n' \
+    "$1" "$2" "$3" "$4" "$5" >> "$GITHUB_OUTPUT"
 }
 
 shards_json() {
@@ -31,7 +32,7 @@ shards_json() {
 
 if [[ "${APPLIES:-true}" != true ]]; then
   echo "Backend unit selection skipped because the suite does not apply."
-  emit "$mode" false 1 '[1]'
+  emit "$mode" false 1 '[1]' false
   exit 0
 fi
 
@@ -44,6 +45,7 @@ case "$mode" in
     echo "Resolved $(wc -l < "$changed_files" | tr -d ' ') changed paths against origin/${BASE_REF}."
 
     shard_count="$max_shards"
+    history_required=false
     if [[ "${FULL_CI:-false}" != true ]]; then
       selected_tests="$selection_dir/selected-tests.txt"
       reason_file="$selection_dir/selection-reason.txt"
@@ -53,6 +55,23 @@ case "$mode" in
           --output "$selected_tests" \
           --reason-output "$reason_file"
       echo "PR test selection: $(wc -l < "$selected_tests" | tr -d ' ') files ($(cat "$reason_file"))."
+      if python3 - "$selected_tests" <<'PY'
+from pathlib import Path
+import sys
+
+for relative in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    source = Path("backend") / relative
+    if not source.is_file():
+        continue
+    text = source.read_text(encoding="utf-8")
+    if "origin/main" in text or ("git" in text and any(word in text for word in ("show", "archive", "cat-file", "git_ref"))):
+        print(f"History-dependent backend unit test: {relative}")
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+      then
+        history_required=true
+      fi
 
       will_typecheck=false
       if bash backend/scripts/needs-typecheck.sh "$changed_files"; then
@@ -82,23 +101,24 @@ case "$mode" in
       fi
     else
       echo "Full CI tier retains all $max_shards backend unit shards."
+      history_required=true
     fi
-    emit "$mode" true "$shard_count" "$(shards_json "$shard_count")"
+    emit "$mode" true "$shard_count" "$(shards_json "$shard_count")" "$history_required"
     ;;
   main)
     base="${UNIT_MAIN_BASE:-}"
     if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$base" HEAD; then
       ./scripts/changed-files "$base" HEAD > "$changed_files"
       echo "Main selection uses $(wc -l < "$changed_files" | tr -d ' ') paths since last green $base, plus rotation ${UNIT_ROTATION:-none}."
-      emit main true "$max_shards" "$(shards_json "$max_shards")"
+      emit main true "$max_shards" "$(shards_json "$max_shards")" true
     else
       echo "Last-green main base is no longer an ancestor; falling back to all tests."
-      emit all false "$max_shards" "$(shards_json "$max_shards")"
+      emit all false "$max_shards" "$(shards_json "$max_shards")" true
     fi
     ;;
   all)
     echo "Full backend unit selection retains all $max_shards shards."
-    emit all false "$max_shards" "$(shards_json "$max_shards")"
+    emit all false "$max_shards" "$(shards_json "$max_shards")" true
     ;;
   *)
     echo "FAIL: unknown backend unit plan mode '$mode'" >&2

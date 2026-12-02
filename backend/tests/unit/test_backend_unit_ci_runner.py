@@ -13,6 +13,7 @@ from testing.shell import bash_command, bash_path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER_SOURCE = REPO_ROOT / 'backend' / 'scripts' / 'run-unit-ci.sh'
 TYPECHECK_PREDICATE_SOURCE = REPO_ROOT / 'backend' / 'scripts' / 'needs-typecheck.sh'
+SHARDING_SOURCE = REPO_ROOT / 'backend' / 'scripts' / 'backend_unit_sharding.py'
 
 SORTED_PATHS = [f'tests/unit/test_{index:02d}.py' for index in range(13)]
 GUARD_ENV_LINE = 'test:0.1:1.0:1:not integration and not slow:auto:auto'
@@ -171,6 +172,7 @@ def _sharded_fixture(tmp_path: Path):
     runner = scripts / 'run-unit-ci.sh'
     shutil.copy2(RUNNER_SOURCE, runner)
     runner.chmod(0o755)
+    shutil.copy2(SHARDING_SOURCE, scripts / 'backend_unit_sharding.py')
     predicate = scripts / 'needs-typecheck.sh'
     shutil.copy2(TYPECHECK_PREDICATE_SOURCE, predicate)
     predicate.chmod(0o755)

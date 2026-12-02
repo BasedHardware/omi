@@ -108,6 +108,8 @@ jobs:
       unit_shards: ${{ steps.unit-shards.outputs.shards }}
       unit_shard_count: ${{ steps.unit-shards.outputs.shard_count }}
       unit_has_changed_files: ${{ steps.unit-shards.outputs.has_changed_files }}
+      unit_history_required: ${{ steps.unit-shards.outputs.history_required }}
+      unit_artifact_attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -212,7 +214,16 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}
     steps:
-      - name: Checkout code
+      - name: Checkout code with history for backend unit test baselines
+        if: needs.ci-tier.outputs.unit_history_required == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Shallow checkout code
+        if: needs.ci-tier.outputs.unit_history_required != 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
@@ -223,7 +234,7 @@ jobs:
         if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
         uses: actions/download-artifact@v8
         with:
-          name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}
+          name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}
           path: ${{ runner.temp }}/backend-unit-selection
 
       - name: Set up Python

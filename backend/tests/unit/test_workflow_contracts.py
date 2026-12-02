@@ -554,6 +554,15 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}" in workflow
     assert "fetch-depth: 1" in workflow
     assert "fetch-depth: 0" in workflow
+    assert "unit_history_required: ${{ steps.unit-shards.outputs.history_required }}" in workflow
+    assert "unit_artifact_attempt: ${{ github.run_attempt }}" in workflow
+    assert "name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}" in workflow
+    assert (
+        "name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}"
+        in workflow
+    )
+    assert "if: needs.ci-tier.outputs.unit_history_required == 'true'" in workflow
+    assert "if: needs.ci-tier.outputs.unit_history_required != 'true'" in workflow
     assert "actions/upload-artifact@v7" in workflow
     assert "actions/download-artifact@v8" in workflow
     assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
@@ -585,15 +594,27 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert 'target_met="$(python3 -c' in prepare
 
 
-@pytest.mark.parametrize(("full_ci", "expected_shard_count"), [("false", 1), ("true", 8)])
-def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(tmp_path, full_ci, expected_shard_count):
+@pytest.mark.parametrize(
+    ("full_ci", "changed_path", "expected_shard_count", "expected_history"),
+    [
+        ("false", "backend/tests/unit/test_backend_unit_sharding.py", 1, "false"),
+        ("false", "backend/tests/unit/test_audio_fleet_helm.py", 1, "true"),
+        ("false", "backend/tests/unit/test_capture_window_resolution_r4.py", 1, "true"),
+        ("true", "backend/tests/unit/test_backend_unit_sharding.py", 8, "true"),
+    ],
+)
+def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(
+    tmp_path, full_ci, changed_path, expected_shard_count, expected_history
+):
     repo = tmp_path / "repo"
     (repo / "scripts").mkdir(parents=True)
     backend_scripts = repo / "backend/scripts"
     backend_scripts.mkdir(parents=True)
+    (repo / "backend/tests").mkdir(parents=True)
+    os.symlink(BACKEND_DIR / "tests/unit", repo / "backend/tests/unit")
     changed_files = repo / "scripts/changed-files"
     changed_files.write_text(
-        "#!/usr/bin/env bash\nprintf '%s\\n' 'backend/tests/unit/test_backend_unit_sharding.py'\n",
+        f"#!/usr/bin/env bash\nprintf '%s\\n' '{changed_path}'\n",
         encoding="utf-8",
     )
     changed_files.chmod(0o755)
@@ -630,9 +651,8 @@ def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(tmp_path, fu
     expected_shards = "[" + ",".join(str(index) for index in range(1, expected_shard_count + 1)) + "]"
     assert f"shard_count={expected_shard_count}" in outputs
     assert f"shards={expected_shards}" in outputs
-    assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (
-        "backend/tests/unit/test_backend_unit_sharding.py"
-    )
+    assert f"history_required={expected_history}" in outputs
+    assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (changed_path)
 
 
 def test_backend_test_runner_defaults_python_to_utf8():
