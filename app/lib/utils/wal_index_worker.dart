@@ -179,6 +179,7 @@ void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
       // Best effort backup of the previous *durable* snapshot. Validation and
       // copying also stay on this isolate, including first save after restart.
       RetirementBindings? copiedBindings;
+      var backupIoFailed = false;
       try {
         if (await file.exists()) {
           // Validate the very bytes that become the backup. Never expose a
@@ -192,7 +193,8 @@ void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
           if (ours) copiedBindings = previousMain;
         }
       } on FileSystemException catch (_) {
-        // A backup failure must not prevent a durable main index write.
+        // Write main as before; re-establish both projections from disk.
+        backupIoFailed = true;
       } on FormatException catch (_) {
         // Never replace a good backup with an unreadable main index.
       }
@@ -211,7 +213,7 @@ void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
       written = sha256.convert(bytes);
       WorkerIndexCommit? commit;
       previousMain = null;
-      if (publish) {
+      if (publish && !backupIoFailed) {
         final ordered = [
           for (final token in orderedTokens) projected[token] ??= _projectEncodedRow(encodedRows[token]!)
         ];

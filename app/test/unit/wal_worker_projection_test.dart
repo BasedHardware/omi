@@ -145,17 +145,20 @@ void main() {
     expect((jsonDecode(await file('wals.json').readAsString())['wals'] as List), isEmpty);
   });
 
-  test('failed backup copy cannot publish prior-main authority for an older backup', () async {
+  test('failed backup copy publishes neither generation despite a successful main write', () async {
     final worker = await WalFileManager.createIndexWorker();
     addTearDown(worker.close);
     await worker.apply({}, []);
     await worker.apply({0: wal.toJson()}, []);
     await Directory(file('wals_backup.json.tmp').path).create();
     await worker.apply({}, []);
+    final reads = WalFileManager.indexReadsForTesting;
+    expect(await custody(true), (true, true));
+    expect(WalFileManager.indexReadsForTesting, reads + 1);
     final before = LiveWalReceipt.indexBindingReadsForTesting;
     await WalFileManager.retireCommittedLiveWalReceipts();
     expect(await receipt.exists(), isTrue);
-    expect(LiveWalReceipt.indexBindingReadsForTesting, before + 1);
+    expect(LiveWalReceipt.indexBindingReadsForTesting, before + 2);
   });
 
   test('publication switch selects the expected source for both generations', () async {
