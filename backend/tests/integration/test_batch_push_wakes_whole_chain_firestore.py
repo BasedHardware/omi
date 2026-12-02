@@ -67,6 +67,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import threading
 import time
 import traceback
 
@@ -91,6 +92,11 @@ WORKER_LEASE_SECONDS = 30.0
 PUMP_MAINTENANCE_SECONDS = 5.0
 # The emulator's lock timeout: what one contended transaction costs there.
 EMULATOR_LOCK_SECONDS = 2.0
+# A scenario that starts only once another one's world has stopped. Every world is a handful of processes
+# on one machine and the arms are compared on their timings, so a scenario added later takes a finished
+# one's place instead of adding to the peak load (a CI runner had none to spare: a harness call of another
+# scenario timed out when scenario 7 first ran beside all the others).
+STARTS_AFTER = {'closing_fails': 'unreachable'}
 
 
 @pytest.fixture(scope='module')
@@ -106,12 +112,18 @@ def runs(tmp_path_factory):
     started = time.monotonic()
     stack = Stack(root, fork=os.getenv('PUSH_CHAIN_SPAWN', 'fork') != 'exec').start()
     results: dict = {}
+    stopped = {name: threading.Event() for name in jobs}
 
     def one(name: str) -> None:
         try:
+            earlier = STARTS_AFTER.get(name)
+            if earlier in stopped:  # not selected (PUSH_CHAIN_ONLY): nothing to wait for
+                stopped[earlier].wait()
             results[name] = jobs[name](stack, TIMING)
         except Exception:
             results[name] = {'error': traceback.format_exc()}
+        finally:
+            stopped[name].set()
 
     try:
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
@@ -565,7 +577,9 @@ def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_pace
     is written). One writing instance, so only its own next attempt can close the upload.
 
     Bound, accounts rule commit_wake admits: closed within the first retry delay stretched by its whole
-    jitter, plus three contended transactions on the emulator and three seconds. No paced read is involved.
+    jitter, plus three contended transactions on the emulator, two serving passes of a loaded machine and
+    three seconds. That is below the scan pace in both timing modes: no paced read is involved, which the
+    attempt counts by source below state exactly.
 
     Bound, the other accounts: closed by the follow-up discovery read, as before the retry existed: within
     the scan's first backoff step for a failed row plus one pace interval, two passes and five seconds."""
@@ -596,7 +610,7 @@ def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_pace
     assert closed('owed') == closed('targeted') == 0
     assert instance_counter(result, 'omi_batch_pipeline_projection_followup_outcomes_total', outcome='discovery_paced')
     pace, backoff = result['pace_seconds'], result['backoff_seconds']
-    quick = RETRY_DELAYS[0] * (1 + RETRY_JITTER) + 3 * EMULATOR_LOCK_SECONDS + 3
+    quick = RETRY_DELAYS[0] * (1 + RETRY_JITTER) + 3 * EMULATOR_LOCK_SECONDS + 2 * PASS + 3
     assert quick < pace
     waited_on, waited_off = spans(on, 'written_at', 'closed_at'), spans(off, 'written_at', 'closed_at')
     assert max(waited_on) <= quick, f'a retried upload closed after {max(waited_on):.1f} s'
