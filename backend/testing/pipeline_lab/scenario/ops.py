@@ -466,7 +466,9 @@ class ScenarioOps(ProductV3Ops):
             )
             current = retrieve_in_progress_conversation(uid)
             end_record.note_recording(uid, cut_id, current, tail)
-            manual_cuts.wake(uid, cut_id, now=at)
+            # The product names the wake after the stored End's id, which the database draws at random; a
+            # name from the scenario instant keeps the run's task log the same on every repeat.
+            manual_cuts.wake(uid, cut_id and f'scenario-end-{end.at}', now=at)
             return cut_id, current
 
         cut_id, current = await asyncio.to_thread(run)
