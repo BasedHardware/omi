@@ -16,6 +16,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterator, List, Tuple
 
+import pytest
+
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 # Imported for its cost, not its API. The job imports learned_today, which builds
@@ -249,6 +251,7 @@ def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
             raise RuntimeError('firestore down')
 
         notifications.run_silent_device_push = failing_pass
+        notifications.silent_device_push_mode = lambda: 'dry_run'
 
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
@@ -266,6 +269,7 @@ def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(c
             await asyncio.Event().wait()  # never set: only the job's timeout ends it
 
         notifications.run_silent_device_push = hanging_pass
+        notifications.silent_device_push_mode = lambda: 'dry_run'
         notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.5
 
         with caplog.at_level(logging.ERROR):
@@ -273,6 +277,25 @@ def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(c
 
         assert calls == ['daily', 'silent_device', 'summary']
         assert 'silent_device_push pass failed error_type=TimeoutError' in caplog.text
+
+
+@pytest.mark.parametrize('value', [None, '', 'off', 'OFF', 'onn', 'true'])
+def test_silent_device_pass_is_not_scheduled_while_off(monkeypatch, value) -> None:
+    if value is None:
+        monkeypatch.delenv('SILENT_DEVICE_PUSH_MODE', raising=False)
+    else:
+        monkeypatch.setenv('SILENT_DEVICE_PUSH_MODE', value)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        def pass_called():  # recorded at the call, before any task could be scheduled
+            calls.append('silent_device')
+            return asyncio.sleep(0)
+
+        notifications.run_silent_device_push = pass_called
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary']
 
 
 def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:
