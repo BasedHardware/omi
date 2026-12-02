@@ -2038,7 +2038,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_notifications_job.yml/deploy": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 1,
@@ -2047,7 +2047,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-4008: retain the existing full redeploy path only for full-mode dispatches. Forecast at most one operator dispatch per day and no PR runs.",
+      "rationale": "SCA-4008: retain the existing full redeploy path only for full-mode dispatches. Forecast at most one operator dispatch per day and no PR runs. SCA-5350 adds the env-only modes and direction dispatch input; the image-only job is re-gated on its own mode prefix. Standard one-minute dispatch-input planning allowance; frequencies, timeouts, runners and caps unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2074,7 +2074,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_notifications_job.yml/image-only": {
-      "budget_p50_minutes": 15,
+      "budget_p50_minutes": 16,
       "display_name": "image-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
@@ -2083,7 +2083,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Release",
-      "rationale": "SCA-4008: prod-approved manual validation builds and smokes one image. Apply and rollback reuse that image. No PR triggers.",
+      "rationale": "SCA-4008: prod-approved manual validation builds and smokes one image. Apply and rollback reuse that image. No PR triggers. SCA-5350 adds the env-only modes and direction dispatch input; the image-only job is re-gated on its own mode prefix. Standard one-minute dispatch-input planning allowance; frequencies, timeouts, runners and caps unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6234,7 +6234,7 @@
     "gcp_notifications_job.yml": {
       "name": "Deploy Notifications Job to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "SCA-4008: manual image-only validation, apply and rollback share the notifications deployment lock and prod approval with the existing full path.",
+      "rationale": "SCA-4008: manual image-only validation, apply and rollback share the notifications deployment lock and prod approval with the existing full path. SCA-5350: manual env-only validate/apply (forward/inverse) shares the same lock and prod approval.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
