@@ -400,3 +400,10 @@ def test_the_local_override_switches_a_name_on_but_carries_no_payload(monkeypatc
     monkeypatch.setenv(experiments.ENV, 'batch_scan_pace')
     assert experiments.enabled_for_everyone('batch_scan_pace') is True
     assert experiments.payload_for_everyone('batch_scan_pace') is None
+    # Not even a payload a reachable flag store holds for that rule: the override's value is the default.
+    experiments.configure_resolver(None, everyone_payload=lambda name: PAYLOAD)
+    assert experiments.payload_for_everyone('batch_scan_pace') is None
+    monkeypatch.setenv(experiments.ENV, 'all')
+    assert experiments.payload_for_everyone('batch_scan_pace') is None
+    monkeypatch.setenv(experiments.ENV, 'commit_wake')
+    assert experiments.payload_for_everyone('batch_scan_pace') == PAYLOAD

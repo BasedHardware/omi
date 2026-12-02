@@ -398,9 +398,12 @@ class Stack:
         made.dir = self.root / name
         made.dir.mkdir(parents=True, exist_ok=True)
         for left in made.dir.iterdir():
-            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run.
+            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run,
+            # and no once-per-upload fault markers.
             if left.is_file():
                 left.unlink()
+            elif left.is_dir() and left.name.endswith('.d'):
+                shutil.rmtree(left, ignore_errors=True)
         with self._lock:
             made.redis_db = len(self.worlds) + 1
             self.worlds.append(made)

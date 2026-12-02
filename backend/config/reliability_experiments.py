@@ -393,8 +393,9 @@ def payload_for_everyone(name: str) -> str | None:
     "admits everyone" read as ``enabled_for_everyone``. The local override switches a name on without
     a rule, so it carries no payload."""
     _check(name)
-    if _everyone_payload is None:
-        return None
+    names = selected()
+    if name in names or 'all' in names or _everyone_payload is None:
+        return None  # The override's interval is the default, whatever a reachable flag store holds.
     try:
         payload = _everyone_payload(name)
     except Exception:

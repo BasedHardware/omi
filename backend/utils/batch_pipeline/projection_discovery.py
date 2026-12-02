@@ -64,6 +64,8 @@ class ProjectionDiscovery:
         clock_mode = 'followup' if followup_due_before is not None else 'finish' if due_before is not None else None
         due_mode = clock_mode is not None
         cutoff = followup_due_before if followup_due_before is not None else due_before
+        # Whatever this call returns, no row of an earlier page is still "found by the newest read".
+        self.newest_rows = frozenset()
         if clock_mode != self.clock_mode:
             # A cursor from one ordering is meaningless in the other.
             self.clock_mode, self.due_mode, self.after, self.seeded = clock_mode, due_mode, None, False

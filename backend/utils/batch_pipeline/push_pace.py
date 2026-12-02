@@ -61,14 +61,14 @@ def rule_interval_seconds(payload: str | None) -> float:
             interval, accepted = SCAN_PACE_SECONDS, False
     if payload != _reported[0]:
         _reported[0] = payload
-        if payload is not None:
-            # Seconds only: the payload is an operator's text and is not echoed.
-            logger.log(
-                logging.INFO if accepted else logging.WARNING,
-                'event=batch_scan_pace outcome=%s interval_seconds=%s',
-                'payload' if accepted else 'payload_ignored',
-                int(interval),
-            )
+        # Seconds only: the payload is an operator's text and is not echoed. A payload that was
+        # removed is reported too, so the return to the default is as visible as the edit before it.
+        logger.log(
+            logging.INFO if accepted else logging.WARNING,
+            'event=batch_scan_pace outcome=%s interval_seconds=%g',
+            'default' if payload is None else 'payload' if accepted else 'payload_ignored',
+            interval,
+        )
     return interval
 
 

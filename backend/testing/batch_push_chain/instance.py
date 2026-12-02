@@ -109,10 +109,11 @@ def _stall_followups(config: dict) -> dict:
 def _fail_first_close(config: dict, projector) -> dict:
     """While the fault file exists, the closing step of each planned upload fails once in this world.
 
-    Once per upload, not per process: the first caller creates a marker beside the fault file, so a
-    second instance (or the same one again) runs the real step. Old stock is left alone."""
+    Once per upload, not per process: the first caller creates a marker in the world's directory
+    (shared by its instances; ``stack.world`` clears it at the start of a run), so a second instance,
+    or the same one again, runs the real step. Old stock is left alone."""
     real = projector.complete_content
-    marks = Path(str((config.get('faults') or {}).get('fail_first_close')) + '.d')
+    marks = Path(str((config.get('faults') or {}).get('fail_first_close'))).parent / 'fail_first_close.d'
     counts = {'failed': 0}
 
     def complete_content(segment_id, binding, **options):
@@ -174,7 +175,8 @@ def state(service, projector, passes: dict, newest: dict, held: dict, closings: 
         ),
         'followups_owed_by_walks': len(projector.chain_followups),
         'followups_stalled': len(held),
-        'closing_retries': 0 if retries is None else len(retries.rows) + len(retries.timers),
+        # A waiting row has an entry and, while it waits, a timer: count the rows once.
+        'closing_retries': 0 if retries is None else len(set(retries.rows) | set(retries.timers)),
         'closings_failed': closings['failed'],
         'drain_requests': len(projector.drain_requests),
         'draining': len(projector.draining),

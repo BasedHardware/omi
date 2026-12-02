@@ -898,6 +898,7 @@ class ProjectionFollowups:
                     return 'coalesced'
                 persisted = await run_blocking(db_executor, self.read_persisted, segment, hints=(job, entry, binding))
                 job, entry, binding = persisted.job, persisted.entry, persisted.binding
+                _SEEN.set((binding.owner_id, text_written_at(entry)))  # the snapshot the attempt goes on with
             if projection_followup_page_enabled():
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                 if not policy.async_projection:

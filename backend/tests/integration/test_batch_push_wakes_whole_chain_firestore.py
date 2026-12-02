@@ -263,6 +263,22 @@ def test_each_arm_runs_the_rules_it_is_named_for(runs):
     assert instance_counter(new, followups, outcome='discovery_paced') > 0
 
 
+def test_every_row_a_sweep_wrote_is_counted_with_the_read_that_found_it(runs):
+    """The sweep-read counter is fed by the projector's own write hook, in real sweeps of every world:
+    it moves exactly once per row written on path ``sweep``, and only a paced read's rows can carry
+    ``main`` or ``finish``."""
+    problems = []
+    for name, world in worlds(runs).items():
+        by_sweep = sum(count for path, count in report.paths(world).items() if path.startswith('sweep/'))
+        counted = instance_counter(world, 'omi_batch_pipeline_sweep_writes_total')
+        if counted != by_sweep:
+            problems.append(f'{name}: {by_sweep:.0f} rows written by a sweep, {counted:.0f} counted with a read')
+    assert not problems, '\n'.join(problems)
+    assert sum(
+        instance_counter(world, 'omi_batch_pipeline_sweep_writes_total') for world in worlds(runs).values()
+    ), 'no sweep wrote a row in any world'
+
+
 # --- arms ------------------------------------------------------------------------------------------
 
 

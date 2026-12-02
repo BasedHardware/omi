@@ -88,8 +88,8 @@ offered and `chain` for a row the sweep's own walk of that row's owner wrote (th
 row itself where the walk had to write its predecessors first).
 
 How to read it: `sum(rate(...{read=~"main|finish"}[1d])) / sum(rate(...[1d]))` is the share of the sweep's
-writes that would wait for a paced read. Two limits. Silence, replays and holds are not counted, like the
-commit-to-text series beside it. And where the owner drain is on, the sweep hands the rest of an owner's
+writes that would wait for a paced read. Two limits. Silence, replays, holds and quarantines are not
+counted, like the commit-to-text series beside it. And where the owner drain is on, the sweep hands the rest of an owner's
 chain to the drain: those rows are on `omi_batch_pipeline_commit_to_text_seconds{path="drain"}`, not here,
 and follow the page rows that handed their owner over.
 
@@ -121,9 +121,11 @@ The pace was a constant, 300 s. The rule's payload may now carry it:
   (`reliability_flags.everyone_payload`, `reliability_experiments.payload_for_everyone`): directly on a
   worker thread, from what was last learned on an event loop, refreshed every 15 s. A rule that is not on
   for everyone carries no payload. An edit reaches a process without a deploy.
-- A process logs `event=batch_scan_pace outcome=payload interval_seconds=N` once per payload edit, and
-  `outcome=payload_ignored interval_seconds=300` (a warning) when it keeps the default. The payload text
-  is not logged.
+- A process logs `event=batch_scan_pace outcome=payload interval_seconds=N` once per payload edit,
+  `outcome=payload_ignored interval_seconds=300` (a warning) when it keeps the default, and
+  `outcome=default interval_seconds=300` when a payload is removed. The payload text is not logged.
+- The local development override (`OMI_RELIABILITY_EXPERIMENTS`) switches the pace on at the default
+  interval and never takes a payload, whatever a reachable flag store holds.
 - `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS` keeps its precedence for the follow-up
   scan where it is set, `0` included. The sweep has no setting and follows the rule alone.
 

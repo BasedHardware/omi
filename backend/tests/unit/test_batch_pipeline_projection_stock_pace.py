@@ -388,6 +388,11 @@ def test_a_payload_read_that_fails_keeps_the_default(monkeypatch):
 def test_the_local_override_paces_at_the_default(monkeypatch):
     monkeypatch.setenv(reliability_experiments.ENV, PACE)
     assert push_pace.stock_interval_seconds() == 300
+    # Also where a flag store with a payload is reachable: the override never takes it.
+    monkeypatch.setattr(reliability_experiments, '_everyone_payload', lambda name: interval(120))
+    assert push_pace.stock_interval_seconds() == 300
+    monkeypatch.setenv(reliability_experiments.ENV, 'all')
+    assert push_pace.stock_interval_seconds() == 300
 
 
 def test_the_sweep_is_paced_at_the_payloads_interval(monkeypatch):
@@ -414,11 +419,27 @@ def test_a_payload_is_reported_once_per_edit_and_never_echoed(monkeypatch, caplo
     pace_on(monkeypatch, '{"interval_seconds": 5, "secret": "do-not-log"}')
     for _ in range(3):
         push_pace.stock_interval_seconds()
+    pace_on(monkeypatch, interval(120.5))
+    push_pace.stock_interval_seconds()
+    # The payload is taken off the rule: the return to the default is reported like an edit.
+    pace_on(monkeypatch)
+    for _ in range(3):
+        assert push_pace.stock_interval_seconds() == 300
     lines = [(record.levelno, record.getMessage()) for record in caplog.records]
     assert lines == [
         (logging.INFO, 'event=batch_scan_pace outcome=payload interval_seconds=120'),
         (logging.WARNING, 'event=batch_scan_pace outcome=payload_ignored interval_seconds=300'),
+        (logging.INFO, 'event=batch_scan_pace outcome=payload interval_seconds=120.5'),
+        (logging.INFO, 'event=batch_scan_pace outcome=default interval_seconds=300'),
     ]
+
+
+def test_a_process_that_never_saw_a_payload_reports_nothing(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=push_pace.__name__)
+    pace_on(monkeypatch)
+    for _ in range(3):
+        push_pace.stock_interval_seconds()
+    assert caplog.records == []
 
 
 # --- which read found a row the sweep wrote -----------------------------------------------------
@@ -491,6 +512,17 @@ def test_a_paced_pass_writes_only_rows_the_newest_read_found(monkeypatch):
     before = sweep_writes()
     assert rig.sweep() == [NEWEST]
     assert written_since(before) == {('newest', 'page'): 1}
+
+
+def test_a_page_read_without_pagination_forgets_the_last_newest_rows(monkeypatch):
+    """A flip of the pagination setting between passes must not leave rows labelled ``newest``."""
+    scan = scanner(monkeypatch)
+    page = scan.next(100)
+    assert scan.newest_rows == frozenset(name for name in page if name.startswith('new')) != frozenset()
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'false')
+    head = scan.next(100)
+    # The unpaginated read is the head of the log every time: none of its rows came from a newest read.
+    assert head[0] == 'old000' and scan.newest_rows == frozenset()
 
 
 def test_a_write_is_counted_only_inside_a_sweep_and_the_label_ends_with_it():
