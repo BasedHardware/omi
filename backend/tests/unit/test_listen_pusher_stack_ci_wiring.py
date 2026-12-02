@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 import yaml
 
@@ -317,3 +320,55 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     assert result.stdout.strip() == expected
     assert f'applies={applies}' in output.read_text().splitlines()
     assert not git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/pr-merge')
+
+
+class _TimingOutFinalizeClient:
+    """Minimal AsyncClient stand-in that reproduces a client read timeout."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+    async def post(self, *args, **kwargs):
+        raise httpx.ReadTimeout('finalize burst timed out')
+
+
+def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
+    """A burst timeout must stay this scenario's assertion, not a transport fault.
+
+    The emulator supervisor retries `httpx.ReadTimeout` as a stolen-emulator-port
+    transport failure, which re-runs the whole gauntlet against its wall-clock
+    budget. A contended burst that genuinely stalls has to surface as a
+    StackFailure so it is reported once, with its own message.
+    """
+    created: dict[str, object] = {}
+
+    def build_client(**options):
+        created.update(options)
+        return _TimingOutFinalizeClient()
+
+    monkeypatch.setattr(stack_runner.httpx, 'AsyncClient', build_client)
+    stack = SimpleNamespace(backend_port=1234)
+    with pytest.raises(stack_runner.StackFailure) as error:
+        asyncio.run(stack_runner._request_rest_finalization(stack, 'conversation', 'uid', requests=4))
+
+    assert created['timeout'] == stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS
+    assert '4 parties' in str(error.value)
+    assert 'ReadTimeout' in str(error.value)
+    # StackFailure is an AssertionError, which the supervisor's REAL signature
+    # list matches, so the timeout is never laundered into a retried attempt.
+    assert isinstance(error.value, AssertionError)
+
+
+def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() -> None:
+    """The burst budget must cover the retry chain the scenario deliberately creates.
+
+    Four parties race one finalization-intent transaction, so a healthy run costs
+    4-13s on an idle machine (measured) before any CI-runner slowdown. A 15s
+    budget produced intermittent `httpx.ReadTimeout` flakes on shared runners.
+    """
+    runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
+    assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner
+    assert stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS >= 60.0
