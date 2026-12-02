@@ -258,6 +258,18 @@ run_proof "stale merge-head promotion (real transactions, privacy fence, stale h
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_stale_head_emulator_test.py
 
+run_proof "merge head wait: gone-head skip and wait timer (real transactions, off and on)" \
+  env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_gone_head_emulator_test.py
+
+# The whole chain as separate OS processes (worker with the production pump, two writing instances with
+# the real serving loops and commit-wake route, a private redis-server), time compressed. Three arms:
+# both rules off; commit_wake (wake, head-wait timer, gone-head skip) on for cohort accounts; the same
+# plus batch_scan_pace (both scans paced for every account). And six lost-hint scenarios. The suite's
+# docstring lists what is real, scripted and scaled.
+run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
+  "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
+
 run_proof "Firestore read budget: batch unit end-to-end (M3 scenario 1)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_batch_unit.py
 run_proof "Firestore read budget: conversation list page (M3 scenario 3)" \
