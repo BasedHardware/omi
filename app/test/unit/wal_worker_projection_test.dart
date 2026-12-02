@@ -129,6 +129,24 @@ void main() {
     expect(LiveWalReceipt.indexBindingReadsForTesting, before + 1);
   });
 
+  test('a row over the encoded cache budget still supplies custody and retirement projections', () async {
+    final worker = await WalFileManager.createIndexWorker();
+    addTearDown(worker.close);
+    wal.deviceModel = 'x' * (4 * 1024 * 1024);
+    await worker.apply({0: wal.toJson()}, []);
+    await worker.apply({}, []);
+
+    final persisted = jsonDecode(await file('wals.json').readAsString())['wals'] as List;
+    expect(persisted.single['device_model'], wal.deviceModel);
+    final reads = WalFileManager.indexReadsForTesting;
+    final bindingReads = LiveWalReceipt.indexBindingReadsForTesting;
+    expect(await custody(true), (true, true));
+    await WalFileManager.retireCommittedLiveWalReceipts();
+    expect(await receipt.exists(), isFalse);
+    expect(WalFileManager.indexReadsForTesting, reads);
+    expect(LiveWalReceipt.indexBindingReadsForTesting, bindingReads);
+  });
+
   test('unreadable managed row remains ineligible and triggers ordinary custody repair', () async {
     final worker = await WalFileManager.createIndexWorker();
     addTearDown(worker.close);

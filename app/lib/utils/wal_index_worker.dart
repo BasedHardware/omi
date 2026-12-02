@@ -13,6 +13,12 @@ import 'wal_index_row.dart';
 typedef WorkerIndexCommit = ({CustodyIndex? custody, RetirementBindings main, RetirementBindings? backup});
 typedef _Projection = ({CustodyIndexRow? custody, RetirementCandidate? receipt});
 
+const _encodedRowCacheBudget = 4 * 1024 * 1024;
+
+// Allow two bytes per UTF-16 code unit plus a per-entry charge, including
+// small rows whose strings would otherwise barely count against the budget.
+int _encodedRowCacheCost(String encoded) => 2 * encoded.length + 64;
+
 _Projection _projectEncodedRow(String encoded) {
   final row = jsonDecode(encoded);
   CustodyIndexRow? custody;
@@ -134,8 +140,15 @@ void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
   RetirementBindings? previousMain;
   final requests = ReceivePort();
   final rows = <int, Map<String, dynamic>>{};
-  // Each save rewrites the whole index; re-encode only rows that changed.
+  // Each save rewrites the whole index. Reuse encoded rows within a fixed
+  // budget and encode uncached rows only for the current save.
   final encodedRows = <int, String>{};
+  var encodedRowCacheCost = 0;
+  void removeEncodedRow(int token) {
+    final encoded = encodedRows.remove(token);
+    if (encoded != null) encodedRowCacheCost -= _encodedRowCacheCost(encoded);
+  }
+
   // Digest of the exact bytes this worker last wrote as the main index (jsonEncode
   // output, so valid JSON). A main still holding them needs no re-decode before
   // backup. A digest, not a copy: the index can be tens of megabytes.
@@ -162,11 +175,11 @@ void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
     // Keep admitted state on write failure: a later retry overwrites these same
     // tokens. No failed delta may silently vanish from a subsequent save.
     rows.addAll(changed);
-    changed.keys.forEach(encodedRows.remove);
+    changed.keys.forEach(removeEncodedRow);
     changed.keys.forEach(projected.remove);
     for (final token in removed) {
       rows.remove(token);
-      encodedRows.remove(token);
+      removeEncodedRow(token);
       projected.remove(token);
     }
     try {
@@ -203,7 +216,19 @@ void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
       // after restart and change the upload queue's stable tie-breaker.
       final orderedTokens = rows.keys.toList()..sort();
       // Byte-identical to jsonEncode({'version': 1, 'timestamp': ..., 'wals': [...]}).
-      final wals = [for (final token in orderedTokens) encodedRows[token] ??= jsonEncode(rows[token])];
+      final wals = <String>[];
+      for (final token in orderedTokens) {
+        final cached = encodedRows[token];
+        final encoded = cached ?? jsonEncode(rows[token]);
+        if (cached == null) {
+          final cost = _encodedRowCacheCost(encoded);
+          if (encodedRowCacheCost + cost <= _encodedRowCacheBudget) {
+            encodedRows[token] = encoded;
+            encodedRowCacheCost += cost;
+          }
+        }
+        wals.add(encoded);
+      }
       final content = '{"version":1,"timestamp":${DateTime.now().millisecondsSinceEpoch},"wals":[${wals.join(',')}]}';
       final tmp = File('$path.tmp');
       written = null;
@@ -215,7 +240,7 @@ void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
       previousMain = null;
       if (publish && !backupIoFailed) {
         final ordered = [
-          for (final token in orderedTokens) projected[token] ??= _projectEncodedRow(encodedRows[token]!)
+          for (final (index, token) in orderedTokens.indexed) projected[token] ??= _projectEncodedRow(wals[index])
         ];
         final main = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
         final custody = ordered.any((row) => row.custody == null)
