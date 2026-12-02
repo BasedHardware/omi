@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/apps.dart';
 import 'package:omi/backend/http/api/phone_calls.dart';
+import 'package:omi/backend/http/api/speech_profile.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
@@ -24,6 +25,7 @@ class _LocalEnv implements EnvFields {
 }
 
 const _secret = 'omi_app_key_SECRET_must_not_be_logged';
+const _profileUrl = 'https://storage.invalid/speech.wav?X-Goog-Signature=$_secret';
 
 /// Responses a secret-bearing endpoint returns on success, keyed by path.
 final _responses = <String, Object>{
@@ -33,6 +35,9 @@ final _responses = <String, Object>{
   ],
   '/v1/apps/mcp:POST': {'app_id': 'mcp-1', 'requires_oauth': true, 'auth_url': 'https://idp.invalid/a?state=$_secret'},
   '/v1/phone/token:POST': {'access_token': _secret, 'identity': 'user-1', 'ttl': 3600},
+  '/v4/speech-profile:GET': {'url': _profileUrl},
+  '/v3/speech-profile/expand:GET': [_profileUrl],
+  '/v3/upload-audio:POST': {'url': _profileUrl},
   '/v1/apps/app-1:GET': {
     'id': 'app-1',
     'name': 'Backup',
@@ -66,6 +71,7 @@ Future<String> _captureLogs(Future<void> Function() body) async {
 
 void main() {
   late HttpServer server;
+  var profileUploadUnavailable = false;
 
   setUpAll(() async {
     Env.init(_LocalEnv());
@@ -81,6 +87,16 @@ void main() {
     await PlatformManager.initializeServices();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
+      if (request.uri.path == '/v3/upload-audio' && request.method == 'POST') {
+        await request.drain<void>();
+        if (profileUploadUnavailable) {
+          request.response.statusCode = HttpStatus.serviceUnavailable;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'detail': 'Provider rejected $_secret'}));
+          await request.response.close();
+          return;
+        }
+      }
       final payload = _responses['${request.uri.path}:${request.method}'];
       request.response.statusCode = payload == null ? HttpStatus.notFound : HttpStatus.ok;
       request.response.headers.contentType = ContentType.json;
@@ -119,6 +135,43 @@ void main() {
   test('a minted phone call token never reaches the logs', () async {
     final logs = await _captureLogs(() async => expect((await getPhoneCallToken()).token, isNotNull));
     expect(logs, isNot(contains(_secret)));
+  });
+
+  test('voice sample playback receives its signed URLs without logging them', () async {
+    final logs = await _captureLogs(() async {
+      expect(await getUserSpeechProfile(), _profileUrl);
+      expect(await getExpandedProfileSamples(), [_profileUrl]);
+    });
+    expect(logs, isNot(contains(_secret)));
+    expect(logs, contains('getUserSpeechProfile: 200'));
+    expect(logs, contains('getExpandedProfileSamples: 200'));
+  });
+
+  test('voice sample upload succeeds without logging its response URL', () async {
+    final directory = await Directory.systemTemp.createTemp('voice-profile-log-test-');
+    addTearDown(() => directory.delete(recursive: true));
+    final sample = await File('${directory.path}/sample.wav').writeAsBytes([1, 2, 3]);
+    final logs = await _captureLogs(() async => expect(await uploadProfile(sample), isTrue));
+    expect(logs, isNot(contains(_secret)));
+    expect(logs, contains('uploadProfile: 200'));
+  });
+
+  test('voice sample upload reports typed 503 without logging the response body', () async {
+    final directory = await Directory.systemTemp.createTemp('voice-profile-error-log-test-');
+    addTearDown(() => directory.delete(recursive: true));
+    final sample = await File('${directory.path}/sample.wav').writeAsBytes([1, 2, 3]);
+    profileUploadUnavailable = true;
+    addTearDown(() => profileUploadUnavailable = false);
+    final failureLogs = await _captureLogs(() async {
+      await expectLater(
+        uploadProfile(sample),
+        throwsA(isA<SpeechProfileUploadException>()
+            .having((error) => error.statusCode, 'statusCode', HttpStatus.serviceUnavailable)
+            .having((error) => error.detail, 'detail', contains(_secret))),
+      );
+    });
+    expect(failureLogs, isNot(contains(_secret)));
+    expect(failureLogs, contains('uploadProfile: 503'));
   });
 
   test('fresh app details return the launch grant without logging it', () async {
