@@ -1,5 +1,7 @@
 // Verifies native Checkout refreshes backend-owned subscription and allowance state.
 // Redirect success never grants an entitlement locally; cancellation preserves state.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -54,10 +56,14 @@ class _Usage extends UsageProvider {
     int? trialDays,
     String? currency,
   }) async {
+    await checkoutGate?.future;
     return checkoutAnswer;
   }
 
   Map<String, dynamic>? checkoutAnswer = {'url': 'https://checkout.stripe.com/session'};
+
+  /// Holds the checkout request open until the test completes it.
+  Completer<void>? checkoutGate;
 }
 
 class _Harness extends StatefulWidget {
@@ -157,6 +163,7 @@ Future<_Usage> _pumpSheet(
   required void Function() onSubscriptionRequest,
   String? openedFrom,
   Map<String, dynamic>? checkoutAnswer,
+  Completer<void>? checkoutGate,
 }) async {
   tester.view.physicalSize = const Size(430, 2400);
   tester.view.devicePixelRatio = 1;
@@ -199,6 +206,7 @@ Future<_Usage> _pumpSheet(
   });
 
   if (checkoutAnswer != null) usage.checkoutAnswer = checkoutAnswer;
+  usage.checkoutGate = checkoutGate;
   await tester.pumpWidget(
     ChangeNotifierProvider<UsageProvider>.value(
       value: usage,
@@ -339,6 +347,70 @@ void main() {
     expect(find.byType(PlansSheet), findsNothing);
     expect(find.text('home'), findsOneWidget);
     expect(find.text('Your card was declined.'), findsOneWidget, reason: 'the reason is still said');
+  });
+
+  // The answer can come late. It closes the plans it belongs to and nothing else.
+  testWidgets('opened from the free-minutes row: a late failure closes the plans, not the page opened over them',
+      (tester) async {
+    final gate = Completer<void>();
+    await _pumpSheet(
+      tester,
+      webView: _WebView(),
+      refreshedSubscription: _subscription(PlanType.basic, _freeAllowance),
+      onSubscriptionRequest: () {},
+      openedFrom: 'free_minutes_warning',
+      checkoutAnswer: {'error': true, 'status_code': 402, 'detail': 'Your card was declined.'},
+      checkoutGate: gate,
+    );
+    expect(find.byType(PlansSheet), findsOneWidget, reason: 'the checkout is still starting');
+
+    // The reader opens the code entry while the checkout request is out.
+    final navigator = Navigator.of(tester.element(find.byType(PlansSheet)));
+    unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('code entry')))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('code entry'), findsOneWidget);
+
+    gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('code entry'), findsOneWidget, reason: 'the page on top is not the one that failed');
+    expect(find.byType(PlansSheet, skipOffstage: false), findsNothing, reason: 'no paid button left under it');
+
+    navigator.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('home'), findsOneWidget);
+    expect(find.byType(PlansSheet), findsNothing);
+  });
+
+  testWidgets('opened from the free-minutes row: a late failure after the plans were closed closes nothing more',
+      (tester) async {
+    final gate = Completer<void>();
+    await _pumpSheet(
+      tester,
+      webView: _WebView(),
+      refreshedSubscription: _subscription(PlanType.basic, _freeAllowance),
+      onSubscriptionRequest: () {},
+      openedFrom: 'free_minutes_warning',
+      checkoutAnswer: {'error': true, 'status_code': 402, 'detail': 'Your card was declined.'},
+      checkoutGate: gate,
+    );
+    final navigator = Navigator.of(tester.element(find.byType(PlansSheet)));
+    navigator.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('home'), findsOneWidget);
+    // Another page is opened from Home before the answer arrives.
+    unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('elsewhere')))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('elsewhere'), findsOneWidget, reason: 'the late answer pops nothing');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('opened from Settings: a checkout that cannot start keeps the plans open', (tester) async {

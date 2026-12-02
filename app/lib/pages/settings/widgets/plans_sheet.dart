@@ -490,6 +490,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }) async {
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
+    final plansRoute = ModalRoute.of(context);
 
     // Confirm the exact offer rendered by this sheet. The subscription usage
     // response is a separate catalog and older servers may still put USD IDs
@@ -653,14 +654,25 @@ class _PlansSheetState extends State<PlansSheet> {
       checkoutEnded = !currentSub.plan.isPaid;
       if (mounted) _surfacePurchaseError(l10n.anErrorOccurredTryAgain);
     } finally {
-      _loadAvailablePlans();
+      // The answer can arrive after the reader closed the plans.
+      if (mounted) _loadAvailablePlans();
       if (releaseUpgradingLock && mounted) setState(() => _isUpgrading = false);
     }
-    if (checkoutEnded &&
-        mounted &&
-        PaywallCheckout.singleOfferSources.contains(widget.analyticsSource) &&
-        Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
+    if (checkoutEnded && PaywallCheckout.singleOfferSources.contains(widget.analyticsSource)) {
+      _closeOffer(plansRoute);
+    }
+  }
+
+  /// Closes the route these plans were opened on, and only that one. A page the reader opened over
+  /// the plans while the checkout was starting (the code entry) stays where it is, and plans the
+  /// reader already closed are left alone.
+  void _closeOffer(ModalRoute<dynamic>? route) {
+    final navigator = route?.navigator;
+    if (route == null || navigator == null || !route.isActive || route.isFirst) return;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
     }
   }
 

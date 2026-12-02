@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -81,6 +82,7 @@ UserSubscriptionResponse _response({
   int? allowanceLeft,
   HeldAudioSummary? held,
   bool prepaidCodeRedeem = false,
+  PlayBillingConfig? playBilling,
 }) {
   final used = usedSeconds ?? limit * percent ~/ 100;
   final sends = !noOffer && (offer != null || (used * 2 >= limit && used < limit));
@@ -96,6 +98,7 @@ UserSubscriptionResponse _response({
     trialEligible: trialEligible,
     heldAudio: held,
     prepaidCodeRedeem: prepaidCodeRedeem,
+    playBilling: playBilling,
     transcriptionAllowance: used >= limit
         ? const TranscriptionAllowanceSnapshot(
             mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0)
@@ -402,6 +405,28 @@ void main() {
       const waiting = CloudHeldAudio(count: 2, seconds: 900);
       expect(_warning(_response(percent: 70).withCloudHeldAudio(waiting)), isNull);
       expect(_warning(_response(percent: 70).withCloudHeldAudio(null)), isNotNull);
+    });
+  });
+
+  // Google Play's plans put the code entry under Subscribe, so the row is not shown on a build that
+  // sells there: its Upgrade never puts a paid button ahead of a code the reader already bought.
+  test('a build that sells through Google Play shows no row; the same answer elsewhere does', () {
+    const play = PlayBillingConfig(
+      productId: 'omi_pro',
+      basePlans: {'monthly': 'month', 'yearly': 'year'},
+      trialOfferId: 'trial-7d',
+      obfuscatedAccountId: 'acct-hash',
+    );
+    withClock(Clock(() => _now), () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        expect(_warning(_response(percent: 70, playBilling: play)), isNull);
+        expect(_warning(_response(percent: 70)), _step(70), reason: 'Android buying on Stripe');
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        expect(_warning(_response(percent: 70, playBilling: play)), _step(70), reason: 'Play is Android only');
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 

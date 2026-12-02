@@ -337,32 +337,6 @@ void main() {
     expect(find.byType(PaymentWebViewPage), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  // Home's free-minutes row makes one offer: leaving Google Play's sheet goes back to Home.
-  for (final from in ['free_minutes_warning', 'usage_page']) {
-    testWidgets('a Play purchase cancelled in Google\'s sheet, plans opened from $from', (tester) async {
-      final world = await _pump(
-        tester,
-        [_response()],
-        child: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => Scaffold(body: PlayPlansContent(analyticsSource: from))),
-            ),
-            child: const Text('home'),
-          ),
-        ),
-      );
-      await tester.tap(find.text('home'));
-      await tester.pumpAndSettle();
-      world.platform.onLaunch = [playPurchase(PurchaseStatus.canceled)];
-      await tester.tap(find.byKey(const Key('play_subscribe')));
-      await tester.pumpAndSettle();
-
-      expect(world.server.received, isEmpty);
-      expect(find.byType(PlayPlansContent), from == 'free_minutes_warning' ? findsNothing : findsOneWidget);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-  }
-
   testWidgets('pending Play payment says so and grants nothing yet', (tester) async {
     final world = await _pump(tester, [_response()]);
     world.server.answer = (_, __) => const PlayVerifyResult('pending');

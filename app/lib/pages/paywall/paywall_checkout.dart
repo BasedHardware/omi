@@ -25,14 +25,9 @@ enum PaywallCheckoutOutcome { purchased, cancelled, failed, pending, alreadyPaid
 /// what the reader sees before tapping; nothing about how money moves.
 abstract final class PaywallCheckout {
   /// Sources that make one offer and no more. A checkout the reader left, or one that failed, closes
-  /// the paywall back to where it opened, with nothing offered on top. A card is corrected inside
-  /// the checkout itself (Stripe's page, Google Play's sheet), which stays open until the reader
-  /// leaves it.
+  /// the plans back to where they opened, with nothing offered on top. A card is corrected inside
+  /// Stripe's page, which stays open until the reader leaves it.
   static const singleOfferSources = {'free_minutes_warning'};
-
-  static bool endsOffer(String source, PaywallCheckoutOutcome? outcome) =>
-      singleOfferSources.contains(source) &&
-      (outcome == PaywallCheckoutOutcome.cancelled || outcome == PaywallCheckoutOutcome.failed);
 
   static Future<PaywallCheckoutOutcome> start(
     BuildContext context, {

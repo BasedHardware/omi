@@ -56,10 +56,6 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
       );
       if (!mounted) return;
       if (outcome == PaywallCheckoutOutcome.pending) setState(() => _pending = true);
-      if (PaywallCheckout.endsOffer(widget.analyticsSource, outcome)) {
-        if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-        return;
-      }
       if (outcome != PaywallCheckoutOutcome.purchased) return;
       if (widget.onPurchased != null) {
         widget.onPurchased!();

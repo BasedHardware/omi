@@ -62,8 +62,9 @@ class FreeMinutesWarning {
   /// The server decides: `free_minutes_warning` is present only for a free owner with no billing
   /// relationship of any kind, with the seconds admission counts and the month they belong to
   /// (`backend/utils/free_minutes_warning.py`). No object, an older server or a failed last read
-  /// means no row. Two facts only this phone has still apply: Google Play may have told it this
-  /// Google account already used its trial, and recordings may be waiting in the cloud.
+  /// means no row. Three facts only this phone has still apply: Google Play may have told it this
+  /// Google account already used its trial, recordings may be waiting in the cloud, and the build
+  /// may sell through Google Play.
   static FreeMinutesWarning? of(UsageProvider? usage) {
     final response = usage?.subscription;
     final readAt = usage?.subscriptionReadAt;
@@ -71,6 +72,9 @@ class FreeMinutesWarning {
     if (usage == null || response == null || readAt == null || age == null || usage.subscriptionStale) return null;
     final offer = response.freeMinutesWarning;
     if (offer == null || !response.trialEligible || response.cloudHeldAudio != null) return null;
+    // A build that sells through Google Play shows Play's plans, where a code is entered below
+    // Subscribe. No row there: its Upgrade must never put a paid button ahead of a code already bought.
+    if (usage.buysThroughPlay) return null;
     final used = offer.usedSeconds;
     final limit = offer.limitSeconds;
     if (limit <= 0 || used <= 0 || used >= limit) return null;
