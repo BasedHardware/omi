@@ -3,6 +3,7 @@ package finalizationdocs
 import (
 	"context"
 	"math"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -33,7 +34,7 @@ func (s Store) checkOrWriteInterruptedNotes(ctx context.Context, a queue.Admitti
 	queueEpoch int64, receipt finalization.NotesReceipt, write bool,
 ) (bool, error) {
 	var transferred bool
-	err := s.foldedAdmissionTxn(ctx, a, intent.Ref, "interrupted-handback", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
+	err := s.foldedAdmissionTxn(ctx, a, intent.Ref, "interrupted-handback", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		var verifyErr error
 		transferred, verifyErr = checkInterruptedNotesTransfer(row, intent, queueEpoch, receipt)
 		if verifyErr != nil || transferred || !write {

@@ -3,14 +3,15 @@ package conversations
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // StageSyncBind commits the owner binding with the existing Home invalidation.
-func StageSyncBind(tx *docstore.Tx, ref finalization.Ref, path docstore.Ref, fields map[string]any) error {
-	return updateWithHome(tx, Ref(ref), path, fields, false)
+func StageSyncBind(tx *docstore.Tx, ref finalization.Ref, path docstore.Ref, fields map[string]any, version time.Time) error {
+	return updateWithHome(tx, Ref(ref), path, fields, false, version)
 }
 
 const homeControlID = "home_feed_control"
@@ -20,12 +21,12 @@ type homeWrite struct {
 	fields map[string]any
 }
 
-func updateWithHome(tx *docstore.Tx, ref Ref, path docstore.Ref, fields map[string]any, rotatePrivacy bool) error {
+func updateWithHome(tx *docstore.Tx, ref Ref, path docstore.Ref, fields map[string]any, rotatePrivacy bool, version time.Time) error {
 	home, err := stageHome(ref, fields)
 	if err != nil {
 		return err
 	}
-	if err := tx.Update(path, fields); err != nil {
+	if err := tx.UpdateAtVersion(path, fields, version); err != nil {
 		return err
 	}
 	for _, update := range home {

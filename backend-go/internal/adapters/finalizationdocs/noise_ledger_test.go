@@ -14,19 +14,20 @@ func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
 	store.NoiseLedgerTTL = 26 * time.Hour
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	put(t, bench, conversationPath, document{
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
 		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	intent, _, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	plan, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	intent := plan.Intent
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bindErr := store.BindFoldedSync(t.Context(), scope, intent); bindErr != nil {
+	if bindErr := store.BindFoldedSync(t.Context(), scope, plan); bindErr != nil {
 		t.Fatal(bindErr)
 	}
 	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)
@@ -66,19 +67,20 @@ func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *test
 	store, bench, req := setup(t)
 	store.SyncOnly = true
 	store.NoiseLedgerTTL = 26 * time.Hour
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	put(t, bench, conversationPath, document{
 		"status": completed, "data_protection_level": "standard", "sync_content_revision": int64(1),
 		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	scope := queue.AdmittingForTest(t, req.Ref.Owner)
-	intent, _, planErr := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	plan, planErr := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	intent := plan.Intent
 	if planErr != nil {
 		t.Fatal(planErr)
 	}
-	if err := store.BindFoldedSync(t.Context(), scope, intent); err != nil {
+	if err := store.BindFoldedSync(t.Context(), scope, plan); err != nil {
 		t.Fatal(err)
 	}
 	guard := queue.GuardedForTest(t, req.Ref.Owner, intent.JobID)

@@ -20,9 +20,17 @@ type Outbox interface {
 // FoldedAdmission plans from the serving source and arbitrates bind versus
 // expiry on that same conversation. Planning never transfers custody.
 type FoldedAdmission interface {
-	PlanFoldedSync(context.Context, queue.Admitting, Ref) (intent Intent, bound bool, err error)
-	BindFoldedSync(context.Context, queue.Admitting, Intent) error
+	PlanFoldedSync(context.Context, queue.Admitting, Ref) (FoldedSyncPlan, error)
+	BindFoldedSync(context.Context, queue.Admitting, FoldedSyncPlan) error
 	ExpireFoldedSync(context.Context, queue.Guarded, Intent) (bool, error)
+}
+
+// FoldedSyncPlan carries the validated source binding across SQL reservation.
+type FoldedSyncPlan struct {
+	Intent        Intent
+	Bound         bool
+	SourceVersion time.Time
+	PlannedAt     time.Time
 }
 
 // FoldedHandback changes epoch and adopts settled progress in one Firestore

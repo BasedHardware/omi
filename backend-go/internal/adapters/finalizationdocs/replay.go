@@ -121,7 +121,7 @@ func (s Store) PrepareRedrive(ctx context.Context, a queue.Admitting, intent fin
 	}
 	now := s.Clock.Now().UTC()
 	if intent.FoldedSync() {
-		return s.foldedAdmissionTxn(ctx, a, intent.Ref, "redrive", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
+		return s.foldedAdmissionTxn(ctx, a, intent.Ref, "redrive", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 			job := field[map[string]any](row, foldedCustodyField)
 			if !matchesFoldedJob(intent, row, job) || field[string](row, "finalization_job_id") != intent.JobID ||
 				field[int64](row, "finalization_revision") != intent.Revision ||

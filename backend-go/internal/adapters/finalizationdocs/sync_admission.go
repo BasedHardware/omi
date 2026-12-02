@@ -24,18 +24,23 @@ const (
 var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds size budget")
 
 // PlanFoldedSync reads the owner fence before reserving the SQL queue job.
-func (s Store) PlanFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref) (finalization.Intent, bool, error) {
-	var intent finalization.Intent
-	var bound bool
-	err := s.foldedAdmissionTxn(ctx, a, ref, "admission_plan", func(_ *docstore.Tx, _ docstore.Ref, row document) error {
-		intent = plannedSyncIntent(ref, row)
-		bound = intent.FoldedSync() && row[foldedCustodyField] != nil
-		if intent.FoldedSync() && !bound {
-			return checkFoldedSize(row, syncBinding(intent, s.Clock.Now().UTC()))
+func (s Store) PlanFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref) (finalization.FoldedSyncPlan, error) {
+	var plan finalization.FoldedSyncPlan
+	err := s.foldedAdmissionTxn(ctx, a, ref, "admission_plan", func(_ *docstore.Tx, _ docstore.Ref, row document, version time.Time) error {
+		intent := plannedSyncIntent(ref, row)
+		plan = finalization.FoldedSyncPlan{Intent: intent}
+		if !intent.FoldedSync() {
+			return nil
 		}
-		return nil
+		plan.Bound = row[foldedCustodyField] != nil
+		if plan.Bound {
+			return nil
+		}
+		plan.SourceVersion = version
+		plan.PlannedAt = s.Clock.Now().UTC()
+		return checkFoldedSize(row, syncBinding(intent, plan.PlannedAt))
 	})
-	return intent, bound, err
+	return plan, err
 }
 
 func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
@@ -86,13 +91,44 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	return finalization.Intent{}
 }
 
-// BindFoldedSync takes custody after rechecking the planned intent in Firestore.
-func (s Store) BindFoldedSync(ctx context.Context, a queue.Admitting, intent finalization.Intent) error {
-	if s.StageSyncBind == nil || !intent.FoldedSync() {
+// BindFoldedSync commits the planned binding under live deletion guards and
+// the exact source version. A changed source goes through the full recheck.
+func (s Store) BindFoldedSync(ctx context.Context, a queue.Admitting, plan finalization.FoldedSyncPlan) error {
+	intent := plan.Intent
+	if s.StageSyncBind == nil || !s.SyncOnly || !intent.FoldedSync() {
 		return finalization.ErrInvalid
 	}
+	if plan.SourceVersion.IsZero() {
+		return s.bindFoldedSync(ctx, a, intent)
+	}
+	path, err := conversationRef(intent.Ref)
+	if err != nil {
+		return err
+	}
+	attempts, err := s.Docs.FencedLimited(ctx, a, intent.Ref.Owner, foldedTxnAttempts, func(tx *docstore.Tx) error {
+		deleted, tombstoneErr := conversationTombstoned(tx, intent.Ref)
+		if tombstoneErr != nil {
+			return tombstoneErr
+		}
+		if deleted {
+			return finalization.ErrStale
+		}
+		return s.StageSyncBind(tx, intent.Ref, path, syncBinding(intent, plan.PlannedAt), plan.SourceVersion)
+	})
+	if s.ObserveFoldedAttempts != nil {
+		s.ObserveFoldedAttempts("admission_bind", attempts)
+	}
+	if docstore.IsVersionConflict(err) {
+		// A compatible metadata update can preserve the same intent. Read
+		// current source facts before retrying, including the size limit.
+		return s.bindFoldedSync(ctx, a, intent)
+	}
+	return classify(err)
+}
+
+func (s Store) bindFoldedSync(ctx context.Context, a queue.Admitting, intent finalization.Intent) error {
 	now := s.Clock.Now().UTC()
-	return s.foldedAdmissionTxn(ctx, a, intent.Ref, "admission_bind", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
+	return s.foldedAdmissionTxn(ctx, a, intent.Ref, "admission_bind", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		if plannedSyncIntent(intent.Ref, row) != intent {
 			return finalization.ErrStale
 		}
@@ -103,7 +139,7 @@ func (s Store) BindFoldedSync(ctx context.Context, a queue.Admitting, intent fin
 		if err := checkFoldedSize(row, patch); err != nil {
 			return err
 		}
-		return s.StageSyncBind(tx, intent.Ref, ref, patch)
+		return s.StageSyncBind(tx, intent.Ref, ref, patch, time.Time{})
 	})
 }
 
@@ -135,7 +171,7 @@ func checkFoldedSize(row, patch document) error {
 // winning expiry pins Python before the SQL job can become terminal.
 func (s Store) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent finalization.Intent) (bool, error) {
 	expired := false
-	err := s.foldedAdmissionTxn(ctx, g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
+	err := s.foldedAdmissionTxn(ctx, g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		expired = true
 		if matchesFoldedJob(intent, row, field[map[string]any](row, foldedCustodyField)) {
 			expired = false
@@ -151,7 +187,7 @@ func (s Store) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent fin
 }
 
 func (s Store) foldedAdmissionTxn(ctx context.Context, live docstore.Live, ref finalization.Ref, phase string,
-	fn func(*docstore.Tx, docstore.Ref, document) error,
+	fn func(*docstore.Tx, docstore.Ref, document, time.Time) error,
 ) error {
 	if !s.SyncOnly {
 		return finalization.ErrInvalid
@@ -166,12 +202,14 @@ func (s Store) foldedAdmissionTxn(ctx context.Context, live docstore.Live, ref f
 			return tombstoneErr
 		}
 		var row document
+		var version time.Time
 		if !deleted {
-			if _, readErr := tx.Get(path, &row); readErr != nil {
+			var readErr error
+			if version, readErr = tx.GetVersion(path, &row); readErr != nil {
 				return readErr
 			}
 		}
-		return fn(tx, path, row)
+		return fn(tx, path, row, version)
 	})
 	if s.ObserveFoldedAttempts != nil {
 		s.ObserveFoldedAttempts(phase, attempts)

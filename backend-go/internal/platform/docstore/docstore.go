@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
@@ -281,11 +282,28 @@ const DeleteField = firestore.Delete
 // Update changes the named fields of an existing document. The transaction fails with
 // ErrMissing if there is none, so an update can never bring back a deleted document.
 func (t *Tx) Update(ref Ref, fields map[string]any) error {
+	return t.UpdateAtVersion(ref, fields, time.Time{})
+}
+
+// UpdateAtVersion additionally requires the server version observed by the caller.
+// A zero version uses the ordinary existence precondition.
+func (t *Tx) UpdateAtVersion(ref Ref, fields map[string]any, version time.Time) error {
 	updates := make([]firestore.Update, 0, len(fields))
 	for path, value := range fields {
 		updates = append(updates, firestore.Update{Path: path, Value: value})
 	}
-	return t.tx.Update(t.store.client.Doc(ref.path), updates)
+	if version.IsZero() {
+		return t.tx.Update(t.store.client.Doc(ref.path), updates)
+	}
+	return t.tx.Update(t.store.client.Doc(ref.path), updates, firestore.LastUpdateTime(version))
+}
+
+// IsVersionConflict identifies a rejected conditional update so a caller can
+// rebuild its plan from the current source.
+func IsVersionConflict(err error) bool {
+	var fault *CallError
+	return errors.Is(err, ErrMissing) || errors.As(err, &fault) &&
+		fault.Kind == KindRejected && fault.Code == codes.FailedPrecondition.String()
 }
 
 // classify turns an SDK error into one of this package's errors. An error that fn returned

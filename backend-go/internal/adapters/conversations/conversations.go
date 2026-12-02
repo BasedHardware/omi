@@ -264,7 +264,7 @@ func (s Store) StageFinalization(tx *docstore.Tx, ref Ref, revision Revision, ro
 	if len(fields) == 0 {
 		return lifecycleRefused, nil
 	}
-	return lifecycleRefused, updateWithHome(tx, ref, path, fields, patch.SyncFieldMask && !lifecycleRefused)
+	return lifecycleRefused, updateWithHome(tx, ref, path, fields, patch.SyncFieldMask && !lifecycleRefused, time.Time{})
 }
 
 func get(tx *docstore.Tx, ref Ref, path docstore.Ref) (map[string]any, error) {

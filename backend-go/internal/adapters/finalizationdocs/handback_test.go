@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -16,8 +17,8 @@ import (
 func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
@@ -116,8 +117,8 @@ func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 func TestCompletedHandbackSealsEpochAndKeepsReceipts(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
