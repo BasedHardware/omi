@@ -19,7 +19,6 @@ import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dar
 import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/pages/episodes/finished_capture_page.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
-import 'package:omi/pages/home/widgets/home_recording_bar.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
@@ -32,10 +31,12 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -154,6 +155,10 @@ class _Capture extends CaptureProvider {
   final Future<void>? answerDelay;
   var finishes = 0;
   final finishWindowIds = <String?>[];
+  bool savedForLater = false;
+
+  @override
+  String? get activeRecordingId => homeRowTelemetry == null ? super.activeRecordingId : 'mobile-batch';
   final receivedSegmentIds = <String>{};
 
   @override
@@ -196,6 +201,7 @@ class _Capture extends CaptureProvider {
     finishes++;
     finishWindowIds.add(liveConversationId);
     await answerDelay;
+    if (savedForLater) throw FinishMadeNoRequest();
     final reply = answer;
     return InProgressProcessOutcome(response: reply, absence: reply == null ? failure : null);
   }
@@ -426,43 +432,54 @@ void main() {
     });
   });
 
-  testWidgets('Home Wrap Up keeps the owned live window id on retry', (tester) async {
-    final live = _conversation('owned-window', extra: {
-      'kind': 'conversation',
-      'tile_state': 'live',
-      'status': 'in_progress',
-      'v3_recording_ids': ['rec-1'],
-    });
-    final v3 = ConversationsV3Provider(
-      uid: () => 'owner',
-      cached: 'owner:1',
-      fetchLive: () async => ApiSuccess(ConversationsLiveRead(v3: true, conversation: live)),
-    );
-    final capture = _Capture()..verifiedLiveServerRecordingId = 'rec-1';
-    addTearDown(v3.dispose);
-    addTearDown(capture.dispose);
-    await v3.refresh();
-    await tester.pumpWidget(MultiProvider(
-      providers: [
-        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
-        ChangeNotifierProvider<ConversationsV3Provider>.value(value: v3),
-      ],
-      child: const MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: [Locale('en')],
-        home: Scaffold(body: HomeRecordingBar()),
-      ),
-    ));
+  testWidgets('Finish without a Home result does not emit an End denominator', (tester) async {
+    final capture = _Capture();
+    final events = <RegisteredEvent>[];
+    capture.homeRowTelemetry = HomeRowTelemetry(
+      elapsedMs: () => 1000,
+      appState: () => HomeRowClockStartedSurface.foregroundPreviewOff,
+      holdEnabled: () => true,
+      identityEpoch: () => 1,
+      emit: events.add,
+    )..batchFrame((recordingId: 'mobile-batch', windowRevision: 0));
+    await _pump(tester, capture);
+    final context = tester.element(find.byType(LiveEpisodePage));
 
-    await tester.tap(find.byKey(const ValueKey('home_recording_bar_wrap_up')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(capture.finishWindowIds, ['owned-window']);
+    expect(await finishLiveCapture(context, capture), isA<FinishNothingNew>());
+    expect(capture.finishes, 0);
 
-    capture.verifiedLiveServerRecordingId = null;
-    await tester.tap(find.text('Try Again'));
-    await tester.pump();
-    expect(capture.finishWindowIds, ['owned-window', 'owned-window']);
+    capture.savedForLater = true;
+    expect(await finishLiveCapture(context, capture, liveConversationId: 'mobile'), isA<FinishSavedForLater>());
+    expect(events, isEmpty);
+
+    // Reusing the window proves the excluded Finish released its pending clock.
+    capture.savedForLater = false;
+    capture.failure = ProcessAbsence.transport;
+    expect(await finishLiveCapture(context, capture, liveConversationId: 'mobile'), isA<FinishFailed>());
+    expect(events.single.properties['clock'], 'completed_visible');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a throwing Home analytics sink preserves the Finish outcome', (tester) async {
+    var emitted = 0;
+    final capture = _Capture()
+      ..answer = CreateConversationResponse(messages: const [], conversation: _conversation('mobile'))
+      ..homeRowTelemetry = (HomeRowTelemetry(
+        elapsedMs: () => 1000,
+        appState: () => HomeRowClockStartedSurface.foregroundPreviewOff,
+        holdEnabled: () => true,
+        identityEpoch: () => 1,
+        emit: (_) {
+          emitted++;
+          throw StateError('analytics failed');
+        },
+      )..batchFrame((recordingId: 'mobile-batch', windowRevision: 0)));
+    await _pump(tester, capture);
+    final outcome =
+        await finishLiveCapture(tester.element(find.byType(LiveEpisodePage)), capture, liveConversationId: 'mobile');
+    expect(outcome, isA<FinishOpened>());
+    expect(capture.finishes, 1);
+    expect(emitted, 1);
     await tester.pumpWidget(const SizedBox());
   });
 

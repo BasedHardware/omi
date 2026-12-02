@@ -1,7 +1,6 @@
 // Home's capture surfaces where the app really draws them: the live card at the top of Home, the
-// record button to the right of the floating Ask Omi bar, the device chip in the header,
-// the sheets they open, and the live page. The frame mirrors HomePage's layout; its Ask Omi bar
-// is a copy of HomePage._buildChatBar (private there).
+// floating Ask Omi bar, the device chip in the header, the sheets they open, and the live page.
+// The frame mirrors HomePage's layout; its Ask Omi bar is HomePage._buildChatBar's widget.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -25,6 +24,7 @@ import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -43,6 +43,13 @@ enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPen
 
 /// A capture provider reporting one fixed live state, with a short transcript.
 class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
+  @override
+  HomeRowTelemetry? get homeRowTelemetry => null;
+
+  @override
+  bool get livePreviewNeedsSetup => false;
+  @override
+  String? get verifiedLiveServerRecordingId => null;
   @override
   LivePreviewController? get livePreview => null;
   @override
@@ -88,13 +95,7 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   bool get isPaused => live == AuditLive.pendantPaused || live == AuditLive.phonePaused;
   @override
-  bool get isPhoneMicPaused => live == AuditLive.phonePaused;
-  @override
-  bool get pendantPausedForPhone => live == AuditLive.phoneAfterPendant;
-  @override
   bool get isCallActive => false;
-  @override
-  bool get isPhoneMicBatchRecording => false;
   @override
   bool get isPendantBatchRecording => false;
   @override
@@ -161,10 +162,6 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   int get inFlightAudioSeconds => 0;
   // Capture actions a tap may reach; the audit shows the screen the tap leads to, it does not
   // capture audio.
-  @override
-  Future<void> streamRecording({bool resumeCapture = true}) async {}
-  @override
-  Future<bool> stopStreamRecording({String reason = 'user_stopped', bool resumeHandedOffPendant = true}) async => true;
   @override
   Future<void> finishCapture() async {}
   @override
@@ -259,7 +256,7 @@ class HomeFrame extends StatelessWidget {
             left: 16,
             right: 16,
             bottom: homeChatBarOffset(context),
-            child: const Row(children: [Expanded(child: _AskOmiBar()), SizedBox(width: 10), HomeRecordButton()]),
+            child: const _AskOmiBar(),
           ),
       ]),
     );
@@ -271,7 +268,7 @@ class _AskOmiBar extends StatelessWidget {
   const _AskOmiBar();
 
   @override
-  Widget build(BuildContext context) => const HomeAskAnythingButton();
+  Widget build(BuildContext context) => const HomeAskOmiButton();
 }
 
 Future<void> _runHome(
@@ -399,7 +396,7 @@ CaptureWedgeMonitor _seededCaptureAttention() {
   return monitor;
 }
 
-const _home = 'lib/pages/home/page.dart (Home: live card, record button, device chip)';
+const _home = 'lib/pages/home/page.dart (Home: live card, Ask Omi bar, device chip)';
 const _live = 'lib/pages/episodes/live_episode_page.dart (LiveEpisodePage)';
 
 final captureScenarios = <AuditScenario>[
@@ -458,28 +455,6 @@ final captureScenarios = <AuditScenario>[
     run: (a) => _runHome(a, AuditLive.pendantPaused, pendantConnected: true),
   ),
   AuditScenario(
-    id: 'home-capture-pendant-tap',
-    title: 'Tap the record button while the pendant records',
-    page: _home,
-    state: 'The pendant streams; the record button is tapped',
-    run: (a) => _runHome(a, AuditLive.pendant,
-        pendantConnected: true, tap: find.byType(HomeRecordButton), action: 'Tap the record button'),
-  ),
-  AuditScenario(
-    id: 'home-capture-phone-after-pendant',
-    title: 'Phone recording after taking over from the pendant',
-    page: _home,
-    state: 'The phone records; the pendant waits for it',
-    run: (a) => _runHome(a, AuditLive.phoneAfterPendant, pendantConnected: true),
-  ),
-  AuditScenario(
-    id: 'home-capture-phone-live',
-    title: 'Phone recording, no pendant',
-    page: _home,
-    state: 'The phone records; 2:14 in',
-    run: (a) => _runHome(a, AuditLive.phone),
-  ),
-  AuditScenario(
     id: 'home-capture-call-live',
     title: 'Omi phone call',
     page: _home,
@@ -487,27 +462,11 @@ final captureScenarios = <AuditScenario>[
     run: (a) => _runHome(a, AuditLive.idle, call: true),
   ),
   AuditScenario(
-    id: 'home-capture-options',
-    title: 'Other ways to record',
-    page: _home,
-    state: 'Nothing recording; the record button is held (the ⌄ badge opens the same sheet)',
-    run: (a) async {
-      await _runHome(a, AuditLive.idle, longPress: find.byType(HomeRecordButton), action: 'Hold the record button');
-    },
-  ),
-  AuditScenario(
     id: 'conversation-live-pendant',
     title: 'Live page, pendant',
     page: _live,
     state: 'The pendant records; two transcript lines',
     run: (a) => _runLivePage(a, AuditLive.pendant),
-  ),
-  AuditScenario(
-    id: 'conversation-live-phone-paused',
-    title: 'Live page, phone paused',
-    page: _live,
-    state: 'The phone recording is paused; two transcript lines',
-    run: (a) => _runLivePage(a, AuditLive.phonePaused),
   ),
   AuditScenario(
     id: 'conversation-live-recovery-banner',

@@ -8430,19 +8430,15 @@ class AppLocalizationsEl extends AppLocalizations {
   String get ifYouCancel => 'Αν ακυρώσετε:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Δεν θα έχετε πλέον απεριόριστη πρόσβαση στο τέλος της περιόδου τιμολόγησης.';
+  String get cancelConsequenceNoAccess =>
+      'Η μεταγραφή στο cloud περιορίζεται στις μηνιαίες ώρες του δωρεάν προγράμματος.';
 
   @override
-  String get cancelConsequenceBattery => '7x περισσότερη κατανάλωση μπαταρίας (επεξεργασία στη συσκευή)';
+  String get cancelConsequenceBattery =>
+      'Μετά τις δωρεάν ώρες cloud, μπορείτε να κάνετε μεταγραφή σε υποστηριζόμενο τηλέφωνο.';
 
   @override
-  String get cancelConsequenceQuality => '30% χαμηλότερη ποιότητα μεταγραφής (μοντέλα στη συσκευή)';
-
-  @override
-  String get cancelConsequenceDelay => 'Καθυστέρηση επεξεργασίας 5-7 δευτερόλεπτα (μοντέλα στη συσκευή)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Δεν μπορεί να αναγνωρίσει ομιλητές.';
+  String get cancelConsequenceSpeakers => 'Δεν μπορεί να αναγνωρίσει άλλα άτομα από τη φωνή.';
 
   @override
   String get confirmAndCancel => 'Επιβεβαίωση και ακύρωση';
@@ -9340,19 +9336,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Πώς να χρησιμοποιήσετε το Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Μιλήστε στο Omi σας';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Πείτε λίγες λέξεις και δείτε τες να εμφανίζονται σε πραγματικό χρόνο';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Μπράβο!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Αρχίστε να μιλάτε…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Κάντε μια ερώτηση στο Omi';
@@ -11817,12 +11800,6 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Επιλογή ατόμων';
-
-  @override
-  String get cleanUpEllipsis => 'Εκκαθάριση…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -13928,6 +13905,15 @@ class AppLocalizationsEl extends AppLocalizations {
   String get summaryFailedTitle => 'Δεν ήταν δυνατή η σύνοψη';
 
   @override
+  String get summaryProviderQuota => 'Προσθέστε υπόλοιπο στον λογαριασμό του παρόχου AI ή ελέγξτε το όριο χρήσης.';
+
+  @override
+  String get summaryProviderRateLimit => 'Ο πάροχος AI περιορίζει τη συχνότητα των αιτημάτων. Δοκιμάστε ξανά αργότερα.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Ενημερώστε το κλειδί API του παρόχου AI στις ρυθμίσεις.';
+
+  @override
   String get summaryFailedBody => 'Παρουσιάστηκε πρόβλημα κατά τη σύνοψη αυτής της συνομιλίας.';
 
   @override
@@ -14481,12 +14467,15 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Αναβαθμίστηκες σε $days ημέρες δωρεάν';
+    return 'Δοκίμασε το Omi Pro δωρεάν για $days ημέρες';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days ημέρες Omi Pro κερασμένες. Θα σε ειδοποιήσουμε πριν από κάθε χρέωση. Ακύρωση ανά πάσα στιγμή.';
+  String get trialUpsellCardNote => 'Πρόσθεσε μια κάρτα για να ξεκινήσεις. Σήμερα δεν πληρώνεις τίποτα.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Μετά από $days ημέρες ξεκινά το πληρωμένο πρόγραμμα στην παρακάτω τιμή, εκτός αν ακυρώσεις νωρίτερα. Ακύρωση από Ρυθμίσεις > Πρόγραμμα & Χρήση.';
   }
 
   @override
@@ -15804,17 +15793,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get storageNotUploadedTitle => 'Δεν έχει μεταφορτωθεί ακόμη';
 
   @override
-  String get storageOnThisPhone => 'Σε αυτό το τηλέφωνο';
-
-  @override
-  String get storageOnYourOmi => 'Στο Omi σας';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Σε αυτό το τηλέφωνο $phone · Στο Omi σας $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Με τη διαγραφή, ο ήχος χάνεται οριστικά.';
 
   @override
@@ -15828,11 +15806,6 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Αφαιρεί το αντίγραφο του ήχου που έχει ήδη απομαγνητοφωνηθεί από αυτό το τηλέφωνο. Οι συνομιλίες σας παραμένουν.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Διαγραφή $duration ήχου;';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16186,18 +16159,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Ετήσια χρέωση: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Εξοικονομήστε $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days ημέρες δωρεάν, μετά $perMonth/μήνα, ετήσια χρέωση $price';
   }
 
   @override
@@ -16270,4 +16233,369 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Χρησιμοποιείτε άλλη συσκευή; Δείτε όλες τις υποστηριζόμενες συσκευές';
+
+  @override
+  String get connectAgentChatApps => 'Εφαρμογές συνομιλίας';
+
+  @override
+  String get connectClaudeTitle => 'Σύνδεση Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Θα χρειαστεί περίπου ένα λεπτό. Προσθέστε το Omi στο Claude μία φορά και θα λειτουργεί στο κινητό και στον υπολογιστή σας.';
+
+  @override
+  String get connectClaudeStepCopy => 'Αντιγράφουμε τον σύνδεσμο διακομιστή του Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Ο σύνδεσμος θα βρίσκεται στο πρόχειρο όταν ανοίξει το Claude.';
+
+  @override
+  String get connectClaudeStepAdd => 'Επικολλήστε τον σε έναν προσαρμοσμένο κονέκτορα';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Το Claude ανοίγει τη φόρμα «Προσθήκη προσαρμοσμένου κονέκτορα». Ονομάστε τον Omi και επικολλήστε τον σύνδεσμο.';
+
+  @override
+  String get connectClaudeStepApprove => 'Πατήστε «Προσθήκη» και μετά «Σύνδεση» και συνδεθείτε στο Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Χρησιμοποιήστε τον ίδιο λογαριασμό που χρησιμοποιείτε εδώ και επιστρέψτε. Θα ελέγξουμε αυτόματα τη σύνδεση.';
+
+  @override
+  String get connectClaudeOpen => 'Αντιγραφή συνδέσμου και άνοιγμα Claude';
+
+  @override
+  String get disconnectClaude => 'Αποσύνδεση Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Αποσύνδεση του Claude;';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'Το Claude δεν θα μπορεί πλέον να διαβάζει τις αναμνήσεις, τις συνομιλίες ή τις εργασίες σας στο Omi.';
+
+  @override
+  String get connectAiPromptTitle => 'Συνδέστε το Omi με την AI που ήδη χρησιμοποιείτε';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Συνδεθείτε μία φορά και μετά ρωτήστε για τις συνομιλίες, τις αναμνήσεις και τις εργασίες σας.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Με ένα πάτημα';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Περίπου ένα λεπτό';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Δεν χρησιμοποιώ εργαλεία AI';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Αν το Claude ζητήσει OAuth Client ID, εισαγάγετε $clientId και αφήστε το client secret κενό.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Μπορείτε να συνδεθείτε ανά πάσα στιγμή από τις Ρυθμίσεις › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor και άλλα';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'Συνδέστε το ChatGPT, το Claude ή τους πράκτορές σας ανά πάσα στιγμή από τις Ρυθμίσεις.';
+
+  @override
+  String get recapNotifyTitle => 'Η ημερήσια ανακεφαλαίωσή σας είναι έτοιμη';
+
+  @override
+  String get recapNotifyBody =>
+      'Το Omi συνοψίζει την ημέρα σας: τα σημαντικότερα στιγμιότυπα, τις αποφάσεις και τις εργασίες. Ενεργοποιήστε τις ειδοποιήσεις για να λαμβάνετε κάθε σύνοψη μόλις είναι έτοιμη.';
+
+  @override
+  String get recapNotifyAllow => 'Ενεργοποίηση ειδοποιήσεων';
+
+  @override
+  String get livePreviewLiveTextReason => 'Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Αν ξεκινήσετε σήμερα, πρώτη χρέωση περίπου $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Διαγραφή από αυτό το τηλέφωνο';
+
+  @override
+  String get storageDeleteFromOmi => 'Διαγραφή από το Omi σας';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Διαγραφή $duration από αυτό το τηλέφωνο;';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Διαγραφή $duration από το Omi σας;';
+  }
+
+  @override
+  String get pairingYourDevices => 'Οι συσκευές σας';
+
+  @override
+  String get pairingYourDevicesHint => 'Πατήστε τη συσκευή που θέλετε να συνδέσετε.';
+
+  @override
+  String get pairingDeviceNearby => 'Κοντά';
+
+  @override
+  String get pairingDeviceNotNearby => 'Δεν είναι κοντά';
+
+  @override
+  String get pairingDeviceChecking => 'Έλεγχος…';
+
+  @override
+  String get pairingDeviceCurrent => 'Τρέχουσα συσκευή';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Δεν ήταν δυνατή η σύνδεση';
+
+  @override
+  String get pairingDeviceOptions => 'Επιλογές συσκευής';
+
+  @override
+  String get pairingRemoveDevice => 'Αφαίρεση από το Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Δεν ήταν δυνατή η αφαίρεση αυτής της συσκευής. Δοκιμάστε ξανά ή αφαιρέστε την από τις Ρυθμίσεις > Omi > Αξεσουάρ.';
+
+  @override
+  String get pairingPairNewDevice => 'Σύζευξη νέας συσκευής';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε την, κρατήστε την κοντά στο τηλέφωνό σας και, στη συνέχεια, συζεύξτε την ως νέα συσκευή.';
+
+  @override
+  String get voiceSetupTitle => 'Μάθετε στο Omi να αναγνωρίζει φωνές';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return 'Ολοκληρώθηκαν: $done/$total';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Η αναγνώριση φωνής είναι ενεργοποιημένη';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Φωνές που αναγνωρίζει το Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Η φωνή σας';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Το Omi γνωρίζει τη φωνή σας';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Για να μη σας μπερδεύει το Omi με κάποιον άλλο';
+
+  @override
+  String get voiceSetupCloudAudio => 'Ήχος στο cloud';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Οι ηχογραφήσεις αποθηκεύονται, ώστε το Omi να μαθαίνει από αυτές';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Το Omi μαθαίνει κάθε φωνή από αποθηκευμένες ηχογραφήσεις';
+
+  @override
+  String get voiceSetupRemember => 'Να θυμάται τις φωνές όσων κατονομάζετε';
+
+  @override
+  String get voiceSetupRememberDone => 'Το Omi κρατά ένα σύντομο δείγμα φωνής από κάθε άτομο που κατονομάζετε';
+
+  @override
+  String get voiceSetupRememberTodo => 'Το Omi κρατά ένα σύντομο δείγμα όταν κατονομάζετε κάποιον';
+
+  @override
+  String get voiceSetupTurnOn => 'Ενεργοποίηση';
+
+  @override
+  String get voiceSetupTeach => 'Εκπαίδευση του Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Ενεργοποιήστε το, ώστε το Omi να αναγνωρίσει τον/την $name την επόμενη φορά.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Ο ήχος στο cloud είναι απενεργοποιημένος';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Το Omi μαθαίνει φωνές από αποθηκευμένες ηχογραφήσεις. Ενεργοποιήστε τον ήχο στο cloud, ώστε να αναγνωρίζει τον/την $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Η φωνή δεν αποθηκεύτηκε';
+
+  @override
+  String get personVoiceSection => 'Φωνή';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Το Omi αναγνωρίζει τη φωνή του/της $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Το Omi μαθαίνει τη φωνή του/της $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Δεν υπάρχει ακόμη δείγμα φωνής';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Επισημάνετε τον/την $name σε μια συνομιλία και το Omi θα κρατήσει ένα σύντομο δείγμα φωνής.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Αρκούν περίπου $seconds s ακόμη καθαρής ομιλίας από το άτομο $name.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Το Omi χρειάζεται επίσης ένα δείγμα φωνής του/της $name. Ολοκληρώστε πρώτα τη ρύθμιση φωνής στην ενότητα «Άτομα».';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Το Omi χρειάζεται επίσης ένα δείγμα φωνής του/της $name. Επισημάνετε αυτό το άτομο σε μια συνομιλία.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Δεν ήταν δυνατή η διαγραφή όλων: διαγράφηκαν $deleted/$total. Δοκιμάστε ξανά για τα υπόλοιπα.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Το Omi ηχογραφεί μια συνομιλία αυτή τη στιγμή. Τερματίστε την και το Omi θα την αποθηκεύσει όπως συνήθως και μετά θα ακούσει τη φωνή σας.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Τερματισμός συνομιλίας και εκπαίδευση';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Δεν ήταν δυνατός ο τερματισμός της συνομιλίας. Δοκιμάστε ξανά.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Αναφέρετε το όνομα ενός ατόμου σε μια συνομιλία και το Omi θα μάθει τη φωνή';
+
+  @override
+  String get storageOnThisPhone => 'Σε αυτό το τηλέφωνο';
+
+  @override
+  String get storageOnYourOmi => 'Στο Omi σας';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Σε αυτό το τηλέφωνο $phone · Στο Omi σας $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Διαγραφή $duration ήχου;';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration στο τηλέφωνό σας';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Αυτή η ηχογράφηση ξεπερνά τα μηνιαία λεπτά σας στο cloud. Το τηλέφωνό σας την απομαγνητοφωνεί δωρεάν όσο φορτίζει.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Απομαγνητοφώνηση σε αυτό το τηλέφωνο…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Προετοιμασία απομαγνητοφώνησης στο τηλέφωνο';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Συνδεθείτε σε Wi-Fi για να ρυθμίσετε την απομαγνητοφώνηση στο τηλέφωνο';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Αυτό το τηλέφωνο δεν μπορεί να την απομαγνητοφωνήσει. Χρησιμοποιήστε τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.';
+
+  @override
+  String get processOnPhoneNow => 'Επεξεργασία τώρα στο τηλέφωνο';
+
+  @override
+  String get useThisMonthsMinutes => 'Χρήση των λεπτών αυτού του μήνα';
+
+  @override
+  String get phoneKeptUploadStarted => 'Μεταφόρτωση με χρήση των λεπτών αυτού του μήνα';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration σε αναμονή';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Η επεξεργασία τώρα χρησιμοποιεί τα λεπτά αυτού του μήνα, ξεκινώντας από τις νεότερες ηχογραφήσεις.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Σε επεξεργασία';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Σε επεξεργασία $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Σε επεξεργασία $processed. Τα λεπτά αυτού του μήνα δεν επαρκούν για $left.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Δεν απομένουν λεπτά για αυτόν τον μήνα';
+
+  @override
+  String get heldProcessNothingWaiting => 'Δεν υπάρχει κάτι σε αναμονή για επεξεργασία';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Σε αναμονή της ανανέωσης των λεπτών σας';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date. Επεξεργαστείτε την τώρα με τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date, ή αναβαθμίστε το πλάνο σας για να την επεξεργαστείτε τώρα';
+  }
 }

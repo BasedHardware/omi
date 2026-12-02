@@ -24,6 +24,7 @@ from database.batch_account_authority_schema import (
 from database.batch_privacy_attempt import SCHEMA_FIELD, TOKEN_FIELD, TOKEN_SCHEMA, current_attempt, token_version
 from database import privacy_check_metrics as metrics
 from database import batch_privacy_owner_cache as shared_cache
+from database.batch_privacy_projection_shadow import observe_authority_read
 from database import batch_privacy_negative_cache as negative_cache
 from database.privacy_ttl_cache import BoundedTTLCache, disabled as ttl_disabled, enabled as ttl_enabled, is_missing
 
@@ -416,6 +417,7 @@ def _assert_batch_write_allowed_memo(
         # Every authorizing transaction enrolls the token in its conflict set.
         try:
             snapshot = metrics.read_snapshot('batch', reference, transaction=transaction, read_budget=read_budget)
+            observe_authority_read(snapshot)
         except Exception:
             if attempt is not None:
                 attempt.forget(key)
@@ -794,6 +796,7 @@ def _assert_batch_write_allowed_live(
         raise BatchPrivacyBlocked('data_protection_changed')
     if privacy_snapshot is None:
         privacy_snapshot = read(client.collection(PRIVACY_COLLECTION).document(key))
+    observe_authority_read(privacy_snapshot)
     privacy = privacy_snapshot.to_dict() or {}
     generation = int(privacy.get('generation', 0))
     if (

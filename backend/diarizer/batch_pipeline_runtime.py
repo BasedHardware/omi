@@ -34,6 +34,7 @@ from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
+from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
 from config.batch_pipeline_providers import provider_config
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_store import FirestoreStore
@@ -61,8 +62,9 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.language_metrics import ROUTES as LANGUAGE_ROUTES
 from utils.batch_pipeline.correctness_metrics import TRANSITIONS, DURATION, LABELS
 from utils.batch_pipeline.gpu_skip_metrics import register_on as register_gpu_skip_counters
-from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS
+from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS, commit_wake as commit_wake_count
 from utils.batch_pipeline.errors import FatalGpuError
+from utils.batch_pipeline.merge_wait import COLLECTORS as MERGE_WAIT_COLLECTORS
 from utils.batch_pipeline.leader import PUMP_RECOVERY, LeaderLease
 from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.result_protocol import REFUSED as RESULT_PROTOCOL_REFUSED
@@ -114,6 +116,18 @@ class SynchronizedWorker:
     def prepare_first(self, items):
         prepare = getattr(self.worker, 'prepare_first', None)
         return prepare(items) if prepare is not None else None
+
+    def offer_vad(self, prepared, valid):
+        offer = getattr(self.worker, 'offer_vad', None)
+        if offer:
+            offer(prepared, valid)
+
+    def dispatch_vad_candidate(self):
+        candidate = getattr(self.worker, 'dispatch_vad_candidate', None)
+        return candidate() if candidate else None
+
+    def run_prepared_vad(self, candidate, pending):
+        return self.worker.run_prepared_vad(candidate, pending, self.synchronize)
 
     def process_batch_deferred(self, items, **kwargs):
         process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
@@ -169,6 +183,8 @@ def health_server(
     for collector in WORKER_IO_COLLECTORS:
         registry.register(collector)
     for collector in SHADOW_COLLECTORS:
+        registry.register(collector)
+    for collector in MERGE_WAIT_COLLECTORS:
         registry.register(collector)
     if cap_dispatch_enabled() or offline_enforcement_enabled('batch'):
         registry.register(AUDIO_SECONDS)
@@ -295,18 +311,20 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         def shadow_recover(segment):
             return shadow_from_env().shadow_recover(segment)
 
+        pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
         metrics = QueueMetrics(
             registry,
             worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
+            live_ready_leader=pump_leader,
             # The sampler heartbeat gates per-pod GPU busy-time in the adapter;
             # electing only one pod would hide healthy workers. Bound these
             # fleet queries independently; lever 0 restores the 15s sampler.
             oldest_min_refresh_seconds=60,
         )
         pump = Pump(
-            Scheduler(store, metrics=metrics, pool='batch'),
+            Scheduler(store, metrics=metrics),
             SynchronizedWorker(
                 worker, on_fatal=fatal, memory_probe=ChainMemoryProbe(), timings=timings, asr_spend=AsrSpend(registry)
             ),
@@ -319,11 +337,11 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             ),
             # One replica runs recovery/drain per tick; a holder stuck in a long
             # GPU batch hands over after the TTL. Fails open on store errors.
-            leader=LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30),
+            leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
             shadow=ShadowRunner(ShadowStore(store), shadow_recover, process_index=process_index()),
             # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
-            on_committed=commit_wake_sender_from_env(),
+            on_committed=commit_wake_sender_from_env(count=commit_wake_count),
         )
         # Sibling processes share the pod's queue view: one sampler per pod
         # keeps Firestore reads and the HPA's per-pod series as with one process.
@@ -524,7 +542,16 @@ def main() -> None:
     processes = worker_processes()
     if processes > 1 and PROCESS_INDEX_ENV not in os.environ:
         logger.info('event=batch_worker outcome=supervising processes=%d', processes)
-        raise SystemExit(supervise_processes(processes, int(os.getenv('PORT', '8080'))))
+        with mps_daemon(processes) as mps_env:
+            previous = {key: os.environ.pop(key) for key in MPS_DIRECTORY_ENV if key in os.environ}
+            try:
+                os.environ.update(mps_env)
+                code = supervise_processes(processes, int(os.getenv('PORT', '8080')))
+            finally:
+                for key in MPS_DIRECTORY_ENV:
+                    os.environ.pop(key, None)
+                os.environ.update(previous)
+        raise SystemExit(code)
     # Namespace validation is mandatory before either cloud client is touched.
     namespace = os.environ['BATCH_PIPELINE_NAMESPACE']
     store = FirestoreStore(namespace)

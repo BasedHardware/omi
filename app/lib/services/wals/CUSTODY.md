@@ -44,6 +44,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
 | pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
+| server `kept_on_device` (phone-first free tier, SCA-6157 C) | an upload the server refused for the monthly allowance and did not keep | `keepOnPhoneForAllowance` (upload answer or job poll) moves the uploaded WAL back to `miss` with `onDeviceOnly` and `keptForAllowance`; the runner transcribes it with no opt-in; only `releaseKeptAudioForUpload` ("Use This Month's Minutes") returns it to the upload path. `capturedOnDeviceOnly` is set false (not null) so `repairLegacyImportedCustody` cannot clear the custody. The same keep runs without an upload (`keepIfKnownOutOfMinutes`) when a subscription read from the last 15 minutes, in this UTC month, said the free account has 0 cloud seconds left |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -255,8 +256,23 @@ The body can defer that recording for up to 30 minutes. Local backoff and the
 legacy Retry-After header fallback stay bounded to five minutes. WALs without a session
 ID are paced by the submitted file names. The wait survives an app restart for
 the signed-in account. Automatic and single-file
-uploads both respect it. Subsequent sync passes can send the WAL when the
-deadline passes, and acceptance clears the backoff.
+uploads both respect it. A compatible server can include an exact-bundle
+coverage ticket. The phone checkpoints the first wait and next due time per
+account and sealed filename and digest. On the next due pass it sends a
+metadata-only PUT when the bundle still matches, and defers the multipart
+upload only if the server confirms the coverage memo. Ticket expiry, renewal,
+or rebundling does not change the first wait.
+
+After 24 hours of coverage waits or capture day 28, whichever comes first,
+the phone isolates the file and checkpoints one recovery attempt per day.
+The server issues a metadata grant only after it has observed a coverage wait
+for the same account, device, target and exact file and the earlier of those
+two deadlines has passed. A missing grant allows a normal daily upload so
+coverage can be observed again. A grant permits one exact-file upload through
+current custody admission. A merged donor may explicitly retain the file
+locally. A storage integrity refusal keeps the file eligible for daily retry. A queued receipt still leaves the local copy in place while the
+job is processing. Unresolved coverage waits stay out of both individual
+and bulk lookback retirement, including when Release disables new grants.
 
 HTTP 400/413 is feedback for Omi, not a per-recording user repair. The ledger
 stores only a closed reason token, HTTP status, first refusal time and last

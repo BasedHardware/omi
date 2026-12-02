@@ -33,10 +33,21 @@ class CommitWakeSender:
     Owners wait in arrival order, each at most once, and one daemon thread sends them in calls of up
     to ``MAX_OWNERS_PER_CALL``. A burst of commits for one owner while a call is in flight costs one
     further call, not one per unit.
+
+    ``count(outcome, owners)`` is the worker's counter (``worker_metrics.commit_wake``): ``queued`` and
+    ``coalesced`` on the way in, ``dropped_full`` past the bound, ``sent`` and ``send_failed`` per call.
+    It is passed in, so the serving backend, which imports this module for ``enabled``, gains no series.
     """
 
-    def __init__(self, send: Callable[[list[str]], int], *, start_thread: bool = True):
+    def __init__(
+        self,
+        send: Callable[[list[str]], int],
+        *,
+        start_thread: bool = True,
+        count: Callable[[str, int], None] | None = None,
+    ):
         self._send = send
+        self._count_outcome = count
         self._pending: dict[str, None] = {}
         self._ready = threading.Condition()
         self._failures = 0
@@ -56,11 +67,22 @@ class CommitWakeSender:
                 self._thread = threading.Thread(target=self._run, name='batch_commit_wake', daemon=True)
                 self._thread.start()
             if owner_id in self._pending:
+                self._count('coalesced', 1)
                 return
             if len(self._pending) >= MAX_PENDING_OWNERS:
+                self._count('dropped_full', 1)
                 return  # The sweep finds this row, as it does without the experiment.
             self._pending[owner_id] = None
+            self._count('queued', 1)
             self._ready.notify()
+
+    def _count(self, outcome: str, owners: int) -> None:
+        if self._count_outcome is None:
+            return
+        try:
+            self._count_outcome(outcome, owners)
+        except Exception:
+            pass  # Counting never reaches the commit loop.
 
     def _take(self) -> list[str]:
         owners = list(self._pending)[:MAX_OWNERS_PER_CALL]
@@ -79,6 +101,7 @@ class CommitWakeSender:
             try:
                 self._send(owners)
             except Exception as error:
+                self._count('send_failed', len(owners))
                 self._failures += 1
                 if self._failures % FAILURE_LOG_EVERY == 1:
                     logger.warning(
@@ -88,6 +111,7 @@ class CommitWakeSender:
                     )
                 continue
             self._failures = 0
+            self._count('sent', len(owners))
             sent += len(owners)
 
     def _run(self) -> None:
@@ -98,7 +122,7 @@ class CommitWakeSender:
             self.flush()
 
 
-def sender_from_env() -> CommitWakeSender | None:
+def sender_from_env(count: Callable[[str, int], None] | None = None) -> CommitWakeSender | None:
     """The hook for the GPU pump, or None when its target is not configured.
 
     The hook decides per owner (``enabled(owner_id)``), so it is installed wherever a target exists and
@@ -120,4 +144,4 @@ def sender_from_env() -> CommitWakeSender | None:
             client.append(shadow_from_env())
         return client[0].commit_wake(owner_ids)
 
-    return CommitWakeSender(send)
+    return CommitWakeSender(send, count=count)

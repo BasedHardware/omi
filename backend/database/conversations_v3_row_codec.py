@@ -71,7 +71,7 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
     if multipart:
         data[transcript_multipart.PRIOR_FIELD] = raw_transcript
         if defer_multipart:
-            data[DEFERRED_PARTS] = snapshot
+            data[DEFERRED_PARTS] = (snapshot, transcript_multipart.current_read_deadline())
     data['_v3_revision'] = snapshot.update_time
     data[collisions.FIELDS_KEY] = loaded_fields
     return data

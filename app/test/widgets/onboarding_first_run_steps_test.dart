@@ -7,7 +7,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
-import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/ui/components/omi_permission_row.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';

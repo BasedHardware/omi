@@ -694,19 +694,10 @@ class SharedPreferencesUtil {
 
   set backgroundModeEnabled(bool value) => saveBool('backgroundModeEnabled', value);
 
-  // Batch (offline) capture mode: when on, BLE audio is stored to local .bin files
-  // by the native layer instead of being transcribed in real time. Mutually
-  // exclusive with the realtime transcription socket (see CaptureProvider).
+  // Retired Transcribe Later (batch) mode; read natively. Always off after [retireTranscribeLater].
   bool get batchModeEnabled => getBool('batchModeEnabled');
 
   set batchModeEnabled(bool value) => saveBool('batchModeEnabled', value);
-
-  // Phone-mic batch capture marker. false = explicit Transcribe Later (files
-  // named audio_omibatchphone_...), true = automatic offline fallback (files
-  // named audio_omibatchphoneauto_...). Read natively as flutter.phoneBatchAuto.
-  bool get phoneBatchAuto => getBool('phoneBatchAuto');
-
-  set phoneBatchAuto(bool value) => saveBool('phoneBatchAuto', value);
 
   // Transcribe Later: one-shot flag — when set, the native writer finalizes the
   // current file and starts a fresh one (manual "New recording" cut), then clears it.
@@ -719,6 +710,15 @@ class SharedPreferencesUtil {
   bool get batchModeSuspendedForOnboarding => getBool('batchModeSuspendedForOnboarding');
 
   set batchModeSuspendedForOnboarding(bool value) => saveBool('batchModeSuspendedForOnboarding', value);
+
+  /// Transcribe Later is retired (SCA-4440): turns the opt-in off once, before capture starts. What it
+  /// kept stays held by its file marker (`BatchRecordingInfo.holdForUser`). Returns whether it was on.
+  bool retireTranscribeLater() {
+    final wasOn = batchModeEnabled || batchModeSuspendedForOnboarding;
+    if (batchModeEnabled) batchModeEnabled = false;
+    if (batchModeSuspendedForOnboarding) batchModeSuspendedForOnboarding = false;
+    return wasOn;
+  }
 
   // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
   int get doubleTapAction => getInt('doubleTapAction');
@@ -964,10 +964,6 @@ class SharedPreferencesUtil {
 
   bool get onboardingCompleted => getBool('onboardingCompleted');
   set onboardingCompleted(bool value) => saveBool('onboardingCompleted', value);
-
-  bool get permissionsCompleted => getBool('permissionsCompleted');
-
-  set permissionsCompleted(bool value) => saveBool('permissionsCompleted', value);
 
   bool get aiConsentGiven => getBool('aiConsentGiven');
 

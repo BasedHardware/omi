@@ -13,6 +13,8 @@ Three independent switches, all default on and all read per call:
 
 import os
 
+from config.policy.batch import cohort_bucket
+
 # Each name is read literally here, never through a helper: the flag budget and
 # the cross-service deploy contract scan the AST for the name at the getenv
 # call, and an indirection makes a live kill switch invisible to both.
@@ -46,3 +48,19 @@ def record_wait_memo_first_enabled() -> bool:
 
 def decode_failure_memo_enabled() -> bool:
     return os.getenv('SYNC_RECORD_DECODE_FAILURE_MEMO', 'true').strip().lower() not in _OFF
+
+
+def _in_cohort(uid: str, name: str, value: str) -> bool:
+    try:
+        percent = float(value)
+    except ValueError:
+        return False
+    return 0 < percent <= 100 and cohort_bucket(uid, name) < percent
+
+
+def coverage_precheck_enabled(uid: str) -> bool:
+    return _in_cohort(uid, 'sync-record-coverage-precheck', os.getenv('SYNC_RECORD_COVERAGE_PRECHECK_PERCENT', '0'))
+
+
+def coverage_recovery_enabled(uid: str) -> bool:
+    return _in_cohort(uid, 'sync-record-coverage-recovery', os.getenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '0'))

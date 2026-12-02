@@ -1,6 +1,7 @@
 // Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
 // (payment, then firmware, then voice profile, then Review), so prompts never stack on Home. When
-// none of those wants the slot, the quiet-payer row may take it; it decides for itself.
+// none of those wants the slot, the quiet-payer row may take it; it decides for itself. Pairing a
+// device is offered by the header's Connect pill, not by a prompt here.
 
 import 'package:flutter/material.dart';
 

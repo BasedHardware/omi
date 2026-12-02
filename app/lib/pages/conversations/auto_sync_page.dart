@@ -266,7 +266,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              if (showSpinner) ...[const OmiSpinner(size: OmiSpinnerSize.small), const SizedBox(width: 12)],
+              // The step bar is the indicator when it shows; the spinner covers the steps without one.
+              if (showSpinner && barStep == null) ...[
+                const OmiSpinner(size: OmiSpinnerSize.small),
+                const SizedBox(width: 12),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -851,7 +855,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   Widget _rowTrailing(Wal wal, WalSyncDisplayState state) {
     if (state == WalSyncDisplayState.syncing) {
-      return const OmiSpinner(size: OmiSpinnerSize.small);
+      // A row leaving the device draws its download meter; no spinner beside it.
+      return _rowDownloadFraction(wal) != null ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
     if (walRetryCanHelpOrRetrying(wal)) {
       return OmiButton.secondary(
@@ -1051,7 +1056,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       builder: (sheetContext) => OfflineSyncStorageSheet(
         amounts: amounts,
         onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
-        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
+        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
         onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
         footer: SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent
             ? null

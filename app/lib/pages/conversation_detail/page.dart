@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -25,6 +26,7 @@ import 'package:omi/pages/conversation_detail/widgets/outline_menu_icon.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/pages/episodes/live_preview_setup_row.dart';
 import 'package:omi/pages/episodes/live_transcript_view.dart' show LivePreviewTail;
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
@@ -1779,8 +1781,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           capture?.verifiedLiveServerRecordingId,
         ));
     final capture = context.read<CaptureProvider?>();
+    final needsPreviewSetup = context.select<CaptureProvider?, bool>((c) => c?.livePreviewNeedsSetup ?? false);
     context.select<ConversationsV3Provider?, bool>((provider) => provider?.v3 ?? false);
-    if (ReliabilityExperiments.enabled('instant_live_text') ||
+    if (needsPreviewSetup ||
+        ReliabilityExperiments.enabled('instant_live_text') ||
         ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
       // The device stamp arrives on the live read; rebuild when it does.
       context.select<ConversationsV3Provider?, (String?, String?)>(
@@ -1832,6 +1836,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
             // the reader opened this one. Report only this page's own failure, and retry only it.
             final failedId = detailProvider.lastFailedReprocessConversationId;
             if (failedId == null || failedId != detailProvider.conversationOrNull?.id) break;
+            final failure = detailProvider.summaryFailure;
+            if (failure != null && failure.kind == SummaryFailureKind.providerAccount) {
+              OmiFeedback.error(context, failure.providerAccountMessage(context.l10n));
+              break;
+            }
             final appId = detailProvider.lastFailedReprocessAppId;
             OmiFeedback.error(
               context,
@@ -1918,6 +1927,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
                     ConversationDetailHeader(onOpenRecordings: _openRecordings, ended: _endKeepsPage),
+                    if (Platform.isIOS && needsPreviewSetup && capture != null && !_endKeepsPage && !_liveEndRequested)
+                      LivePreviewSetupRow(active: _showsOpenConversationThisPhoneFeeds(conversation, capture)),
                     if (conversation.processingDeferred)
                       const Padding(padding: EdgeInsets.all(OmiSpacing.xs), child: ProcessingDeferredMarker()),
                     // Only a page that replaced the Listening layout animates its tabs in; any

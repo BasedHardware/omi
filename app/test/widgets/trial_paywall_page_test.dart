@@ -52,23 +52,25 @@ void main() {
     });
   }
 
-  testWidgets('scrolling to the plans shows both prices per month, the yearly charge and the saving', (tester) async {
+  testWidgets(
+      'scrolling to the plans shows the monthly price, the yearly charge with its per-month line and the saving',
+      (tester) async {
     await _pump(tester, const Size(320, 568));
     final vertical = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
     await tester.scrollUntilVisible(find.text('US\$29.99/mo'), 200, scrollable: vertical.first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('US\$29.99/mo'), findsOneWidget);
-    expect(find.text('US\$22.49/mo'), findsOneWidget);
-    expect(find.text('US\$29.99'), findsOneWidget, reason: 'the monthly rate, struck through on the yearly card');
-    expect(find.textContaining('Billed yearly at US\$269.91'), findsOneWidget);
+    expect(find.text('US\$269.91/year'), findsOneWidget);
+    expect(find.textContaining('US\$22.49/mo'), findsWidgets);
+    expect(find.textContaining('Billed yearly at'), findsNothing);
     expect(find.textContaining('Save 25%'), findsOneWidget);
   });
 
   testWidgets('code holders are told where their code goes, beside the trial terms', (tester) async {
     await _pump(tester, const Size(320, 568));
     expect(tester.takeException(), isNull);
-    expect(find.text('7 days free, then US\$22.49/mo, billed yearly at US\$269.91'), findsWidgets);
+    expect(find.text('7 days free, then US\$269.91/year'), findsWidgets);
     expect(find.byKey(const Key('trial_paywall_code_hint')), findsOneWidget);
     expect(find.text('Have an Omi Pro code? Add it on the next screen.'), findsOneWidget);
   });

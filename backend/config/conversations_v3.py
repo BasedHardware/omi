@@ -1,5 +1,6 @@
 """Per-owner admission. Downstream work follows the stored recording marker."""
 
+import hashlib
 import logging
 import os
 
@@ -7,6 +8,7 @@ from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
     RolloutCohortUnavailable,
+    cohort_admits,
     in_rollout_cohort,
     parse_cohort,
     valid_uid,
@@ -79,8 +81,25 @@ def transcript_size_cap_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP')
 
 
-def multipart_transcript_write_enabled() -> bool:
-    return default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
+def multipart_backfill_bound(row: dict) -> bool:
+    """Exclude ambiguous lineage and directly undo-removable copies from multipart publication."""
+    return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
+
+
+def multipart_transcript_write_enabled(uid: str) -> bool:
+    return default_off('CONVERSATIONS_V3_MULTIPART_WRITES') and cohort_admits(
+        uid, os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT')
+    )
+
+
+def multipart_transcript_reclamation_enabled() -> bool:
+    """Requires explicit activation after bounded readers are serving and drained."""
+    cohort = parse_cohort(os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'))
+    return (
+        bool(cohort and (cohort[0] or cohort[1]))
+        and default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
+        and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
+    )
 
 
 def size_quarantine_enabled() -> bool:
@@ -145,13 +164,16 @@ def rotation_seconds() -> tuple[float, float]:
     return age, cap
 
 
-def manual_end_home_visible_enabled() -> bool:
-    return os.getenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', 'on').strip().lower() not in {
-        'off',
-        'false',
-        '0',
-        'no',
-    }
+def uncertain_background_min_words() -> int:
+    """Set to zero or ``off`` to restore stretch-based Home visibility."""
+    raw = os.getenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', '150').strip().lower()
+    if raw in {'off', 'false', 'no'}:
+        return 0
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        logger.warning('invalid CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS; using 150')
+        return 150
 
 
 def capture_continuity_enabled() -> bool:
@@ -186,6 +208,32 @@ def stretch_cohesion_enabled() -> bool:
 
 def settle_on_landing_enabled(*, custom_timing: bool, cohesion: bool, derive: bool) -> bool:
     return custom_timing or (cohesion and not derive and default_on('CONVERSATIONS_V3_SETTLE_ON_LANDING'))
+
+
+SETTLE_OLDER_OWNERS_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS'
+
+
+def settle_older_owner(uid) -> bool:
+    """Whether an older stretch of this owner's device-sync files settles on landing too (#26771): the hold, its
+    off-page sibling lookup and its settlement wakes. Default empty: off, and every pass is main's. Owner tags
+    (sha256(uid)[:12]) or ``*``, read per pass, so an env edit applies on the next one."""
+    listed = {tag.strip().lower() for tag in os.getenv(SETTLE_OLDER_OWNERS_ENV, '').split(',')}
+    listed.discard('')
+    return bool(uid) and ('*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed)
+
+
+def settle_older_enabled(uid) -> bool:
+    """The one gate of #26771's behaviour for this owner (the hold, the sibling lookup, settlement wakes and their
+    task route, has_pending's held sources): on the allowlist, ``CONVERSATIONS_V3_SETTLE_ON_LANDING`` not off (at
+    any timing: off is #26771's kill switch, while main's builder keeps landing at custom timing), and the live
+    builder settles on landing, as ``service.reconcile`` decides it."""
+    if not settle_older_owner(uid) or not default_on('CONVERSATIONS_V3_SETTLE_ON_LANDING'):
+        return False
+    cohesion = stretch_cohesion_enabled()
+    timing = boundary_seconds(cohesion=cohesion)
+    return settle_on_landing_enabled(
+        custom_timing=timing != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS), cohesion=cohesion, derive=False
+    )
 
 
 DEFAULT_BOUNDARY_SECONDS = 300

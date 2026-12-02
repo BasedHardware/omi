@@ -79,14 +79,12 @@ void main() {
     expect((model.rows.first as HomeLiveRow).kind, HomeLiveKind.conversation);
   });
 
-  test('live row precedence: server conversation, then call, then Transcribe Later, then a streaming capture', () {
-    HomeLiveKind? kind({ServerConversation? live, bool call = false, bool later = false, bool streaming = false}) =>
-        homeLiveKind(
-            live: live, streaming: streaming, callActive: call, transcribeLater: later, listeningSuppressed: false);
+  test('live row precedence: server conversation, then call, then a streaming capture', () {
+    HomeLiveKind? kind({ServerConversation? live, bool call = false, bool streaming = false}) =>
+        homeLiveKind(live: live, streaming: streaming, callActive: call, listeningSuppressed: false);
     final live = convo('live', now, tile: ConversationTileState.live);
-    expect(kind(live: live, call: true, later: true, streaming: true), HomeLiveKind.conversation);
-    expect(kind(call: true, later: true, streaming: true), HomeLiveKind.call);
-    expect(kind(later: true, streaming: true), HomeLiveKind.transcribeLater);
+    expect(kind(live: live, call: true, streaming: true), HomeLiveKind.conversation);
+    expect(kind(call: true, streaming: true), HomeLiveKind.call);
     expect(kind(streaming: true), HomeLiveKind.capture);
     expect(kind(), isNull);
     // A failed or hidden live conversation does not stand for the capture.

@@ -263,6 +263,8 @@ class ImageOnlyTest(unittest.TestCase):
     def test_workflow_gates_and_isolates_the_image_only_job(self):
         workflow = (ROOT / ".github/workflows/gcp_notifications_job.yml").read_text()
         full, image_only = workflow.split("\n  image-only:\n", 1)
+        image_only = image_only.split("\n  env-only:\n", 1)[0]
+        self.assertIn("    if: startsWith(inputs.mode, 'image-only-')", image_only)
         self.assertIn("    if: inputs.mode == 'full'", full)
         self.assertIn("group: deploy-cloud-run-notifications-job-${{ github.event.inputs.environment }}", full)
         self.assertIn("cancel-in-progress: false", full)

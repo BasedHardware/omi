@@ -10,8 +10,10 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "end_checkpoint.h"
 #include "haptic.h"
 #include "imu.h"
 #include "led.h"
@@ -117,14 +119,148 @@ static inline void notify_tap()
     }
 }
 
-static inline void notify_double_tap()
+/* A double tap takes at least four 40-ms button samples. Sixteen slots
+ * cover the 2 s capture deadline and the three 100-ms retries even when
+ * the sender stalls. Each slot holds its original connection until done. */
+enum tap_phase { TAP_FREE, TAP_WAIT_FRAME, TAP_READY, TAP_SENDING };
+struct pending_tap {
+    struct bt_conn *conn;
+    uint32_t frame;
+    uint32_t marker;
+    int64_t due;
+    enum tap_phase phase;
+    unsigned retries;
+};
+static struct pending_tap taps[16];
+static struct k_spinlock tap_lock;
+static atomic_t waiting_frames;
+static void service_taps(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(tap_work, service_taps);
+
+static bool notify_can_retry(int error)
 {
-    final_button_state[0] = DOUBLE_TAP; // button press
-    LOG_INF("Button double tap");
-    struct bt_conn *conn = get_current_connection();
-    if (conn != NULL) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
+    return error == -ENOMEM || error == -EAGAIN || error == -ENOBUFS || error == -EBUSY;
+}
+
+static void send_tap(struct pending_tap *tap, bool ordered)
+{
+    uint8_t payload[12] = {DOUBLE_TAP};
+    sys_put_le32(tap->marker, payload + 8);
+    int err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+    if (ordered && tap->marker) {
+        /* Try the same short retries as audio while the pusher still owns the order. */
+        for (int attempt = 0; attempt < 2 && notify_can_retry(err); attempt++) {
+            k_sleep(K_MSEC(1));
+            err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+        }
     }
+    if (err) {
+        LOG_WRN("Double tap notify attempt %u failed: %d", 1 + tap->retries, err);
+    }
+    struct bt_conn *release = NULL;
+    k_spinlock_key_t key = k_spin_lock(&tap_lock);
+    if (notify_can_retry(err) && tap->retries < 3) {
+        /* A deferred notification can no longer prove ordering against the audio bearer. */
+        tap->marker = 0;
+        tap->retries++;
+        tap->due = k_uptime_get() + 100;
+        tap->phase = TAP_READY;
+    } else {
+        release = tap->conn;
+        tap->phase = TAP_FREE;
+    }
+    k_spin_unlock(&tap_lock, key);
+    if (release) {
+        bt_conn_unref(release);
+    } else {
+        k_work_reschedule(&tap_work, K_NO_WAIT);
+    }
+}
+
+static void service_taps(struct k_work *work)
+{
+    int64_t next = INT64_MAX;
+    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+        struct pending_tap *tap = &taps[i];
+        bool send = false, expired = false;
+        k_spinlock_key_t key = k_spin_lock(&tap_lock);
+        if (tap->phase == TAP_READY || tap->phase == TAP_WAIT_FRAME) {
+            if (tap->due <= k_uptime_get()) {
+                expired = tap->phase == TAP_WAIT_FRAME;
+                if (expired) {
+                    atomic_dec(&waiting_frames);
+                }
+                tap->phase = TAP_SENDING;
+                send = true;
+            } else {
+                next = MIN(next, tap->due);
+            }
+        }
+        k_spin_unlock(&tap_lock, key);
+        if (expired) {
+            LOG_WRN("Double tap capture deadline expired");
+        }
+        if (send) {
+            send_tap(tap, false);
+        }
+    }
+    if (next != INT64_MAX) {
+        k_work_schedule(&tap_work, K_MSEC(CLAMP(next - k_uptime_get(), 0, 25)));
+    }
+}
+
+/* Sender owns packet_next_index. Resolve immediately after the matching
+ * frame and before dequeuing subsequent audio on the same ATT bearer. */
+void button_audio_frame(struct bt_conn *conn, uint32_t frame, bool sent, uint16_t next_packet)
+{
+    if (!atomic_get(&waiting_frames)) {
+        return;
+    }
+    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+        struct pending_tap *tap = &taps[i];
+        k_spinlock_key_t key = k_spin_lock(&tap_lock);
+        bool reached = tap->phase == TAP_WAIT_FRAME && (int32_t) (frame - tap->frame) >= 0;
+        if (reached) {
+            atomic_dec(&waiting_frames);
+            tap->marker = end_checkpoint_marker(sent && tap->conn == conn && tap->frame == frame, next_packet);
+            tap->phase = TAP_SENDING;
+        }
+        k_spin_unlock(&tap_lock, key);
+        if (reached) {
+            send_tap(tap, true);
+        }
+    }
+}
+
+static void notify_double_tap(void)
+{
+    final_button_state[0] = DOUBLE_TAP;
+    struct bt_conn *conn = get_current_connection_ref();
+    if (!conn) {
+        return;
+    }
+    bool streaming = transport_audio_streaming(conn);
+    k_spinlock_key_t key = k_spin_lock(&tap_lock);
+    uint32_t frame = streaming ? mic_capture_frame() : 0;
+    for (size_t i = 0; i < ARRAY_SIZE(taps); i++) {
+        if (taps[i].phase == TAP_FREE) {
+            if (frame) {
+                atomic_inc(&waiting_frames);
+            }
+            taps[i] = (struct pending_tap){
+                .conn = conn,
+                .frame = frame,
+                .due = k_uptime_get() + (frame ? 2000 : 0),
+                .phase = frame ? TAP_WAIT_FRAME : TAP_READY,
+            };
+            k_spin_unlock(&tap_lock, key);
+            k_work_reschedule(&tap_work, K_NO_WAIT);
+            return;
+        }
+    }
+    k_spin_unlock(&tap_lock, key);
+    LOG_ERR("Double tap queue full");
+    bt_conn_unref(conn);
 }
 
 static inline void notify_long_tap()
@@ -183,6 +319,7 @@ void check_button_level(struct k_work *work_item)
         if (press_duration < TAP_THRESHOLD) {
             if (btn_last_tap_time > 0 &&
                 (current_time - btn_last_tap_time) * BUTTON_CHECK_INTERVAL < DOUBLE_TAP_WINDOW) {
+                notify_double_tap();
                 event = BUTTON_EVENT_DOUBLE_TAP;
                 btn_last_tap_time = 0; // Reset double-tap / single-tap detection
             } else {
@@ -222,7 +359,6 @@ void check_button_level(struct k_work *work_item)
         btn_last_event = event;
         /* Notify only (3.0.21 behaviour). 3.0.23's offline local mute toggle
          * ignored the app's configured action and had no feedback (3.0.24). */
-        notify_double_tap();
     }
 
     // Long press, one time event

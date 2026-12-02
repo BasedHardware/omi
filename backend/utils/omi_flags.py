@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from threading import Lock
@@ -32,6 +33,7 @@ REDIS_CHECK_SECONDS = 15.0
 STORE_POLL_SECONDS = 60.0
 _LONG_SCALE = float(0xFFFFFFFFFFFFFFF)
 CLIENT_SURFACES = ('macos', 'mobile', 'web-app', 'windows')
+MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,12 @@ def evaluate(rule: FlagRule, uid: str, platform: str | None = None) -> Resolved:
         if rule.rollout_percentage < 100 and rollout_hash(rule.key, uid) >= rule.rollout_percentage / 100:
             return Resolved(False)
     return Resolved(True, rule.variant, rule.payload)
+
+
+def admits_everyone(rule: FlagRule) -> bool:
+    """True when ``evaluate`` answers enabled for every uid on the server: active, at 100 %, nobody
+    denied and no platform limit (a server read carries no platform)."""
+    return rule.active and rule.rollout_percentage >= 100 and not rule.deny_uids and not rule.platforms
 
 
 class _SnapshotCache:
@@ -190,8 +198,29 @@ def resolve(key: str, uid: str) -> Resolved | None:
     return evaluate(rule, uid) if rule is not None else None
 
 
-def resolve_surface(uid: str, surface: str, platform: str | None = None) -> tuple[int | None, dict[str, Resolved]]:
+def _build_number(value: str | None) -> int | None:
+    if not value or not value.isascii() or not value.isdecimal():
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        # Python rejects excessively long decimal input.
+        return None
+
+
+def resolve_surface(
+    uid: str, surface: str, platform: str | None = None, *, app_build: str | None = None
+) -> tuple[int | None, dict[str, Resolved]]:
     snap = snapshot()
-    return snap.version, {
-        key: evaluate(rule, uid, platform) for key, rule in sorted(snap.rules.items()) if surface in rule.surfaces
-    }
+    resolved = {}
+    for key, rule in sorted(snap.rules.items()):
+        if surface not in rule.surfaces:
+            continue
+        if key == MOBILE_BATCH_UPLOAD_HOLD and platform == 'ios':
+            minimum = _build_number(os.getenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'))
+            build = _build_number(app_build)
+            if not minimum or build is None or build < minimum:
+                resolved[key] = Resolved(False)
+                continue
+        resolved[key] = evaluate(rule, uid, platform)
+    return snap.version, resolved

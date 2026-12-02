@@ -3,10 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
-import 'package:omi/pages/onboarding/wrapper.dart';
 import 'package:omi/ui/ui.dart';
 
-/// A top-aligned step (Yinka's connect page is one): a heading, then content that scrolls past the
+/// A top-aligned step: a heading, then content that scrolls past the
 /// screen, then its action at the end.
 class _TopAlignedStep extends StatelessWidget {
   const _TopAlignedStep();
@@ -54,7 +53,7 @@ void main() {
               body: OnboardingStepLayout(
                 reserveHeader: true,
                 onBack: () => backs++,
-                progress: const OnboardingProgressDots(current: 4, total: 6),
+                progress: const SizedBox(key: Key('step_progress'), height: kOmiMinTapTarget),
                 child: const _TopAlignedStep(),
               ),
             ),
@@ -64,7 +63,7 @@ void main() {
         final back = find.byKey(const Key('onboarding_back'));
         final title = find.text('Step heading');
         final scroll = find.byKey(const Key('step_scroll'));
-        final headerBottom = tester.getRect(find.byType(OnboardingProgressDots)).bottom;
+        final headerBottom = tester.getRect(find.byKey(const Key('step_progress'))).bottom;
         expect(tester.getRect(title).top, greaterThanOrEqualTo(headerBottom));
         expect(tester.getRect(title).overlaps(tester.getRect(back)), isFalse);
         // SafeArea is consumed by the host once; the page starts directly below its header.

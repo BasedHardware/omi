@@ -1596,3 +1596,49 @@ def test_prepared_config_rejects_aliases_before_cloud_calls(monkeypatch, version
     )
     with pytest.raises(SystemExit, match='positive numeric version'):
         module.main()
+
+
+@pytest.mark.parametrize('profile', ('sidecar', 'sync', 'projection_pump'))
+def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    endpoint = config['spec']['endpoints'][0]
+    # The pump also projects batch transcripts, but does not own v3 admission, grouping or summaries.
+    histograms = [
+        'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
+        'omi_batch_pipeline_sync_tail_admitted_to_text_seconds',
+        'omi_batch_pipeline_sync_tail_pcm_end_to_text_seconds',
+    ]
+    counters = ['omi_batch_pipeline_sync_tail_sibling_order_total']
+    if profile != 'projection_pump':
+        counters += [
+            'omi_batch_pipeline_sync_priority_assigned_total',
+            'omi_batch_pipeline_sync_tail_priority_candidates_total',
+        ]
+    if profile != 'projection_pump':
+        histograms += [
+            'omi_conversations_v3_end_or_landing_to_summary_seconds',
+            'omi_conversations_v3_end_to_summary_by_arm_seconds',
+            'omi_conversations_v3_finish_to_visible_by_arm_seconds',
+            'omi_conversations_v3_end_to_done_shown_seconds',
+            'omi_conversations_v3_speech_gap_seconds',
+            'omi_conversations_v3_group_max_speech_gap_seconds',
+        ]
+        counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
+
+    if profile == 'sync':
+        histograms += [
+            'omi_conversations_v3_finish_landing_to_builder_seconds',
+            'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
+        ]
+        counters += [
+            'omi_conversations_v3_finish_landing_wakes_total',
+            'omi_conversations_v3_finish_landing_held_cuts_total',
+            'omi_conversations_v3_finish_landing_extra_tasks_total',
+        ]
+
+    samples = counters + [f'{family}_{suffix}' for family in histograms for suffix in ('bucket', 'count', 'sum')]
+    for sample in samples:
+        for rule in endpoint['metricRelabeling']:
+            value = ';'.join(sample if label == '__name__' else '' for label in rule['sourceLabels'])
+            matched = re.fullmatch(rule['regex'], value) is not None
+            assert matched == (rule['action'] == 'keep'), (profile, sample, rule['action'])

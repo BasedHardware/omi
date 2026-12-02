@@ -57,7 +57,9 @@ from utils.batch_pipeline import record_wal_duplicate
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
+from utils.sync import designed_refusal
 from utils.sync.stage import current_stage
+from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
 from utils.sync.record_token_lease import handoff_committed
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -88,6 +90,21 @@ class RecordUploadWait(StrEnum):
 
 class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
+    retry_coverage: tuple[str, str, int] | None = None
+    coverage_wait: bool = False
+    coverage_wait_conversation: str | None = None
+
+
+# A failed read or write is not an intentional wait, even though it shares the same
+# 503 code and body. Those reasons stay unmarked so the rollout guard counts them.
+_WAIT_FAILURES = frozenset(
+    {
+        RecordUploadWait.ARTIFACT_LOOKUP_FAILED,
+        RecordUploadWait.COVERAGE_CHECK_FAILED,
+        RecordUploadWait.ALIAS_WRITE_FAILED,
+        RecordUploadWait.RECEIPT_STATUS_READ_FAILED,
+    }
+)
 
 
 def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str = '-', memo: str = '-'):
@@ -115,7 +132,7 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
         path,
         memo,
     )
-    return _WaitResponse(
+    response = _WaitResponse(
         status_code=503,
         content={
             'code': 'record_capture_pending',
@@ -127,6 +144,12 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
             ),
         },
     )
+    if reason not in _WAIT_FAILURES:
+        # Designed custody wait: mark the request's own final 503 for the rollout guard,
+        # using the trace bound by the handler. The failure reasons stay unmarked and count.
+        designed_refusal.mark_designed_refusal(f'record_wait_{reason.value}')
+    response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+    return response
 
 
 # Conversation-level waits: any WAL for the conversation gets the same answer
@@ -331,6 +354,7 @@ async def registered_record_response(
     evidence: IntakeRouteEvidence | None = None,
     before_coverage=None,
     capture_claims=None,
+    coverage_recovery_handle: str | None = None,
 ) -> JSONResponse | RecordUploadRoute | None:
     policy = policy or resolve_batch_policy(uid)
     if not conversation_id and not recording_session_id:
@@ -462,8 +486,21 @@ async def registered_record_response(
         except Exception:
             return _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED, content)
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
+    # Authorize against the same resolved target used for the read and handoff.
+    coverage_recovery = (
+        coverage_recovery_handle is not None
+        and client_device_id
+        and conversation_id
+        and verify_coverage_recovery_handle(
+            coverage_recovery_handle, uid, client_device_id, conversation_id, content_id
+        )
+    )
     if retained_merge:
-        return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+        response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+        response.coverage_wait_conversation = conversation_id
+        if coverage_recovery:
+            response.headers[RECOVERY_HEADER] = 'retain'
+        return response
     duplicate_mode, shadow_slot = record_wal_duplicate.select(uid, content_id)
     position_proof = positioned and record_wal_duplicate.positions_enabled()
     if position_proof:
@@ -502,6 +539,27 @@ async def registered_record_response(
         before_coverage,
         envelope_allowed=envelope_allowed,
     )
+    if isinstance(response, _WaitResponse) and response.coverage_wait:
+        response.coverage_wait_conversation = conversation_id
+    if coverage_recovery and getattr(response, 'coverage_wait', False):
+        try:
+            held = await record_wal_handoff.handoff(
+                store=store,
+                uid=uid,
+                cid=conversation_id,
+                paths=paths,
+                source=source,
+                device=client_device_id,
+                admit_recovery=True,
+            )
+        except Exception:
+            # Storage and integrity refusals keep the original on the phone
+            # and allow a later paced retry. Only a merged donor parks it.
+            record_wal_metrics.answers.labels('refused').inc()
+        else:
+            if held is not None:
+                handoff_committed()
+                return start_response(held)
     if duplicate_mode == 'shadow' and response.status_code == 503 and not prior and client_device_id:
         await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'shadow', shadow_slot)
     await record_wal_sample.observe(
@@ -531,6 +589,14 @@ def _envelope_settlement_allowed(position_proof: bool, duplicate_mode: str, clai
         return False
     measured = getattr(claims, 'measured', None) or {}
     return not any(outcome == 'conflict' and seconds > 0 for (_, outcome), seconds in measured.items())
+
+
+def _coverage_pending(uid, conversation_id, content, key, identity, *, memo):
+    response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='coverage', memo=memo)
+    owner = _record_key(uid, conversation_id)
+    if owner is not None and key is not None and identity is not None:
+        response.retry_coverage = (owner, key, identity[1])
+    return response
 
 
 async def _answer_registered_upload(
@@ -613,7 +679,7 @@ async def _answer_registered_upload(
         await before_coverage()
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
-    coverage_key = None
+    coverage_key = identity = None
     if coverage_wait_memo_enabled():
         identity = _upload_identity(paths)
         if identity is not None:
@@ -629,7 +695,7 @@ async def _answer_registered_upload(
         memo_checked = True
         if await run_blocking(db_executor, cached_coverage_wait, coverage_key):
             await rearm_partial(uid, conversation_id, row, store)
-            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='coverage', memo='hit')
+            return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
     await retain_upload(uid, conversation_id, row, paths, store)
     if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
         status = await run_blocking(db_executor, durable_status, store, uid, prior['job_id'])
@@ -661,7 +727,7 @@ async def _answer_registered_upload(
     ):
         # Memo disabled at the fast path, or a receipt/jobs branch kept this
         # request below it: the identical check still answers without decoding.
-        return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='coverage', memo='hit')
+        return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
     try:
         artifacts = await run_blocking(storage_executor, artifacts_for, store)
@@ -669,11 +735,8 @@ async def _answer_registered_upload(
         if not await run_blocking(sync_executor, _covered, paths, jobs, artifacts):
             if coverage_key is not None:
                 await run_blocking(db_executor, remember_coverage_wait, coverage_key)
-            return _pending(
-                RecordUploadWait.AUDIO_COVERAGE_UNPROVEN,
-                content,
-                path='coverage',
-                memo='miss' if coverage_key is not None else 'off',
+            return _coverage_pending(
+                uid, conversation_id, content, coverage_key, identity, memo='miss' if coverage_key else 'off'
             )
 
         def alias(tx):
