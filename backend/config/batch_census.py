@@ -791,6 +791,7 @@ JOB_STATE_MODULES = (
     'database/batch_pipeline_source_fallback.py',
     'database/batch_pipeline_source_reuse.py',
     'database/batch_pipeline_allowance_hold.py',
+    'utils/batch_pipeline/allowance_hold.py',
     'utils/batch_pipeline/scheduler.py',
     'utils/batch_pipeline/live.py',
     'utils/batch_pipeline/retry_policy.py',
