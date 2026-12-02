@@ -16475,21 +16475,21 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onDeviceModelSwitch => 'เปลี่ยน';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'แตะเพื่อลองอีกครั้ง';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'หยุดการเชื่อมต่อ';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'เชื่อมต่อกับ $device แล้ว';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'ไม่อยู่ใกล้ ($count)';
   }
 }

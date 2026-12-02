@@ -16598,21 +16598,21 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onDeviceModelSwitch => 'Пераключыць';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Усё яшчэ падключаем · трымаеце побач з тэлефонам';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Націсніце, каб паспрабаваць яшчэ раз';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Спыніць падключэнне';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Падключана да $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Не поблизу ($count)';
   }
 }

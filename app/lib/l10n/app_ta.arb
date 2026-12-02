@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "பேச்சு மாதிரியை மாற்றவா?",
     "onDeviceModelSwitchMessage": "தற்போதைய மாதிரி இந்தத் தொலைபேசியிலிருந்து நீக்கப்படும்; {model} ({size}) பதிவிறக்கப்படும்.",
     "onDeviceModelSwitch": "மாற்று",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "இன்னும் இணைக்கப்படுகிறது · அதை உங்கள் தொலைபேசிக்கு அருகில் வைக்கவும்",
+    "pairingDeviceTapToRetry": "மீண்டும் முயல தட்டவும்",
+    "pairingStopConnecting": "இணைப்பதை நிறுத்தவும்",
+    "pairingConnectedTo": "{device} உடன் இணைக்கப்பட்டது",
+    "pairingNotNearbyCount": "அருகில் இல்லை ({count})"
 }

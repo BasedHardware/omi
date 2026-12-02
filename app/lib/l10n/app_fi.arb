@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
     "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
     "onDeviceModelSwitch": "Vaihda",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Yhdistetään yhä · pidä laite puhelimen vieressä",
+    "pairingDeviceTapToRetry": "Yritä uudelleen napauttamalla",
+    "pairingStopConnecting": "Lopeta yhdistäminen",
+    "pairingConnectedTo": "Yhdistetty laitteeseen {device}",
+    "pairingNotNearbyCount": "Ei lähellä ({count})"
 }

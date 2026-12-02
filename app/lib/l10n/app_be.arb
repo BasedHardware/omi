@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "Пераключыць мадэль распазнавання маўлення?",
     "onDeviceModelSwitchMessage": "Бягучая мадэль будзе выдалена з гэтага тэлефона, а {model} ({size}) будзе спампавана.",
     "onDeviceModelSwitch": "Пераключыць",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Усё яшчэ падключаем · трымаеце побач з тэлефонам",
+    "pairingDeviceTapToRetry": "Націсніце, каб паспрабаваць яшчэ раз",
+    "pairingStopConnecting": "Спыніць падключэнне",
+    "pairingConnectedTo": "Падключана да {device}",
+    "pairingNotNearbyCount": "Не поблизу ({count})"
 }

@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "切换语音模型？",
     "onDeviceModelSwitchMessage": "当前模型将从这部手机中删除，并下载 {model} ({size})。",
     "onDeviceModelSwitch": "切换",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "仍在连接 · 请将设备放在手机旁边",
+    "pairingDeviceTapToRetry": "点击重试",
+    "pairingStopConnecting": "停止连接",
+    "pairingConnectedTo": "已连接到 {device}",
+    "pairingNotNearbyCount": "不在附近（{count}）"
 }

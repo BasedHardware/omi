@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Αλλαγή μοντέλου αναγνώρισης ομιλίας;",
     "onDeviceModelSwitchMessage": "Το τρέχον μοντέλο θα διαγραφεί από αυτό το τηλέφωνο και θα γίνει λήψη του {model} ({size}).",
     "onDeviceModelSwitch": "Αλλαγή",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Η σύνδεση συνεχίζεται · κρατήστε το δίπλα στο τηλέφωνό σας",
+    "pairingDeviceTapToRetry": "Πατήστε για να δοκιμάσετε ξανά",
+    "pairingStopConnecting": "Διακοπή σύνδεσης",
+    "pairingConnectedTo": "Συνδέθηκε με {device}",
+    "pairingNotNearbyCount": "Εκτός εμβέλειας ({count})"
 }

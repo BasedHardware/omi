@@ -16570,21 +16570,21 @@ class AppLocalizationsUr extends AppLocalizations {
   String get onDeviceModelSwitch => 'تبدیل کریں';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'جوڑنے کی کوشش جاری ہے · اسے اپنے فون کے پاس رکھیں';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'دوبارہ کوشش کرنے کے لیے ٹیپ کریں';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'جوڑنا بند کریں';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '$device سے متصل ہے';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'قریب میں نہیں ($count)';
   }
 }

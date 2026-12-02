@@ -16584,21 +16584,21 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onDeviceModelSwitch => 'Perjungti';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Vis jungiamasi · laikykite jį šalia telefono';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Palieskite, kad bandytumėte dar kartą';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Stabdyti jungimąsi';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Prijungta prie $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Nėra netoliese ($count)';
   }
 }

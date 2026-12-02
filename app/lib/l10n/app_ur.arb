@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "اسپیچ ماڈل تبدیل کریں؟",
     "onDeviceModelSwitchMessage": "موجودہ ماڈل اس فون سے حذف ہو جائے گا، اور {model} ({size}) ڈاؤن لوڈ ہوگا۔",
     "onDeviceModelSwitch": "تبدیل کریں",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "جوڑنے کی کوشش جاری ہے · اسے اپنے فون کے پاس رکھیں",
+    "pairingDeviceTapToRetry": "دوبارہ کوشش کرنے کے لیے ٹیپ کریں",
+    "pairingStopConnecting": "جوڑنا بند کریں",
+    "pairingConnectedTo": "{device} سے متصل ہے",
+    "pairingNotNearbyCount": "قریب میں نہیں ({count})"
 }

@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Chuyển mô hình nhận dạng giọng nói?",
     "onDeviceModelSwitchMessage": "Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và {model} ({size}) sẽ được tải xuống.",
     "onDeviceModelSwitch": "Chuyển",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn",
+    "pairingDeviceTapToRetry": "Nhấn để thử lại",
+    "pairingStopConnecting": "Dừng kết nối",
+    "pairingConnectedTo": "Đã kết nối với {device}",
+    "pairingNotNearbyCount": "Không ở gần ({count})"
 }

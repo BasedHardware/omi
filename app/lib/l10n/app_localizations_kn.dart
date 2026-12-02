@@ -16611,21 +16611,21 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onDeviceModelSwitch => 'ಬದಲಾಯಿಸಿ';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'ಇನ್ನೂ ಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ · ಅದನ್ನು ನಿಮ್ಮ ಫೋನ್ ಬಳಿ ಇರಿಸಿ';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲು ಟ್ಯಾಪ್ ಮಾಡಿ';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'ಸಂಪರ್ಕಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಿ';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '$device ಗೆ ಸಂಪರ್ಕಿಸಲಾಗಿದೆ';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'ಹತ್ತಿರದಲ್ಲಿಲ್ಲ ($count)';
   }
 }

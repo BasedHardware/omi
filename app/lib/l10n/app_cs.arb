@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Přepnout model pro rozpoznávání řeči?",
     "onDeviceModelSwitchMessage": "Současný model bude z tohoto telefonu smazán a stáhne se {model} ({size}).",
     "onDeviceModelSwitch": "Přepnout",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Stále se připojuje · držte zařízení u telefonu",
+    "pairingDeviceTapToRetry": "Klepnutím to zkusíte znovu",
+    "pairingStopConnecting": "Zastavit připojování",
+    "pairingConnectedTo": "Připojeno k {device}",
+    "pairingNotNearbyCount": "Mimo dosah ({count})"
 }

@@ -16586,21 +16586,21 @@ class AppLocalizationsSl extends AppLocalizations {
   String get onDeviceModelSwitch => 'Zamenjaj';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Povezovanje še poteka · držite napravo poleg telefona';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Tapnite za ponovni poskus';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Ustavite povezovanje';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Povezano z $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Ni v bližini ($count)';
   }
 }

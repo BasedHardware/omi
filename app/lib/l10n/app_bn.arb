@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "কথা শনাক্তকরণের মডেল বদলাবেন?",
     "onDeviceModelSwitchMessage": "বর্তমান মডেলটি এই ফোন থেকে মুছে যাবে এবং {model} ({size}) ডাউনলোড হবে।",
     "onDeviceModelSwitch": "বদলান",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "সংযোগ এখনও চলছে · এটি ফোনের পাশে রাখুন",
+    "pairingDeviceTapToRetry": "আবার চেষ্টা করতে ট্যাপ করুন",
+    "pairingStopConnecting": "সংযোগ বন্ধ করুন",
+    "pairingConnectedTo": "{device} এর সাথে সংযুক্ত",
+    "pairingNotNearbyCount": "কাছাকাছি নেই ({count})"
 }

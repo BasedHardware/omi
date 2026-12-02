@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "เปลี่ยนโมเดลเสียงพูดไหม",
     "onDeviceModelSwitchMessage": "โมเดลปัจจุบันจะถูกลบออกจากโทรศัพท์เครื่องนี้ แล้วดาวน์โหลด {model} ({size})",
     "onDeviceModelSwitch": "เปลี่ยน",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ",
+    "pairingDeviceTapToRetry": "แตะเพื่อลองอีกครั้ง",
+    "pairingStopConnecting": "หยุดการเชื่อมต่อ",
+    "pairingConnectedTo": "เชื่อมต่อกับ {device} แล้ว",
+    "pairingNotNearbyCount": "ไม่อยู่ใกล้ ({count})"
 }

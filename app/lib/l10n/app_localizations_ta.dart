@@ -16685,21 +16685,21 @@ class AppLocalizationsTa extends AppLocalizations {
   String get onDeviceModelSwitch => 'மாற்று';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'இன்னும் இணைக்கப்படுகிறது · அதை உங்கள் தொலைபேசிக்கு அருகில் வைக்கவும்';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'மீண்டும் முயல தட்டவும்';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'இணைப்பதை நிறுத்தவும்';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '$device உடன் இணைக்கப்பட்டது';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'அருகில் இல்லை ($count)';
   }
 }

@@ -16703,21 +16703,21 @@ class AppLocalizationsFr extends AppLocalizations {
   String get onDeviceModelSwitch => 'Changer';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Connexion en cours · gardez-le à côté de votre téléphone';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Touchez pour réessayer';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Arrêter la connexion';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Connecté à $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Pas à proximité ($count)';
   }
 }

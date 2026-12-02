@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Bytte talmodell?",
     "onDeviceModelSwitchMessage": "Den nåværende modellen slettes fra denne telefonen, og {model} ({size}) lastes ned.",
     "onDeviceModelSwitch": "Bytt",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Kobler fortsatt · hold enheten nær telefonen din",
+    "pairingDeviceTapToRetry": "Trykk for å prøve igjen",
+    "pairingStopConnecting": "Stopp tilkoblingen",
+    "pairingConnectedTo": "Koblet til {device}",
+    "pairingNotNearbyCount": "Ikke i nærheten ({count})"
 }

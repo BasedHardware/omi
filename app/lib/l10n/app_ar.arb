@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "تبديل نموذج التعرّف على الكلام؟",
     "onDeviceModelSwitchMessage": "سيُحذف النموذج الحالي من هذا الهاتف، وسيتم تنزيل {model} ({size}).",
     "onDeviceModelSwitch": "تبديل",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "لا يزال جارٍ التوصيل · أبقِه بجوار هاتفك",
+    "pairingDeviceTapToRetry": "اضغط للمحاولة مرة أخرى",
+    "pairingStopConnecting": "إيقاف التوصيل",
+    "pairingConnectedTo": "تم التوصيل بـ {device}",
+    "pairingNotNearbyCount": "ليست في الجوار ({count})"
 }

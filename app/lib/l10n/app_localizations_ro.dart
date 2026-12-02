@@ -16633,21 +16633,21 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onDeviceModelSwitch => 'Schimbă';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Încă se conectează · ține-l lângă telefonul tău';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Apasă pentru a încerca din nou';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Oprește conectarea';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Conectat la $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Nu sunt în apropiere ($count)';
   }
 }

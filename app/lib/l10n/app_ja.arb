@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "音声モデルを切り替えますか？",
     "onDeviceModelSwitchMessage": "現在のモデルはこのスマートフォンから削除され、{model}（{size}）がダウンロードされます。",
     "onDeviceModelSwitch": "切り替える",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "接続中です · スマホの近くに置いてください",
+    "pairingDeviceTapToRetry": "タップして再試行",
+    "pairingStopConnecting": "接続を停止",
+    "pairingConnectedTo": "{device}に接続しました",
+    "pairingNotNearbyCount": "近くにない（{count}）"
 }

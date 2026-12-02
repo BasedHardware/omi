@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Pārslēgt runas modeli?",
     "onDeviceModelSwitchMessage": "Pašreizējais modelis tiks dzēsts no šī tālruņa, un tiks lejupielādēts {model} ({size}).",
     "onDeviceModelSwitch": "Pārslēgt",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Vēl savienojas · turiet to blakus tālrunim",
+    "pairingDeviceTapToRetry": "Pieskarieties, lai mēģinātu vēlreiz",
+    "pairingStopConnecting": "Pārtraukt savienošanu",
+    "pairingConnectedTo": "Savienots ar {device}",
+    "pairingNotNearbyCount": "Nav tuvumā ({count})"
 }

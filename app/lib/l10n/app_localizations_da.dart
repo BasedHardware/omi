@@ -16549,21 +16549,21 @@ class AppLocalizationsDa extends AppLocalizations {
   String get onDeviceModelSwitch => 'Skift';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Tilslutter stadig · hold den tæt på telefonen';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Tryk for at prøve igen';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Stop tilslutningen';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Tilsluttet $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Ikke i nærheden ($count)';
   }
 }

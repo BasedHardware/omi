@@ -16455,21 +16455,21 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onDeviceModelSwitch => 'تبديل';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'لا يزال جارٍ التوصيل · أبقِه بجوار هاتفك';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'اضغط للمحاولة مرة أخرى';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'إيقاف التوصيل';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'تم التوصيل بـ $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'ليست في الجوار ($count)';
   }
 }

@@ -16603,21 +16603,21 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceModelSwitch => 'Wijzigen';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Nog steeds aan het verbinden · houd hem bij je telefoon';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Tik om opnieuw te proberen';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Stop met verbinden';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Verbonden met $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Niet in de buurt ($count)';
   }
 }

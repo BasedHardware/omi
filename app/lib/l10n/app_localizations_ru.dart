@@ -16613,21 +16613,21 @@ class AppLocalizationsRu extends AppLocalizations {
   String get onDeviceModelSwitch => 'Сменить';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Всё ещё подключаемся · держите устройство рядом с телефоном';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Коснитесь, чтобы попробовать снова';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Остановить подключение';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Подключено к $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Не поблизости ($count)';
   }
 }

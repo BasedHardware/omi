@@ -16312,21 +16312,21 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onDeviceModelSwitch => '변경';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => '연결 중입니다 · 휴대폰 가까이에 두세요';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => '탭하여 다시 시도';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => '연결 중지';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '$device에 연결됨';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return '근처에 없음($count)';
   }
 }

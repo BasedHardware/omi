@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Vols canviar el model de reconeixement de veu?",
     "onDeviceModelSwitchMessage": "S'eliminarà el model actual d'aquest telèfon i es baixarà {model} ({size}).",
     "onDeviceModelSwitch": "Canvia",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Encara s'està connectant · manteniu-lo al costat del telèfon",
+    "pairingDeviceTapToRetry": "Toqueu per tornar-ho a provar",
+    "pairingStopConnecting": "Aturar la connexió",
+    "pairingConnectedTo": "Connectat a {device}",
+    "pairingNotNearbyCount": "Fora d'abast ({count})"
 }

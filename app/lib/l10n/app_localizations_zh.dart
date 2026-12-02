@@ -16278,21 +16278,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onDeviceModelSwitch => '切换';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => '仍在连接 · 请将设备放在手机旁边';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => '点击重试';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => '停止连接';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '已连接到 $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return '不在附近（$count）';
   }
 }

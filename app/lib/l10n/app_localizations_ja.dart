@@ -16303,21 +16303,21 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onDeviceModelSwitch => '切り替える';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => '接続中です · スマホの近くに置いてください';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'タップして再試行';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => '接続を停止';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '$deviceに接続しました';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return '近くにない（$count）';
   }
 }

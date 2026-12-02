@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "음성 모델을 바꿀까요?",
     "onDeviceModelSwitchMessage": "현재 모델이 이 휴대전화에서 삭제되고 {model}({size})이(가) 다운로드됩니다.",
     "onDeviceModelSwitch": "변경",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "연결 중입니다 · 휴대폰 가까이에 두세요",
+    "pairingDeviceTapToRetry": "탭하여 다시 시도",
+    "pairingStopConnecting": "연결 중지",
+    "pairingConnectedTo": "{device}에 연결됨",
+    "pairingNotNearbyCount": "근처에 없음({count})"
 }

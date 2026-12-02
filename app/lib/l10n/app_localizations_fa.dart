@@ -16553,21 +16553,21 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onDeviceModelSwitch => 'تعویض';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'برای تلاش دوباره ضربه بزنید';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'توقف اتصال';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'به $device متصل شد';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'نزدیک نیست ($count)';
   }
 }

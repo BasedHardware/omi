@@ -16550,21 +16550,21 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onDeviceModelSwitch => 'Vaheta';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Endiselt ühendatakse · hoidke see telefoni kõrval';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Uuesti proovimiseks puudutage';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Peata ühendamine';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Ühendatud seadmega $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Pole lähedal ($count)';
   }
 }

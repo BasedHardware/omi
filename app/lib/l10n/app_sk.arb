@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Prepnúť rečový model?",
     "onDeviceModelSwitchMessage": "Aktuálny model sa z tohto telefónu odstráni a stiahne sa {model} ({size}).",
     "onDeviceModelSwitch": "Prepnúť",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Stále sa pripája · držte ho pri telefóne",
+    "pairingDeviceTapToRetry": "Ťuknutím to skúste znova",
+    "pairingStopConnecting": "Zastaviť pripájanie",
+    "pairingConnectedTo": "Pripojené k {device}",
+    "pairingNotNearbyCount": "Nie v blízkosti ({count})"
 }

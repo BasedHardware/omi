@@ -16562,21 +16562,21 @@ class AppLocalizationsNo extends AppLocalizations {
   String get onDeviceModelSwitch => 'Bytt';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Kobler fortsatt · hold enheten nær telefonen din';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Trykk for å prøve igjen';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Stopp tilkoblingen';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Koblet til $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Ikke i nærheten ($count)';
   }
 }

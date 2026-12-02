@@ -16676,21 +16676,21 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onDeviceModelSwitch => 'Αλλαγή';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Η σύνδεση συνεχίζεται · κρατήστε το δίπλα στο τηλέφωνό σας';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Πατήστε για να δοκιμάσετε ξανά';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Διακοπή σύνδεσης';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Συνδέθηκε με $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Εκτός εμβέλειας ($count)';
   }
 }

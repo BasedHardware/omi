@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Spraakmodel wijzigen?",
     "onDeviceModelSwitchMessage": "Het huidige model wordt van deze telefoon verwijderd en {model} ({size}) wordt gedownload.",
     "onDeviceModelSwitch": "Wijzigen",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Nog steeds aan het verbinden · houd hem bij je telefoon",
+    "pairingDeviceTapToRetry": "Tik om opnieuw te proberen",
+    "pairingStopConnecting": "Stop met verbinden",
+    "pairingConnectedTo": "Verbonden met {device}",
+    "pairingNotNearbyCount": "Niet in de buurt ({count})"
 }

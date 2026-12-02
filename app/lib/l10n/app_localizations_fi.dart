@@ -16563,21 +16563,21 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onDeviceModelSwitch => 'Vaihda';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Yhdistetään yhä · pidä laite puhelimen vieressä';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Yritä uudelleen napauttamalla';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Lopeta yhdistäminen';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Yhdistetty laitteeseen $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Ei lähellä ($count)';
   }
 }

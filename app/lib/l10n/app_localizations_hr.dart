@@ -16595,21 +16595,21 @@ class AppLocalizationsHr extends AppLocalizations {
   String get onDeviceModelSwitch => 'Promijeni';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Još se spaja · drži ga uz telefon';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Dodirni za ponovni pokušaj';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Zaustavi spajanje';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Spojeno s $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Nisu u blizini ($count)';
   }
 }

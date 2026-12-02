@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "להחליף מודל דיבור?",
     "onDeviceModelSwitchMessage": "המודל הנוכחי יימחק מהמכשיר הזה, ו־{model} ({size}) יורד למכשיר.",
     "onDeviceModelSwitch": "החלפה",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "עדיין מתחבר · השאר אותו ליד הטלפון שלך",
+    "pairingDeviceTapToRetry": "הקש כדי לנסות שוב",
+    "pairingStopConnecting": "עצור חיבור",
+    "pairingConnectedTo": "מחובר אל {device}",
+    "pairingNotNearbyCount": "לא בסביבה ({count})"
 }

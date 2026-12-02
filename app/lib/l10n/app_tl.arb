@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "Palitan ang modelo ng speech?",
     "onDeviceModelSwitchMessage": "Mabubura sa teleponong ito ang kasalukuyang modelo, at ida-download ang {model} ({size}).",
     "onDeviceModelSwitch": "Palitan",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono",
+    "pairingDeviceTapToRetry": "I-tap para subukan ulit",
+    "pairingStopConnecting": "Itigil ang pagkonekta",
+    "pairingConnectedTo": "Konektado sa {device}",
+    "pairingNotNearbyCount": "Hindi malapit ({count})"
 }

@@ -16622,21 +16622,21 @@ class AppLocalizationsTe extends AppLocalizations {
   String get onDeviceModelSwitch => 'మార్చు';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'ఇంకా కనెక్ట్ అవుతోంది · దీన్ని మీ ఫోన్ పక్కనే ఉంచండి';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'మళ్లీ ప్రయత్నించడానికి ట్యాప్ చేయండి';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'కనెక్ట్ చేయడం ఆపండి';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '$deviceకు కనెక్ట్ చేయబడింది';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'సమీపంలో లేదు ($count)';
   }
 }

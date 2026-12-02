@@ -5021,9 +5021,9 @@
     "onDeviceModelSwitchTitle": "Konuşma modeli değiştirilsin mi?",
     "onDeviceModelSwitchMessage": "Mevcut model bu telefondan silinecek ve {model} ({size}) indirilecek.",
     "onDeviceModelSwitch": "Değiştir",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Hâlâ bağlanıyor · telefonunuzun yanına koyun",
+    "pairingDeviceTapToRetry": "Tekrar denemek için dokunun",
+    "pairingStopConnecting": "Bağlanmayı durdurun",
+    "pairingConnectedTo": "{device} cihazına bağlandı",
+    "pairingNotNearbyCount": "Yakında değil ({count})"
 }

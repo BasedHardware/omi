@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Kas vahetada kõnemudelit?",
     "onDeviceModelSwitchMessage": "Praegune mudel kustutatakse sellest telefonist ja alla laaditakse {model} ({size}).",
     "onDeviceModelSwitch": "Vaheta",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Endiselt ühendatakse · hoidke see telefoni kõrval",
+    "pairingDeviceTapToRetry": "Uuesti proovimiseks puudutage",
+    "pairingStopConnecting": "Peata ühendamine",
+    "pairingConnectedTo": "Ühendatud seadmega {device}",
+    "pairingNotNearbyCount": "Pole lähedal ({count})"
 }

@@ -16643,21 +16643,21 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onDeviceModelSwitch => 'Canvia';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Encara s\'està connectant · manteniu-lo al costat del telèfon';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Toqueu per tornar-ho a provar';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Aturar la connexió';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Connectat a $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Fora d\'abast ($count)';
   }
 }

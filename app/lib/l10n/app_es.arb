@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "¿Cambiar el modelo de voz?",
     "onDeviceModelSwitchMessage": "El modelo actual se eliminará de este teléfono y se descargará {model} ({size}).",
     "onDeviceModelSwitch": "Cambiar",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Aún conectándose · mantenlo cerca de tu teléfono",
+    "pairingDeviceTapToRetry": "Toca para intentarlo de nuevo",
+    "pairingStopConnecting": "Detener conexión",
+    "pairingConnectedTo": "Conectado a {device}",
+    "pairingNotNearbyCount": "No están cerca ({count})"
 }

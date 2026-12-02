@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Да смените ли модела за разпознаване на реч?",
     "onDeviceModelSwitchMessage": "Текущият модел ще бъде изтрит от този телефон и ще се изтегли {model} ({size}).",
     "onDeviceModelSwitch": "Смяна",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Все още се свързва · дръжте го до телефона ви",
+    "pairingDeviceTapToRetry": "Докоснете, за да опитате отново",
+    "pairingStopConnecting": "Спрете свързването",
+    "pairingConnectedTo": "Свързано с {device}",
+    "pairingNotNearbyCount": "Извън обхват ({count})"
 }

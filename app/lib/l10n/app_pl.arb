@@ -5021,9 +5021,9 @@
     "onDeviceModelSwitchTitle": "Zmienić model mowy?",
     "onDeviceModelSwitchMessage": "Obecny model zostanie usunięty z tego telefonu, a {model} ({size}) zostanie pobrany.",
     "onDeviceModelSwitch": "Zmień",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Nadal trwa łączenie · trzymaj urządzenie przy telefonie",
+    "pairingDeviceTapToRetry": "Dotknij, aby spróbować ponownie",
+    "pairingStopConnecting": "Zatrzymaj łączenie",
+    "pairingConnectedTo": "Połączono z {device}",
+    "pairingNotNearbyCount": "Nie w pobliżu ({count})"
 }

@@ -16577,21 +16577,21 @@ class AppLocalizationsId extends AppLocalizations {
   String get onDeviceModelSwitch => 'Ganti';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Masih menghubungkan · jaga agar tetap di dekat ponsel Anda';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Ketuk untuk mencoba lagi';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Hentikan penghubungan';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Terhubung ke $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Tidak di dekat ($count)';
   }
 }

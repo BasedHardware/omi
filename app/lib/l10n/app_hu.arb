@@ -5082,9 +5082,9 @@
     "onDeviceModelSwitchTitle": "Beszédmodell váltása?",
     "onDeviceModelSwitchMessage": "A jelenlegi modell törlődik erről a telefonról, és letöltődik a(z) {model} ({size}) modell.",
     "onDeviceModelSwitch": "Váltás",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Még csatlakozik · tartsd a telefonod közelében",
+    "pairingDeviceTapToRetry": "Koppints az újrapróbáláshoz",
+    "pairingStopConnecting": "Csatlakozás leállítása",
+    "pairingConnectedTo": "Csatlakoztatva: {device}",
+    "pairingNotNearbyCount": "Nincs a közelben ({count})"
 }

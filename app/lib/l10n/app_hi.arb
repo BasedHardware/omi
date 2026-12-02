@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "स्पीच मॉडल बदलें?",
     "onDeviceModelSwitchMessage": "मौजूदा मॉडल इस फ़ोन से हटा दिया जाएगा और {model} ({size}) डाउनलोड होगा।",
     "onDeviceModelSwitch": "बदलें",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "अभी भी कनेक्ट हो रहा है · इसे अपने फ़ोन के पास रखें",
+    "pairingDeviceTapToRetry": "फिर से प्रयास करने के लिए टैप करें",
+    "pairingStopConnecting": "कनेक्ट करना रोकें",
+    "pairingConnectedTo": "{device} से कनेक्ट हो गया",
+    "pairingNotNearbyCount": "पास में नहीं ({count})"
 }

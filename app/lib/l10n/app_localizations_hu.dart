@@ -16620,21 +16620,21 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onDeviceModelSwitch => 'Váltás';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Még csatlakozik · tartsd a telefonod közelében';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Koppints az újrapróbáláshoz';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Csatlakozás leállítása';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Csatlakoztatva: $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Nincs a közelben ($count)';
   }
 }

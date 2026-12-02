@@ -5028,9 +5028,9 @@
     "onDeviceModelSwitchTitle": "Skift talegenkendelsesmodel?",
     "onDeviceModelSwitchMessage": "Den nuværende model slettes fra denne telefon, og {model} ({size}) downloades.",
     "onDeviceModelSwitch": "Skift",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Tilslutter stadig · hold den tæt på telefonen",
+    "pairingDeviceTapToRetry": "Tryk for at prøve igen",
+    "pairingStopConnecting": "Stop tilslutningen",
+    "pairingConnectedTo": "Tilsluttet {device}",
+    "pairingNotNearbyCount": "Ikke i nærheden ({count})"
 }

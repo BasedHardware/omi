@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Perjungti kalbos modelį?",
     "onDeviceModelSwitchMessage": "Dabartinis modelis bus ištrintas iš šio telefono, o {model} ({size}) bus atsisiųstas.",
     "onDeviceModelSwitch": "Perjungti",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Vis jungiamasi · laikykite jį šalia telefono",
+    "pairingDeviceTapToRetry": "Palieskite, kad bandytumėte dar kartą",
+    "pairingStopConnecting": "Stabdyti jungimąsi",
+    "pairingConnectedTo": "Prijungta prie {device}",
+    "pairingNotNearbyCount": "Nėra netoliese ({count})"
 }

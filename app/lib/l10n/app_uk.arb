@@ -4986,9 +4986,9 @@
     "onDeviceModelSwitchTitle": "Змінити мовну модель?",
     "onDeviceModelSwitchMessage": "Поточну модель буде видалено з цього телефона, а {model} ({size}) завантажиться.",
     "onDeviceModelSwitch": "Змінити",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Триває підключення · тримайте пристрій поруч із телефоном",
+    "pairingDeviceTapToRetry": "Торкніться, щоб спробувати ще раз",
+    "pairingStopConnecting": "Скасувати підключення",
+    "pairingConnectedTo": "Підключено до {device}",
+    "pairingNotNearbyCount": "Немає поруч ({count})"
 }

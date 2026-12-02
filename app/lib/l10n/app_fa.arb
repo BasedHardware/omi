@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "مدل گفتار عوض شود؟",
     "onDeviceModelSwitchMessage": "مدل فعلی از این تلفن حذف می‌شود و {model} ({size}) دانلود خواهد شد.",
     "onDeviceModelSwitch": "تعویض",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید",
+    "pairingDeviceTapToRetry": "برای تلاش دوباره ضربه بزنید",
+    "pairingStopConnecting": "توقف اتصال",
+    "pairingConnectedTo": "به {device} متصل شد",
+    "pairingNotNearbyCount": "نزدیک نیست ({count})"
 }

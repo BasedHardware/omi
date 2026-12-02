@@ -16431,21 +16431,21 @@ class AppLocalizationsHe extends AppLocalizations {
   String get onDeviceModelSwitch => 'החלפה';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'עדיין מתחבר · השאר אותו ליד הטלפון שלך';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'הקש כדי לנסות שוב';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'עצור חיבור';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'מחובר אל $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'לא בסביבה ($count)';
   }
 }

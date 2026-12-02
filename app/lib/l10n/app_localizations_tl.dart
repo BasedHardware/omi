@@ -16696,21 +16696,21 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onDeviceModelSwitch => 'Palitan';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'I-tap para subukan ulit';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Itigil ang pagkonekta';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Konektado sa $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Hindi malapit ($count)';
   }
 }

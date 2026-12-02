@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "भाषण मॉडेल बदलायचे?",
     "onDeviceModelSwitchMessage": "सध्याचे मॉडेल या फोनवरून हटवले जाईल आणि {model} ({size}) डाउनलोड होईल.",
     "onDeviceModelSwitch": "बदला",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "अजून कनेक्ट होत आहे · ते तुमच्या फोनजवळ ठेवा",
+    "pairingDeviceTapToRetry": "पुन्हा प्रयत्न करण्यासाठी टॅप करा",
+    "pairingStopConnecting": "कनेक्ट होणे थांबवा",
+    "pairingConnectedTo": "{device} सह कनेक्ट झाले",
+    "pairingNotNearbyCount": "जवळ नाही ({count})"
 }

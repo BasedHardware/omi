@@ -16556,21 +16556,21 @@ class AppLocalizationsSk extends AppLocalizations {
   String get onDeviceModelSwitch => 'Prepnúť';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Stále sa pripája · držte ho pri telefóne';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Ťuknutím to skúste znova';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Zastaviť pripájanie';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Pripojené k $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Nie v blízkosti ($count)';
   }
 }

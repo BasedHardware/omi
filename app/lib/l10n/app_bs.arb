@@ -12492,9 +12492,9 @@
     "onDeviceModelSwitchTitle": "Promijeniti model za prepoznavanje govora?",
     "onDeviceModelSwitchMessage": "Trenutni model će biti izbrisan s ovog telefona, a {model} ({size}) će se preuzeti.",
     "onDeviceModelSwitch": "Promijeni",
-    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
-    "pairingDeviceTapToRetry": "Tap to try again",
-    "pairingStopConnecting": "Stop connecting",
-    "pairingConnectedTo": "Connected to {device}",
-    "pairingNotNearbyCount": "Not nearby ({count})"
+    "pairingDeviceStillConnecting": "Još se povezuje · držite ga uz telefon",
+    "pairingDeviceTapToRetry": "Dodirnite da pokušate ponovo",
+    "pairingStopConnecting": "Zaustavi povezivanje",
+    "pairingConnectedTo": "Povezano s {device}",
+    "pairingNotNearbyCount": "Nisu u blizini ({count})"
 }

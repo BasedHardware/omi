@@ -16562,21 +16562,21 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onDeviceModelSwitch => 'Chuyển';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Vẫn đang kết nối · hãy giữ thiết bị cạnh điện thoại của bạn';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Nhấn để thử lại';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Dừng kết nối';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Đã kết nối với $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Không ở gần ($count)';
   }
 }

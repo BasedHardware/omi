@@ -16550,21 +16550,21 @@ class AppLocalizationsBn extends AppLocalizations {
   String get onDeviceModelSwitch => 'বদলান';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'সংযোগ এখনও চলছে · এটি ফোনের পাশে রাখুন';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'আবার চেষ্টা করতে ট্যাপ করুন';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'সংযোগ বন্ধ করুন';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return '$device এর সাথে সংযুক্ত';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'কাছাকাছি নেই ($count)';
   }
 }

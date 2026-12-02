@@ -16566,21 +16566,21 @@ class AppLocalizationsSv extends AppLocalizations {
   String get onDeviceModelSwitch => 'Byt';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Ansluter fortfarande · håll den nära din telefon';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Tryck för att försöka igen';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Avbryt anslutningen';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Ansluten till $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Inte i närheten ($count)';
   }
 }

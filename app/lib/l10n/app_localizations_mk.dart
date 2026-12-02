@@ -16628,21 +16628,21 @@ class AppLocalizationsMk extends AppLocalizations {
   String get onDeviceModelSwitch => 'Смени';
 
   @override
-  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+  String get pairingDeviceStillConnecting => 'Сè уште се поврзува · држете го до телефонот';
 
   @override
-  String get pairingDeviceTapToRetry => 'Tap to try again';
+  String get pairingDeviceTapToRetry => 'Допрнете за повторен обид';
 
   @override
-  String get pairingStopConnecting => 'Stop connecting';
+  String get pairingStopConnecting => 'Запрете го поврзувањето';
 
   @override
   String pairingConnectedTo(String device) {
-    return 'Connected to $device';
+    return 'Поврзан со $device';
   }
 
   @override
   String pairingNotNearbyCount(int count) {
-    return 'Not nearby ($count)';
+    return 'Не е во близина ($count)';
   }
 }
