@@ -138,7 +138,8 @@ class ReliabilityExperiments {
         'usual. Packets are held until the first answer so none reaches a batch-only connection first, and the '
         'safety copies of such a stretch are not tagged with the server\'s recording row. A packet the safety '
         'copy refused is still sent. A batch session keeps journaling across screen changes. A live session '
-        'streams even with an older phone-file grant and uses the main transcript for display. Off: every packet '
+        'streams even with an older phone-file grant and uses the main transcript for display. With Auto-Sync '
+        'off or a custom transcription service nothing uploads by itself, so every packet is sent as today. Off: every packet '
         'the journal does not take is sent on the connection as well. Does nothing unless end_open_conversation '
         'is also on for the account: without it End does not close a conversation whose audio arrived only as '
         'files.',

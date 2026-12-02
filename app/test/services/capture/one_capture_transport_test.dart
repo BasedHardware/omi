@@ -67,9 +67,9 @@ void main() {
       );
 
   /// [withPreview] false is a phone that never asks for the on-phone preview (Android today).
-  Future<void> boot({bool withPreview = true}) async {
+  Future<void> boot({bool withPreview = true, Map<String, Object> prefs = const {}}) async {
     world = await CaptureReplayWorld.boot(
-        tempDir: directory, pendantCodec: BleAudioCodec.opus, initialPrefs: {'uid': 'owner'});
+        tempDir: directory, pendantCodec: BleAudioCodec.opus, initialPrefs: {'uid': 'owner', ...prefs});
     world.deviceConnection = ScriptedDeviceConnection();
     world.controller.installMobileStandardBatch(lane);
     if (withPreview) world.controller.installLivePreview(preview());
@@ -191,6 +191,17 @@ void main() {
     await packet(11);
     expect(onSocket(), isEmpty);
     expect(inSafetyCopy(), [9, 11]);
+  });
+
+  test('Auto-Sync off: nothing uploads by itself, so a batch-only connection still gets every packet', () async {
+    await boot(withPreview: false, prefs: {'autoSyncOfflineRecordings': false});
+    await server(_status('ready', grant: true, batchOnly: true));
+    expect(world.controller.withholdsSocketAudioForTesting, isFalse);
+    await packet(1);
+    await packet(2);
+    expect(onSocket(), [1, 2]);
+    expect(inSafetyCopy(), [1, 2]);
+    expect(published, isEmpty, reason: 'the phone-file journal does not take audio it would never upload');
   });
 
   test('off: the same declined packets are also sent on the connection', () async {

@@ -41,8 +41,14 @@ extension _CaptureOneTransport on CaptureController {
       ReliabilityExperiments.enabled('one_capture_transport') &&
       ReliabilityExperiments.enabled('end_open_conversation');
 
-  /// Pendant audio stays off the current socket (experiment on, and the server keeps it only for batch).
-  bool get _withholdsSocketAudio => _oneCaptureTransport && _socketMode.batchOnly;
+  /// A withheld packet reaches the server only when the phone uploads its files by itself. With
+  /// Auto-Sync off, or audio kept for the user's own transcription service, nothing uploads, so the
+  /// connection stays the transport.
+  bool get _uploadsByItself => _preferences.autoSyncOfflineRecordings && !_preferences.useCustomStt;
+
+  /// Pendant audio stays off the current socket (experiment on, the server keeps it only for batch,
+  /// and the upload that carries it instead is running).
+  bool get _withholdsSocketAudio => _oneCaptureTransport && _socketMode.batchOnly && _uploadsByItself;
 
   // Null keeps legacy visibility routing. An unknown connection must wait for its own grant and mode.
   bool? get _journalBatchOnly => _oneCaptureTransport ? (_socketMode.known && _socketMode.batchOnly) : null;
