@@ -24,6 +24,11 @@ delay. It waited the lock delay (5 minutes).
   the pass's 32-document and 10-second allowance) is issued for a late-landed file through the 10-minute wait instead
   of the 5-minute one, so it can run in more passes: one more query at a one-seed page and at a 32-row page in the
   full-page test. An owner off the allowlist issues exactly the queries it did before.
+- **The wider lookup defers only a late stretch.** The loader judges each file by its own capture end; the plan
+  judges the whole stretch. A file that only the window makes a seed (no stored wait, past the lock delay after its
+  landing) is looked up in clusters of its own, after main's seeds, and its marker (`outline.SIBLING_BY_WINDOW`)
+  defers the stretch only when the whole stretch is late. A stretch too fresh for the window is planned as on main,
+  and main's own deferrals (a stored wait, a landing under the lock delay ago) are unchanged.
 
 Which stretches are eligible, the stored `v3_settle_until` deadline, the settlement wake and the retry are #26771's.
 A held stretch is left out whole and planned whole, so the change cannot cut a recording: it only moves when the hold
@@ -80,7 +85,9 @@ Ships with the backend release, for allowlisted owners only. Rollback is a rever
   pass that plans after the deadline (no stale card, one card at the moved deadline), the pre-read clock reaching both
   loaders, missing and unreadable landing stamps (main's plan, the fallback counted, a stored wait kept), landings on
   both sides of the late-landing rule in the plan and the loader, a full pending page at 1 and 32 rows for a listed
-  and an unlisted owner (query sequence), owners off the allowlist (main's plan), and the concurrent finished card
+  and an unlisted owner (query sequence), a full page whose stretch is too fresh for the window with a sibling past
+  the page (published at once, as on main; a stored wait still defers), owners off the allowlist (main's plan), and
+  the concurrent finished card
   (11 cards on #26927, one late card now).
 - `tests/unit/test_conversations_v3_settle_older.py` replays #26771's hold mechanics with the window pinned to the lock
   delay.

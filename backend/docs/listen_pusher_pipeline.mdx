@@ -260,6 +260,10 @@ pass takes before it reads its recordings, so a file landing while the pass runs
 released on the deadline it just moved. On a full pending page the loader's off-page sibling
 query (16 documents a query, 32 documents and 10 seconds a pass, unchanged) is issued for a
 late-landed file through that same wait, so it can run in more passes than under the lock delay.
+The loader judges each file by its own capture end and the plan judges the whole stretch, so a
+sibling found only through that wider wait (no stored deadline, past the lock delay after the
+file's landing) defers a stretch only when the whole stretch waits the window; a stretch too
+fresh for it is planned as before.
 Only when the held
 stretch is planned moves, never its boundaries. Every other capture keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
 once the stretch is planned), and the builder is woken at it by a Cloud Task with payload

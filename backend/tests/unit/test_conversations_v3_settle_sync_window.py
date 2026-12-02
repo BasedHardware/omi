@@ -282,16 +282,121 @@ def test_a_full_page_runs_the_sibling_query_through_the_window_for_a_listed_owne
             UID, pending_limit=pending_limit, firestore_client=client, settle_now=at(5461 + 450)
         )
         assert len(recordings) == pending_limit and 'z-f1' not in recordings
-        return client.calls, bool(recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING))
+        return client.calls, recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING)
 
     listed, waits = load('*')
     five_minute_wait, waited = load('*', window=LOCK)
     unlisted, unlisted_waits = load('')
-    assert waits and not waited and not unlisted_waits
+    assert waits == outline.SIBLING_BY_WINDOW and not waited and not unlisted_waits
     (extra,) = [call for call in listed if call not in five_minute_wait]
     assert sibling_query(SimpleNamespace(filters=extra[0])) and extra[1] == store.SIBLING_PAGE == 16
     assert len(listed) == len(five_minute_wait) + 1 and [c for c in listed if c != extra] == five_minute_wait
     assert unlisted == five_minute_wait
+
+
+def test_a_seed_by_the_window_alone_clusters_apart_from_mains_seeds():
+    # Main's seeds (a stored wait, or a late landing under the lock delay ago) keep main's clusters, first in the
+    # pass's shared read budget. A file only the window seeds is looked up on its own and marked as such.
+    stored = synced('f1', at(0), 120, at(2712), recorded_end=at(118), **{policy.SETTLE_UNTIL_FIELD: at(3312)})
+    fresh = synced('f2', at(120), 120, at(2900), recorded_end=at(238))
+    by_window = synced('f3', at(240), 120, at(2750), recorded_end=at(358))
+    rows = {row['id']: row for row in (by_window, fresh, stored)}
+    clusters = store._held_sync_clusters(rows, at(3100), LOCK, LOCK)
+    assert [(flag, [row['id'] for row in members]) for flag, _, _, _, members in clusters] == [
+        (False, ['f1', 'f2']),
+        (True, ['f3']),
+    ]
+
+
+@pytest.mark.parametrize(
+    'landed, mark, silence, held_until',
+    [
+        # Landed 282 s after its speech: not late, its lock delay ended at +700 s. Only main's marker defers it.
+        (400, None, False, None),
+        (400, outline.SIBLING_BY_WINDOW, False, None),
+        (400, True, False, 700),
+        # Landed 300 s after its speech: late. Recorded silence after it would release it; either marker keeps it.
+        (418, None, True, None),
+        (418, outline.SIBLING_BY_WINDOW, True, 1018),
+        (418, True, True, 1018),
+    ],
+)
+def test_a_sibling_found_through_the_window_defers_only_a_late_stretch(landed, mark, silence, held_until):
+    first = synced('f1', at(0), 120, at(landed), recorded_end=at(118))
+    if mark:
+        first[outline.UNLOADED_PENDING_SIBLING] = mark
+    members = [first, talk('live', at(755), 90, at(850), status='in_progress')]
+    if silence:
+        quiet = {'record_lane_owner': 'batch_live_v1', 'record_projection_revision': 1, 'transcript_segments': []}
+        members.append(talk('silence', at(120), 320, at(landed), recorded_end=at(440), **quiet))
+    kept = outline.stretches(
+        members, at(850), lock_delay=LOCK, silence_gap=LOCK, settle_on_landing=True, settle_older=True
+    )
+    assert ('f1' not in set().union(*map(outline.group_rids, kept))) is (held_until is not None)
+    assert first.get(outline.SETTLE_UNTIL) == (at(held_until) if held_until else None)
+
+
+async def full_page_pass(strict, monkeypatch, rows, now):
+    """A live pass at ``now`` over a full 32-row pending page: the product's loader reads the fixture's rows (the
+    page, the sibling lookup), then the real plan and commit run on them."""
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    configure_loader(monkeypatch)
+    fill = [
+        talk(f'fill-{i:02d}', at(-200000 + i * 2000), 60, at(-190000 + i), client_device_id=OTHER_DEVICE)
+        for i in range(32 - len(rows) + 1)  # the last of ``rows`` is the sibling past the page
+    ]
+    for row in (*fill, *rows):
+        put(strict, row)
+    product_load = store.load
+
+    def loader(uid, **kwargs):
+        documents = {'/' + '/'.join(p): row for p, row in strict.rows.items() if len(p) == 4}
+        clock = {'settle_now': kwargs['settle_now']} if 'settle_now' in kwargs else {}
+        loaded = product_load(uid, pending_limit=32, firestore_client=MemoryQuery(documents), **clock)
+        assert len(loaded[0]) == 32 and rows[-1]['id'] not in loaded[0]
+        return loaded
+
+    assert await reconcile_at(strict, monkeypatch, at(now), loader=loader) == 'committed'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('shape', ['two_files', 'no_capture_end'])
+async def test_a_full_page_does_not_hold_a_stretch_too_fresh_for_the_window(strict, monkeypatch, shape):
+    # The loader judges each file by its own capture end, the plan by the whole stretch. A file that is late on its
+    # own, in a stretch that is not, was a seed through the window: its off-page sibling then deferred a stretch main
+    # publishes at once, and the stored deadline kept deferring it for 15 more minutes.
+    if shape == 'two_files':
+        # F1 lands 322 s after its own speech, but the stretch's last landing (F2, +500 s) is 262 s after its end.
+        files = [
+            synced('f1', at(0), 120, at(440), recorded_end=at(118)),
+            synced('f2', at(120), 120, at(500), recorded_end=at(238)),
+        ]
+        newer, sibling, now, end = talk('live', at(560), 90, at(660)), synced('z-f3', at(240), 120, at(890)), 900, 238
+    else:
+        # No capture end is stored: the loader counts from the capture start, the plan from the speech end (+118 s).
+        files = [synced('f1', at(0), 120, at(400), finished_at=at(400))]
+        newer, sibling, now, end = talk('live', at(500), 90, at(600)), synced('z-f2', at(120), 120, at(840)), 850, 118
+    await full_page_pass(strict, monkeypatch, [*files, newer, sibling], now)
+    (card,) = cards(strict, 'f1')
+    assert card['started_at'] == at(0) and card['finished_at'] == at(end)
+    assert sorted(card['v3_recording_ids']) == [row['id'] for row in files]
+    assert all(policy.SETTLE_UNTIL_FIELD not in strict.rows[path(row['id'])] for row in files)
+
+
+@pytest.mark.asyncio
+async def test_a_full_page_keeps_mains_wait_for_a_sibling_of_a_stored_hold(strict, monkeypatch):
+    # Main's deferral is untouched: the same too-fresh stretch, already holding a stored wait, still waits for the
+    # sibling past the page.
+    hold = {policy.SETTLE_UNTIL_FIELD: at(800)}
+    files = [
+        synced('f1', at(0), 120, at(440), recorded_end=at(118), **hold),
+        synced('f2', at(120), 120, at(500), recorded_end=at(238), **hold),
+    ]
+    newer, sibling = talk('live', at(560), 90, at(660)), synced('z-f3', at(240), 120, at(890))
+    await full_page_pass(strict, monkeypatch, [*files, newer, sibling], 900)
+    assert not cards(strict, 'f1')
+    assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == at(800)
 
 
 @pytest.mark.asyncio

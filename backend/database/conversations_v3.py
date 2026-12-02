@@ -87,6 +87,7 @@ from utils.sync import capture_end
 from utils.conversations.v3.outline import (
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
+    SIBLING_BY_WINDOW,
     UNLOADED_PENDING_SIBLING,
     capture_span_without_transcript,
     device_sync_landing,
@@ -927,7 +928,7 @@ def _hold_for_pending_siblings(
     if budget.deadline is None:
         budget.deadline = time.monotonic() + SIBLING_SECONDS
     try:
-        for device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+        for by_window, device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
             left, right = shifted(c_start, -margin), shifted(c_end, margin)
             if left is None or right is None:
                 continue  # a window it cannot place: no lookup, main's plan
@@ -950,7 +951,7 @@ def _hold_for_pending_siblings(
                 is True
             ):
                 for row in members:
-                    row[UNLOADED_PENDING_SIBLING] = True
+                    row[UNLOADED_PENDING_SIBLING] = SIBLING_BY_WINDOW if by_window else True
     except Exception as error:  # an optional lookup: the pass goes on with main's plan
         budget.failed, budget.left = True, 0
         logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
@@ -958,7 +959,7 @@ def _hold_for_pending_siblings(
 
 
 def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
-    """The held device-sync seeds on the page, clustered per device by capture time: ``(device, start, end, rows)``."""
+    """The held device-sync seeds on the page, clustered by capture time: ``(by_window, device, start, end, rows)``."""
     seeds = []
     for row in recordings.values():
         device = row.get('client_device_id')
@@ -968,15 +969,18 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         if start is None or end is None:
             continue
         due, late = settle_older_due([row], end, lock_delay)  # the plan's rule: a late landing waits the sync window
-        if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (late and due is not None and now < due):
-            seeds.append((device, start, end, row))
+        stored = instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None
+        if stored or (late and due is not None and now < due):
+            # ``by_window``: no stored wait and past main's lock delay after its landing, so a seed by the window alone.
+            by_window = not stored and now >= due - policy.settle_older_wait(lock_delay) + lock_delay
+            seeds.append((by_window, device, start, end, row))
     clusters = []
-    for device, start, end, row in sorted(seeds, key=lambda seed: (seed[0], seed[1], seed[3]['id'])):
-        # Joined as grouping joins speech: a gap strictly below the silence gap.
-        if clusters and clusters[-1][0] == device and start - clusters[-1][2] < silence_gap:
-            clusters[-1] = (device, clusters[-1][1], max(clusters[-1][2], end), [*clusters[-1][3], row])
+    for by_window, device, start, end, row in sorted(seeds, key=lambda seed: (*seed[:3], seed[4]['id'])):
+        # Joined as grouping joins speech: a gap strictly below the silence gap. Main's seeds first, among themselves.
+        if clusters and clusters[-1][:2] == (by_window, device) and start - clusters[-1][3] < silence_gap:
+            clusters[-1] = (by_window, device, clusters[-1][2], max(clusters[-1][3], end), [*clusters[-1][4], row])
         else:
-            clusters.append((device, start, end, [row]))
+            clusters.append((by_window, device, start, end, [row]))
     return clusters
 
 

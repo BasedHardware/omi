@@ -186,8 +186,11 @@ SETTLE_UNTIL = '_v3_settle_until'
 # Set by ``_settle_older`` on the sources of a stretch whose landing stamp is stored but unreadable: no sync window
 # applies and the stretch keeps main's plan; the pass counts the fallback (``service.reconcile``).
 SETTLE_LANDING_UNREADABLE = '_v3_settle_landing_unreadable'
-# Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass.
+# Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass. Its value
+# is SIBLING_BY_WINDOW when only the sync window made the source a seed (no stored wait, past main's lock delay after
+# its landing): that defers a stretch only when the whole stretch waits the window (``_settle_older``).
 UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
+SIBLING_BY_WINDOW = 'window'
 # Set only on the cutting recording: the source IDs whose landing can release the hold.
 HELD_TRANSCRIPTS = '_v3_held_transcripts'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
@@ -817,8 +820,9 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
     decision when the newer speech leaves the loaded page. A stretch with a pending sibling the loader could not
     load (UNLOADED_PENDING_SIBLING) also waits, bounded by ``policy.TRANSCRIPT_WAIT``, so a saturated page boundary
-    cannot split it. Any other stretch (a live or batch capture, another device's newer speech, a placed, shared,
-    manually ended or capped one) is planned as before.
+    cannot split it; a sibling found only through the sync window (SIBLING_BY_WINDOW) counts for a late stretch alone.
+    Any other stretch (a live or batch capture, another device's newer speech, a placed, shared, manually ended or
+    capped one) is planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -867,7 +871,8 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         if (
             sibling_wait is not None
             and now < sibling_wait
-            and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
+            # The loader judges each file by its own capture end; the window is the whole stretch's to wait.
+            and any(mark is True or (mark and late) for mark in (row.get(UNLOADED_PENDING_SIBLING) for row in rows))
         ):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
