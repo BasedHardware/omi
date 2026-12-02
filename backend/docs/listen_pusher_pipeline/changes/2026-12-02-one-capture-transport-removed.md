@@ -30,3 +30,13 @@ and `live_words_cascade` are unchanged.
 TestFlight 1.0.603 (builds 1671 to 1682) contains the app half. It acts only when `GET /v1/flags`
 reports `one_capture_transport` on, and the store reports it off or not at all, so those builds stream as
 before. They read `server_batch_only` on `mobile_batch_admission` as optional; absent is "not said".
+
+## Evidence
+
+- Incident and flag history: https://github.com/BasedHardware/omi/issues/27127
+- Removal: https://github.com/BasedHardware/omi/pull/27130
+- Tests that pin the remaining behaviour: `backend/tests/unit/test_local_preview_lane.py`,
+  `backend/tests/unit/test_mobile_standard_batch.py`, `app/test/services/live_preview/`,
+  `app/test/services/capture/`.
+- Prod check after the rule went inactive (Dec 2 22:49 UTC): the affected account's recording rows carried
+  `server_batch_audio_received=True` again within 71 s of its deny, and conversations were written from them.

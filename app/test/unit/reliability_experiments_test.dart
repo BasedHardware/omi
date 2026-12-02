@@ -25,7 +25,7 @@ void main() {
   Future<void> writeSelection(String text) =>
       File('${dir.path}/${ReliabilityExperiments.fileName}').writeAsString(text);
 
-  test('the fifteen app experiments are registered with a description', () {
+  test('the sixteen app experiments are registered with a description', () {
     expect(ReliabilityExperiments.registered.keys, {
       'receipt_long_poll',
       'receipt_finished_note',
