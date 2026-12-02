@@ -347,8 +347,23 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     OmiFeedback.info(context, context.l10n.disconnected);
   }
 
-  /// The Connect page: every device set up for this app, nearby first, and Pair a New Device.
-  Future<void> _openConnect() => routeToPage(context, ConnectDevicePage(onConnected: _leaveConnect));
+  /// The Connect page: every device set up for this app, nearby first, and Pair a New Device. Back
+  /// here, the (possibly different) device's info and its LED and mic controls are read again.
+  Future<void> _openConnect() async {
+    await routeToPage(context, ConnectDevicePage(onConnected: _leaveConnect));
+    if (!mounted) return;
+    final provider = context.read<DeviceProvider>();
+    if (!provider.isConnected) return;
+    setState(() {
+      _hasDimmingFeature = null;
+      _hasMicGainFeature = null;
+      _isDimRatioLoaded = false;
+      _isMicGainLoaded = false;
+    });
+    await provider.getDeviceInfo(forceRefresh: true);
+    if (!mounted) return;
+    await _loadDeviceFeatures();
+  }
 
   void _leaveConnect() {
     if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();

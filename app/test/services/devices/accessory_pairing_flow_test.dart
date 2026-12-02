@@ -341,6 +341,32 @@ void main() {
       expect(flow.phase, AccessoryPairingPhase.idle);
     });
 
+    test('a stopped attempt finishing late does not cancel the next connect\'s slow notice', () async {
+      final first = Completer<bool>();
+      final second = Completer<bool>();
+      var calls = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => _picked('NEW'),
+        connect: (_) => calls++ == 0 ? first.future : second.future,
+        stop: (_) async {},
+        devices: () async => [_device('ONE'), _device('TWO')],
+        nearby: (_) async => const {},
+        slowAfter: const Duration(milliseconds: 20),
+      );
+      await flow.start();
+      unawaited(flow.connectChoice(_device('ONE')));
+      await flow.chooseDifferent();
+      unawaited(flow.connectChoice(_device('TWO')));
+      first.complete(false);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(flow.phase, AccessoryPairingPhase.connecting);
+      expect(flow.slow, isTrue);
+      second.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(flow.phase, AccessoryPairingPhase.connected);
+    });
+
     test('pairing a new device first gives back a fresh pick that failed', () async {
       final released = <String>[];
       var picks = 0;

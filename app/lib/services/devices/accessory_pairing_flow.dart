@@ -354,8 +354,9 @@ class AccessoryPairingFlow extends ChangeNotifier {
     } catch (_) {
       connected = false;
     }
-    _slowTimer?.cancel();
+    // A stopped attempt ends here: the timer may already belong to the next one.
     if (_disposed || attempt != _attempt) return;
+    _slowTimer?.cancel();
     if (_switching) {
       _switching = false;
       if (!connected) {
