@@ -16207,6 +16207,44 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Your devices';
+
+  @override
+  String get pairingYourDevicesHint => 'Tap the device you want to connect.';
+
+  @override
+  String get pairingDeviceNearby => 'Nearby';
+
+  @override
+  String get pairingDeviceNotNearby => 'Not nearby';
+
+  @override
+  String get pairingDeviceChecking => 'Checking…';
+
+  @override
+  String get pairingDeviceCurrent => 'Current device';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Couldn\'t connect';
+
+  @override
+  String get pairingDeviceOptions => 'Device options';
+
+  @override
+  String get pairingRemoveDevice => 'Remove From Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Couldn\'t remove this device. Try again, or remove it in Settings > Omi > Accessories.';
+
+  @override
+  String get pairingPairNewDevice => 'Pair a New Device';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.';
+
+  @override
   String get voiceSetupTitle => 'Teach Omi to recognize voices';
 
   @override

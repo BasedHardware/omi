@@ -16226,6 +16226,44 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Vaše zariadenia';
+
+  @override
+  String get pairingYourDevicesHint => 'Klepnite na zariadenie, ktoré chcete pripojiť.';
+
+  @override
+  String get pairingDeviceNearby => 'Nablízku';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nie je nablízku';
+
+  @override
+  String get pairingDeviceChecking => 'Kontroluje sa…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuálne zariadenie';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nepodarilo sa pripojiť';
+
+  @override
+  String get pairingDeviceOptions => 'Možnosti zariadenia';
+
+  @override
+  String get pairingRemoveDevice => 'Odstrániť z Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Toto zariadenie sa nepodarilo odstrániť. Skúste to znova alebo ho odstráňte v Nastaveniach > Omi > Príslušenstvo.';
+
+  @override
+  String get pairingPairNewDevice => 'Spárovať nové zariadenie';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nie je v zozname? Zapnite ho, podržte ho blízko telefónu a potom ho spárujte ako nové zariadenie.';
+
+  @override
   String get voiceSetupTitle => 'Naučte Omi rozpoznávať hlasy';
 
   @override

@@ -16240,6 +16240,44 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Cihazlarınız';
+
+  @override
+  String get pairingYourDevicesHint => 'Bağlamak istediğiniz cihaza dokunun.';
+
+  @override
+  String get pairingDeviceNearby => 'Yakında';
+
+  @override
+  String get pairingDeviceNotNearby => 'Yakında değil';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrol ediliyor…';
+
+  @override
+  String get pairingDeviceCurrent => 'Mevcut cihaz';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Bağlanamadı';
+
+  @override
+  String get pairingDeviceOptions => 'Cihaz seçenekleri';
+
+  @override
+  String get pairingRemoveDevice => 'Omi\'den Kaldır';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Bu cihaz kaldırılamadı. Tekrar deneyin veya Ayarlar > Omi > Aksesuarlar bölümünden kaldırın.';
+
+  @override
+  String get pairingPairNewDevice => 'Yeni Cihaz Eşleştir';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin.';
+
+  @override
   String get voiceSetupTitle => 'Omi’ye sesleri tanımayı öğretin';
 
   @override

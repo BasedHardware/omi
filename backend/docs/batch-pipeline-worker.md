@@ -364,7 +364,7 @@ the replacement had 3h fixture mean/max 4.34/5 with zero hot minutes and 24h
 mean/max 6.37/15 with zero starvation and backlog dominance. The historical
 current-volume step model had a worst wait of 3.35 minutes and caught up in
 10 minutes. The 3h fixture has mean/max 6.0/6 at the earlier 6/16 bounds and
-12.0/12 at the production 12/12 bounds, with zero hot minutes. These are fixture/model results, not production throughput or
+12.0/12 at the production floor of 12 with either ceiling (12, or the target 24), with zero hot minutes. These are fixture/model results, not production throughput or
 p95 qualification. The [search frontier](batch-pipeline-hpa-frontier.md) records
 the grid, rejected candidates, model limitations, and reproducible command.
 
@@ -375,11 +375,11 @@ volume, watch one shed cycle plus 24h, and decide capacity before streaming
 retirement raises batch volume. Keep the 1800s stabilization and one pod per
 600s stockout policy; the older replay does not faithfully enforce that period.
 The chain metric and adapter stay unchanged. Kill switch: restore targets
-32/0.5 with the same min 12/max 12 and downscale policy, or roll back the Helm
+32/0.5 with the same floor of 12, the same ceiling (target 24; 12 until applied) and downscale policy, or roll back the Helm
 release after checking its saved values/image. No new environment setting.
 
 For this HPA retune's regression, the lead restores targets 32/0.5 with the HPA
-on, min 12/max 12 and the existing downscale policy. For a separate whole-worker
+on, the floor of 12, the ceiling unchanged (target 24; 12 until applied) and the existing downscale policy. For a separate whole-worker
 qualification failure, the lead restores the privately captured known-good
 image/runtime bindings while preserving the production floor of twelve Ready
 on-demand workers. Capture release values/manifest before either operation;

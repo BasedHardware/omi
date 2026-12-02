@@ -16232,6 +16232,44 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Thiết bị của bạn';
+
+  @override
+  String get pairingYourDevicesHint => 'Chạm vào thiết bị bạn muốn kết nối.';
+
+  @override
+  String get pairingDeviceNearby => 'Ở gần';
+
+  @override
+  String get pairingDeviceNotNearby => 'Không ở gần';
+
+  @override
+  String get pairingDeviceChecking => 'Đang kiểm tra…';
+
+  @override
+  String get pairingDeviceCurrent => 'Thiết bị hiện tại';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Không thể kết nối';
+
+  @override
+  String get pairingDeviceOptions => 'Tùy chọn thiết bị';
+
+  @override
+  String get pairingRemoveDevice => 'Gỡ khỏi Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Không thể gỡ thiết bị này. Hãy thử lại hoặc gỡ thiết bị trong Cài đặt > Omi > Phụ kiện.';
+
+  @override
+  String get pairingPairNewDevice => 'Ghép nối thiết bị mới';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.';
+
+  @override
   String get voiceSetupTitle => 'Dạy Omi nhận biết giọng nói';
 
   @override

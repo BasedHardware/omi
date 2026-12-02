@@ -16264,6 +16264,44 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Seus dispositivos';
+
+  @override
+  String get pairingYourDevicesHint => 'Toque no dispositivo que você quer conectar.';
+
+  @override
+  String get pairingDeviceNearby => 'Perto';
+
+  @override
+  String get pairingDeviceNotNearby => 'Não está por perto';
+
+  @override
+  String get pairingDeviceChecking => 'Verificando…';
+
+  @override
+  String get pairingDeviceCurrent => 'Dispositivo atual';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Não foi possível conectar';
+
+  @override
+  String get pairingDeviceOptions => 'Opções do dispositivo';
+
+  @override
+  String get pairingRemoveDevice => 'Remover do Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Não foi possível remover este dispositivo. Tente novamente ou remova-o em Configurações > Omi > Acessórios.';
+
+  @override
+  String get pairingPairNewDevice => 'Emparelhar novo dispositivo';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Não está na lista? Ligue-o, mantenha-o perto do celular e emparelhe-o como um novo dispositivo.';
+
+  @override
   String get voiceSetupTitle => 'Ensine a Omi a reconhecer vozes';
 
   @override

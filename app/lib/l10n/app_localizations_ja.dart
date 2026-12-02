@@ -15982,6 +15982,42 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'お使いのデバイス';
+
+  @override
+  String get pairingYourDevicesHint => '接続するデバイスをタップしてください。';
+
+  @override
+  String get pairingDeviceNearby => '近くにあります';
+
+  @override
+  String get pairingDeviceNotNearby => '近くにありません';
+
+  @override
+  String get pairingDeviceChecking => '確認中…';
+
+  @override
+  String get pairingDeviceCurrent => '現在のデバイス';
+
+  @override
+  String get pairingDeviceCouldNotConnect => '接続できませんでした';
+
+  @override
+  String get pairingDeviceOptions => 'デバイスのオプション';
+
+  @override
+  String get pairingRemoveDevice => 'Omiから削除';
+
+  @override
+  String get pairingRemoveDeviceFailed => 'このデバイスを削除できませんでした。もう一度お試しいただくか、「設定」>「Omi」>「アクセサリ」から削除してください。';
+
+  @override
+  String get pairingPairNewDevice => '新しいデバイスをペアリング';
+
+  @override
+  String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
+
+  @override
   String get voiceSetupTitle => 'Omiに声を覚えさせる';
 
   @override

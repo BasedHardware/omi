@@ -16234,6 +16234,44 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'तुमची डिव्हाइस';
+
+  @override
+  String get pairingYourDevicesHint => 'कनेक्ट करायचे डिव्हाइस टॅप करा.';
+
+  @override
+  String get pairingDeviceNearby => 'जवळपास';
+
+  @override
+  String get pairingDeviceNotNearby => 'जवळपास नाही';
+
+  @override
+  String get pairingDeviceChecking => 'तपासत आहे…';
+
+  @override
+  String get pairingDeviceCurrent => 'सध्याचे डिव्हाइस';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'कनेक्ट होऊ शकले नाही';
+
+  @override
+  String get pairingDeviceOptions => 'डिव्हाइसचे पर्याय';
+
+  @override
+  String get pairingRemoveDevice => 'Omi मधून काढा';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'हे डिव्हाइस काढता आले नाही. पुन्हा प्रयत्न करा किंवा सेटिंग्ज > Omi > अ‍ॅक्सेसरीज मधून काढा.';
+
+  @override
+  String get pairingPairNewDevice => 'नवीन डिव्हाइस पेअर करा';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा.';
+
+  @override
   String get voiceSetupTitle => 'आवाज ओळखण्यासाठी Omi ला शिकवा';
 
   @override

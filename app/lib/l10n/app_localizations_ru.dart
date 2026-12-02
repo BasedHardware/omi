@@ -16283,6 +16283,44 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Ваши устройства';
+
+  @override
+  String get pairingYourDevicesHint => 'Нажмите на устройство, которое хотите подключить.';
+
+  @override
+  String get pairingDeviceNearby => 'Рядом';
+
+  @override
+  String get pairingDeviceNotNearby => 'Не рядом';
+
+  @override
+  String get pairingDeviceChecking => 'Проверка…';
+
+  @override
+  String get pairingDeviceCurrent => 'Текущее устройство';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Не удалось подключиться';
+
+  @override
+  String get pairingDeviceOptions => 'Параметры устройства';
+
+  @override
+  String get pairingRemoveDevice => 'Удалить из Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Не удалось удалить это устройство. Попробуйте ещё раз или удалите его в разделе «Настройки» > Omi > «Аксессуары».';
+
+  @override
+  String get pairingPairNewDevice => 'Подключить новое устройство';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство.';
+
+  @override
   String get voiceSetupTitle => 'Научите Omi распознавать голоса';
 
   @override

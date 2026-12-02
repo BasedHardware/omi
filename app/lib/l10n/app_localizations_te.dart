@@ -16293,6 +16293,43 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'మీ పరికరాలు';
+
+  @override
+  String get pairingYourDevicesHint => 'కనెక్ట్ చేయాలనుకునే పరికరాన్ని నొక్కండి.';
+
+  @override
+  String get pairingDeviceNearby => 'దగ్గరలో ఉంది';
+
+  @override
+  String get pairingDeviceNotNearby => 'దగ్గరలో లేదు';
+
+  @override
+  String get pairingDeviceChecking => 'తనిఖీ చేస్తోంది…';
+
+  @override
+  String get pairingDeviceCurrent => 'ప్రస్తుత పరికరం';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'కనెక్ట్ కాలేదు';
+
+  @override
+  String get pairingDeviceOptions => 'పరికర ఎంపికలు';
+
+  @override
+  String get pairingRemoveDevice => 'Omi నుంచి తీసివేయండి';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'ఈ పరికరాన్ని తీసివేయడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి లేదా సెట్టింగ్‌లు > Omi > యాక్సెసరీస్‌లో తీసివేయండి.';
+
+  @override
+  String get pairingPairNewDevice => 'కొత్త పరికరాన్ని జత చేయండి';
+
+  @override
+  String get pairingNewDeviceHint => 'జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర ఉంచి, కొత్త పరికరంగా జత చేయండి.';
+
+  @override
   String get voiceSetupTitle => 'Omiకి స్వరాలను గుర్తించడం నేర్పండి';
 
   @override

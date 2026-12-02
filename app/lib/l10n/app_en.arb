@@ -20000,6 +20000,54 @@
             }
         }
     },
+    "pairingYourDevices": "Your devices",
+    "@pairingYourDevices": {
+        "description": "Connect page: heading over the list of devices already set up for this app"
+    },
+    "pairingYourDevicesHint": "Tap the device you want to connect.",
+    "@pairingYourDevicesHint": {
+        "description": "Connect page: line under 'Your devices'"
+    },
+    "pairingDeviceNearby": "Nearby",
+    "@pairingDeviceNearby": {
+        "description": "Connect page device row: the device is close to the phone right now"
+    },
+    "pairingDeviceNotNearby": "Not nearby",
+    "@pairingDeviceNotNearby": {
+        "description": "Connect page device row: the device was not found close to the phone"
+    },
+    "pairingDeviceChecking": "Checking…",
+    "@pairingDeviceChecking": {
+        "description": "Connect page device row: still checking whether the device is nearby"
+    },
+    "pairingDeviceCurrent": "Current device",
+    "@pairingDeviceCurrent": {
+        "description": "Connect page device row: this is the device the app is set to use"
+    },
+    "pairingDeviceCouldNotConnect": "Couldn't connect",
+    "@pairingDeviceCouldNotConnect": {
+        "description": "Connect page device row: the last connection attempt to this device failed"
+    },
+    "pairingDeviceOptions": "Device options",
+    "@pairingDeviceOptions": {
+        "description": "Accessibility label for the more button on a device row"
+    },
+    "pairingRemoveDevice": "Remove From Omi",
+    "@pairingRemoveDevice": {
+        "description": "Menu action (Title Case verb): remove this device from the app's accessories"
+    },
+    "pairingRemoveDeviceFailed": "Couldn't remove this device. Try again, or remove it in Settings > Omi > Accessories.",
+    "@pairingRemoveDeviceFailed": {
+        "description": "Error toast when removing a device fails"
+    },
+    "pairingPairNewDevice": "Pair a New Device",
+    "@pairingPairNewDevice": {
+        "description": "Button: open Apple's accessory picker for a device not set up yet"
+    },
+    "pairingNewDeviceHint": "Not listed? Turn it on, hold it close to your phone, then pair it as a new device.",
+    "@pairingNewDeviceHint": {
+        "description": "Connect page: hint under the Pair a New Device button"
+    },
     "voiceSetupTitle": "Teach Omi to recognize voices",
     "@voiceSetupTitle": {
         "description": "People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing"

@@ -16355,6 +16355,44 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Deine Geräte';
+
+  @override
+  String get pairingYourDevicesHint => 'Tippe auf das Gerät, das du verbinden möchtest.';
+
+  @override
+  String get pairingDeviceNearby => 'In der Nähe';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nicht in der Nähe';
+
+  @override
+  String get pairingDeviceChecking => 'Wird überprüft…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuelles Gerät';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Verbindung fehlgeschlagen';
+
+  @override
+  String get pairingDeviceOptions => 'Geräteoptionen';
+
+  @override
+  String get pairingRemoveDevice => 'Aus Omi entfernen';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Dieses Gerät konnte nicht entfernt werden. Versuche es erneut oder entferne es unter Einstellungen > Omi > Zubehör.';
+
+  @override
+  String get pairingPairNewDevice => 'Neues Gerät koppeln';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nicht aufgelistet? Schalte es ein, halte es in die Nähe deines Smartphones und kopple es dann als neues Gerät.';
+
+  @override
   String get voiceSetupTitle => 'Bring Omi bei, Stimmen zu erkennen';
 
   @override

@@ -19,10 +19,15 @@ enum FirmwareUpdateCheck {
   releaseUnavailable,
   firmwareTooOld,
   appUpdateRequired,
-  currentVersionUnknown
+  currentVersionUnknown,
 }
 
 class DeviceUtils {
+  static final _shortIdOmiName = RegExp(r'^Omi [0-9A-F]{4}$');
+
+  /// Stock CV1 broadcast names from legacy and short-ID firmware.
+  static bool isDefaultOmiName(String? name) => name == 'Omi' || (name != null && _shortIdOmiName.hasMatch(name));
+
   /// The firmware lookup's answer when the server offers this device nothing newer: it is on the newest
   /// firmware it supports (the latest release, or as far as its bootloader allows).
   static const Map<String, dynamic> firmwareNoNewer = {'no_newer_firmware': true};
@@ -300,6 +305,9 @@ class DeviceUtils {
         return Assets.images.neoOne.path;
       }
     }
+
+    // Hardware suffixes such as BEEF can contain another device's name.
+    if (isDefaultOmiName(deviceName)) return Assets.images.omiWithoutRope.path;
 
     // Fallback to device name
     if (deviceName != null && deviceName.isNotEmpty) {

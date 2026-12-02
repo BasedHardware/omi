@@ -16246,6 +16246,44 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get pairingYourDevices => 'Perangkat Anda';
+
+  @override
+  String get pairingYourDevicesHint => 'Ketuk perangkat yang ingin Anda hubungkan.';
+
+  @override
+  String get pairingDeviceNearby => 'Dekat';
+
+  @override
+  String get pairingDeviceNotNearby => 'Tidak dekat';
+
+  @override
+  String get pairingDeviceChecking => 'Memeriksa…';
+
+  @override
+  String get pairingDeviceCurrent => 'Perangkat saat ini';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Tidak dapat terhubung';
+
+  @override
+  String get pairingDeviceOptions => 'Opsi perangkat';
+
+  @override
+  String get pairingRemoveDevice => 'Hapus dari Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Tidak dapat menghapus perangkat ini. Coba lagi, atau hapus melalui Setelan > Omi > Aksesori.';
+
+  @override
+  String get pairingPairNewDevice => 'Pasangkan Perangkat Baru';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru.';
+
+  @override
   String get voiceSetupTitle => 'Ajari Omi mengenali suara';
 
   @override
