@@ -696,6 +696,33 @@ def test_uncertain_background_manual_end_uses_intent_without_word_minimum():
     assert result['manual_end'] and not result['home_hidden'] and result['kind'] == 'conversation'
 
 
+@pytest.mark.parametrize(
+    'kind,reason',
+    [('conversation', 'below_word_minimum'), ('background', 'uncertain_background_below_word_minimum')],
+)
+def test_short_automatic_conversation_stays_listed_when_switched_on(monkeypatch, kind, reason):
+    key = 'CONVERSATIONS_V3_HOME_LIST_SHORT'
+    row = recording(segments=[{'text': 'word ' * 40, 'start': 0, 'end': 10}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    window = planner.windows([group], [[entry(kind=kind)]])[0]
+    monkeypatch.delenv(key, raising=False)
+    hidden = planner.build('u', window, {'r': row})
+    assert hidden['home_hidden'] is True and hidden['home_hidden_reason'] == reason
+    monkeypatch.setenv(key, 'on')
+    listed = planner.build('u', window, {'r': row})
+    # Listed, and the reason still names the minimum: that is what keeps it out of created delivery.
+    assert listed['home_hidden'] is False and listed['home_hidden_reason'] == reason
+    assert listed['kind'] == 'conversation'
+
+
+def test_media_stays_hidden_when_short_conversations_are_listed(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')
+    row = recording(segments=[{'text': 'television ' * 40, 'start': 0, 'end': 10, 'is_user': False}])
+    group = outline.stretches([row], NOW + timedelta(hours=1))[0]
+    result = planner.build('u', planner.windows([group], [[entry(kind='media')]])[0], {'r': row})
+    assert result['home_hidden'] is True and result['home_hidden_reason'] == 'media'
+
+
 def test_media_stays_hidden_without_recognition():
     row = recording(segments=[{'text': 'television ' * 300, 'start': 0, 'end': 10, 'is_user': False}])
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]

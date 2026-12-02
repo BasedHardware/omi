@@ -101,6 +101,9 @@ admits and records a `feature_flags`/`v3_holdout` fallback.
 
 Finished background with uncertain wearer recognition needs 150 words in its own card.
 Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` to disable this floor.
+With `CONVERSATIONS_V3_HOME_LIST_SHORT=on` (prod) a finished automatic conversation under a word minimum
+stays on Home with the title and line it has; the minimum still decides its summary and its
+conversation-created delivery.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
