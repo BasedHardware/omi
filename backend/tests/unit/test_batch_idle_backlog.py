@@ -89,7 +89,8 @@ def test_reclaim_clears_marker_and_restores_queue():
     assert job['priority'] == Priority.DEEP and 'idle_backlog' not in job
 
 
-def test_partial_mixed_binding_charges_only_new_units_by_month(monkeypatch):
+@pytest.mark.parametrize('omit_november_updates', [False, True])
+def test_partial_mixed_binding_charges_only_new_units_by_month(monkeypatch, omit_november_updates):
     from dataclasses import replace
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
@@ -107,9 +108,19 @@ def test_partial_mixed_binding_charges_only_new_units_by_month(monkeypatch):
     rows['batch_pipeline_dev_jobs', 'later'] = {'priority': 0}
     rows['batch_pipeline_dev_results', 'nov'] = {'projection': dict(state='ready', speech_seconds=20)}
     rows['batch_pipeline_dev_jobs', 'nov'] = {'priority': 3, 'idle_backlog': {'period': '2026-11'}}
+    if omit_november_updates:
+        from database import hourly_usage_updates
+
+        prepare = hourly_usage_updates.prepare_hourly_usage_updates
+        monkeypatch.setattr(
+            hourly_usage_updates,
+            'prepare_hourly_usage_updates',
+            lambda stamp, *args, **kwargs: {} if stamp.month == 11 else prepare(stamp, *args, **kwargs),
+        )
     followup = store.prepare_accounting(replace(binding, segment_ids=('seg', 'later', 'nov')), NOW)
-    assert set(followup['billing_hours']) == {'2026-11-30-23', '2026-12-10-00'}
-    assert followup['billing_delta'] == 35
+    expected_hours = {'2026-12-10-00'} if omit_november_updates else {'2026-11-30-23', '2026-12-10-00'}
+    assert set(followup['billing_hours']) == expected_hours
+    assert followup['billing_delta'] == (15 if omit_november_updates else 35)
     assert followup['fair_use_seconds'] == 15
 
 

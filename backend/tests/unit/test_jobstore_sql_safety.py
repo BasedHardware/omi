@@ -109,19 +109,20 @@ def test_ready_owners_preserves_ceiling_direction_and_bound_values(descending, d
     assert params == ('batch_pipeline_test_sql', HOSTILE, HOSTILE)
 
 
-def test_control_candidates_quotes_priority_columns_and_binds_values():
+@pytest.mark.parametrize('priority', [2, 3])
+def test_control_candidates_quotes_priority_columns_and_binds_values(priority):
     conn = Conn([('c1', 1.0)])
-    assert store(conn).control_candidates(2, 'live', 5.0) == ['c1']
+    assert store(conn).control_candidates(priority, 'live', 5.0) == ['c1']
     statement, params = conn.statements[0]
-    assert '"p2_service"' in statement
-    assert '"p2_active"' in statement
-    assert '"p2_live_at"' in statement
+    assert f'"p{priority}_service"' in statement
+    assert f'"p{priority}_active"' in statement
+    assert f'"p{priority}_live_at"' in statement
     assert params == ('batch_pipeline_test_sql', 5.0, 1)
 
 
 @pytest.mark.parametrize(
     'priority,pool',
-    [(3, 'batch'), (-1, 'batch'), (0, 'prod'), (0, "batch'; DROP TABLE control; --")],
+    [(4, 'batch'), (-1, 'batch'), (0, 'prod'), (0, "batch'; DROP TABLE control; --")],
 )
 def test_control_candidates_rejects_unbounded_priority_or_pool(priority, pool):
     conn = Conn()
@@ -164,18 +165,19 @@ def test_write_and_delete_quote_typed_tables_and_bind_unknown_ones():
         assert HOSTILE in params
 
 
-def test_service_frontier_quotes_the_priority_column():
+@pytest.mark.parametrize('priority', [1, 3])
+def test_service_frontier_quotes_the_priority_column(priority):
     conn = Conn([(3.0,)])
-    assert store(conn).service_frontier_in(conn, 1) == 3.0
+    assert store(conn).service_frontier_in(conn, priority) == 3.0
     statement, params = conn.statements[0]
-    assert '"p1_service"' in statement
+    assert f'"p{priority}_service"' in statement
     assert params == ('batch_pipeline_test_sql',)
 
 
 def test_service_frontier_rejects_an_unbounded_priority():
     conn = Conn()
     with pytest.raises(ValueError):
-        store(conn).service_frontier_in(conn, 3)
+        store(conn).service_frontier_in(conn, 4)
     assert conn.statements == []
 
 

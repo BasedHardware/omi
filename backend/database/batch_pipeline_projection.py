@@ -814,6 +814,7 @@ class ProjectionStore:
         ordinary_period = intake.get('usage_period')
         deltas[ordinary_period] = deltas.get(ordinary_period, 0) + int(ordinary) - int(previous_ordinary)
         by_hour = {}
+        billing_delta = 0
         if ledger.get('status') != 'completed' and any(deltas.values()):
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
@@ -825,12 +826,15 @@ class ProjectionStore:
                 if delta:
                     hour = usage_stamp(stamp, period)
                     key = hour.strftime('%Y-%m-%d-%H')
-                    by_hour[key] = prepare_hourly_usage_updates(
+                    updates = prepare_hourly_usage_updates(
                         hour,
                         {'transcription_seconds': delta, 'speech_seconds': delta},
                         plan,
                         usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
                     )
+                    if updates:
+                        by_hour[key] = updates
+                        billing_delta += delta
         hour_key = next(iter(by_hour), stamp.strftime('%Y-%m-%d-%H'))
         return {
             'seconds': seconds,
@@ -839,7 +843,7 @@ class ProjectionStore:
             'updates': by_hour.get(hour_key, {}),
             'hour': hour_key,
             'billing_hours': by_hour,
-            'billing_delta': sum(deltas.values()),
+            'billing_delta': billing_delta,
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,
             'fair_use_seconds': ordinary,
