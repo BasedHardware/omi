@@ -1110,9 +1110,6 @@
       "review_by": "2026-12-06",
       "reason": "Preserve rollback to vendor-only language probing until legacy-sync retirement review on SCA-3850"
     },
-    "STT_PRERECORDED_LANGUAGE_GATE_PERCENT": {
-      "seeded": "2026-10-25"
-    },
     "STT_PRERECORDED_LANGUAGE_GATE_SHADOW": {
       "seeded": "2026-10-25"
     },

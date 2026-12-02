@@ -1193,22 +1193,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/stt/paid_admission.py",
-      "function": "admit",
-      "label": "outcome",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/stt/paid_admission.py",
-      "function": "admit",
-      "label": "provider",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "utils/stt/parakeet_window.py",
       "function": "WindowedParakeetSocket._post_and_parse",
       "label": "outcome",

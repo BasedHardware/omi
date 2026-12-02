@@ -1181,7 +1181,7 @@ async def accept_upload(
                 language_decision = decisions[len(items)]
             else:
                 phase = 'language_probe'
-                language_decision, _ = await _classify_unit(memo, store, item, input_language, uid, unit.wav)
+                language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
             proof = _frozen_language_proof(input_language, language_decision)
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
@@ -1377,7 +1377,7 @@ async def _upload_failure_response(
     return _sync_unavailable_response()
 
 
-async def _classify_unit(memo, store, item, input_language, uid, wav, *, remember=True):
+async def _classify_unit(memo, store, item, input_language, wav, *, remember=True):
     """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
 
     A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
@@ -1397,7 +1397,6 @@ async def _classify_unit(memo, store, item, input_language, uid, wav, *, remembe
         input_language,
         wav,
         surface='batch',
-        cohort_key=uid,
         before_probe=probe_guard,
         before_self_probe=probe_guard,
     )
@@ -1439,7 +1438,6 @@ async def _sample_language_units(
             store,
             unit_item(unit, index),
             input_language,
-            uid,
             speech[0] if speech is not None else unit.wav,
             remember=speech is not None,
         )

@@ -45,6 +45,8 @@ class ListenSessionPolicy(PolicyPart):
     service_models: tuple[str, ...] = ('modulate-velma-2', 'soniox')
     failover_recovery_enabled: bool = False
     fallback_liveness_grace_seconds: float = 0.3
+    # Retired 2026-12-01 (STT_PAID_SPILLOVER_*); nothing reads them. Kept at their old
+    # defaults so policies recorded before the retirement keep their hash.
     paid_spillover_budget_enabled: bool = False
     paid_spillover_soniox_per_minute: int = 30
     paid_spillover_modulate_per_minute: int = 30
@@ -325,17 +327,6 @@ def resolve_listen_policy(
     probes = max(1, number('STT_CIRCUIT_HALF_OPEN_PROBES', 'circuit_half_open_probes', 1, integer=True))
     account_cooldown = number('STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS', 'account_circuit_cooldown_seconds', 1800.0)
     no_text = max(1.0, number('STT_NO_TEXT_SECONDS', 'no_text_seconds', 30.0))
-    paid_limits = {
-        'soniox': int(
-            number('STT_PAID_SPILLOVER_SONIOX_PER_MINUTE', 'paid_spillover_soniox_per_minute', 30, integer=True)
-        ),
-        'modulate': int(
-            number('STT_PAID_SPILLOVER_MODULATE_PER_MINUTE', 'paid_spillover_modulate_per_minute', 30, integer=True)
-        ),
-        'deepgram': int(
-            number('STT_PAID_SPILLOVER_DEEPGRAM_PER_MINUTE', 'paid_spillover_deepgram_per_minute', 30, integer=True)
-        ),
-    }
     mode = env.get('STT_ROUTING_MODE', 'off')
     try:
         percent, percent_valid = _routing_percent(env), True
@@ -391,10 +382,6 @@ def resolve_listen_policy(
         service_models=configured,
         failover_recovery_enabled=enabled('STT_FAILOVER_RECOVERY_ENABLED'),
         fallback_liveness_grace_seconds=grace,
-        paid_spillover_budget_enabled=enabled('STT_PAID_SPILLOVER_BUDGET_ENABLED'),
-        paid_spillover_soniox_per_minute=paid_limits['soniox'],
-        paid_spillover_modulate_per_minute=paid_limits['modulate'],
-        paid_spillover_deepgram_per_minute=paid_limits['deepgram'],
         shed_connect_failures=shed,
         circuit_half_open_probes=int(probes),
         account_circuit_cooldown_seconds=account_cooldown,
