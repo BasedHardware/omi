@@ -16136,6 +16136,101 @@ class AppLocalizationsJa extends AppLocalizations {
   String get voiceSetupReadyEmpty => '会話の中で誰かの名前を言うと、Omiがその人の声を学習します';
 
   @override
+  String get storageOnThisPhone => 'このスマホ上';
+
+  @override
+  String get storageOnYourOmi => 'お使いのOmi上';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'このスマホ上 $phone · お使いのOmi上 $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$durationの音声を削除しますか？';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return 'スマホに保存中：$duration';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle => '今月のクラウド利用分を超えています。充電中にスマホが無料で文字起こしします。';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'このスマホで文字起こし中…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'スマホでの文字起こしを準備しています';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'スマホでの文字起こしを設定するにはWi-Fiに接続してください';
+
+  @override
+  String get phoneKeptAudioUnsupported => 'このスマホでは文字起こしできません。今月分を使うか、アップグレードしてください。';
+
+  @override
+  String get processOnPhoneNow => '今すぐスマホで文字起こし';
+
+  @override
+  String get useThisMonthsMinutes => '今月分を使う';
+
+  @override
+  String get phoneKeptUploadStarted => '今月分を使ってアップロード中';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration 待機中';
+  }
+
+  @override
+  String get cloudHeldAudioBody => '今すぐ処理すると今月分を使い、新しい録音から順に処理します。';
+
+  @override
+  String get cloudHeldAudioProcessing => '処理中';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$durationを処理中';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processedを処理中。$leftは今月分では処理できませんでした。';
+  }
+
+  @override
+  String get heldProcessNoMinutes => '今月分の残りはありません';
+
+  @override
+  String get heldProcessNothingWaiting => '処理待ちの録音はありません';
+
+  @override
+  String get onTheWayCloudHeldTitle => '今月の利用分の更新待ち';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '$dateに今月の利用分が更新された後、無料で処理されます';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date以降、無料で処理されます';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '$dateに今月の利用分が更新された後、無料で処理されます。今月分を使って今すぐ処理するか、アップグレードしてください。';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date以降は無料で処理されます。今すぐ処理するにはアップグレードしてください';
+  }
+
+  @override
   String get onDeviceChargingOnly => '充電中のみダウンロード';
 
   @override

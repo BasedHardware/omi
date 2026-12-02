@@ -16404,6 +16404,103 @@ class AppLocalizationsId extends AppLocalizations {
       'Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya';
 
   @override
+  String get storageOnThisPhone => 'Di ponsel ini';
+
+  @override
+  String get storageOnYourOmi => 'Di Omi Anda';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Di ponsel ini $phone · Di Omi Anda $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Hapus $duration audio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration di ponsel Anda';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Melebihi menit cloud bulan ini. Ponsel Anda akan mentranskripsikannya gratis saat mengisi daya.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Mentranskripsikan di ponsel ini…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Menyiapkan transkripsi di ponsel';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Hubungkan ke Wi-Fi untuk menyiapkan transkripsi di ponsel';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ponsel ini tidak bisa mentranskripsikannya. Gunakan menit bulan ini atau tingkatkan paket.';
+
+  @override
+  String get processOnPhoneNow => 'Transkripsikan Sekarang di Ponsel';
+
+  @override
+  String get useThisMonthsMinutes => 'Gunakan Menit Bulan Ini';
+
+  @override
+  String get phoneKeptUploadStarted => 'Mengunggah dengan menit bulan ini';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration menunggu';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Proses Sekarang menggunakan menit bulan ini, dimulai dari rekaman terbaru.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Memproses';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Memproses $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Memproses $processed. $left tidak tercakup oleh menit bulan ini.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Tidak ada menit tersisa bulan ini';
+
+  @override
+  String get heldProcessNothingWaiting => 'Tidak ada yang menunggu untuk diproses';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Menunggu menit Anda diperbarui';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Diproses gratis setelah $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date. Proses sekarang dengan menit bulan ini, atau tingkatkan paket.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Diproses gratis setelah $date, atau tingkatkan paket untuk memprosesnya sekarang';
+  }
+
+  @override
   String get onDeviceChargingOnly => 'Unduh hanya saat mengisi daya';
 
   @override

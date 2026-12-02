@@ -16414,6 +16414,103 @@ class AppLocalizationsSl extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'V pogovoru izgovorite ime nekoga in Omi se bo naučil prepoznati glas te osebe';
 
   @override
+  String get storageOnThisPhone => 'Na tem telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Na tem telefonu $phone · Na vašem Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Izbriši $duration zvoka?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration v telefonu';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Prekoračena je mesečna omejitev minut v oblaku. Telefon brezplačno prepiše posnetke med polnjenjem.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Prepisovanje v tem telefonu…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Pripravljanje prepisa v telefonu';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Povežite se z Wi-Fi, da nastavite prepisovanje v telefonu';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ta telefon ne more prepisati posnetka. Uporabite minute za ta mesec ali nadgradite paket.';
+
+  @override
+  String get processOnPhoneNow => 'Obdelaj zdaj v telefonu';
+
+  @override
+  String get useThisMonthsMinutes => 'Uporabi minute za ta mesec';
+
+  @override
+  String get phoneKeptUploadStarted => 'Nalaganje z uporabo minut za ta mesec';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration čaka';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Obdelava zdaj porabi minute za ta mesec, najprej najnovejše posnetke.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Obdelava';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Obdelava $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Obdelava $processed. Za $left je zmanjkalo minut za ta mesec.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Za ta mesec ni več minut';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Čakanje na obnovitev minut';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Brezplačna obdelava po obnovitvi minut $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Brezplačna obdelava po $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Brezplačna obdelava po obnovitvi minut $date. Posnetek obdelaj zdaj z minutami za ta mesec ali nadgradi paket.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Brezplačna obdelava po $date ali nadgradi paket za takojšnjo obdelavo';
+  }
+
+  @override
   String get onDeviceChargingOnly => 'Prenesi samo med polnjenjem';
 
   @override

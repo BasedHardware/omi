@@ -13,6 +13,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
@@ -36,6 +37,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
 part 'conversation_home_list.dart';
@@ -632,7 +634,7 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
     {bool userInitiated = false}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId',
-    headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'},
+    headers: conversationDetailHeaders(userOpen: userInitiated),
     method: 'GET',
     body: '',
   );
@@ -840,7 +842,7 @@ class ConversationApi {
       request: ApiRequest(
           url: '${_baseUrl}v1/conversations/$id',
           method: 'GET',
-          headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'}),
+          headers: conversationDetailHeaders(userOpen: userInitiated)),
       send: _send,
       decode: (body) => body,
     );
@@ -1112,10 +1114,14 @@ class UploadFilesResult {
   final SyncLocalFilesResponse? completed;
   final int pollAfterMs;
 
-  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs);
+  /// Phone-first (SCA-6157 C): over the monthly allowance, the server kept nothing; the phone does.
+  final bool keptOnDevice;
+
+  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs, {this.keptOnDevice = false});
   factory UploadFilesResult.queued(String jobId, {int pollAfterMs = 20000}) =>
       UploadFilesResult._(jobId, null, pollAfterMs);
   factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
+  factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
 }
@@ -1541,6 +1547,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
         if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
         if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
+        ...PhoneFirst.headers(),
       },
       headersAtSend: () {
         if (SharedPreferencesUtil().uid != owner) {
@@ -1576,6 +1583,15 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
     }
 
+    if (response.statusCode == 200 || response.statusCode == 202) {
+      // Phone-first: over this month's cloud minutes, the server kept nothing (contract §2).
+      if (PhoneFirst.isKeptOnDeviceBody(response.body)) {
+        if (coverageClaims != null && coverageKey != null) {
+          await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
+        }
+        return UploadFilesResult.kept();
+      }
+    }
     if (response.statusCode == 200) {
       // Fast-path: server processed synchronously and returned the result. A
       // legacy server can still encode partial work in a 200, which must follow
@@ -1758,7 +1774,7 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
   final receipts = <String, SyncJobFetch>{};
   for (final item in body['receipts'] as List) {
     final job = SyncJobStatusResponse.fromJson(item as Map<String, dynamic>);
-    if (!jobs.contains(job.jobId) || !job.isTerminal) throw const FormatException('Unexpected receipt');
+    if (!jobs.contains(job.jobId) || !job.isSettled) throw const FormatException('Unexpected receipt');
     receipts[job.jobId] = SyncJobFetch(SyncJobFetchOutcome.ok, job);
   }
   return SyncReceiptBatch(receipts, (body['fallback'] as List).cast<String>().where(jobs.contains).toSet());

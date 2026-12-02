@@ -16144,6 +16144,101 @@ class AppLocalizationsKo extends AppLocalizations {
   String get voiceSetupReadyEmpty => '대화 중 누군가의 이름을 말하면 Omi가 그 사람의 목소리를 학습합니다';
 
   @override
+  String get storageOnThisPhone => '이 휴대전화에 있음';
+
+  @override
+  String get storageOnYourOmi => '내 Omi에 있음';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return '이 휴대전화에 있음 $phone · 내 Omi에 있음 $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration의 오디오를 삭제할까요?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '휴대폰에 보관된 $duration';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle => '이번 달 클라우드 처리 시간 한도를 초과했습니다. 휴대폰이 충전 중일 때 무료로 텍스트로 변환합니다.';
+
+  @override
+  String get phoneKeptAudioTranscribing => '이 휴대폰에서 텍스트로 변환 중…';
+
+  @override
+  String get phoneKeptAudioSettingUp => '휴대폰에서 텍스트 변환을 준비하는 중';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => '휴대폰에서 텍스트 변환을 설정하려면 Wi-Fi에 연결하세요';
+
+  @override
+  String get phoneKeptAudioUnsupported => '이 휴대폰에서는 텍스트로 변환할 수 없습니다. 이번 달 분량을 사용하거나 업그레이드하세요.';
+
+  @override
+  String get processOnPhoneNow => '지금 휴대폰에서 텍스트로 변환';
+
+  @override
+  String get useThisMonthsMinutes => '이번 달 분량 사용';
+
+  @override
+  String get phoneKeptUploadStarted => '이번 달 분량으로 업로드 중';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '대기 중인 $duration';
+  }
+
+  @override
+  String get cloudHeldAudioBody => '지금 처리하면 이번 달 분량을 사용하며, 최신 녹음부터 처리합니다.';
+
+  @override
+  String get cloudHeldAudioProcessing => '처리 중';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration 처리 중';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed 처리 중입니다. $left은(는) 이번 달 분량으로 처리할 수 없습니다.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => '이번 달 남은 분량이 없습니다';
+
+  @override
+  String get heldProcessNothingWaiting => '처리 대기 중인 항목이 없습니다';
+
+  @override
+  String get onTheWayCloudHeldTitle => '분량 갱신 대기 중';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '$date에 분량이 갱신된 후 무료로 처리됩니다';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date 이후 무료로 처리됩니다';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '$date에 분량이 갱신된 후 무료로 처리됩니다. 이번 달 분량으로 지금 처리하거나 업그레이드하세요.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date 이후 무료로 처리되며, 지금 처리하려면 업그레이드하세요';
+  }
+
+  @override
   String get onDeviceChargingOnly => '충전 중에만 다운로드';
 
   @override

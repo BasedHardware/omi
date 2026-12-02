@@ -16523,6 +16523,103 @@ class AppLocalizationsTl extends AppLocalizations {
       'Banggitin ang pangalan ng isang tao sa pag-uusap at matututunan ni Omi ang boses nila';
 
   @override
+  String get storageOnThisPhone => 'Sa teleponong ito';
+
+  @override
+  String get storageOnYourOmi => 'Sa Omi mo';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Sa teleponong ito $phone · Sa Omi mo $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Tanggalin ang $duration na audio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration sa iyong telepono';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Lampas na sa cloud minutes ngayong buwan. Libreng ita-transcribe ito ng telepono mo habang nagcha-charge.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Nagta-transcribe sa teleponong ito…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Inihahanda ang transcription sa telepono';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Kumonekta sa Wi-Fi para i-set up ang transcription sa telepono';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Hindi ito kayang i-transcribe ng teleponong ito. Gamitin ang minutes ngayong buwan o mag-upgrade.';
+
+  @override
+  String get processOnPhoneNow => 'Iproseso sa Telepono Ngayon';
+
+  @override
+  String get useThisMonthsMinutes => 'Gamitin ang Minutes Ngayong Buwan';
+
+  @override
+  String get phoneKeptUploadStarted => 'Ina-upload gamit ang minutes ngayong buwan';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration ang naghihintay';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Gumagamit ng minutes ngayong buwan ang Iproseso Ngayon; pinakabago muna.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Pinoproseso';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Pinoproseso ang $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Pinoproseso ang $processed. Hindi kasya sa minutes ngayong buwan ang $left.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Wala nang minutes ngayong buwan';
+
+  @override
+  String get heldProcessNothingWaiting => 'Walang naghihintay iproseso';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Naghihintay mag-renew ang minutes mo';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Ipoproseso nang libre pagkatapos ng $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date. Gamitin ang minutes ngayong buwan para iproseso ito ngayon, o mag-upgrade.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Ipoproseso nang libre pagkatapos ng $date, o mag-upgrade para iproseso ito ngayon';
+  }
+
+  @override
   String get onDeviceChargingOnly => 'Mag-download lang habang nagcha-charge';
 
   @override

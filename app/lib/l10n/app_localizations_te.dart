@@ -16449,6 +16449,104 @@ class AppLocalizationsTe extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'సంభాషణలో ఎవరి పేరైనా చెప్పండి, Omi వారి స్వరాన్ని నేర్చుకుంటుంది';
 
   @override
+  String get storageOnThisPhone => 'ఈ ఫోన్‌లో';
+
+  @override
+  String get storageOnYourOmi => 'మీ Omiలో';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'ఈ ఫోన్‌లో $phone · మీ Omiలో $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ఆడియోను తొలగించాలా?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration మీ ఫోన్‌లో';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'ఈ నెల క్లౌడ్ నిమిషాల పరిమితిని మించాయి. మీ ఫోన్ ఛార్జ్ అవుతున్నప్పుడు దీన్ని ఉచితంగా ట్రాన్స్‌క్రైబ్ చేస్తుంది.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'ఈ ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేస్తోంది…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'ఫోన్‌లో ట్రాన్స్‌క్రిప్షన్‌ను సిద్ధం చేస్తోంది';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'ఫోన్‌లో ట్రాన్స్‌క్రిప్షన్ సెటప్ చేయడానికి Wi-Fiకి కనెక్ట్ చేయండి';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'ఈ ఫోన్‌లో దీన్ని ట్రాన్స్‌క్రైబ్ చేయడం సాధ్యం కాదు. ఈ నెల నిమిషాలు ఉపయోగించండి లేదా అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String get processOnPhoneNow => 'ఇప్పుడే ఫోన్‌లో ప్రాసెస్ చేయండి';
+
+  @override
+  String get useThisMonthsMinutes => 'ఈ నెల నిమిషాలు ఉపయోగించండి';
+
+  @override
+  String get phoneKeptUploadStarted => 'ఈ నెల నిమిషాలతో అప్‌లోడ్ చేస్తోంది';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration వేచి ఉంది';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'ఇప్పుడే ప్రాసెస్ చేస్తే ఈ నెల నిమిషాలు ఉపయోగించబడతాయి; ముందుగా కొత్త రికార్డింగ్‌లు ప్రాసెస్ అవుతాయి.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'ప్రాసెస్ చేస్తోంది';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration ప్రాసెస్ అవుతోంది';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed ప్రాసెస్ అవుతోంది. ఈ నెల నిమిషాల్లో $leftకి సరిపోలేదు.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'ఈ నెలకు నిమిషాలు మిగల్లేదు';
+
+  @override
+  String get heldProcessNothingWaiting => 'ప్రాసెస్ చేయడానికి ఏదీ వేచి లేదు';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'మీ నిమిషాలు రీసెట్ అయ్యే వరకు వేచి ఉంది';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '$dateన మీ నిమిషాలు రీసెట్ అయిన తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '$dateన మీ నిమిషాలు రీసెట్ అయిన తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది. ఇప్పుడే ప్రాసెస్ చేయడానికి ఈ నెల నిమిషాలు ఉపయోగించండి లేదా అప్‌గ్రేడ్ చేయండి.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది లేదా ఇప్పుడే ప్రాసెస్ చేయడానికి అప్‌గ్రేడ్ చేయండి';
+  }
+
+  @override
   String get onDeviceChargingOnly => 'చార్జింగ్‌లో ఉన్నప్పుడే డౌన్‌లోడ్ చేయండి';
 
   @override

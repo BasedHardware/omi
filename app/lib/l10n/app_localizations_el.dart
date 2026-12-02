@@ -16502,6 +16502,104 @@ class AppLocalizationsEl extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Αναφέρετε το όνομα ενός ατόμου σε μια συνομιλία και το Omi θα μάθει τη φωνή';
 
   @override
+  String get storageOnThisPhone => 'Σε αυτό το τηλέφωνο';
+
+  @override
+  String get storageOnYourOmi => 'Στο Omi σας';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Σε αυτό το τηλέφωνο $phone · Στο Omi σας $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Διαγραφή $duration ήχου;';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration στο τηλέφωνό σας';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Αυτή η ηχογράφηση ξεπερνά τα μηνιαία λεπτά σας στο cloud. Το τηλέφωνό σας την απομαγνητοφωνεί δωρεάν όσο φορτίζει.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Απομαγνητοφώνηση σε αυτό το τηλέφωνο…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Προετοιμασία απομαγνητοφώνησης στο τηλέφωνο';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Συνδεθείτε σε Wi-Fi για να ρυθμίσετε την απομαγνητοφώνηση στο τηλέφωνο';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Αυτό το τηλέφωνο δεν μπορεί να την απομαγνητοφωνήσει. Χρησιμοποιήστε τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.';
+
+  @override
+  String get processOnPhoneNow => 'Επεξεργασία τώρα στο τηλέφωνο';
+
+  @override
+  String get useThisMonthsMinutes => 'Χρήση των λεπτών αυτού του μήνα';
+
+  @override
+  String get phoneKeptUploadStarted => 'Μεταφόρτωση με χρήση των λεπτών αυτού του μήνα';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration σε αναμονή';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Η επεξεργασία τώρα χρησιμοποιεί τα λεπτά αυτού του μήνα, ξεκινώντας από τις νεότερες ηχογραφήσεις.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Σε επεξεργασία';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Σε επεξεργασία $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Σε επεξεργασία $processed. Τα λεπτά αυτού του μήνα δεν επαρκούν για $left.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Δεν απομένουν λεπτά για αυτόν τον μήνα';
+
+  @override
+  String get heldProcessNothingWaiting => 'Δεν υπάρχει κάτι σε αναμονή για επεξεργασία';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Σε αναμονή της ανανέωσης των λεπτών σας';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date. Επεξεργαστείτε την τώρα με τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date, ή αναβαθμίστε το πλάνο σας για να την επεξεργαστείτε τώρα';
+  }
+
+  @override
   String get onDeviceChargingOnly => 'Λήψη μόνο κατά τη φόρτιση';
 
   @override

@@ -87,6 +87,7 @@ import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'capture_committed_custody.dart';
 part 'on_device_prepared_upload.dart';
@@ -101,6 +102,7 @@ part 'wal_orphan_recovery.dart';
 part 'wal_orphan_reclaim.dart';
 part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
+part 'wal_phone_first_custody.dart';
 
 class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   MobileBatchUploadHold? mobileBatchUploadHold;
@@ -3232,6 +3234,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         Logger.debug("Files are empty");
         continue;
       }
+      if (await keepIfKnownOutOfMinutes(batchWals, generation)) continue;
 
       void reportUploadProgress() {
         if (!_isCurrent(generation)) return;
@@ -3303,7 +3306,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
         UploadHealth.instance.recordAccepted();
-        if (result.completed != null) {
+        if (result.keptOnDevice) {
+          // Phone-first: over this month's cloud minutes. The server kept nothing; the phone does.
+          await keepOnPhoneForAllowance(batchWals, generation);
+        } else if (result.completed != null) {
           // 200 fast-path: server processed synchronously and returned a result.
           final r = result.completed!;
           final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -3615,6 +3621,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       _notifyUpdated(generation);
       return resp;
     }
+    if (await keepIfKnownOutOfMinutes([walToSync], generation)) return resp;
 
     try {
       // Upload only — no poll-to-terminal. Reconciler resolves the job later.
@@ -3660,7 +3667,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       mobileBatchUploadHold?.forget(walToSync);
 
       _observeNativeUpload([walToSync]);
-      if (result.completed != null) {
+      if (result.keptOnDevice) {
+        walToSync.holdForUser = false;
+        await keepOnPhoneForAllowance([walToSync], generation);
+      } else if (result.completed != null) {
         walToSync.holdForUser = false;
         final r = result.completed!;
         resp.newConversationIds.addAll(r.newConversationIds.where((id) => !resp.newConversationIds.contains(id)));

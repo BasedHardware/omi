@@ -16389,6 +16389,103 @@ class AppLocalizationsVi extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Hãy nêu tên ai đó trong cuộc trò chuyện để Omi học giọng nói của họ';
 
   @override
+  String get storageOnThisPhone => 'Trên điện thoại này';
+
+  @override
+  String get storageOnYourOmi => 'Trên Omi của bạn';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Xóa $duration âm thanh?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration trên điện thoại của bạn';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Đã vượt quá số phút đám mây của tháng này. Điện thoại sẽ phiên âm miễn phí khi đang sạc.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Đang phiên âm trên điện thoại này…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Đang chuẩn bị phiên âm trên điện thoại';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Kết nối Wi-Fi để thiết lập phiên âm trên điện thoại';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Điện thoại này không thể phiên âm nội dung này. Hãy dùng số phút của tháng này hoặc nâng cấp.';
+
+  @override
+  String get processOnPhoneNow => 'Xử lý ngay trên điện thoại';
+
+  @override
+  String get useThisMonthsMinutes => 'Dùng số phút của tháng này';
+
+  @override
+  String get phoneKeptUploadStarted => 'Đang tải lên bằng số phút của tháng này';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration đang chờ';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Đang xử lý';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Đang xử lý $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Đang xử lý $processed. $left không đủ số phút còn lại trong tháng này.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Hết số phút trong tháng này';
+
+  @override
+  String get heldProcessNothingWaiting => 'Không có gì đang chờ xử lý';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Đang chờ gia hạn số phút';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Được xử lý miễn phí sau $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date. Dùng số phút của tháng này để xử lý ngay hoặc nâng cấp.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Được xử lý miễn phí sau $date, hoặc nâng cấp để xử lý ngay';
+  }
+
+  @override
   String get onDeviceChargingOnly => 'Chỉ tải xuống khi đang sạc';
 
   @override

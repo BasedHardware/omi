@@ -16380,6 +16380,103 @@ class AppLocalizationsFa extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'در یک گفتگو نام کسی را بگویید تا Omi یاد بگیرد صدای او را تشخیص دهد';
 
   @override
+  String get storageOnThisPhone => 'روی این گوشی';
+
+  @override
+  String get storageOnYourOmi => 'روی Omi شما';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'روی این گوشی $phone · روی Omi شما $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'حذف $duration فایل صوتی؟';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration در تلفن شما';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'بیشتر از دقایق ابری این ماه است. تلفن شما هنگام شارژ، آن را رایگان رونویسی می‌کند.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'در حال رونویسی در این تلفن…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'آماده‌سازی رونویسی روی تلفن';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'برای راه‌اندازی رونویسی روی تلفن به Wi-Fi وصل شوید';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'این تلفن نمی‌تواند آن را رونویسی کند. از دقایق این ماه استفاده کنید یا ارتقا دهید.';
+
+  @override
+  String get processOnPhoneNow => 'همین حالا روی تلفن پردازش کنید';
+
+  @override
+  String get useThisMonthsMinutes => 'استفاده از دقایق این ماه';
+
+  @override
+  String get phoneKeptUploadStarted => 'در حال بارگذاری با دقایق این ماه';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration در انتظار';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'پردازش همین حالا از دقایق این ماه استفاده می‌کند؛ ابتدا جدیدترین‌ها.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'در حال پردازش';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'در حال پردازش $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'در حال پردازش $processed. $left در دقایق این ماه جا نشد.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'دقیقه‌ای برای این ماه باقی نمانده';
+
+  @override
+  String get heldProcessNothingWaiting => 'چیزی برای پردازش در انتظار نیست';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'در انتظار تمدید دقایق شما';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'پس از $date رایگان پردازش می‌شود';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود. همین حالا با دقایق این ماه پردازش کنید یا ارتقا دهید.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'پس از $date رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید';
+  }
+
+  @override
   String get onDeviceChargingOnly => 'فقط هنگام شارژ دانلود شود';
 
   @override

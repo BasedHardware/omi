@@ -18,6 +18,7 @@ import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
+import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/sherpa_batch_engine.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/on_device/on_device_projection.dart';
@@ -186,6 +187,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       await controller.deactivateForKill();
       return;
     }
+    if (controller.phoneFirstActive) await controller.refreshPhoneFirst();
     if (_busy) {
       await _runDone?.future;
       return;
@@ -225,9 +227,11 @@ class OnDeviceRunner with WidgetsBindingObserver {
       controller.setPendingSeconds(pendingSeconds);
       // Drained pendant audio carries its consent from drain time (on-device STT was selected), so
       // it keeps transcribing after a mode switch. Phone overflow audio needs the overflow setting.
+      // Audio the server kept on this phone (phone-first free tier, SCA-6157 C) has no other path to
+      // a transcript, so it needs no opt-in.
       final work = <Wal>[];
       for (final wal in pending) {
-        if (!controller.settings.enabled && !_drainedDevice(wal)) continue;
+        if (!controller.settings.enabled && !_drainedDevice(wal) && !wal.keptForAllowance) continue;
         final path = await Wal.getFilePath(wal.filePath);
         // A missing file is skipped, never a reason to stall its neighbours.
         if (path != null && await File(path).exists()) work.add(wal);
@@ -245,6 +249,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       final model = controller.model;
       if (model is SherpaOnDeviceModel) await model.refresh();
       final hasModel = controller.model.status.isInstalled;
+      if (!hasModel && work.any((w) => w.keptForAllowance)) _setUpModelForKeptAudio();
       final resumePrepared = !hasModel && await ClientRefactorFlags.chunkUploads();
       if (!hasModel && !(resumePrepared && work.any((w) => w.onDevicePreparedUpload != null))) return;
       final decision = await controller.evaluate(
@@ -305,6 +310,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
       _runDone?.complete();
       _runDone = null;
     }
+  }
+
+  /// Phone-first: kept audio needs a speech engine nobody opted into. Start the same setup the
+  /// settings page offers (Wi-Fi only unless the reader changed it); it is a no-op while one runs.
+  void _setUpModelForKeptAudio() {
+    final phase = controller.model.status.phase;
+    if (phase != OnDeviceModelPhase.notDownloaded && phase != OnDeviceModelPhase.waitingForWifi) return;
+    unawaited(controller.model.download(wifiOnly: controller.settings.wifiOnlyDownload).catchError((_) {}));
   }
 
   /// One conversation from [group]: a single WAL, or contiguous drained chunks in capture order
