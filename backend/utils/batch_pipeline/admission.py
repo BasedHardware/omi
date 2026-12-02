@@ -17,7 +17,7 @@ from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period
+from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
@@ -216,10 +216,8 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 latest['compute_admission_token'] = token
                 latest['compute_decision'] = {'reason': allow_reason, 'outcome': 'allowed', 'at': current}
                 if legacy is not None:
+                    # Never cleared once recorded: audio admitted as legacy stays on its capture month.
                     latest[LEGACY_PERIOD_FIELD] = legacy
-                else:
-                    # The latest decision owns billing: a non-legacy allow bills as today.
-                    latest.pop(LEGACY_PERIOD_FIELD, None)
                 latest.pop('last_policy_hold', None)  # an allow ends the parked hold
                 if time.monotonic() >= deadline:
                     return False
@@ -230,7 +228,12 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 allowed.append(segment)
                 retries.pop(segment, None)
                 observations.append(
-                    (job['owner_id'], segment, job.get('duration_seconds', 0), legacy or intake.get('usage_period'))
+                    (
+                        job['owner_id'],
+                        segment,
+                        job.get('duration_seconds', 0),
+                        legacy or stamped_period(job) or intake.get('usage_period'),
+                    )
                 )
             else:
                 retries[segment] = 30

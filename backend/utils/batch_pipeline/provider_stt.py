@@ -69,7 +69,7 @@ from utils.batch_pipeline.recovery_disposition import (
     log_result_held,
 )
 from utils.batch_pipeline.scheduler import owner_key
-from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period
+from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueue
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
@@ -287,7 +287,8 @@ class ProviderSttStore:
         intent), else None. Raises ``AttemptRefused`` when the paid-once bounds forbid the mint.
 
         ``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent, so
-        projection bills the unit to that month; without it the mint clears any earlier stamp."""
+        projection bills the unit to that month. A recorded decision is never cleared: a later
+        mint without one (a failover after the switch went off) keeps the earlier stamp."""
         if service not in _CALLABLE_SERVICES:
             raise ValueError('callable provider service required')
 
@@ -358,8 +359,6 @@ class ProviderSttStore:
                 job['provider_intent']['vendor_skipped'] = True
             if legacy_usage_period is not None:
                 job[LEGACY_PERIOD_FIELD] = legacy_usage_period
-            else:
-                job.pop(LEGACY_PERIOD_FIELD, None)
             tx.put('jobs', segment_id, job)
             return job
 
@@ -1187,7 +1186,7 @@ class ProviderSttStage:
             failure,
             tuple(candidates),
             slots.get(service),
-            allowance_period=legacy or intake.get('usage_period'),
+            allowance_period=legacy or stamped_period(started) or intake.get('usage_period'),
             skip_vendor=skip_vendor,
         )
 

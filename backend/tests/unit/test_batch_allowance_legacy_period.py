@@ -184,14 +184,15 @@ def test_switch_off_restores_the_allowance_check_for_legacy_stock(monkeypatch):
     assert FIELD not in store.rows['jobs', 'segment']
 
 
-def test_a_later_non_legacy_allow_clears_the_stamp(monkeypatch):
+def test_a_recorded_stamp_survives_a_later_non_legacy_allow(monkeypatch):
+    """F6: a legacy decision is never cleared; the reservation follows the recorded month."""
     monkeypatch.setenv(SWITCH, 'off')
     store, receipt, _, _, reservations = setup_admission(monkeypatch, NOV_ENQUEUE, funding=(True, 'entitled'))
     store.rows['jobs', 'segment'][FIELD] = '2026-10'
     assert receipt()['allowed'] == ['segment']
-    assert FIELD not in store.rows['jobs', 'segment']
+    assert store.rows['jobs', 'segment'][FIELD] == '2026-10'
     assert store.rows['jobs', 'segment']['compute_decision']['reason'] == 'entitled'
-    assert reservations.calls == [('batch_gpu', None)]
+    assert reservations.calls == [('batch_gpu', '2026-10')]
 
 
 # --- projection billing ---------------------------------------------------------------------------
@@ -298,6 +299,31 @@ def test_provider_route_switch_off_keeps_the_allowance_hold(monkeypatch):
     ).run('p1')
     assert outcome.outcome == 'deferred' and vendor.calls == 0
     assert FIELD not in provider.job(store, 'p1')
+
+
+def test_provider_start_keeps_a_recorded_stamp_after_the_switch_goes_off(monkeypatch):
+    """F6: a mint without a legacy decision (switch off) must not clear an earlier stamp."""
+    from tests.unit import test_batch_provider_stt as provider
+
+    monkeypatch.setenv(SWITCH, 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
+    customer = provider.CustomerData()
+    customer.add_user(provider.OWNER)
+    customer.add_conversation(provider.OWNER, 'conv-1')
+    store = provider.SimStore(customer)
+    provider.admit(monkeypatch, store, [provider.item('p1', OCT_CAPTURE)], 'content-p', provider.JA)
+
+    def stamp(tx):
+        row = tx.get('jobs', 'p1')
+        row.update(enqueued_at=NOV_ENQUEUE, **{FIELD: '2026-10'})
+        tx.put('jobs', 'p1', row)
+
+    store.run(stamp)
+    vendor = provider.Vendor()
+    outcome = provider.stage(store, provider.Artifacts(), vendor, allowed=lambda *_: (True, 'entitled')).run('p1')
+    assert outcome.reason == 'processed' and vendor.calls == 1
+    assert provider.job(store, 'p1')[FIELD] == '2026-10'
 
 
 # --- one-time release of re-parked legacy rows ----------------------------------------------------
