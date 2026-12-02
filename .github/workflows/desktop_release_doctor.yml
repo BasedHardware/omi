@@ -1,7 +1,8 @@
 name: Desktop Release Doctor
 
 on:
-  # Hourly monitoring is paused while the stale Beta candidate in issue #26838 is recovered.
+  # TEMPORARY_BETA_SCHEDULE_PAUSE: re-enable the schedule when stale-candidate alarm #26838 resolves.
+  # Hourly monitoring is paused while that Beta candidate is recovered.
   # Manual dispatch remains available for a freshness check.
   workflow_dispatch:
 

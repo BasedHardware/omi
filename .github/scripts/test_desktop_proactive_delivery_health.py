@@ -110,11 +110,15 @@ class ProactiveDeliveryHealthTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             health._posthog_endpoint("https://posthog.example", "project")
 
-    def test_workflow_keeps_manual_dispatch_while_hourly_schedule_is_paused(self) -> None:
+    def test_workflow_keeps_manual_dispatch_and_requires_schedule_pause_marker(self) -> None:
         # omi-test-quality: source-inspection -- static workflow wiring cannot be exercised by the query evaluator.
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         trigger = workflow.split("\njobs:\n", 1)[0]
-        self.assertNotIn("schedule:", trigger)
+        pause_marker = "TEMPORARY_BETA_SCHEDULE_PAUSE"
+        if pause_marker in trigger:
+            self.assertNotIn("schedule:", trigger)
+        else:
+            self.assertIn("schedule:", trigger)
         self.assertIn("workflow_dispatch:", trigger)
         health_job = workflow.split("  proactive-health:\n", 1)[1]
         self.assertIn("if: github.event_name == 'schedule'", health_job)

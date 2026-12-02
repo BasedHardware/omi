@@ -197,6 +197,7 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
         '\n  replay-harness-phase0a-gauntlet:\n', 1
     )[0]
     assert "github.event_name != 'pull_request'" in pipeline_lab
+    assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
     assert 'pipeline-lab-scenarios' not in merge_gate
     # `!cancelled()` (not `always()`): a run cancelled by cancel-in-progress

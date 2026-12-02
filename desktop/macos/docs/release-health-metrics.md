@@ -152,8 +152,9 @@ the release-evidence layer (`#9523`) will consume.
   delivered eligible outcomes, is unhealthy. Fewer than 50 DAU or fewer than 10
   eligible delivery outcomes is `unknown`, never success or failure. The
   `desktop_release_doctor.yml` hourly schedule is paused while the stale Beta
-  candidate tracked in issue #26838 is recovered. Its `proactive-health` job is
-  schedule-only, so proactive-delivery measurements and durable alarms are also
+  candidate tracked in issue #26838 is recovered. Re-enable the schedule when
+  that issue resolves; use manual dispatch while it is paused. Its `proactive-health`
+  job is schedule-only, so proactive-delivery measurements and durable alarms are also
   paused; the workflow remains available for manual beta-freshness checks. When
   scheduled again, it keeps one durable GitHub issue open while unhealthy,
   closes it after measured recovery, and treats a broken PostHog query as an

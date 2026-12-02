@@ -212,12 +212,12 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 2,
-      "if": "${{ !cancelled() && github.event_name != 'pull_request' }}",
+      "if": "${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'push' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "scope",
       "owner": "Backend pipeline lab (PR #26303)",
-      "rationale": "The advisory scenario job remains outside the PR merge gate. 2026-12-02: skip pull_request events; budget both daily non-PR executions: the direct schedule and the main_nightly_full reusable call. Keep the 60-run/day merge-group forecast and the manual entry point. PR #27100 separately removes the main-push trigger. The 13 committed scenarios run twice each (--jobs 4 --repeat 2, --stt replay); p50 remains 5 minutes.",
+      "rationale": "The advisory scenario job remains outside the PR merge gate. 2026-12-02 24-hour measurement: 312 pull-request runs/day at about 5.2 runner-minutes each. Skip pull_request and push events; budget the two non-PR nightly executions (direct schedule and main_nightly_full reusable call), plus 60 merge-group runs/day and manual dispatch. PR #27100 separately removes the workflow-level main-push trigger. The 13 committed scenarios run twice each (--jobs 4 --repeat 2, --stt replay); p50 remains 5 minutes.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -538,7 +538,7 @@
       "runs_on": "ubuntu-latest"
     },
     "desktop-swift-ci.yml/changes": {
-      "budget_p50_minutes": 1,
+      "budget_p50_minutes": 1.2,
       "display_name": "Detect Desktop Swift Changes",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
@@ -548,7 +548,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-12-02 PR #27124 measured the full-history, unfiltered change job at 1m33s total (1m28s checkout); this blob-filtered checkout retains full Git history without downloading blobs. Budget one minute for the updated job across the measured 312 PR runs/day; the PR description records the same-PR before/after timings.",
+      "rationale": "2026-12-02 PR #27124 measured the full-history, unfiltered change job at 1m33s total (1m28s checkout) and the blob-filtered job at 1m07s (59s checkout). Keep a 1.2-minute budget across the measured 312 PR runs/day; both runs and steps are linked in the PR description.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4915,7 +4915,7 @@
     "desktop_release_doctor.yml": {
       "name": "Desktop Release Doctor",
       "owner": "CI maintainers",
-      "rationale": "2026-12-02: pause the hourly schedule while the stale Beta candidate v0.12.586+12586-macos (174219s old, live build 12585) is recovered; Codemagic run 142211900526 is in progress and freshness alarm issue #26838 tracks it. Keep workflow_dispatch for manual beta-freshness checks.",
+      "rationale": "2026-12-02: pause the hourly schedule while the stale Beta candidate v0.12.586+12586-macos (174219s old, live build 12585) tracked by #26838 is recovered. Re-enable the schedule after #26838 resolves; keep workflow_dispatch for manual checks meanwhile. Codemagic run 142211900526 was in progress at investigation time.",
       "triggers": {
         "workflow_dispatch": ""
       }
