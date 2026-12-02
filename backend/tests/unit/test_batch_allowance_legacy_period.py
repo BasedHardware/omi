@@ -17,10 +17,11 @@ from database.batch_pipeline_intake import admit
 from database.batch_pipeline_legacy_period import (
     FIELD,
     SWITCH,
-    binding_period,
     capture_period,
     legacy_period,
+    split_charge,
     stamped_period,
+    unit_period,
 )
 from database.batch_pipeline_projection import ProjectionStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -86,17 +87,30 @@ def test_stamped_period(value, expected):
     assert stamped_period({FIELD: value}) == expected
 
 
-def test_binding_period_needs_every_unit_legacy_and_honors_a_stamp_after_off(monkeypatch):
+def test_unit_period_prefers_the_stamp_and_honors_it_after_off(monkeypatch):
     legacy = {'enqueued_at': NOV_ENQUEUE, 'capture_at': OCT_CAPTURE}
-    stamped = {'enqueued_at': NOV_ENQUEUE, FIELD: '2026-09'}
+    stamped = {'enqueued_at': NOV_ENQUEUE, 'capture_at': OCT_CAPTURE, FIELD: '2026-09'}
     fresh = {'enqueued_at': DEC_ENQUEUE, 'capture_at': DEC_ENQUEUE}
-    assert binding_period([legacy]) == '2026-10'
-    assert binding_period([legacy, stamped]) == '2026-09'
-    assert binding_period([legacy, fresh]) is None
-    assert binding_period([]) is None
+    assert [unit_period(job) for job in (legacy, stamped, fresh)] == ['2026-10', '2026-09', None]
     monkeypatch.setenv(SWITCH, 'off')
-    assert binding_period([legacy]) is None
-    assert binding_period([stamped]) == '2026-09'
+    assert [unit_period(job) for job in (legacy, stamped, fresh)] == [None, '2026-09', None]
+
+
+@pytest.mark.parametrize(
+    'weights,delta,expected',
+    [
+        ({'2026-10': 30.0, '2026-11': 30.0}, 60, {'2026-10': 30, '2026-11': 30}),
+        # Largest remainder: the parts always sum to the charge; a tie goes to the earlier month.
+        ({'2026-10': 1.0, '2026-11': 1.0}, 3, {'2026-10': 2, '2026-11': 1}),
+        ({'2026-10': 1.0, '2026-11': 2.0, '2026-12': 7.0}, 7, {'2026-11': 1, '2026-12': 5, '2026-10': 1}),
+        ({'2026-10': 0.4, '2026-11': 99.6}, 1, {'2026-11': 1}),
+        ({'2026-10': 0.0}, 5, {'2026-10': 5}),
+        ({'2026-10': 30.0}, 0, {}),
+    ],
+)
+def test_split_charge_is_proportional_and_exact(weights, delta, expected):
+    parts = split_charge(weights, delta)
+    assert parts == expected and sum(parts.values()) == delta
 
 
 def test_legacy_waiver_counts_once_per_pass(monkeypatch):
@@ -232,7 +246,6 @@ FRESH = {'enqueued_at': DEC_ENQUEUE, 'capture_at': DEC_ENQUEUE}
         ({'a': {**LEGACY, FIELD: '2026-10'}}, None, 'off', '2026-10-31-23'),
         ({'a': LEGACY}, None, 'off', '2026-12-01-06'),
         ({'a': FRESH}, None, None, '2026-12-01-06'),
-        ({'a': LEGACY, 'b': FRESH}, None, None, '2026-12-01-06'),
         # The job's capture month wins over a cap-hold intake period.
         ({'a': {**LEGACY, FIELD: '2026-10'}}, '2026-11', None, '2026-10-31-23'),
         ({'a': FRESH}, '2026-11', None, '2026-11-30-23'),
@@ -249,6 +262,34 @@ def test_projection_bills_legacy_stock_to_its_capture_month(monkeypatch, jobs, u
     updates = accounting['updates']
     assert updates['id'] == hour and (updates['year'], updates['month']) == tuple(map(int, hour.split('-')[:2]))
     assert updates['transcription_seconds'].value == 30 * len(jobs)
+
+
+def test_projection_splits_a_mixed_month_binding_by_capture_month(monkeypatch):
+    """Panel F1: each unit bills its own month; nothing is pulled into the earliest month."""
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda uid, firestore_client=None: 'plan')
+    nov = {'enqueued_at': NOV_ENQUEUE, 'capture_at': NOV_ENQUEUE}
+    store, binding = projection({'a': {**LEGACY, FIELD: '2026-10'}, 'b': nov, 'c': nov, 'd': FRESH})
+    accounting = store.prepare_accounting(binding, DEC_NOW)
+    slices = [accounting, *accounting['extra_usage']]
+    billed = {usage['hour']: usage['updates']['transcription_seconds'].value for usage in slices}
+    assert billed == {'2026-10-31-23': 30, '2026-11-30-23': 60, '2026-12-01-06': 30}
+    assert all(usage['updates']['id'] == usage['hour'] for usage in slices)
+
+    # The completion writes one hourly doc and one monthly total per billing month.
+    ledger_ref = store.client.collection('users').document(UID).collection('sync_content_ledger').document('content')
+    tx = Mock()
+    store._commit_usage(tx, ledger_ref, ledger_ref.get().to_dict(), binding, accounting, 120.0, DEC_NOW)
+    written = {call.args[0].path[2:]: call.args[1] for call in tx.set.call_args_list}
+    assert {
+        path[1]: doc['transcription_seconds'].value for path, doc in written.items() if path[0] == 'hourly_usage'
+    } == billed
+    monthly = {
+        path[1]: doc['totals']['transcription_seconds'].value
+        for path, doc in written.items()
+        if path[0] != 'hourly_usage'
+    }
+    assert sorted(monthly.values()) == [30, 30, 60] and len(monthly) == 3
 
 
 # --- provider-STT route ---------------------------------------------------------------------------

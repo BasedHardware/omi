@@ -9,7 +9,7 @@ across park, release and retry, so it identifies the stock that entered before
 the rollover.
 
 The decision is recorded on the job (``FIELD``, a ``YYYY-MM``) in the same
-transaction that authorizes the spend. Projection bills a binding to that stamp,
+transaction that authorizes the spend. Projection bills each unit to that stamp,
 so a later kill-switch flip cannot move audio that was admitted as legacy onto the
 current month's allowance. Fair-use, backfill-day and privacy checks are unchanged.
 """
@@ -85,17 +85,31 @@ def record_period(job: dict, period: str | None) -> None:
         job[FIELD] = period
 
 
-def binding_period(jobs: list[dict]) -> str | None:
-    """One billing month for a projection binding, or None to keep the intake's period.
+def unit_period(job: Any) -> str | None:
+    """A bound unit's own billing month: the recorded stamp, else (switch on) its legacy clocks.
 
-    Every bound unit must be legacy: a recorded stamp wins, else (switch on) the
-    unit's own enqueue/capture clocks, which covers units sealed before this
-    build. A mixed binding keeps today's attribution. The earliest month wins.
+    None keeps today's attribution (the intake's period, else completion time). The
+    stamp wins after a switch flip, so admitted audio never moves onto this month.
     """
-    periods = []
-    for job in jobs:
-        period = stamped_period(job) or legacy_period(job)
-        if period is None:
-            return None
-        periods.append(period)
-    return min(periods) if periods else None
+    return stamped_period(job) or legacy_period(job)
+
+
+def split_charge(weights: dict[Any, float], delta: int) -> dict[Any, int]:
+    """Split a binding's whole-second charge across billing months (panel F1).
+
+    Each month gets its share of ``delta`` in proportion to the speech its units
+    projected, by largest remainder, so the parts always sum to ``delta``. Ties go to
+    the earlier key. A partial ledger's earlier charge is not attributed per month, so
+    its remaining delta is split by the same proportion.
+    """
+    keys = sorted(weights)
+    total = sum(weights[key] for key in keys)
+    if delta <= 0 or not keys:
+        return {}
+    if total <= 0:
+        return {keys[0]: delta}
+    exact = {key: delta * weights[key] / total for key in keys}
+    parts = {key: int(exact[key]) for key in keys}
+    for key in sorted(keys, key=lambda key: parts[key] - exact[key])[: delta - sum(parts.values())]:
+        parts[key] += 1
+    return {key: part for key, part in parts.items() if part > 0}

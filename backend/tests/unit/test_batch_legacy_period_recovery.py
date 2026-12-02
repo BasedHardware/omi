@@ -16,7 +16,7 @@ from tests.unit.test_batch_pipeline_second_provider import second_setup
 from utils.batch_pipeline import quarantine_recovery
 from tests.unit.test_batch_pipeline_prepared_independent import duration_limited_unit, prepared_setup
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
-from database.batch_pipeline_legacy_period import FIELD, SWITCH, binding_period
+from database.batch_pipeline_legacy_period import FIELD, SWITCH, unit_period
 from utils.batch_pipeline.speech_redrive import prepared_independent_one, redrive_one
 
 # 2026-11-20T08:00Z, before the 2026-12-01 rollover. The fixtures' capture clock is
@@ -32,7 +32,7 @@ def switch_default(monkeypatch):
 
 def _billing_survives_switch_off(monkeypatch, job):
     monkeypatch.setenv(SWITCH, 'off')
-    assert binding_period([job]) == LEGACY_MONTH
+    assert unit_period(job) == LEGACY_MONTH
 
 
 # --- F2: the recovery intent records the legacy month ----------------------------------------------
