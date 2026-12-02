@@ -561,7 +561,7 @@ def test_unapproved_redrive_never_reads_object_metadata():
     assert not storage.mock_calls
 
 
-def _seed_allowance(setup, state='allowance_held'):
+def _seed_allowance(setup, state='allowance_held', recovery_state=None):
     from utils.batch_pipeline.scheduler import owner_key
 
     client, store, binding, *_ = setup
@@ -579,6 +579,10 @@ def _seed_allowance(setup, state='allowance_held'):
     )
     if state == 'allowance_held':
         job['allowance_held_at'] = ENQUEUED
+    if recovery_state is not None:
+        # A quarantined unit requeued by the held_expired redrive keeps this marker.
+        job['recovery_state'] = recovery_state
+    if state == 'allowance_held':
         client.rows['batch_pipeline_prod_allowance_holds', key] = {
             'owner_id': binding.owner_id,
             'held_count': 1,
@@ -588,9 +592,10 @@ def _seed_allowance(setup, state='allowance_held'):
     return client, store, binding, key
 
 
+@pytest.mark.parametrize('recovery_state', [None, 'held', 'failed_held'])
 @pytest.mark.parametrize('allowance_state', ['allowance_held', 'retry'])
-def test_allowance_staging_input_lifecycle_and_hold_accounting(setup, allowance_state):
-    client, store, _, key = _seed_allowance(setup, allowance_state)
+def test_allowance_staging_input_lifecycle_and_hold_accounting(setup, allowance_state, recovery_state):
+    client, store, _, key = _seed_allowance(setup, allowance_state, recovery_state)
     before = deepcopy(client.rows)
     recovery = RecoveryStore(store)
     assert recovery.expire_held('bad', NOW_TERMINAL - 1) == 'held'
@@ -628,12 +633,15 @@ def test_allowance_input_expiry_respects_fences_and_fresh_restage(setup, allowan
         recovery.expire_held('bad', NOW_TERMINAL)
 
 
+@pytest.mark.parametrize('recovery_state', [None, 'held'])
 @pytest.mark.parametrize('allowance_state', ['allowance_held', 'retry'])
-def test_allowance_recovery_enforces_entitlement_privacy_generation_and_fences(setup, monkeypatch, allowance_state):
+def test_allowance_recovery_enforces_entitlement_privacy_generation_and_fences(
+    setup, monkeypatch, allowance_state, recovery_state
+):
     from database import batch_pipeline_store
 
     monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *a, **kw: 0.0)
-    client, store, binding, key = _seed_allowance(setup, allowance_state)
+    client, store, binding, key = _seed_allowance(setup, allowance_state, recovery_state)
     snapshot = deepcopy(row(client))
     units = [{'id': 'bad', 'leg': 'allowance', 'job': snapshot, 'entry': {}}]
     digest = cli.plan_digest(units, NOW_TERMINAL, 128, None, scope='allowance')
@@ -792,6 +800,24 @@ def test_held_input_leg_preserves_provider_routed_assignment_holds_while_excludi
         )
         is None
     )
+
+
+@pytest.mark.parametrize('recovery_state', ['held', 'failed_held', 'cancelled'])
+def test_held_input_leg_classifies_requeued_quarantine_units_by_their_allowance_hold(recovery_state):
+    # requeue_quarantined keeps recovery_state; a later allowance park must keep
+    # the age alert, terminal and operator release (review F1 on #26512).
+    from utils.batch_pipeline.input_retention import held_input_leg
+
+    exhausted = {'outcome': 'held', 'reason': 'allowance_exhausted'}
+    parked = {'state': 'allowance_held', 'recovery_state': recovery_state, 'compute_decision': exhausted}
+    retry = {'state': 'retry', 'recovery_state': recovery_state, 'compute_decision': exhausted}
+    assert held_input_leg(parked) == 'allowance'
+    assert held_input_leg(retry) == 'allowance'
+    assert held_input_leg({**parked, 'stt_route': {'stt_route': 'provider'}}) is None
+    assert held_input_leg({**parked, 'result': {'words': 1}}) is None
+    assert held_input_leg({**retry, 'compute_decision': {'outcome': 'held', 'reason': 'budget'}}) is None
+    # A requeued unit that is ready, not held, is in no held leg.
+    assert held_input_leg({**retry, 'state': 'ready'}) is None
 
 
 def test_allowance_redrive_discovery_paginates_per_stream_cursors_without_duplicate_reads():

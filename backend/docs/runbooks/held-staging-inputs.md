@@ -7,6 +7,23 @@ This change does not alter or apply a bucket lifecycle. Audio is never deleted
 by dead-lettering. A terminal row does **not** preserve an object past its
 existing lifecycle; recover it or obtain the original client bundle before then.
 
+## Allowance holds: day 59 is a backstop
+
+David ruled on 2026-12-01 that cloud-held audio is not deleted. Instead the idle
+backlog lane (SCA-6157 D, #27016) drains held audio once its capture month closes,
+and promotes any hold that reaches day 45 straight to processing. The allowance
+leg's day-59 `input_expiring` terminal is therefore a backstop only. It records the
+loss explicitly, rather than leaving a row that silently claims custody of an
+object the bucket's 60-day lifecycle has already deleted. It should never fire
+while lane D is serving; any allowance-leg `input_expiring` row, or a
+`staged_input` age warning driven by allowance stock, means lane D is off or
+behind and is an incident to investigate.
+
+A unit that was quarantined and later requeued by the `held_expired` redrive keeps
+its `recovery_state`. If the allowance gate then parks it, it is still classified
+by its allowance hold, so it keeps the age warning, the terminal and operator
+release.
+
 `audio_staged_at` anchors the CURRENT staged object after exact-bundle repair
 replaces `audio_uri`. An absent or malformed replacement clock falls back to
 `enqueued_at`, the earlier creation

@@ -861,3 +861,73 @@ def test_staged_input_accounts_for_allowance_held_and_exhausted_retry_but_exclud
         now=base_now,
     )
     assert retry_only['held_oldest']['staged_input'] == older_retry
+
+
+def test_staged_input_counts_allowance_holds_that_kept_a_quarantine_recovery_state():
+    # Review F1 on #26512: a requeued quarantine unit keeps recovery_state='held'.
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    staged_uri = f'gs://{STAGING_BUCKET}/synthetic/audio#1'
+    base_now = EPOCH + 70 * 86400
+    oldest = base_now - 50 * 86400
+    sample = _sample(
+        jobs=[{'state': 'allowance_held', 'recovery_state': 'held', 'audio_uri': staged_uri, 'enqueued_at': oldest}],
+        now=base_now,
+    )
+    assert sample['held_oldest']['staged_input'] == oldest
+
+
+def test_allowance_index_not_ready_degrades_only_its_staged_stream(monkeypatch, caplog):
+    from google.api_core.exceptions import FailedPrecondition
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    staged_uri = f'gs://{STAGING_BUCKET}/synthetic/audio#1'
+    base_now = EPOCH + 70 * 86400
+    held_at = base_now - 40 * 86400
+    jobs = [
+        {
+            'state': 'quarantined',
+            'quarantine_reason': 'worker_failed',
+            'recovery_state': 'held',
+            'audio_uri': staged_uri,
+            'enqueued_at': held_at,
+        },
+        {'state': 'allowance_held', 'audio_uri': staged_uri, 'enqueued_at': base_now - 50 * 86400},
+        {'state': 'quarantined', 'recovery_state': 'failed_held', 'enqueued_at': EPOCH + 600},
+    ]
+    stream = _Query.stream
+
+    def failing(message, selector):
+        def raising(self):
+            if any(selector(f) for f in self.filters):
+                raise FailedPrecondition(message)
+            return stream(self)
+
+        return raising
+
+    def allowance(f):
+        return f in [('state', '==', 'allowance_held'), ('compute_decision.reason', '==', 'allowance_exhausted')]
+
+    healthy = _sample(jobs=jobs, now=base_now)
+    monkeypatch.setattr(_Query, 'stream', failing('The query requires an index. It is building.', allowance))
+    caplog.set_level('WARNING')
+    degraded = _sample(jobs=jobs, now=base_now)
+    # The other held stream and every other series still publish.
+    assert degraded['held_oldest']['staged_input'] == held_at
+    assert degraded['truncated']['staged_input'] is True
+    assert healthy['truncated']['staged_input'] is False
+    assert degraded['new_over_sla'] == healthy['new_over_sla']
+    assert degraded['backlog'] == healthy['backlog']
+    assert degraded['new_oldest'] == healthy['new_oldest']
+    assert 'stream=allowance_held reason=index_not_ready' in caplog.text
+    assert 'stream=allowance_retry reason=index_not_ready' in caplog.text
+
+    # Any other precondition, or a missing index on a non-allowance stream, still fails the sample.
+    monkeypatch.setattr(_Query, 'stream', failing('bad filter expression', allowance))
+    with pytest.raises(FailedPrecondition, match='bad filter'):
+        _sample(jobs=jobs, now=base_now)
+    monkeypatch.setattr(
+        _Query, 'stream', failing('The query requires an index.', lambda f: f[0] == 'recovery_state' and f[1] == 'in')
+    )
+    with pytest.raises(FailedPrecondition, match='requires an index'):
+        _sample(jobs=jobs, now=base_now)

@@ -335,11 +335,12 @@ def test_kill_off_has_no_urgency_queries(setup, monkeypatch):
     query.assert_not_called()
 
 
+@pytest.mark.parametrize('recovery_state', [None, 'held'])
 @pytest.mark.parametrize('allowance_state', ['allowance_held', 'retry'])
-def test_existing_sweep_reaches_allowance_holds_without_polling(setup, monkeypatch, allowance_state):
+def test_existing_sweep_reaches_allowance_holds_without_polling(setup, monkeypatch, allowance_state, recovery_state):
     from tests.unit.test_batch_input_retention import _seed_allowance
 
-    client, store, _, key = _seed_allowance(setup, allowance_state)
+    client, store, _, key = _seed_allowance(setup, allowance_state, recovery_state)
     age = AgeClient(client.rows)
     store.run(lambda tx: tx.put('leases', sweep.CURSOR_KEY, {'held_after': 'zzzz-long-held-cursor'}))
     monkeypatch.setattr(

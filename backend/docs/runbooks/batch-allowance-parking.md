@@ -2,7 +2,11 @@
 
 Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
-policy snapshot and obligation remains. No expiry or deletion is added. A
+policy snapshot and obligation remains. Parking deletes nothing, but the staged
+input still sits in the 60-day staging bucket. A hold that is still unreleased at
+day 59 enters the `input_expiring` backstop described in
+[held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop);
+under David's 2026-12-01 ruling the idle backlog lane releases it long before then. A
 previous sticky hold without a current decision never qualifies. Provider-STT,
 fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.

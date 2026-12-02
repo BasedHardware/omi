@@ -68,7 +68,20 @@ def _non_provider_route(job: dict) -> bool:
     return route.get('stt_route') != 'provider'
 
 
+def _allowance_leg(job: dict) -> bool:
+    if job.get('result') or job.get('source_alias_of') or job.get('source_alias'):
+        return False
+    return (job.get('state') == 'allowance_held' or allowance_exhausted_retry(job)) and _non_provider_route(job)
+
+
 def held_input_leg(job: dict) -> str | None:
+    # Allowance first: a quarantined unit requeued by the held_expired redrive
+    # keeps recovery_state='held' (or 'failed_held'). If the allowance gate then
+    # parks it, that stale marker must not hide its staged input from the age
+    # alert, the terminal and operator release. Every recovery_state path below
+    # requires state quarantined/committed, which an allowance hold never is.
+    if _allowance_leg(job):
+        return 'allowance'
     recovery_state = job.get('recovery_state')
     if recovery_state in {'held', 'failed_held'}:
         if job.get('state') == 'committed' and recovery_state == 'held':
@@ -79,11 +92,4 @@ def held_input_leg(job: dict) -> str | None:
             and _non_provider_route(job)
         ):
             return 'gpu'
-        return None
-    if recovery_state not in (None, ''):
-        return None
-    if job.get('result') or job.get('source_alias_of') or job.get('source_alias'):
-        return None
-    if (job.get('state') == 'allowance_held' or allowance_exhausted_retry(job)) and _non_provider_route(job):
-        return 'allowance'
     return None
