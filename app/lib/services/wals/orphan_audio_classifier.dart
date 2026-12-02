@@ -149,10 +149,16 @@ const orphanReclaimAgeSeconds = serverSyncLookbackSeconds + orphanReclaimMarginS
 const orphanAudioClasses = ['working', 'unparseable', 'recoverable', 'expired', 'owner_unknown'];
 
 ({List<OrphanAudioFile> files, OrphanAudioFrameCache cache, int reads, int hits}) _classifyOrphans(
-    List<_Metadata> candidates, int phoneSeconds, bool owned, OrphanAudioFrameCache frameCache) {
+    Iterable<_Metadata> candidates,
+    int phoneSeconds,
+    bool owned,
+    OrphanAudioFrameCache frameCache,
+    _CensusPacer? pace) {
+  final buffer = pace == null ? null : Uint8List(64 * 1024);
   final entries = <String, _CachedAudioFrames>{};
   var reads = 0, hits = 0;
   final files = candidates.map((file) {
+    pace?.checkpoint();
     final name = path.basename(file.filePath);
     final working = name.endsWith('.part') ||
         name.endsWith('.torn') ||
@@ -205,7 +211,7 @@ const orphanAudioClasses = ['working', 'unparseable', 'recoverable', 'expired', 
             hits++;
             entries[file.filePath] = previous;
           } else {
-            frames = _strictFrameCount(file.filePath, file.bytes);
+            frames = _strictFrameCount(file.filePath, file.bytes, buffer, pace);
             reads++;
             entries[file.filePath] = _CachedAudioFrames(file, frames, phoneSeconds);
           }
@@ -231,14 +237,16 @@ const orphanAudioClasses = ['working', 'unparseable', 'recoverable', 'expired', 
 
 /// Streaming strict framing, off the UI isolate. Unlike native crash recovery,
 /// a valid prefix does not make a malformed/truncated tail adoptable.
-int _strictFrameCount(String path, int expectedBytes) {
+int _strictFrameCount(String path, int expectedBytes, Uint8List? scratch, _CensusPacer? pace) {
   RandomAccessFile? file;
   try {
     // omi-perf-allow: sync-file-io -- This parser is called only by the forced offUiIsolate classifier, never on the capture/UI isolate.
     file = File(path).openSync();
-    final buffer = Uint8List(64 * 1024), header = Uint8List(4);
+    final buffer = scratch ?? Uint8List(64 * 1024);
+    final header = ByteData(4);
     var headerHave = 0, remaining = 0, frames = 0, bytes = 0;
     while (true) {
+      pace?.checkpoint();
       final count = file.readIntoSync(buffer);
       if (count == 0) break;
       bytes += count;
@@ -250,10 +258,10 @@ int _strictFrameCount(String path, int expectedBytes) {
           remaining -= skip;
           if (remaining == 0) frames++;
         } else {
-          header[headerHave++] = buffer[i++];
+          header.setUint8(headerHave++, buffer[i++]);
           if (headerHave == 4) {
             headerHave = 0;
-            remaining = ByteData.sublistView(header).getUint32(0, Endian.little);
+            remaining = header.getUint32(0, Endian.little);
             if (remaining <= 0 || remaining > expectedBytes) return 0;
           }
         }
@@ -267,7 +275,8 @@ int _strictFrameCount(String path, int expectedBytes) {
   }
 }
 
-Map<String, Object?> orphanClassificationSummary(List<OrphanAudioFile> files, int phoneSeconds) {
+Map<String, Object?> orphanClassificationSummary(List<OrphanAudioFile> files, int phoneSeconds,
+    [void Function()? checkpoint]) {
   final classes = {
     for (final c in orphanAudioClasses) c: <String, int>{'count': 0, 'bytes': 0}
   };
@@ -276,6 +285,7 @@ Map<String, Object?> orphanClassificationSummary(List<OrphanAudioFile> files, in
       age: <String, int>{'count': 0, 'bytes': 0}
   };
   for (final file in files) {
+    checkpoint?.call();
     classes[file.classification]!['count'] = classes[file.classification]!['count']! + 1;
     classes[file.classification]!['bytes'] = classes[file.classification]!['bytes']! + file.bytes;
     final time = file.info?.timerStart ?? _filenameTime(file.filePath);

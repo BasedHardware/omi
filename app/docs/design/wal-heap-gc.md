@@ -23,3 +23,25 @@ The serializer captures the target path and the revision after invalidation unde
 With two consecutive successful writes by the same worker, pending receipts and a custody proof should require zero additional index reads and zero whole-index JSON decodes. The backup copy still necessarily reads main once to preserve and verify its bytes. Transferring and assembling compact rows still allocates; GC time and Home frame timing require another phone measurement.
 
 Cold reads of a valid main also share the decode across consumers, whichever asks first. Receipt maintenance never quarantines a bad index; readable-row repair stays with the custody or mutable loader. A new revision or a failed read can require another attempt.
+
+## Recording census on large directories
+
+The census keeps normalized path, byte count, mtime and ctime for every regular file. Even a historical non-audio filename can satisfy a reference. Only metadata sources retain their kind. The result needs individual orphan identities, strict frame counts, cached identity stamps and source/directory fences for the ledger. Support diagnostics export aggregates. Aggregating file identity away during listing would change missing-reference and custody answers.
+
+A private worker lists and stats at most 64 application-held entities at a time, reduces them in enumeration order, and returns the completed census on isolate exit. The native directory stream has its own bounded read buffer. The worker counts directory summaries without retaining per-directory filtered lists and classifies candidates lazily with one reusable 64 KiB frame buffer. After each listing batch and at checkpoints in CPU-heavy loops it idles for three times the elapsed active interval. The accounting includes I/O wait. This limits sustained census load; it cannot bound unrelated app CPU. OMI_BOUNDED_RECORDING_CENSUS=false restores the list-first traversal. Best-effort filesystem observations, partial/error reporting, frame-cache keys, foreground gates and schedules retain their existing meaning.
+
+### Local sizing and timing
+
+Two matched runs per version on m5-mbp used the Flutter host test runner, the original sources from e4e0332c961, and 12,000 sparse 64 KiB audio files on APFS. A main index referenced one in five. All 9,600 orphans had a valid frame and started without a cached frame count. CPU is process CPU seconds divided by elapsed seconds, expressed as percent of one core. The sparse fixture and host page cache do not reproduce phone storage latency.
+
+| Result | Original | Bounded |
+| --- | --- | --- |
+| Wall time per pass | 1.58–1.74 s | 4.78–7.16 s |
+| Process CPU per pass | 1.14–1.25 s | 1.23–1.46 s |
+| Average CPU | 66–79% | 17–30% |
+| Process peak RSS above pre-pass RSS | 57–58 MB | 45–46 MB |
+| Wall time extrapolated to 209,000 files | 28–30 s | 83–125 s |
+
+The duty-cycle improvement trades elapsed time for lower sustained CPU. Total CPU work did not consistently decrease. Check the worst rolling 60-second process CPU, RSS, completion and source-change outcomes on the phone under capture. Longer passes leave more opportunity for a concurrent source change to defer adoption or reclaim.
+
+A separate host Dart VM measurement used forced GC, 209,000 unique 134-character ASCII paths and the actual metadata class layout. The path-keyed metadata map retained 54.0 MB (258 bytes per file, including strings and table capacity). Keeping the corresponding raw-path File objects and entity list alongside it retained 94.8 MB total. The bounded traversal drops roughly 40.8 MB of that file-list/map peak in this model. These are decimal MB for the traversal inventory only. Orphan results, frame cache, source decoding, VM overhead and other app allocations also contribute to total peak. The phone's 205 MB of typed arrays cannot all be attributed to directory paths from its count alone.
