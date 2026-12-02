@@ -377,16 +377,20 @@ class ProjectionStore:
 
         return self.run(commit)
 
-    def acknowledge(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None):
+    def acknowledge(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None) -> bool:
+        """Mark one part's terminal projection state; True only on the applied transition."""
 
         policy = policy or self.policy(segment_id)
+        first_applied = False
 
         @firestore.transactional
         def commit(transaction):
+            nonlocal first_applied
             session = self.session(segment_id, binding, now, policy=policy)
             session.prepare(transaction, replay=False)
             if session.ledger.get('status') != 'completed':
                 raise ProjectionBlocked('client publication preceded durable completion')
+            first_applied = session.entry.get('projection_state') != 'completed'
             delivered_at, delivered_in_target = delivery_stamp(session.job, now)
             transaction.update(
                 session.result_ref,
@@ -404,6 +408,7 @@ class ProjectionStore:
 
         self.run(commit, policy=policy)
         self._mirror(binding)
+        return first_applied
 
     def status(self, uid: str, content_id: str) -> dict | None:
         @firestore.transactional
@@ -451,7 +456,11 @@ class ProjectionStore:
                 session.job.get('record_notes_after_complete') is True
                 or session.ledger.get('record_notes_after_complete') is True
             )
-            if record_notes_eager_enabled() and (complete_notes or recent_native_record_notes(session.job, now)):
+            if (
+                not receipt.get('end_tail')
+                and record_notes_eager_enabled()
+                and (complete_notes or recent_native_record_notes(session.job, now))
+            ):
                 # One recording-wide dispatch is owned by complete(), after
                 # every sibling receipt is ready in that same transaction.
                 # A missing/held sibling must not strand this owner forever.
@@ -501,7 +510,8 @@ class ProjectionStore:
                 reprocess.key(binding.owner_id, output_id),
                 binding.owner_id,
                 {'conversation_id': output_id, 'language': language},
-                now + settle_seconds(),
+                now + (10 if receipt.get('end_tail') else settle_seconds()),
+                processing_hold_deadline=bool(receipt.get('end_tail')),
                 tx=_ClientTransaction(self.client, transaction),
                 now=now,
                 new_dispatch=self._backfill_dispatch if backfill else None,
@@ -1309,6 +1319,18 @@ class ProjectionStore:
             else writing('usage_month_cache', binding.owner_id)
         ):
             result, changed, seconds = self.run(commit, policy=policy)
+        if completion_upload.get('end_checkpoint') and is_valid_completed_sync_content_result(result):
+            from utils.conversations.end_checkpoint_receipt import batch_completed
+
+            batch_completed(
+                dict(
+                    uid=binding.owner_id,
+                    target_conversation_id=binding.target_conversation_id,
+                    **completion_upload['end_checkpoint'],
+                ),
+                result,
+                result['total_segments'],
+            )
         # Only a first durable publication owns the upload sample. Observe it
         # before post-commit work that could fail and leave a replay to finish.
         observe_completion(

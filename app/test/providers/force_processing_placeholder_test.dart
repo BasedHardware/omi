@@ -279,6 +279,67 @@ void main() {
     }
   });
 
+  test('end_checkpoint: a lost End request retries its original ID and lane', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final requests = <ApiRequest>[];
+    final provider = _provider(
+      actions: _RecordingActions(),
+      finalizeGate: Completer<void>()..complete(),
+      processRequestSender: (request) async {
+        requests.add(request);
+        return requests.length == 2 ? null : http.Response('', 404);
+      },
+    );
+    addTearDown(provider.dispose);
+
+    ReliabilityExperiments.overrideForTesting(const {});
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.single.headers.containsKey(endIdHeader), isFalse, reason: 'off: no checkpoint');
+
+    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    final checkpointed = requests.last.headers;
+    expect(checkpointed[endIdHeader], isNotEmpty);
+    expect(checkpointed[endLaneHeader], 'none', reason: 'no socket and no batch lane carried audio');
+    expect(checkpointed.containsKey(endedAtHeader), isTrue, reason: 'the checkpoint stamps the End time too');
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.last.headers[endIdHeader], checkpointed[endIdHeader]);
+    expect(requests.last.headers[endedAtHeader], checkpointed[endedAtHeader]);
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.last.headers[endIdHeader], isNot(checkpointed[endIdHeader]));
+  });
+
+  test('a different conversation window gets a fresh checkpoint after a lost End', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final requests = <ApiRequest>[];
+    final provider = _provider(
+      actions: _RecordingActions(),
+      finalizeGate: Completer<void>()..complete(),
+      processRequestSender: (request) async {
+        requests.add(request);
+        return null;
+      },
+    );
+    addTearDown(provider.dispose);
+
+    for (final window in ['ending', 'successor']) {
+      await provider.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: window);
+      await _flushEventQueue();
+    }
+    expect(requests, hasLength(2));
+    expect(requests.first.headers[endIdHeader], isNotEmpty);
+    expect(requests.last.headers[endIdHeader], isNot(requests.first.headers[endIdHeader]));
+  });
+
   // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658, pendant, v3, an 84 minute conversation): End spun and
   // nothing else happened. No End request reached the server; the phone's file queue had not finished.
   test('end_open_conversation: an End leaves while the phone file queue is still held; off, it waits', () async {
