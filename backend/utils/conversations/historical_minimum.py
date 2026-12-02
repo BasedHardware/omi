@@ -53,6 +53,21 @@ def payload(uid: str, conversation: Conversation) -> dict[str, Any]:
     return write
 
 
+# Explicit grants keep manual actions and newly introduced triggers on the funded path.
+_FULL_IDLE_TRIGGERS = frozenset(
+    {
+        ProcessingTrigger.CAPTURE_END,
+        ProcessingTrigger.CLIENT_FINALIZE,
+        ProcessingTrigger.SYNC_UPDATE,
+        ProcessingTrigger.FIRST_OPEN,
+        ProcessingTrigger.SMART_MERGE,
+        ProcessingTrigger.CAPTURE_GROUP,
+        ProcessingTrigger.SCREEN_EVIDENCE,
+        ProcessingTrigger.SERVER_RECOVERY,
+    }
+)
+
+
 class IdlePolicy(NamedTuple):
     mode: str = ''
     automatic: bool = False
@@ -86,8 +101,9 @@ def idle_policy(uid, conversation, trigger, first_open_at):
         FIRST_OPEN.inc()
     from utils.generated_compute import authorize_idle_dispatch
 
-    authorize_idle_dispatch(uid, conversation.id, full=first_exempt or mode == 'full', title=claim)
-    return IdlePolicy(mode, automatic and mode != 'full', opened_at is not None, claim, first_exempt or mode == 'full')
+    exempt = first_exempt or (mode == 'full' and trigger in _FULL_IDLE_TRIGGERS)
+    authorize_idle_dispatch(uid, conversation.id, full=exempt, title=claim)
+    return IdlePolicy(mode, automatic and mode != 'full', opened_at is not None, claim, exempt)
 
 
 def apply_idle_minimum(uid, conversation, write, policy):

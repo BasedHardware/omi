@@ -15,7 +15,7 @@ server admitted it: ``on_time`` (within the fresh bar, 10 minutes), ``late`` (up
 a phone or pendant that held its files and then sent them together). Capture-to-text cannot answer "how fast do we
 work through audio that arrived late", because for such audio it is almost all time spent on the device.
 
-``served`` says which queue class the unit's job row carries at the write: ``fresh``, ``recent`` or ``deep``, or
+``served`` says which queue class the unit's job row carries at the write: ``fresh``, ``recent``, ``deep`` or ``backlog``, or
 ``promoted`` for a just-recorded upload that experiment ``fresh_class_for_new_audio`` put in the fresh ring
 while it stayed admitted as recent. A promoted unit whose promotion ended at a retry stays in ``promoted``, so
 its slow tail is not moved into the series it is compared with. Compare ``promoted`` with ``recent`` at
@@ -40,8 +40,7 @@ logger = logging.getLogger(__name__)
 
 ROLLOUTS = ('all', 'some', 'none')
 TEXT_BUCKETS = (5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400)
-PRIORITY_NAMES = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep'}
-PRIORITY_NAMES_BY_VALUE = {int(key): name for key, name in PRIORITY_NAMES.items()}
+PRIORITY_NAMES_BY_VALUE = {int(priority): priority.name.lower() for priority in Priority}
 # Old audio drained from a pendant or a stalled phone arrives hours or days late: the top buckets keep
 # that tail readable instead of folding it into +Inf.
 CAPTURE_TO_TEXT = Histogram(
@@ -66,7 +65,7 @@ ADMITTED_TO_TEXT_BY_PRIORITY = Histogram(
     ['priority'],
     buckets=TEXT_BUCKETS,
 )
-SERVED = ('fresh', 'recent', 'deep', 'promoted')
+SERVED = (*PRIORITY_NAMES_BY_VALUE.values(), 'promoted')
 for rollout in ROLLOUTS:
     CAPTURE_TO_TEXT.labels(rollout)
     for arrival in ARRIVALS:
@@ -96,12 +95,14 @@ def served_class(job: dict | None) -> str:
     (while promoted) or equal to it (after the promotion ended at a requeue).
     """
     priority = (job or {}).get('priority')
-    if type(priority) is not int or not 0 <= priority <= 2:
+    if not isinstance(priority, int) or isinstance(priority, bool) or priority not in PRIORITY_NAMES_BY_VALUE:
         return 'recent'
+    if priority == Priority.BACKLOG:
+        return 'backlog'
     admitted = (job or {}).get('admitted_priority')
     if type(admitted) is int and admitted >= priority:
         return 'promoted'
-    return SERVED[priority]
+    return PRIORITY_NAMES_BY_VALUE[priority]
 
 
 def observe(item, uid: str | None, now: float, job: dict | None = None) -> None:

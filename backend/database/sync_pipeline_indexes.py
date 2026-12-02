@@ -37,7 +37,6 @@ _BATCH_PIPELINE_INDEXES = tuple(
         ('lease', (_asc('state'), _asc('lease_until'))),
         ('retry', (_asc('state'), _asc('available_at'))),
         ('predecessor', (_asc('next'), _asc('state'))),
-        ('ready_age', (_asc('priority'), _asc('state'), _asc('enqueued_at'))),
         ('retry_age', (_asc('priority'), _asc('retry_started_at'))),
         ('pending_age', (_asc('priority'), _asc('merge_pending'), _asc('enqueued_at'))),
     )

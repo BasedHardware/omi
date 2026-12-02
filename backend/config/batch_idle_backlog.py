@@ -60,7 +60,18 @@ def promotion_reason(job, now):
 
 def llm_mode() -> str:
     value = os.getenv('BATCH_IDLE_BACKLOG_LLM_MODE', 'title_emoji_full_on_open')
-    return value if value in {'deterministic', 'title_emoji', 'title_emoji_full_on_open', 'full'} else 'deterministic'
+    if value in {'deterministic', 'title_emoji', 'title_emoji_full_on_open', 'full'}:
+        return value
+    from utils.observability.fallback import record_fallback
+
+    record_fallback(
+        component='sync_dispatch',
+        from_mode='invalid_idle_llm_mode',
+        to_mode='deterministic',
+        reason='other',
+        outcome='degraded',
+    )
+    return 'deterministic'
 
 
 def stamp_idle_contributor(incoming, job, clock):

@@ -552,11 +552,11 @@
       "collection_pattern": "batch_pipeline_*_jobs",
       "owner": "Goal: Pipeline",
       "unit": "ten-minute retention tick or eligible phone-first subscription read",
-      "reads_per_unit_budget": 200,
-      "reads_per_day_budget": 278800,
+      "reads_per_unit_budget": 9700,
+      "reads_per_day_budget": 1646800,
       "basis": "planning-bound",
-      "source": "SCA-6157 D planning assumption: up to 50,000 distinct daily phone-first owners with a hold row (including owners whose held count has reached zero), five subscription reads per owner per day. Budget one limit(1) ready/leased BACKLOG query per request, including empty results: 250,000 reads/day. C skips it when manual work is already pending. The retention tick returns up to 100 candidate rows across four 18-row age streams, two nine-row repair streams and two five-row document-ID streams. Allow one transactional eligibility recheck per candidate: 144 ticks/day x 200 reads = 28,800. Combined recurring budget: 278,800 reads/day. This is a planning estimate, not observed traffic.",
-      "reviewed": "2026-12-01"
+      "source": "SCA-6157 D planning assumption: up to 50,000 distinct daily phone-first owners with a hold row (including owners whose held count has reached zero), five subscription reads per owner per day. Budget one limit(1) ready/leased BACKLOG query per request, including empty results: 250,000 reads/day. C skips it when manual work is already pending. The retention tick returns up to 100 candidate rows across four 18-row age streams, two nine-row repair streams and two five-row document-ID streams. For each of 100 candidates allow one discovery read and two promotion attempts of 48 reads each, including job and held-owner checks, unlink queue and predecessor, shard control and frontier, destination queue and tail, and buffered job privacy fences for affected conversations and redirects. Benchmark basis: the related held/tail release fixture reaches 24 reads with two redirects; this allowance also covers unlinking and recertification. 144 ticks/day x 100 x (1 + 2 x 48) = 1,396,800 retention reads; plus subscriptions = 1,646,800 reads/day per active environment. More retries, longer redirects or higher request volume require rebudgeting on SCA-2173. This is a planning estimate, not observed traffic.",
+      "reviewed": "2026-12-02"
     }
   ],
   "exempt": [

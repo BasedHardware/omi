@@ -206,3 +206,34 @@ def test_reparked_double_invalid_unit_keeps_its_first_billing_period():
     assert policy.promotion_reason(store.rows['jobs', 'bad'], later) == 'invalid_clocks'
     assert store.run(lambda tx: scheduler.promote_backlog_in_transaction(tx, tx.get('jobs', 'bad'), later))
     assert store.rows['jobs', 'bad']['idle_backlog']['period'] == '2026-11'
+
+
+def test_unknown_llm_mode_reports_a_deterministic_fallback(monkeypatch, caplog):
+    monkeypatch.setenv('BATCH_IDLE_BACKLOG_LLM_MODE', 'typo')
+    from utils.observability.fallback import OMI_FALLBACK_TOTAL
+
+    counter = OMI_FALLBACK_TOTAL.labels(
+        component='sync_dispatch',
+        from_mode='invalid_idle_llm_mode',
+        to_mode='deterministic',
+        reason='other',
+        outcome='degraded',
+    )
+    before = counter.collect()[0].samples[0].value
+    assert policy.llm_mode() == 'deterministic'
+    assert counter.collect()[0].samples[0].value == before + 1
+    assert 'from=invalid_idle_llm_mode to=deterministic' in caplog.text
+
+
+@pytest.mark.parametrize('stage', ['prod', 'dev'])
+def test_batch_registry_covers_each_idle_discovery_order(stage):
+    from database.batch_pipeline_indexes import BATCH_PIPELINE_INDEX_REQUIREMENTS
+
+    signatures = {index.signature for index in BATCH_PIPELINE_INDEX_REQUIREMENTS}
+    for clock in ['enqueued_at', 'audio_staged_at', 'idle_clock_check_at', '__name__']:
+        for prefix in [('state',), ('priority', 'state')]:
+            if prefix == ('state',) and clock == '__name__':
+                continue  # Firestore's automatic single-field index.
+            fields = (*prefix, clock) if clock == '__name__' else (*prefix, clock, '__name__')
+            signature = tuple((f, 'ASCENDING') for f in fields)
+            assert (f'batch_pipeline_{stage}_jobs', 'COLLECTION', signature) in signatures

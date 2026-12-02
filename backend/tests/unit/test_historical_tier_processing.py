@@ -228,19 +228,23 @@ def test_idle_automatic_trigger_skips_full_llm(monkeypatch, pc, mode, calls, def
 
 
 @pytest.mark.parametrize(
-    'granted, trigger, switch',
+    'mode, granted, trigger, switch',
     [
-        (True, ProcessingTrigger.FIRST_OPEN, 'on'),
-        (False, ProcessingTrigger.FIRST_OPEN, 'off'),
-        (False, ProcessingTrigger.USER_REPROCESS, 'on'),
+        ('title_emoji_full_on_open', True, ProcessingTrigger.FIRST_OPEN, 'on'),
+        ('title_emoji_full_on_open', False, ProcessingTrigger.FIRST_OPEN, 'off'),
+        ('title_emoji_full_on_open', False, ProcessingTrigger.USER_REPROCESS, 'on'),
+        ('full', False, ProcessingTrigger.USER_REPROCESS, 'on'),
+        ('full', False, ProcessingTrigger.MERGE, 'on'),
+        ('full', True, ProcessingTrigger.FIRST_OPEN, 'on'),
+        ('full', True, ProcessingTrigger.SYNC_UPDATE, 'on'),
     ],
 )
-def test_idle_open_exemption_checks_receipt_trigger_and_switch(monkeypatch, pc, granted, trigger, switch):
+def test_idle_open_exemption_checks_receipt_trigger_and_switch(monkeypatch, pc, mode, granted, trigger, switch):
     from datetime import datetime, timezone
     from database import conversation_idle_policy as jobs
 
     now = datetime.now(timezone.utc)
-    marker = dict(mode='title_emoji_full_on_open', opened_at=now)
+    marker = dict(mode=mode, opened_at=now)
     row = _existing_desktop('idle-row').model_copy(update={'idle_backlog': marker})
     monkeypatch.setattr(jobs, 'idle_processing_policy', lambda *args, **kwargs: (marker, False))
     monkeypatch.setenv('BATCH_IDLE_BACKLOG_OPEN_EXEMPT', switch)

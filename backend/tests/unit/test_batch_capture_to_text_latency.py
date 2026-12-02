@@ -144,6 +144,7 @@ def test_the_series_leave_the_services_that_project(profile):
         ({'priority': 0}, 'fresh'),
         ({'priority': 1, 'admitted_priority': 0}, 'recent'),
         ({'priority': 2}, 'deep'),
+        ({'priority': 3, 'admitted_priority': 1}, 'backlog'),
         ({'admitted_priority': 0}, 'unknown'),
         ({'priority': True}, 'unknown'),
         ({'priority': 9}, 'unknown'),
@@ -155,5 +156,7 @@ def test_priority_companion_uses_effective_lease_class(monkeypatch, job, priorit
     histogram = Mock()
     monkeypatch.setattr(capture_latency, 'ADMITTED_TO_TEXT_BY_PRIORITY', histogram)
     capture_latency.observe(_item(), 'owner', 1045.0, {'enqueued_at': 1015.0, **job})
+    if priority == 'backlog':
+        assert capture_latency.served_class(job) == 'backlog'
     histogram.labels.assert_called_once_with(priority)
     histogram.labels.return_value.observe.assert_called_once_with(30.0)
