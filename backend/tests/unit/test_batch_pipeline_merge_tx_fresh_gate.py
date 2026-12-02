@@ -261,18 +261,19 @@ def test_memory_transaction_finds_first_and_ready_past_terminal_rows():
 
 
 @pytest.mark.parametrize(
-    'head_update,elapsed,enabled,expected',
+    'head_update,elapsed,enabled,sibling,expected',
     [
-        ({}, 59, True, None),
-        ({}, 60, True, 'new'),
-        ({}, 60, False, None),
-        ({'state': 'leased'}, 60, True, None),
-        ({'available_at': NOW + 61}, 60, True, None),
-        ({'stt_route': {'stt_route': 'provider'}}, 60, True, None),
+        ({}, 59, True, False, None),
+        ({}, 60, True, False, 'new'),
+        ({}, 60, False, False, None),
+        ({}, 60, True, True, None),
+        ({'state': 'leased'}, 60, True, False, None),
+        ({'available_at': NOW + 61}, 60, True, False, None),
+        ({'stt_route': {'stt_route': 'provider'}}, 60, True, False, None),
     ],
 )
 def test_queued_gpu_head_cannot_hide_fresh_result_behind_depth_hold(
-    head_update, elapsed, enabled, expected, monkeypatch
+    head_update, elapsed, enabled, sibling, expected, monkeypatch
 ):
     monkeypatch.setenv('BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED', str(enabled).lower())
     store, queue, leases = admitted(
@@ -289,6 +290,11 @@ def test_queued_gpu_head_cannot_hide_fresh_result_behind_depth_hold(
     queued = store.rows['jobs', 'queued']
     queued.update({'state': 'ready', 'priority': 1, 'available_at': NOW, **head_update})
     assert queued['fresh_capture'] is True
+    if sibling:
+        monkeypatch.setenv('RECORD_FRESH_MERGE_ENABLED', 'false')
+        binding = {'native_record': True, 'segment_ids': ['queued', 'new']}
+        queued['projection_binding'] = binding
+        store.rows['jobs', 'new']['projection_binding'] = binding
     complete(queue, leases, 'catch-up')
     complete(queue, leases, 'new')
 

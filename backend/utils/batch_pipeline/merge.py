@@ -682,9 +682,9 @@ class OrderedMerge:
             # Terminal quarantine atomically removes merge_pending; it never
             # enters this success log or the projection predecessor chain.
             candidate = tx.first_pending(key)
-            if not candidate or candidate.get('shadow'):
+            if candidate and candidate.get('shadow'):
                 return None
-            if require_queued_gpu_head and not _queued_gpu_head(candidate, now):
+            if require_queued_gpu_head and (not candidate or not _queued_gpu_head(candidate, now)):
                 return None
             if candidate and candidate['state'] == 'retry':
                 stale[candidate['segment_id']] = candidate
@@ -870,7 +870,10 @@ class OrderedMerge:
                     return None
             if not candidate or candidate['state'] != 'result_ready':
                 return None
-            if _record_sibling_pending(tx, candidate):
+            # The new bypass cannot pass a sibling even on writers with the
+            # independent multi-unit freshness rollout still off.
+            sibling_pending = _native_sibling_pending if require_queued_gpu_head else _record_sibling_pending
+            if sibling_pending(tx, candidate):
                 blocked.update(
                     head_state='record_sibling',
                     sibling=True,
