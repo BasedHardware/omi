@@ -1041,6 +1041,24 @@ def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: i
     )
 
 
+def _silent_device_push_key(uid: str) -> str:
+    return f'users:{uid}:silent_device_push'
+
+
+def claim_silent_device_push(uid: str, gap_seconds: int) -> bool:
+    """Atomically claim the one silent-device push an account may get per ``gap_seconds``.
+
+    Claimed before the send and never refunded, so a failed delivery costs the push rather
+    than risking a second one. Redis errors propagate: no confirmed claim, no push.
+    """
+    return bool(r.set(_silent_device_push_key(uid), '1', nx=True, ex=gap_seconds))
+
+
+def silent_device_push_claimed(uid: str) -> bool:
+    """Read-only twin of the claim, for the dry run."""
+    return bool(r.exists(_silent_device_push_key(uid)))
+
+
 # ******************************************************
 # ******* IMPORTANT CONVERSATION NOTIFICATIONS *********
 # ******************************************************

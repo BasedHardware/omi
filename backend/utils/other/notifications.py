@@ -33,6 +33,7 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
+from utils.other.silent_device_push import run_silent_device_push
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
 import logging
@@ -503,12 +504,21 @@ async def start_cron_job() -> None:
         # job-lock fail-open (Redis maxmemory). Summaries still fail-open.
         if acquired:
             await send_daily_notification()
+            await _run_silent_device_push()
         summary_outcome = await send_daily_summary_notification()
         if not summary_outcome.ok:
             logger.error('Daily summary cron run failed: %s', summary_outcome.error_text)
     finally:
         if acquired:
             await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
+
+
+async def _run_silent_device_push() -> None:
+    """The 48 h silent-device push pass; off by env, and its failure never costs the recap."""
+    try:
+        await run_silent_device_push()
+    except Exception as error:
+        logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
 
 
 async def send_daily_summary_notification() -> DailySummaryCronOutcome:
