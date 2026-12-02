@@ -25,7 +25,7 @@
     {
       "file": "004-mobile-ios-trial-offer-relaunch.png",
       "platform": "mobile-ios",
-      "description": "New arm, app killed and relaunched: with the paywall open (lands on Connect, paywall shows again because it was never answered), with the downsell open (Connect, then the downsell, no second paywall), after No thanks (next step, no offer).",
+      "description": "New arm, app killed and relaunched. Not Now on Connect, the paywall shows, the app is killed: the relaunch opens on the same paywall and does not replay Connect. The paywall is closed, the downsell shows, the app is killed: the relaunch opens on the same downsell, with no second paywall. Killed after No thanks: the next step, no offer.",
       "captured_by": "agent",
       "source": "screencapture"
     },
