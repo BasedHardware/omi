@@ -2280,6 +2280,7 @@
     "workqueue_work_duration_seconds_sum"
   ],
   "declared_metrics": [
+    "omi_batch_idle_backlog_promoted_total",
     "omi_batch_pipeline_backlog_committed_total",
     "omi_batch_pipeline_backlog_refused_total",
     "listen_finalization_byok_session_abandoned_last_24h",

@@ -129,13 +129,14 @@ class MemoryStore:
         )
         return [key for _, key in rows[:limit]]
 
-    def allowance_page(self, owner_key, after, limit):
+    def allowance_page(self, owner_key, after, limit, *, before=None):
         rows = sorted(
             (v['capture_at'], key)
             for (table, key), v in self.rows.items()
             if table == 'jobs'
             and v['state'] == 'allowance_held'
             and (owner_key is None or v['owner_key'] == owner_key)
+            and (before is None or v['capture_at'] < before)
             and (after is None or (v['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[:limit]]

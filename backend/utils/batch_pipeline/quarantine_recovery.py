@@ -14,7 +14,7 @@ import time
 from prometheus_client import Counter, Gauge, Histogram
 from google.api_core.exceptions import NotFound
 
-from utils.batch_pipeline.admission import admitted_as_byok
+from utils.batch_pipeline.admission import LegacyWaiver, admitted_as_byok
 from utils.stt_cap_dispatch import sync_allowed, funded_allowance
 from config.stt_cap_dispatch import offline_admission_enabled as cap_enabled
 from utils.observability.stt_cap_dispatch import record_audio
@@ -232,9 +232,21 @@ class QuarantineRecovery:
         return second_provider_eligible(job, empty)
 
     def _second_multilingual(
-        self, item, owner_id, audio, empty, policy, *, guarded=False, token=None, first_empty=True, job=None
+        self,
+        item,
+        owner_id,
+        audio,
+        empty,
+        policy,
+        *,
+        guarded=False,
+        token=None,
+        first_empty=True,
+        job=None,
+        waiver=None,
     ):
         """At most one independent call inside the running intent; None leaves custody held."""
+        waiver = waiver if waiver is not None else LegacyWaiver(job, DispatchPath.QUARANTINE)
         payload, outcome, word_count = None, 'refused', None
         provider = 'soniox' if guarded else SECOND_PROVIDER
         if provider is None:
@@ -243,8 +255,9 @@ class QuarantineRecovery:
         try:
             # The allowance and consent are rechecked before spending the extra call.
             ready = self.second_stt is not second_transcribe or independent_ready()
-            if ready and sync_allowed(
-                owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE
+            if ready and (
+                waiver()
+                or sync_allowed(owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 if not record_recognizer(
                     self.store, item.segment_id, token, 'recovery', provider, 'started', None, measured, claim=True
@@ -480,6 +493,8 @@ class QuarantineRecovery:
             if previous is not None:
                 return previous
             byok = admitted_as_byok(job)
+            # One legacy waiver per pass: its decision counts once across every check below.
+            waiver = LegacyWaiver(job, DispatchPath.QUARANTINE)
             if byok and not language_guarded(job):
                 record_decision(DispatchPath.QUARANTINE, True, DispatchReason.BYOK)
             disposition = (
@@ -490,6 +505,7 @@ class QuarantineRecovery:
             if (
                 not disposition
                 and (not byok or language_guarded(job))
+                and not waiver()
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 return 'held'
@@ -534,6 +550,7 @@ class QuarantineRecovery:
                 local_payload is None
                 and inspection_failure is None
                 and (not byok or language_guarded(job))
+                and not waiver()
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 if measured_vad is not None:
@@ -555,6 +572,7 @@ class QuarantineRecovery:
                 self.clock(),
                 provider='modulate' if multilingual else 'legacy_sync',
                 local_silence=local_payload is not None,
+                legacy_usage_period=waiver.period,
             ):
                 return 'held'
             from database.batch_pipeline_projection_protocol import normalized_binding
@@ -693,6 +711,7 @@ class QuarantineRecovery:
                         token=token,
                         first_empty=first_empty,
                         job=job,
+                        waiver=waiver,
                     )
                     if payload is not None:
                         failure = None

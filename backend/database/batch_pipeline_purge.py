@@ -392,7 +392,7 @@ def _purge_owner_fairness(client: Any, namespace: str, key: str) -> None:
         control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
         snapshot = control_ref.get(transaction=transaction)
         control = snapshot.to_dict() or {'rings': {}}
-        queue_keys = {f'{priority}_{key}' for priority in range(3)}
+        queue_keys = {f'{priority}_{key}' for priority in range(4)}
         for priority, ring in control.get('rings', {}).items():
             control['rings'][priority] = [value for value in ring if value not in queue_keys]
         if snapshot.exists:
@@ -403,7 +403,7 @@ def _purge_owner_fairness(client: Any, namespace: str, key: str) -> None:
         transaction.delete(client.collection(f'{namespace}_merge_holds').document(key))
 
     remove(client.transaction())
-    queues = [('queues', f'{priority}_{key}') for priority in range(3)]
+    queues = [('queues', f'{priority}_{key}') for priority in range(4)]
     mirror_refresh(namespace, [('control', scheduler_control_key(key)), ('owners', key), *queues])
 
 

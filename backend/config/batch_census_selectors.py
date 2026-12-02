@@ -75,6 +75,27 @@ def _legacy(reason, max_rows, cadence, removal, body_digest, *, owner='batch own
 # Exceptions pin the executable builder and its response bound. A cursor in
 # one page proves neither that a caller advances it nor that it stops at EOF.
 EXCEPTIONS: dict[str, SelectorException] = {
+    'database.batch_idle_backlog.rollback_page': _legacy(
+        'Operator rollback of ready idle work',
+        100,
+        'one operator page',
+        'Remove after retirement',
+        'f50e15d479e5ebe54d1d666521206ec14c76676f52ea837c73dc49118ed48ba3',
+    ),
+    'database.batch_idle_backlog.candidates': _legacy(
+        'Retention discovery stream and bounded operator census page',
+        100,
+        'SCA-6157 bounded page',
+        'Replace with a due projection',
+        '7e33ecc142aefb570582c06963f8dc42be1bacf900e044d0350396011f2a256d',
+    ),
+    'database.batch_idle_backlog.owner_processing': _legacy(
+        'Subscription detail for one owner',
+        1,
+        'SCA-6157 bounded page',
+        'Replace with a due projection',
+        '0a13a510df69177d67612e98e7e47ad2c56cebc88f0f3bb6165c63c67a1fb04e',
+    ),
     'utils.batch_pipeline.parked_sweep.parked_page': _legacy(
         'SCA-3880 diagnosis includes parked rows even when no decision is due',
         100,
@@ -96,6 +117,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'operator-paced one-off page',
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
+    ),
+    'utils.batch_pipeline.allowance_legacy_release.firestore_held_page': _legacy(
+        'SCA-6157 one-time legacy release walks each held owner once; the transaction fences every row',
+        100,
+        'operator-paced one-off owner walk',
+        'Delete the legacy release tool after the 2026-12 pass completes',
+        '715c9b47ddbe3ca8a7f639ae6e5acb12dd0e2f18d5ed89e87f77331f2c3ae9d3',
+        owner='omi-pipeline',
     ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
@@ -161,7 +190,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         128,
         'held input expiry pass per clock',
         'Qualify a stamped input expiry deadline',
-        '09da7b2912e046db6f0f12cd3a97f317827a24ec958d107bcc07a8d733a8eb9d',
+        'ce5a7c3e966669ffff824897515e0f37e8e5f70e87e3a4540a6c3a21acc0d0a4',
     ),
     'database.batch_pipeline_quarantine_recovery.recovery_candidates': _legacy(
         'Legacy quarantine state page precedes execution fences',
@@ -182,7 +211,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         100,
         'allowance recheck per owner page',
         'Consume due tagged holds from owner ledger',
-        'd8107c29516ad6f8d65326dabcbd0b6748cf7445c8c16446577a31fa7c15a30b',
+        '2b4bea4931c80a26a4521227dbea547cd3384a54efa1554505da7992441e0eba',
     ),
     'database.batch_pipeline_store.FirestoreStore.packing_candidates': _legacy(
         'Projected owner prefix includes intervening unready rows to detect order barriers',
@@ -301,7 +330,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         20,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        'bb1b9b5e5078d9411d6e413d0e8f21d5fb69698dcfd61b2865c130ccca5b9a97',
+        'fe8a8aaa10e39fa28b10c41f042ce35790e550ebbe25e28cdc8e2f7a41b9c609',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.committed_walk': _legacy(
         'Bounded committed cohort samples projection debt',
@@ -472,7 +501,7 @@ _SQL_PORTS = (
         'PostgresStore.allowance_page',
         'FirestoreStore.allowance_page',
         100,
-        '97c620ed0174520f305a9d143d3794f1a38c45d196936c329ca479adad30e70f',
+        '1f31fc414facaf2c2f1c0fa89f9ba0552cdc7ec1e5d4c33047389c1d3160ce2e',
     ),
     ('PostgresStore.due', 'due', 100, 'c3e6159d781d54bcf3f6c1c8598ecdb3c3c40e3544cb73e7e4e4cec4c1285d04'),
     (

@@ -111,6 +111,8 @@ environment_shared:
             key: RECORD_TOKEN_LEASE_DEPLOYED_AT
           category: rollout
         BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+        BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
+        BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
         BATCH_PIPELINE_SERVING_ENABLED:
           value: 'false'
           category: rollout
@@ -987,6 +989,9 @@ environment_shared:
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
+          # the ramp plan in #26997, through Release. Rollback after activation: 'off'.
+          BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
           BATCH_PIPELINE_PACKING_SAMPLE_RATE: {value: '0.001', category: ops_kill}
@@ -1014,6 +1019,8 @@ environment_shared:
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
@@ -1388,6 +1395,9 @@ environment_shared:
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'true', category: ops_kill}
+          # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
+          # the ramp plan in #26997, through Release. Rollback after activation: 'off'.
+          BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
           BATCH_PIPELINE_PACKING_SAMPLE_RATE: {value: '0.001', category: ops_kill}
@@ -1415,6 +1425,8 @@ environment_shared:
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
@@ -1765,6 +1777,9 @@ environment_shared:
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'false', category: ops_kill}
+          # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
+          # the ramp plan in #26997, through Release. Rollback after activation: 'off'.
+          BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
           BATCH_PIPELINE_PACKING_SAMPLE_RATE: {value: '0.001', category: ops_kill}
@@ -1792,6 +1807,8 @@ environment_shared:
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             value: 'false'
             category: rollout
@@ -2117,6 +2134,9 @@ environment_shared:
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'true', category: ops_kill}
+          # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
+          # the ramp plan in #26997, through Release. Rollback after activation: 'off'.
+          BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED: {value: 'off', category: ops_kill}
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
           BATCH_PIPELINE_PACKING_SAMPLE_RATE: {value: '0.001', category: ops_kill}
@@ -2144,6 +2164,8 @@ environment_shared:
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             category: rollout
           BATCH_PIPELINE_WORKER_ENABLED:

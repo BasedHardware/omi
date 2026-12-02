@@ -96,3 +96,11 @@ def test_an_empty_historical_write_keeps_its_open_time_block(writer):
     committed = writer.commits[-1]
     assert committed['summary_blocked_reason'] == 'historical_on_open'
     assert not committed.get('summary_completed_at')
+
+
+@pytest.mark.parametrize('after', ['ordinary_join', 'opened'])
+def test_late_automatic_idle_result_cannot_restore_deferred_policy(writer, after):
+    writer.document['idle_backlog'] = {'conversation_id': 'c', 'opened_at': 12} if after == 'opened' else None
+    stale = dict(_payload(''), _idle_automatic=True, deferred=True)
+    assert not db.persist_processing_result_with_lifecycle('u', stale)
+    assert writer.commits == [None]  # The read-only transaction commits without a document mutation.

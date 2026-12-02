@@ -55,6 +55,7 @@ from database.batch_pipeline_transaction_labels import (
 )
 from utils.sync.stage import collection_name
 from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock, staged_enqueue
+from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
 # completion of persisted/ready rows has its own page. All share one index.
@@ -113,7 +114,7 @@ class Store(Protocol):
     ) -> list[tuple[str, str | None]]: ...
     def held_merge_owners(self, limit: int, *, after: str | None = None) -> list[tuple[str, str | None]]: ...
     def allowance_owners(self, now: float, limit: int) -> list[str]: ...
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]: ...
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]: ...
 
 
 def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
@@ -329,20 +330,16 @@ class FirestoreStore:
         return [doc.to_dict() for doc in docs]
 
     def allowance_owners(self, now: float, limit: int) -> list[str]:
-        return [
-            doc.id
-            for doc in self.client.collection(f'{self.namespace}_allowance_holds')
-            .where('active', '==', True)
-            .where('check_at', '<=', now)
-            .order_by('check_at')
-            .limit(max(1, min(limit, 100)))
-            .stream()
-        ]
+        owners = self.client.collection(f'{self.namespace}_allowance_holds')
+        due = owners.where('active', '==', True).where('check_at', '<=', now).order_by('check_at')
+        return [doc.id for doc in due.limit(max(1, min(limit, 100))).stream()]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         query = self.client.collection(f'{self.namespace}_jobs').where('state', '==', 'allowance_held')
         if owner_key is not None:
             query = query.where('owner_key', '==', owner_key)
+        if before is not None:
+            query = query.where('capture_at', '<', before)
         query = query.order_by('capture_at').order_by('segment_id')
         if after is not None:
             query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
@@ -1141,7 +1138,7 @@ def control_candidate(
 def control_candidates(
     client: Any, namespace: str, priority: int, pool: str, now: float, *, worker_id: str = '', fanout: int | None = None
 ) -> list[str]:
-    if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+    if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
         raise ValueError('bounded priority and pool required')
     prefix = f'p{priority}_'
     service, available = prefix + 'service', prefix + pool + '_available_at'
@@ -1215,6 +1212,11 @@ def is_terminal_empty(job: dict[str, Any]) -> bool:
     )
 
 
+def _index_not_ready(error: FailedPrecondition) -> bool:
+    message = str(error).lower()
+    return 'requires an index' in message or ('index' in message and ('not ready' in message or 'building' in message))
+
+
 @read_origin('job:batch_pipeline_store:timeliness_sample')
 def timeliness_sample(
     client: Any,
@@ -1240,7 +1242,8 @@ def timeliness_sample(
     the query, admission holds park in ``retry`` without ``retry_started_at`` (compute-failure retries are read
     by that field), and live ``vendor_held`` units are walked apart from active work. Results carry no enqueue
     time, so the projection leg reads the jobs behind its oldest committed rows; its counts clock from
-    ``committed_at``, a lower bound. ``truncated`` names a leg whose bounded prefix may hide an older unit.
+    ``committed_at``, a lower bound. ``truncated`` names a leg whose bounded prefix may hide an older unit;
+    an allowance staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
     """
     jobs = client.collection(f'{namespace}_jobs')
     results = client.collection(f'{namespace}_results')
@@ -1388,15 +1391,49 @@ def timeliness_sample(
         quarantined_oldest = kept[0] if kept else docs[-1]['enqueued_at'] if over_sla['quarantined'] and docs else None
     else:
         quarantined_oldest = first(quarantined.where('enqueued_at', '>=', epoch), 'enqueued_at')
-    staged = [
-        first_valid_clock(
-            jobs.where('state', '==', state).where('recovery_state', 'in', ['held', 'failed_held']),
-            'enqueued_at',
-            lambda job: held_input_leg(job) is not None and staged_enqueue(job) is not None,
-            clock=staged_enqueue,
-        )
-        for state in ('quarantined', 'committed')
-    ]
+    staged_queries = (
+        *(
+            (None, jobs.where('state', '==', state).where('recovery_state', 'in', ['held', 'failed_held']))
+            for state in ('quarantined', 'committed')
+        ),
+        ('allowance_held', jobs.where('state', '==', 'allowance_held')),
+        (
+            'allowance_retry',
+            jobs.where('state', '==', 'retry')
+            .where('compute_decision.outcome', '==', 'held')
+            .where('compute_decision.reason', '==', 'allowance_exhausted'),
+        ),
+    )
+    staged = []
+    allowance_stream_missing = False
+    for stream, query in staged_queries:
+        try:
+            staged.append(
+                first_valid_clock(
+                    query,
+                    'enqueued_at',
+                    lambda job: held_input_leg(job) is not None and staged_enqueue(job) is not None,
+                    clock=staged_enqueue,
+                )
+            )
+        except FailedPrecondition as error:
+            # An allowance index that is missing or still building must not stale
+            # every other series. Its age is then incomplete, so mark it truncated.
+            if stream is None or not _index_not_ready(error):
+                raise
+            allowance_stream_missing = True
+            logger.warning(
+                'event=batch_timeliness_sample action=query outcome=degraded stream=%s reason=index_not_ready',
+                stream,
+            )
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_timeliness_staged_allowance',
+                to_mode='none',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
     sample: dict[str, Any] = {
         # Bounded-prefix observations, not a distinct-row fleet census.
         'staged_input_clock_invalid': len(invalid_staged_clocks),
@@ -1431,7 +1468,7 @@ def timeliness_sample(
         'truncated': {
             'uncommitted': any(truncated for _, truncated in walks),
             'projection': projection_truncated,
-            'staged_input': bool(unclocked_staged_inputs),
+            'staged_input': bool(unclocked_staged_inputs) or allowance_stream_missing,
         },
     }
     return sample
@@ -1498,7 +1535,7 @@ RESEED_RPC_TIMEOUT_SECONDS = 1.5
 def service_frontier(
     client: Any, namespace: str, priority: int, *, transaction: Any = None, timeout: float | None = None
 ) -> float:
-    if priority not in (0, 1, 2):
+    if priority not in (0, 1, 2, 3):
         raise ValueError('bounded priority required')
     name = f'p{priority}_service'
     bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}

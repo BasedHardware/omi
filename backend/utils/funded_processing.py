@@ -168,3 +168,14 @@ def processing_usage_scope(uid):
 
     with track_usage(uid, 'conversation_processing'):
         yield
+
+
+def is_budget_denial(error):
+    from fastapi import HTTPException
+
+    return (
+        isinstance(error, HTTPException)
+        and error.status_code == 402
+        and isinstance(error.detail, dict)
+        and error.detail.get('error') == 'usage_budget_exhausted'
+    )

@@ -85,9 +85,17 @@ def conversation_created_at(row, client):
         .document(row['uid'])
         .collection('conversations')
         .document(row['conversation_id'])
-        .get(field_paths=['created_at'])
+        .get(field_paths=['created_at', 'idle_backlog'])
     )
-    return (snapshot.to_dict() or {}).get('created_at') if snapshot.exists else None
+    data = snapshot.to_dict() or {} if snapshot.exists else {}
+    marker = data.get('idle_backlog') or {}
+    if (
+        marker.get('conversation_id') == row['conversation_id']
+        and marker.get('mode') in {'title_emoji', 'title_emoji_full_on_open', 'full'}
+        and (marker.get('opened_at') or marker.get('projected_at'))
+    ):
+        return marker.get('opened_at') or marker['projected_at']
+    return data.get('created_at')
 
 
 def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
