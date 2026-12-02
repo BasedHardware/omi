@@ -2030,30 +2030,31 @@ def update_user_subscription(
             stored = data.get('subscription')
             if guard is not None and (refusal := guard(transaction, stored)) is not None:
                 return refusal
-            patch: dict[str, Any] = {'subscription': subscription_data_to_store}
+            paid_patch = {}
+            pending_patch = {}
+            trialing_patch = {}
             if feature_enabled:
                 stored_paid_since = data.get('paid_since')
                 stored_trialing = data.get(FIRST_WEEK_TRIALING_FIELD)
                 stored_pending = data.get(FIRST_WEEK_PENDING_PAID_START_FIELD)
-                patch.update(
-                    paid_since_patch(
-                        stored,
-                        paid_since_input,
-                        stored_user_paid_since=stored_paid_since,
-                        stored_user_first_week_trialing=stored_trialing,
-                        stored_user_pending_paid_start=stored_pending,
-                    )
+                paid_patch = paid_since_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_first_week_trialing=stored_trialing,
+                    stored_user_pending_paid_start=stored_pending,
                 )
-                patch.update(
-                    pending_paid_start_patch(
-                        stored,
-                        paid_since_input,
-                        stored_user_paid_since=stored_paid_since,
-                        stored_user_pending_paid_start=stored_pending,
-                    )
+                pending_patch = pending_paid_start_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_pending_paid_start=stored_pending,
                 )
-                patch.update(first_week_trialing_patch(stored_trialing, payment_status))
-            transaction.update(user_ref, patch)
+                trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            transaction.update(
+                user_ref,
+                {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
+            )
             return 'applied' if guard is not None else None
 
         return run_transactional(client, apply_paid_subscription, transient=True)
