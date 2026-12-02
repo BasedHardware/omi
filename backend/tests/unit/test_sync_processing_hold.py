@@ -265,15 +265,16 @@ def test_completion_receipt_is_revision_fenced_and_preserves_late_budget(monkeyp
 
 
 @pytest.mark.parametrize(
-    'existing_pending',
+    ('existing_pending', 'expected_pending'),
     [
-        {},
-        {'summary_due_at': 205.5},
-        {'summary_due_at': None},
-        {'summary_first_pending_at': 75.5, 'summary_due_at': 195.5},
+        ({}, 121.25),
+        ({'summary_due_at': 205.5}, 121.25),
+        ({'summary_due_at': None}, 121.25),
+        ({'summary_first_pending_at': 75.5, 'summary_due_at': 195.5}, 75.5),
+        ({'summary_first_pending_at': 120.5, 'summary_due_at': 240.5}, 121.25),
     ],
 )
-def test_go_hold_transfer_preserves_first_pending_clock(monkeypatch, existing_pending):
+def test_go_hold_transfer_binds_first_pending_clock(monkeypatch, existing_pending, expected_pending):
     from database import conversations as conversations_db
     from utils.conversations.summary_delivery import ACCEPT_CONTEXT, summary_deadline_seconds
 
@@ -289,7 +290,7 @@ def test_go_hold_transfer_preserves_first_pending_clock(monkeypatch, existing_pe
         **existing_pending,
     )
     before = deepcopy(world.raw('parent'))
-    token = ACCEPT_CONTEXT.set(100.25)
+    token = ACCEPT_CONTEXT.set(121.25)
     try:
         assert not conversations_db.complete_sync_processing_hold(
             'user-1', 'parent', 1, None, go_hold=state, firestore_client=world.store
@@ -302,9 +303,9 @@ def test_go_hold_transfer_preserves_first_pending_clock(monkeypatch, existing_pe
         ACCEPT_CONTEXT.reset(token)
 
     transferred = deepcopy(world.raw('parent'))
-    assert transferred['summary_first_pending_at'] == existing_pending.get('summary_first_pending_at', 100.25)
+    assert transferred['summary_first_pending_at'] == expected_pending
     assert transferred['summary_due_at'] == existing_pending.get(
-        'summary_due_at', 100.25 + summary_deadline_seconds(before)
+        'summary_due_at', 121.25 + summary_deadline_seconds(before)
     )
     assert transferred['finalization_engine'] == 'pending' and transferred['finalization_owner_epoch'] == 1
     assert not transferred[hold.FIELD]['held'] and transferred[hold.FIELD]['pending_since'] is None

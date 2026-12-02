@@ -273,7 +273,13 @@ def settlement_patch(
         if snapshot is not None:
             state[GO_PENDING_FULL_SNAPSHOT] = snapshot
         updates.update(finalization_engine='pending', finalization_owner_epoch=1)
-        if accepted is not None and 'summary_first_pending_at' not in existing:
+        pending = existing.get('summary_first_pending_at')
+        hold_start = (existing.get(FIELD) or {}).get('pending_since')
+        # Intake can stamp a provisional summary clock before enrolling the
+        # outbox. Bind this hold's clock to the durable wake on transfer.
+        # A summary clock from before the hold belongs to older debt.
+        provisional = hold_start is not None and type(pending) in (int, float) and pending >= timestamp(hold_start)
+        if accepted is not None and ('summary_first_pending_at' not in existing or provisional):
             updates['summary_first_pending_at'] = accepted
             updates['summary_due_at'] = existing.get(
                 'summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing)
