@@ -15384,12 +15384,23 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String freeMinutesUsedTitle(int used, int limit) {
-    return '$used de $limit minuts gratuïts utilitzats';
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString minuts gratuïts',
+      one: '$limitString minut gratuït',
+    );
+    return '$usedString de $_temp0 utilitzats';
   }
 
   @override
   String freeMinutesResets(String date) {
-    return 'Es renova el $date';
+    return 'Renovació: $date';
   }
 
   @override

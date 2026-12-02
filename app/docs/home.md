@@ -21,11 +21,28 @@ then free minutes running out, then Review (`HomePromptSlot`). When none of thos
 the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
 decides for itself.
 
-The free-minutes row (`FreeMinutesRow`, "You've used 150 of 300 free minutes") shows to a
-free Omi owner at 50% and again at 70% of the month's cloud minutes, with the numbers the
-usage screen shows. Upgrade opens the paywall through `PaywallRouter`; Upgrade or the X puts
-that step away for the month. It never shows within `PaywallPacing.window` of a paywall, and
-leaves when one appears. At the limit the locked row and the cap offer take over.
+The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
+owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
+card. Who sees it and what it says come from the last successful subscription read:
+
+- Only a reader the server calls `trial_eligible` (never a Stripe or Google Play customer). A
+  past-due, on-hold or ended subscription reads as Free and gets no row; neither does an older
+  server.
+- The numbers are the plan's limit minus the allowance's remaining seconds, the same answer the
+  limit is enforced with. No row when the allowance is missing, not a plan allowance, or does not
+  fit the limit, or when anything is held.
+- The month is the server's (`chat_quota_reset_at`, the start of the next UTC month). The row
+  shows that moment as a local day. When it passes, the row leaves and one read follows; a failed
+  read shows nothing.
+- An Omi owner is an account with an Omi saved on this phone or a conversation an Omi captured.
+
+Upgrade opens the paywall through `PaywallRouter`; Upgrade or the X puts that step away for the
+month, stored on this phone by account and usage month. It never shows within
+`PaywallPacing.window` of a paywall, leaves when one appears, and waits while the automatic Home
+trial offer is pending. Once it has been seen, an automatic offer (`ValueMomentPaywall`) waits for
+a later session, except the offer at the cap. A checkout opened from it that the reader leaves, or
+that fails, closes the paywall back to Home (`PaywallCheckout.singleOfferSources`). At the limit
+the locked row and the cap offer take over.
 
 ## Rules
 

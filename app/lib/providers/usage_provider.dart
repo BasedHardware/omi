@@ -161,6 +161,11 @@ class UsageProvider with ChangeNotifier {
   bool get billingProviderFailed => billingProviderUnknown && _subscriptionReadFailed;
   bool _subscriptionReadFailed = false;
 
+  /// The last finished read of the plan failed, so [subscription] is an earlier answer. Unlike the
+  /// failure flag above it holds while the next read is in flight, until one succeeds.
+  bool get subscriptionStale => _subscriptionStale;
+  bool _subscriptionStale = false;
+
   /// The provider is not known yet and a read is (or will be) in flight: show loading, not an error.
   bool get billingProviderPending => billingProviderUnknown && !billingProviderFailed;
 
@@ -469,6 +474,7 @@ class UsageProvider with ChangeNotifier {
     _playPendingSent = false;
     _error = null;
     _subscriptionReadFailed = false;
+    _subscriptionStale = false;
     _sessionGeneration++;
     _isSubscriptionLoading = false;
     _isUsageLoading = false;
@@ -584,10 +590,12 @@ class UsageProvider with ChangeNotifier {
       if (generation != _sessionGeneration || backlogGeneration != _backlogMutationGeneration) return;
       if (subscription == null) {
         _subscriptionReadFailed = true;
+        _subscriptionStale = true;
         _error = 'Failed to load subscription data. Please try again later.';
         return;
       }
       _subscription = subscription;
+      _subscriptionStale = false;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
       unawaited(_prepareOnDeviceNearCap(subscription.transcriptionAllowance));
@@ -595,6 +603,7 @@ class UsageProvider with ChangeNotifier {
     } catch (e) {
       if (generation != _sessionGeneration) return;
       _subscriptionReadFailed = true;
+      _subscriptionStale = true;
       _error = 'Failed to load subscription data. Please try again later.';
       Logger.debug('Failed to fetch subscription: $e');
     } finally {

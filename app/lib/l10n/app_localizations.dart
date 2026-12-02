@@ -27003,13 +27003,13 @@ abstract class AppLocalizations {
   /// **'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.'**
   String get syncTooOldExplanation;
 
-  /// Home row title for a free plan past half of this month's cloud transcription minutes. Both numbers are whole minutes.
+  /// Home row title for a free plan past half of this month's cloud transcription minutes: whole minutes used, of the month's whole free minutes. The noun agrees with limit.
   ///
   /// In en, this message translates to:
-  /// **'You\'ve used {used} of {limit} free minutes'**
+  /// **'{used} of {limit, plural, one{{limit} free minute} other{{limit} free minutes}} used'**
   String freeMinutesUsedTitle(int used, int limit);
 
-  /// Line under the free minutes Home row: the date this month's free minutes start again.
+  /// Line under the free minutes Home row: the day this month's free minutes start again, as a short local date (month and day).
   ///
   /// In en, this message translates to:
   /// **'Resets {date}'**

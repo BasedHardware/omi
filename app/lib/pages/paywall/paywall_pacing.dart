@@ -19,6 +19,16 @@ abstract final class PaywallPacing {
     shown.value++;
   }
 
+  /// Home's free-minutes row was seen by this account in this app session. It was the session's
+  /// offer, so an automatic one (`ValueMomentPaywall`) waits for a later session.
+  static bool get homeOfferSeen => _homeOfferUid != null && _homeOfferUid == SharedPreferencesUtil().uid;
+  static String? _homeOfferUid;
+
+  static void markHomeOfferSeen() => _homeOfferUid = SharedPreferencesUtil().uid;
+
+  @visibleForTesting
+  static void resetSession() => _homeOfferUid = null;
+
   static bool shownRecently({DateTime? now}) {
     final last = SharedPreferencesUtil().getInt(_key);
     if (last <= 0) return false;

@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
 import 'package:omi/models/subscription.dart';
@@ -536,6 +537,8 @@ class _PlansSheetState extends State<PlansSheet> {
 
     setState(() => _isUpgrading = true);
     final promoCode = _promoCodeController.text.trim();
+    // A new checkout that was left or that failed. From a source that makes one offer it closes the sheet.
+    var checkoutEnded = false;
     try {
       Map<String, dynamic>? result;
 
@@ -587,6 +590,7 @@ class _PlansSheetState extends State<PlansSheet> {
         );
         if (!mounted) return;
         if (sessionData != null && sessionData['error'] == true) {
+          checkoutEnded = true;
           // Checkout's 409 is an existing subscription, not a pending cancellation.
           _surfacePurchaseError(
             paymentRefusalMessage(sessionData) ??
@@ -633,20 +637,30 @@ class _PlansSheetState extends State<PlansSheet> {
                 billingInterval: billingInterval,
               );
             } else {
+              checkoutEnded = true;
               PlatformManager.instance.analytics.upgradeCancelled();
             }
           } else {
+            checkoutEnded = true;
             if (mounted) _surfacePurchaseError(l10n.couldNotProcessSubscription);
           }
         } else {
+          checkoutEnded = true;
           if (mounted) _surfacePurchaseError(l10n.couldNotLaunchUpgradePage);
         }
       }
     } catch (e) {
+      checkoutEnded = !currentSub.plan.isPaid;
       if (mounted) _surfacePurchaseError(l10n.anErrorOccurredTryAgain);
     } finally {
       _loadAvailablePlans();
       if (releaseUpgradingLock && mounted) setState(() => _isUpgrading = false);
+    }
+    if (checkoutEnded &&
+        mounted &&
+        PaywallCheckout.singleOfferSources.contains(widget.analyticsSource) &&
+        Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
     }
   }
 

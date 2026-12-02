@@ -198,6 +198,10 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
         _closeForPlay();
         return;
       }
+      if (PaywallCheckout.endsOffer(widget.source, outcome)) {
+        _dismiss();
+        return;
+      }
       await _tell('onCheckout', outcome.name);
       if (!mounted) return;
       if (outcome == PaywallCheckoutOutcome.purchased) {

@@ -15357,7 +15357,18 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String freeMinutesUsedTitle(int used, int limit) {
-    return 'Използвани $used от $limit безплатни минути';
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString безплатни минути',
+      one: '$limitString безплатна минута',
+    );
+    return 'Използвани $usedString от $_temp0';
   }
 
   @override

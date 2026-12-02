@@ -15370,7 +15370,19 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String freeMinutesUsedTitle(int used, int limit) {
-    return '$used din $limit minute gratuite folosite';
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString de minute gratuite',
+      few: '$limitString minute gratuite',
+      one: '$limitString minut gratuit',
+    );
+    return '$usedString din $_temp0 folosite';
   }
 
   @override

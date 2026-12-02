@@ -4,9 +4,12 @@
 // it decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
 // here.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/widgets/widgets.dart';
@@ -15,6 +18,7 @@ import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/review/widgets/review_entry_card.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/review_provider.dart';
@@ -62,6 +66,10 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   static const _resumeRefreshInterval = Duration(minutes: 5);
   DateTime _lastLoad = DateTime.now();
 
+  /// Fires when the usage month of the free-minutes row ends: its numbers are last month's then.
+  Timer? _monthEnd;
+  DateTime? _monthEndAt;
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +86,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || !mounted) return;
+    // The month may have ended while the app was away (no timer runs then): look again.
+    setState(() {});
     if (DateTime.now().difference(_lastLoad) < _resumeRefreshInterval) return;
     final review = context.read<ReviewProvider?>();
     if (review == null || review.availability == ReviewAvailability.off) return;
@@ -98,8 +108,28 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     }
   }
 
+  /// Retires the free-minutes row when its month ends, then reads the new month once. Until that
+  /// read succeeds the row stays away ([FreeMinutesWarning.of] refuses an ended month).
+  void _watchMonthEnd(DateTime? resetsAt) {
+    if (resetsAt == _monthEndAt) return;
+    _monthEnd?.cancel();
+    _monthEndAt = resetsAt;
+    if (resetsAt == null) return;
+    final wait = resetsAt.difference(clock.now());
+    _monthEnd = Timer(wait.isNegative ? Duration.zero : wait, () {
+      if (!mounted) return;
+      _monthEndAt = null;
+      setState(() {});
+      // A moment later, so the server is in the new month too.
+      _monthEnd = Timer(const Duration(seconds: 2), () {
+        if (mounted) unawaited(context.read<UsageProvider?>()?.fetchSubscription(fresh: true));
+      });
+    });
+  }
+
   @override
   void dispose() {
+    _monthEnd?.cancel();
     PaywallPacing.shown.removeListener(_onPaywallShown);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -117,11 +147,18 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         deviceReady && context.select<HomeProvider?, bool>((h) => h != null && !h.isLoading && !h.hasSpeakerProfile);
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
+    _watchMonthEnd(minutes?.resetsAt);
+    // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
+    // phone choice) is read again.
+    ModalRoute.of(context);
+    final ownsOmi = minutes != null &&
+        context.select<ConversationProvider?, bool>((c) => FreeMinutesWarning.ownsOmi(c?.conversations));
+    final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
     final prompt = homePrompt(
       paymentIssue: payment,
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
-      freeMinutesWarning: minutes != null && minutes.due,
+      freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
       reviewWaiting: review,
     );
     return switch (prompt) {
@@ -130,6 +167,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
       HomePrompt.freeMinutes => FreeMinutesRow(
           warning: minutes!,
+          homeActive: homeActive,
           onAnswered: () => setState(() {}),
           openPlans: widget.openFreeMinutesPlans,
         ),

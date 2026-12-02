@@ -187,6 +187,39 @@ void main() {
     expect(opened, isEmpty);
   });
 
+  testWidgets('one offer a session: after Home\'s free-minutes row was seen, only the cap offer still opens',
+      (tester) async {
+    addTearDown(PaywallPacing.resetSession);
+    await host(tester);
+    // Queued first, then the row is seen while the offer waits its beat: it does not open.
+    ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary, conversation: _conversation(), queue: queue, open: open);
+    PaywallPacing.markHomeOfferSeen();
+    await settle(tester);
+    expect(opened, isEmpty);
+    expect(
+        ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
+            conversation: _conversation(), queue: queue, open: open),
+        isFalse);
+
+    // The offer at the cap is not held back.
+    expect(
+        ValueMomentPaywall.offer(PaywallMoment.freeCap,
+            conversation: _conversation(locked: true), queue: queue, open: open),
+        isTrue);
+    await settle(tester);
+    expect(opened, ['free_cap']);
+
+    // Another account on this phone, or a later session, gets the moment: it was not spent.
+    PaywallPacing.resetSession();
+    PaywallPacing.markShown(now: DateTime.now().subtract(const Duration(hours: 73)));
+    expect(
+        ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
+            conversation: _conversation(), queue: queue, open: open),
+        isTrue);
+    await settle(tester);
+    expect(opened, ['free_cap', 'aha_first_summary']);
+  });
+
   testWidgets('never stacked with a store-review sheet; the moment waits for another session', (tester) async {
     await host(tester);
     var reviewAsked = true;

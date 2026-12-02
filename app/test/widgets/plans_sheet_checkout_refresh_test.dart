@@ -54,12 +54,16 @@ class _Usage extends UsageProvider {
     int? trialDays,
     String? currency,
   }) async {
-    return {'url': 'https://checkout.stripe.com/session'};
+    return checkoutAnswer;
   }
+
+  Map<String, dynamic>? checkoutAnswer = {'url': 'https://checkout.stripe.com/session'};
 }
 
 class _Harness extends StatefulWidget {
-  const _Harness();
+  const _Harness({this.source = 'usage_page'});
+
+  final String source;
 
   @override
   State<_Harness> createState() => _HarnessState();
@@ -81,6 +85,7 @@ class _HarnessState extends State<_Harness> with TickerProviderStateMixin {
       notesController: _animation,
       arrowController: _animation,
       arrowAnimation: _animation,
+      analyticsSource: widget.source,
       readStorefrontGate: () async => false,
     );
   }
@@ -150,6 +155,8 @@ Future<_Usage> _pumpSheet(
   required _WebView webView,
   required UserSubscriptionResponse refreshedSubscription,
   required void Function() onSubscriptionRequest,
+  String? openedFrom,
+  Map<String, dynamic>? checkoutAnswer,
 }) async {
   tester.view.physicalSize = const Size(430, 2400);
   tester.view.devicePixelRatio = 1;
@@ -191,16 +198,34 @@ Future<_Usage> _pumpSheet(
     ],
   });
 
+  if (checkoutAnswer != null) usage.checkoutAnswer = checkoutAnswer;
   await tester.pumpWidget(
     ChangeNotifierProvider<UsageProvider>.value(
       value: usage,
-      child: const MaterialApp(
+      child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: [Locale('en')],
-        home: Scaffold(body: _Harness()),
+        supportedLocales: const [Locale('en')],
+        // A surface outside Settings opens the sheet over its own page ([openedFrom] is its source).
+        home: openedFrom == null
+            ? const Scaffold(body: _Harness())
+            : Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => Scaffold(body: _Harness(source: openedFrom))),
+                    ),
+                    child: const Text('home'),
+                  ),
+                ),
+              ),
       ),
     ),
   );
+  if (openedFrom != null) {
+    await tester.tap(find.text('home'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
   await tester.pump();
   await tester.pump();
   opened = true;
@@ -208,7 +233,7 @@ Future<_Usage> _pumpSheet(
   await tester.tap(find.byKey(const ValueKey('plans_sheet_upgrade_button')));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
-  expect(find.byType(PaymentWebViewPage), findsOneWidget);
+  if (checkoutAnswer == null) expect(find.byType(PaymentWebViewPage), findsOneWidget);
   return usage;
 }
 
@@ -265,5 +290,67 @@ void main() {
     expect(usage.subscription?.subscription.plan, PlanType.basic);
     expect(TranscriptionAllowanceCache.current?.mode, TranscriptionAllowanceSnapshot.modeOnDevice);
     expect(find.text(l10n.subscriptionSuccessfulCharged), findsNothing);
+    expect(find.byType(PlansSheet), findsOneWidget, reason: 'Settings keeps its plans open');
+  });
+
+  // Home's free-minutes row makes one offer: leaving its checkout, or a checkout that cannot start,
+  // goes back to Home instead of leaving the plans open to ask again.
+  testWidgets('opened from the free-minutes row: the checkout stays open for a card fix, leaving it returns to Home',
+      (tester) async {
+    final webView = _WebView();
+    var subscriptionRequests = 0;
+    final usage = await _pumpSheet(
+      tester,
+      webView: webView,
+      refreshedSubscription: _subscription(PlanType.unlimitedV2, _paidAllowance),
+      onSubscriptionRequest: () => subscriptionRequests++,
+      openedFrom: 'free_minutes_warning',
+    );
+
+    // A declined card is answered inside Stripe's page: nothing navigates, the checkout stays.
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byType(PaymentWebViewPage), findsOneWidget);
+
+    webView.navigation.navigate(NavigationRequest(url: '${Env.apiBaseUrl}v1/payments/cancel', isMainFrame: true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byType(PaymentWebViewPage), findsNothing);
+    expect(find.byType(PlansSheet), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(subscriptionRequests, 0);
+    expect(usage.subscription?.subscription.plan, PlanType.basic);
+  });
+
+  testWidgets('opened from the free-minutes row: a checkout that cannot start says why and returns to Home',
+      (tester) async {
+    await _pumpSheet(
+      tester,
+      webView: _WebView(),
+      refreshedSubscription: _subscription(PlanType.basic, _freeAllowance),
+      onSubscriptionRequest: () {},
+      openedFrom: 'free_minutes_warning',
+      checkoutAnswer: {'error': true, 'status_code': 402, 'detail': 'Your card was declined.'},
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byType(PaymentWebViewPage), findsNothing);
+    expect(find.byType(PlansSheet), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(find.text('Your card was declined.'), findsOneWidget, reason: 'the reason is still said');
+  });
+
+  testWidgets('opened from Settings: a checkout that cannot start keeps the plans open', (tester) async {
+    await _pumpSheet(
+      tester,
+      webView: _WebView(),
+      refreshedSubscription: _subscription(PlanType.basic, _freeAllowance),
+      onSubscriptionRequest: () {},
+      openedFrom: 'usage_page',
+      checkoutAnswer: {'error': true, 'status_code': 402, 'detail': 'Your card was declined.'},
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(PlansSheet), findsOneWidget);
   });
 }

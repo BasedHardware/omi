@@ -55,6 +55,7 @@ abstract final class ValueMomentPaywall {
     bool Function()? reviewRequested,
   }) {
     if (_spent(moment) || PaywallPacing.shownRecently() || !ownsOmi(conversation)) return false;
+    if (_yieldsToHomeOffer(moment)) return false;
     if (moment == PaywallMoment.ahaFirstSummary && !_summarized(conversation)) return false;
     if (usage != null && !mayOffer(usage, moment)) return false;
     // At the cloud cap the free plan's own sheet (upgrade first, this phone second) is the offer.
@@ -72,18 +73,28 @@ abstract final class ValueMomentPaywall {
   }
 
   /// Paired an Omi on this phone, or [conversation] was captured by one.
-  static bool ownsOmi(ServerConversation conversation) {
+  static bool ownsOmi(ServerConversation conversation) => pairedOmi() || capturedByOmi(conversation);
+
+  /// An Omi is saved on this phone.
+  static bool pairedOmi() {
     final device = SharedPreferencesUtil().btDevice;
-    if (device.id.isNotEmpty && device.type.analyticsVendor == 'omi') return true;
-    return switch (conversation.source) {
-      ConversationSource.omi ||
-      ConversationSource.friend ||
-      ConversationSource.openglass ||
-      ConversationSource.sdcard =>
-        true,
-      _ => false,
-    };
+    return device.id.isNotEmpty && device.type.analyticsVendor == 'omi';
   }
+
+  /// [conversation] came from an Omi, whichever phone it was paired to.
+  static bool capturedByOmi(ServerConversation conversation) => switch (conversation.source) {
+        ConversationSource.omi ||
+        ConversationSource.friend ||
+        ConversationSource.openglass ||
+        ConversationSource.sdcard =>
+          true,
+        _ => false,
+      };
+
+  /// One offer a session: after Home's free-minutes row was seen, an automatic offer waits. The
+  /// offer at the cap is not held back.
+  static bool _yieldsToHomeOffer(PaywallMoment moment) =>
+      moment != PaywallMoment.freeCap && PaywallPacing.homeOfferSeen;
 
   static bool _summarized(ServerConversation conversation) =>
       conversation.status == ConversationStatus.completed &&
@@ -106,6 +117,7 @@ abstract final class ValueMomentPaywall {
     // Another paywall may have opened while this one waited in the queue. A store-review sheet
     // asked for this session (it fires while a summary is read) is never stacked with a paywall.
     if (_spent(moment) || PaywallPacing.shownRecently() || reviewRequested()) return;
+    if (_yieldsToHomeOffer(moment)) return;
     final usage = context.read<UsageProvider>();
     if (usage.subscription == null) {
       await usage.fetchSubscription().timeout(const Duration(seconds: 6), onTimeout: () {});
