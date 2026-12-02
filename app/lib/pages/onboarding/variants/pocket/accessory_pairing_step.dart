@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
@@ -62,7 +64,9 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     pickNew: widget.pick == null ? () => AccessorySetup.instance.pick() : null,
     devices: widget.pick == null ? AccessorySetup.instance.authorizedDevices : null,
     nearby: widget.pick == null ? AccessorySetup.instance.nearby : null,
-    remove: widget.pick == null ? (device) => AccessorySetup.instance.remove(device.id) : null,
+    remove: widget.pick == null
+        ? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>())
+        : null,
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // A wrong pick gives the device back: the connect stops and the picker can list it again.
@@ -118,8 +122,12 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     final connected = phase == AccessoryPairingPhase.connected;
     final retry = phase == AccessoryPairingPhase.cancelled || phase == AccessoryPairingPhase.failed;
     final listing = _flow.choices.isNotEmpty && !connected;
-    final status = switch (phase) {
-      AccessoryPairingPhase.idle when listing => l10n.pairingYourDevicesHint,
+    // Every listed device was removed: nothing runs, so offer the picker instead of "Looking for".
+    final empty = phase == AccessoryPairingPhase.idle && !listing && _flow.choicesLoaded;
+    final String? status = switch (phase) {
+      // The list's own header says what to do.
+      AccessoryPairingPhase.idle when listing => null,
+      AccessoryPairingPhase.idle when empty => l10n.pairingAddDeviceHint,
       AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForOmi,
       AccessoryPairingPhase.connecting when _flow.switching => l10n.pairingSwitchingDevice,
       AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
@@ -144,31 +152,43 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             child: Text(connected ? l10n.pairingReadyTitle : l10n.pairingHoldCloseTitle, style: OmiType.title1),
           ),
           const SizedBox(height: OmiSpacing.sm),
-          Semantics(
-            liveRegion: true,
-            child: Row(
-              children: [
-                if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing)) ...[
-                  const OmiSpinner(size: OmiSpinnerSize.small),
-                  const SizedBox(width: OmiSpacing.xs),
+          if (status != null)
+            Semantics(
+              liveRegion: true,
+              child: Row(
+                children: [
+                  if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
+                    const OmiSpinner(size: OmiSpinnerSize.small),
+                    const SizedBox(width: OmiSpacing.xs),
+                  ],
+                  if (connected) ...[
+                    Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                    const SizedBox(width: OmiSpacing.xs),
+                  ],
+                  Expanded(
+                    key: const Key('pairing_accessory_status'),
+                    child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  ),
                 ],
-                if (connected) ...[
-                  Icon(Icons.check_circle, size: 18, color: OmiColors.success),
-                  const SizedBox(width: OmiSpacing.xs),
-                ],
-                Expanded(
-                  key: const Key('pairing_accessory_status'),
-                  child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-                ),
-              ],
+              ),
             ),
-          ),
+          // In the scrolling content, so a long list never pushes the actions off screen.
+          if (listing) ...[
+            const SizedBox(height: OmiSpacing.lg),
+            AccessoryDeviceList(flow: _flow),
+          ],
         ],
         footer: [
           const SizedBox(height: OmiSpacing.xl),
-          if (listing) ...[
-            AccessoryDeviceList(flow: _flow),
-            const SizedBox(height: OmiSpacing.md),
+          if (empty) ...[
+            OmiButton(
+              key: const Key('pairing_accessory_pair_new'),
+              label: l10n.pairingAddDevice,
+              expand: true,
+              onPressed: () => unawaited(_flow.pairNew()),
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ] else if (listing) ...[
             OmiButton.secondary(
               key: const Key('pairing_accessory_pair_new'),
               label: l10n.pairingPairNewDevice,
@@ -248,4 +268,24 @@ Future<void> releaseAccessory(BtDevice device) async {
     await ServiceManager.instance().device.disconnectDevice(device.id);
   } catch (_) {} // omi-ux-allow: silent-catch -- background cleanup; the removal below frees the device
   await AccessorySetup.instance.remove(device.id);
+}
+
+/// Remove From Omi on a listed device: gives up the app's access to it (Settings → the app →
+/// Accessories) and, as Forget Device does, drops its saved entry and stops reconnecting to it, so an
+/// old pendant stays removed after a relaunch. False when iOS kept the accessory.
+Future<bool> removeAccessoryDevice(BtDevice device, {DeviceProvider? provider}) async {
+  final removed = await AccessorySetup.instance.remove(device.id);
+  if (!removed) return false;
+  final active = provider?.connectedDevice?.id.toUpperCase() == device.id.toUpperCase();
+  if (active) provider!.markDisconnectIntentional(device.id);
+  await SharedPreferencesUtil().btDeviceForget(device.id);
+  try {
+    await ServiceManager.instance().device.forgetDevice(device.id);
+  } catch (_) {} // omi-ux-allow: silent-catch -- the accessory is already removed; this only stops reconnecting
+  if (active) {
+    provider!.setIsConnected(false);
+    await provider.setConnectedDevice(null);
+    provider.updateConnectingStatus(false);
+  }
+  return true;
 }

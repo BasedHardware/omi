@@ -104,7 +104,8 @@ class _AccessoryDeviceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final nearby = choice.nearby && !(_active && flow.phase != AccessoryPairingPhase.idle);
+    // The device being connected (or connected) is in hand: never drawn as out of range.
+    final nearby = choice.nearby || (_active && flow.phase != AccessoryPairingPhase.idle);
     return OmiSettingsRow(
       key: Key('accessory_device_${device.id}'),
       leading: _DeviceImage(device: device, nearby: nearby),

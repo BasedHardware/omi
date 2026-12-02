@@ -25,13 +25,13 @@ enum OmiAccessoryCatalog {
         let manufacturerData: [UInt8]?
     }
 
-    /// The name the app shows for an accessory: the picker's "Omi #2" (and the earlier build's
-    /// "Omi 3 · Nearby") read back as plain "Omi". The app adds the identifier itself. Any other name,
-    /// such as one the firmware advertises or the person typed in Settings, is kept.
+    /// The name the app shows for an accessory: the picker's "Omi #2" or "Omi · 7A3F" (and an early
+    /// test build's "Omi 3 · Nearby") read back as plain "Omi". The app adds the identifier itself. Any
+    /// other name, such as one the firmware advertises or the person typed in Settings, is kept.
     static func appName(_ displayName: String) -> String {
         for entry in entries {
             let base = NSRegularExpression.escapedPattern(for: entry.name)
-            let pattern = "^\(base)( #\\d+| \\d+ · (Very close|Nearby|Farther))$"
+            let pattern = "^\(base)( #\\d+| · [0-9A-F]{4}| \\d+ · (Very close|Nearby|Farther))$"
             if displayName.range(of: pattern, options: .regularExpression) != nil { return entry.name }
         }
         return displayName
@@ -555,9 +555,9 @@ private final class OmiAccessorySessionCore {
         // A migration item would fail here: the central already exists once Dart can ask.
         // Every device in normal range is offered. An `.immediate`-only first pick hid every pendant
         // but the one touching the phone, so several switched-on pendants looked like one (product
-        // decision, 2026-12-01). `filterDiscoveryResults`, which would let the app rank finds by
-        // RSSI, makes iOS first show a "wants to discover nearby accessories" consent sheet, so it
-        // is not used.
+        // decision, 2026-12-01). On iOS 26.1+ the app also filters the finds itself (below), so
+        // several bare-named pendants show as separate rows. iOS asks once for the app's permission
+        // to discover nearby accessories first; that consent was accepted on device (2026-12-01).
         let items = OmiAccessoryCatalog.entries.map { entry in
             let descriptor = Self.descriptor(for: entry)
             descriptor.bluetoothRange = .default
@@ -574,8 +574,9 @@ private final class OmiAccessorySessionCore {
         pickerRequestedAt = Date()
         discoveredForPick = []
         if #available(iOS 26.1, *) {
-            // The app names each pendant it is shown ("Omi · 7A3F", or the name it advertises), closest
-            // first, instead of the sheet listing several identical "Omi" rows (`discovered`).
+            // The app names each pendant it is shown ("Omi #1", "Omi #2", or the name it advertises),
+            // strongest signal first, instead of the sheet listing several identical "Omi" rows
+            // (`discovered`).
             let settings = ASPickerDisplaySettings()
             settings.options = .filterDiscoveryResults
             settings.discoveryTimeout = .long

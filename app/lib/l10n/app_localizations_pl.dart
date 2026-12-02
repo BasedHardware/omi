@@ -16313,7 +16313,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pairingRemoveDeviceFailed =>
-      'Nie udało się usunąć tego urządzenia. Spróbuj ponownie lub usuń je w Ustawienia > Omi > Akcesoria.';
+      'Nie udało się usunąć tego urządzenia. Spróbuj ponownie lub usuń je w Ustawieniach > Omi > Akcesoria.';
 
   @override
   String get pairingPairNewDevice => 'Sparuj nowe urządzenie';

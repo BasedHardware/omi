@@ -11,7 +11,8 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart'
-    show accessoryPairingFailureText, releaseAccessory;
+    show accessoryPairingFailureText, releaseAccessory, removeAccessoryDevice;
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
@@ -73,7 +74,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     },
     devices: widget.devices ?? AccessorySetup.instance.authorizedDevices,
     nearby: widget.nearby ?? AccessorySetup.instance.nearby,
-    remove: widget.remove ?? (device) => AccessorySetup.instance.remove(device.id),
+    remove: widget.remove ?? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>()),
     // The saved device is listed and marked; it also reconnects on its own.
     skipKnown: _savedDeviceIds(),
     current: _currentDeviceId(),
@@ -182,7 +183,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if (_flow.isBusy && !listing) ...[
+                    if (_flow.isBusy) ...[
                       const OmiSpinner(size: OmiSpinnerSize.small),
                       const SizedBox(width: OmiSpacing.xs),
                     ],
@@ -215,6 +216,16 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
+                    // A slow connect can be left for another device (or the list) without waiting it out.
+                    OmiButton.secondary(
+                      key: const Key('connect_accessory_choose_different'),
+                      label: l10n.pairingChooseDifferentDevice,
+                      expand: true,
+                      onPressed: () => unawaited(_flow.chooseDifferent()),
+                    ),
+                    const SizedBox(height: OmiSpacing.xxs),
+                  ],
                   if (retrySame) ...[
                     OmiButton(
                       key: const Key('connect_accessory_try_again'),

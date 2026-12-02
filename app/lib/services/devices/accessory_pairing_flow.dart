@@ -151,6 +151,10 @@ class AccessoryPairingFlow extends ChangeNotifier {
   /// [chooseDifferent] was asked mid-connect; the picker opens once that attempt ends.
   bool get switching => _switching;
 
+  /// The set-up devices have been read at least once, so an empty [choices] means none are set up.
+  bool get choicesLoaded => _choicesLoaded;
+  bool _choicesLoaded = false;
+
   /// A picked device did not connect: it can be tried again without the picker.
   bool get canRetrySame => _phase == AccessoryPairingPhase.failed && _device != null;
 
@@ -162,6 +166,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
     final generation = ++_loadGeneration;
     final found = await devices();
     if (_disposed || generation != _loadGeneration) return;
+    _choicesLoaded = true;
     final previous = {for (final choice in _choices) choice.device.id: choice.rssi};
     _choices = [
       for (final device in found)
@@ -204,9 +209,13 @@ class AccessoryPairingFlow extends ChangeNotifier {
   /// Apple's picker for a device not set up yet, never handing a set-up one back in its place.
   Future<void> pairNew() async {
     if (_disposed || isBusy || _phase == AccessoryPairingPhase.connected) return;
-    final pickNew = _pickNew;
-    if (pickNew == null) return start();
+    // Without [pickNew], the plain picker (never back through [start], which would come here again).
+    final pickNew = _pickNew ?? () => _pick(_skipKnown.toList());
     final attempt = ++_attempt;
+    // A device picked here that never connected gives its access back before the next pick.
+    final previous = _device;
+    if (previous != null && _deviceFresh) await _forget(previous);
+    if (_disposed || attempt != _attempt) return;
     _device = null;
     _set(AccessoryPairingPhase.picking);
     final pick = await pickNew();
@@ -245,8 +254,10 @@ class AccessoryPairingFlow extends ChangeNotifier {
   Future<void> start() async {
     if (_disposed || isBusy || _phase == AccessoryPairingPhase.connected) return;
     if (listsDevices) {
+      final attempt = _attempt;
       await loadChoices();
-      if (_disposed) return;
+      // A row tapped while the list loaded started its own connect: leave that one alone.
+      if (_disposed || attempt != _attempt || isBusy || _phase == AccessoryPairingPhase.connected) return;
       if (_choices.isNotEmpty) {
         if (_phase != AccessoryPairingPhase.idle && _phase != AccessoryPairingPhase.failed) {
           _set(AccessoryPairingPhase.idle);

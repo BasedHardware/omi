@@ -17,7 +17,7 @@ import 'package:omi/providers/device_provider.dart';
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   _StubDeviceProvider({required this.connected, this.lastDevice, this.paired});
 
-  final bool connected;
+  bool connected;
 
   /// The device the page knows about while the link is down. Exposed as [connectedDevice], not
   /// [pairedDevice], so the page does not probe features through the (absent) device service.
@@ -67,7 +67,11 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
 
   @override
-  void setIsConnected(bool value) => setIsConnectedCalls++;
+  void setIsConnected(bool value) {
+    setIsConnectedCalls++;
+    connected = value;
+    notifyListeners();
+  }
 
   final disconnectsMarked = <String>[];
   @override
@@ -156,6 +160,10 @@ void main() {
     expect(provider.setIsConnectedCalls, 1);
     expect(find.byType(DeviceSettings), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 5));
+    // The page now offers to connect again, and the device is kept (no forget, no confirm).
+    expect(find.byKey(const Key('connect_device_button')), findsOneWidget);
+    expect(find.byKey(const Key('disconnect_device_button')), findsNothing);
+    expect(provider.connectedDevice?.id, 'pendant-1');
   });
 
   testWidgets('a disconnected device offers Connect Device, not Disconnect', (tester) async {
