@@ -16363,11 +16363,6 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'పూర్తైంది. తదుపరిసారి మీరు మాట్లాడినప్పుడు Omi $name స్వరాన్ని నేర్చుకుంటుంది.';
-  }
-
-  @override
   String get voiceNotSaved => 'స్వరం సేవ్ కాలేదు';
 
   @override

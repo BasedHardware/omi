@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Το Omi μαθαίνει φωνές από αποθηκευμένες ηχογραφήσεις. Ενεργοποιήστε τον ήχο στο cloud, ώστε να αναγνωρίζει τον/την {name}.",
     "voiceBlockerOwnVoiceTitle": "Το Omi πρέπει πρώτα να μάθει τη φωνή σας",
     "voiceBlockerOwnVoiceDetail": "Μάθετε στο Omi τη φωνή σας, ώστε να μη σας μπερδεύει με τον/την {name}.",
-    "voiceBlockerFixed": "Έγινε. Το Omi θα μάθει τη φωνή του/της {name} την επόμενη φορά που θα μιλήσετε.",
     "voiceNotSaved": "Η φωνή δεν αποθηκεύτηκε",
     "personVoiceSection": "Φωνή",
     "personVoiceRecognized": "Το Omi αναγνωρίζει τη φωνή του/της {name}",

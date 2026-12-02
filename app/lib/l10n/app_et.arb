@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi õpib hääli salvestatud vestlustest. Lülita pilveheli sisse, et Omi tunneks {name} ära.",
     "voiceBlockerOwnVoiceTitle": "Omi peab kõigepealt sinu hääle ära tundma",
     "voiceBlockerOwnVoiceDetail": "Õpeta Omile oma häält, et ta ei ajaks sind kunagi segi inimesega {name}.",
-    "voiceBlockerFixed": "Valmis. Järgmine kord, kui räägite, õpib Omi ära {name} hääle.",
     "voiceNotSaved": "Häält ei salvestatud",
     "personVoiceSection": "Hääl",
     "personVoiceRecognized": "Omi tunneb ära {name} hääle",

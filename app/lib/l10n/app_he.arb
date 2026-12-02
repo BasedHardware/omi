@@ -12426,7 +12426,6 @@
     "voiceBlockerCloudDetail": "Omi לומד קולות מהקלטות שמורות. הפעילו אודיו בענן כדי ש-Omi יזהה את {name}.",
     "voiceBlockerOwnVoiceTitle": "Omi צריך קודם להכיר את הקול שלך",
     "voiceBlockerOwnVoiceDetail": "למדו את Omi את קולכם כדי שלא יבלבל ביניכם לבין {name}.",
-    "voiceBlockerFixed": "בוצע. Omi ילמד את הקול של {name} בפעם הבאה שתדברו.",
     "voiceNotSaved": "הקול לא נשמר",
     "personVoiceSection": "קול",
     "personVoiceRecognized": "Omi מזהה את הקול של {name}",

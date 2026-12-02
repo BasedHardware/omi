@@ -186,7 +186,7 @@ void main() {
       expect(find.textContaining('Turn On'), findsNothing);
     });
 
-    testWidgets('Remember voices off is fixed in place', (tester) async {
+    testWidgets('Remember voices off is fixed in place, then asks to label again', (tester) async {
       final settings = _Settings(rememberVoices: false);
       await _pump(tester, settings, SpeakerTagOutcomeCard(outcome: settled('disabled'), onClose: () {}));
       expect(find.text('Voice saving is off'), findsOneWidget);
@@ -194,7 +194,9 @@ void main() {
       await tester.tap(find.byKey(const Key('voice_blocker_fix_rememberVoicesOff')));
       await tester.pumpAndSettle();
       expect(settings.rememberVoices, isTrue);
-      expect(find.byKey(const Key('voice_blocker_fixed')), findsOneWidget);
+      // Turning it on does not retry the earlier label: no promise that Omi will now learn the voice.
+      expect(find.byKey(const Key('voice_blocker_labelAgain')), findsOneWidget);
+      expect(find.text('Voice not learned yet'), findsOneWidget);
     });
 
     testWidgets('a voice that never settled without the owner voice asks for the owner voice', (tester) async {

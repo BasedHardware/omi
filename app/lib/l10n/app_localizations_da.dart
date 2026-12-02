@@ -16288,11 +16288,6 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Færdig. Omi lærer ${name}s stemme, næste gang I taler sammen.';
-  }
-
-  @override
   String get voiceNotSaved => 'Stemmen blev ikke gemt';
 
   @override

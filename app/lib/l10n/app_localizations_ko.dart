@@ -16060,11 +16060,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return '완료됐어요. 다음에 대화할 때 Omi가 $name님의 목소리를 학습해요.';
-  }
-
-  @override
   String get voiceNotSaved => '목소리가 저장되지 않았어요';
 
   @override

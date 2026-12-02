@@ -16293,11 +16293,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'انجام شد. Omi دفعه بعد که با $name صحبت کنید صدایش را یاد می‌گیرد.';
-  }
-
-  @override
   String get voiceNotSaved => 'صدا ذخیره نشد';
 
   @override

@@ -16303,11 +16303,6 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Ferdig. Omi lærer stemmen til $name neste gang dere snakker.';
-  }
-
-  @override
   String get voiceNotSaved => 'Stemmen ble ikke lagret';
 
   @override

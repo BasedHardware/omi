@@ -16423,11 +16423,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'முடிந்தது. அடுத்த முறை பேசும்போது $name-ன் குரலை Omi கற்றுக்கொள்ளும்.';
-  }
-
-  @override
   String get voiceNotSaved => 'குரல் சேமிக்கப்படவில்லை';
 
   @override

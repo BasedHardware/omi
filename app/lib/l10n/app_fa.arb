@@ -12426,7 +12426,6 @@
     "voiceBlockerCloudDetail": "Omi صداها را از ضبط‌های ذخیره‌شده یاد می‌گیرد. ذخیره‌سازی صدا در فضای ابری را روشن کنید تا Omi بتواند {name} را بشناسد.",
     "voiceBlockerOwnVoiceTitle": "Omi اول باید صدای شما را بشناسد",
     "voiceBlockerOwnVoiceDetail": "صدایتان را به Omi یاد بدهید تا هرگز شما را با {name} اشتباه نگیرد.",
-    "voiceBlockerFixed": "انجام شد. Omi دفعه بعد که با {name} صحبت کنید صدایش را یاد می‌گیرد.",
     "voiceNotSaved": "صدا ذخیره نشد",
     "personVoiceSection": "صدا",
     "personVoiceRecognized": "Omi صدای {name} را می‌شناسد",

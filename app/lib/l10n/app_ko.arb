@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi는 저장된 녹음에서 목소리를 학습해요. 클라우드 오디오를 켜면 {name}님을 알아볼 수 있어요.",
     "voiceBlockerOwnVoiceTitle": "먼저 내 목소리를 Omi에게 알려주세요",
     "voiceBlockerOwnVoiceDetail": "Omi에게 내 목소리를 가르치면 {name}님과 혼동하지 않아요.",
-    "voiceBlockerFixed": "완료됐어요. 다음에 대화할 때 Omi가 {name}님의 목소리를 학습해요.",
     "voiceNotSaved": "목소리가 저장되지 않았어요",
     "personVoiceSection": "목소리",
     "personVoiceRecognized": "Omi가 {name}님의 목소리를 알아봐요",

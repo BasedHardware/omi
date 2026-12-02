@@ -16353,11 +16353,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Готово. В следующий раз, когда вы поговорите, Omi запомнит голос $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Голос не сохранён';
 
   @override

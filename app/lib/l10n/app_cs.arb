@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi se učí hlasy z uložených nahrávek. Zapněte zvuk v cloudu, aby mohl rozpoznat {name}.",
     "voiceBlockerOwnVoiceTitle": "Omi se nejdřív musí naučit váš hlas",
     "voiceBlockerOwnVoiceDetail": "Naučte Omi svůj hlas, aby si vás nespletl s osobou {name}.",
-    "voiceBlockerFixed": "Hotovo. Omi se naučí hlas osoby {name}, až spolu budete příště mluvit.",
     "voiceNotSaved": "Hlas nebyl uložen",
     "personVoiceSection": "Hlas",
     "personVoiceRecognized": "Omi rozpozná hlas osoby {name}",

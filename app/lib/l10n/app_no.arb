@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi lærer stemmer fra lagrede opptak. Slå på lyd i skyen, så Omi kan kjenne igjen {name}.",
     "voiceBlockerOwnVoiceTitle": "Omi må lære stemmen din først",
     "voiceBlockerOwnVoiceDetail": "Lær Omi stemmen din, så forveksler den deg aldri med {name}.",
-    "voiceBlockerFixed": "Ferdig. Omi lærer stemmen til {name} neste gang dere snakker.",
     "voiceNotSaved": "Stemmen ble ikke lagret",
     "personVoiceSection": "Stemme",
     "personVoiceRecognized": "Omi kjenner igjen stemmen til {name}",

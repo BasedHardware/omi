@@ -16367,11 +16367,6 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Готово. Следниот пат кога ќе разговарате, Omi ќе го научи гласот на $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Гласот не е зачуван';
 
   @override

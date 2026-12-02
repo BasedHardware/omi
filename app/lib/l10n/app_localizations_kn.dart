@@ -16351,11 +16351,6 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'ಆಯಿತು. ಮುಂದಿನ ಬಾರಿ ಮಾತನಾಡಿದಾಗ Omi $name ಅವರ ಧ್ವನಿಯನ್ನು ಕಲಿಯುತ್ತದೆ.';
-  }
-
-  @override
   String get voiceNotSaved => 'ಧ್ವನಿ ಉಳಿಸಲಾಗಿಲ್ಲ';
 
   @override

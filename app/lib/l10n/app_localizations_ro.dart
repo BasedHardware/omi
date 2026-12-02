@@ -16370,11 +16370,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Gata. Omi va învăța vocea lui $name data viitoare când vorbiți.';
-  }
-
-  @override
   String get voiceNotSaved => 'Vocea nu a fost salvată';
 
   @override

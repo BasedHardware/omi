@@ -20114,15 +20114,6 @@
             }
         }
     },
-    "voiceBlockerFixed": "Done. Omi will learn {name}'s voice next time you talk.",
-    "@voiceBlockerFixed": {
-        "description": "Confirmation after the user fixed the setting that blocked learning a voice; name is that person",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
     "voiceNotSaved": "Voice not saved",
     "@voiceNotSaved": {
         "description": "After tagging a person, briefly, while Omi checks why the voice was not learned"

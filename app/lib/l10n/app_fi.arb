@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi oppii äänet tallennetuista keskusteluista. Ota äänen tallennus pilveen käyttöön, jotta se tunnistaa henkilön {name}.",
     "voiceBlockerOwnVoiceTitle": "Omin on ensin opittava äänesi",
     "voiceBlockerOwnVoiceDetail": "Opeta äänesi Omille, jotta se ei sekoita sinua henkilöön {name}.",
-    "voiceBlockerFixed": "Valmis. Omi oppii henkilön {name} äänen, kun puhutte seuraavan kerran.",
     "voiceNotSaved": "Ääntä ei tallennettu",
     "personVoiceSection": "Ääni",
     "personVoiceRecognized": "Omi tunnistaa henkilön {name} äänen",

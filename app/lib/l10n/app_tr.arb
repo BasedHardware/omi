@@ -4955,7 +4955,6 @@
     "voiceBlockerCloudDetail": "Omi sesleri kaydedilmiş kayıtlardan öğrenir. {name} kişisini tanıması için bulut sesini açın.",
     "voiceBlockerOwnVoiceTitle": "Omi’nin önce sesinizi öğrenmesi gerekiyor",
     "voiceBlockerOwnVoiceDetail": "Omi’nin sizi {name} sanmaması için ona sesinizi öğretin.",
-    "voiceBlockerFixed": "Tamamlandı. Omi, bir dahaki konuşmanızda {name} kişinin sesini öğrenecek.",
     "voiceNotSaved": "Ses kaydedilmedi",
     "personVoiceSection": "Ses",
     "personVoiceRecognized": "Omi, {name} kişinin sesini tanıyor",

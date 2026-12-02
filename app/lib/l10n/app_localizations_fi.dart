@@ -16305,11 +16305,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Valmis. Omi oppii henkilön $name äänen, kun puhutte seuraavan kerran.';
-  }
-
-  @override
   String get voiceNotSaved => 'Ääntä ei tallennettu';
 
   @override

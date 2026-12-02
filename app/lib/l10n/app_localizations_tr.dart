@@ -16310,11 +16310,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Tamamlandı. Omi, bir dahaki konuşmanızda $name kişinin sesini öğrenecek.';
-  }
-
-  @override
   String get voiceNotSaved => 'Ses kaydedilmedi';
 
   @override

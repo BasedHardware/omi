@@ -16415,11 +16415,6 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Έγινε. Το Omi θα μάθει τη φωνή του/της $name την επόμενη φορά που θα μιλήσετε.';
-  }
-
-  @override
   String get voiceNotSaved => 'Η φωνή δεν αποθηκεύτηκε';
 
   @override

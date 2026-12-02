@@ -16302,11 +16302,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Xong. Omi sẽ học giọng nói của $name vào lần tới khi bạn trò chuyện.';
-  }
-
-  @override
   String get voiceNotSaved => 'Chưa lưu giọng nói';
 
   @override

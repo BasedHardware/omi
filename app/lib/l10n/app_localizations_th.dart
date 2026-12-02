@@ -16220,11 +16220,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'เรียบร้อย ครั้งหน้าที่คุณพูด Omi จะเรียนรู้เสียงของ $name';
-  }
-
-  @override
   String get voiceNotSaved => 'ไม่ได้บันทึกเสียง';
 
   @override

@@ -16441,11 +16441,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'C’est fait. Omi apprendra la voix de $name lors de votre prochaine conversation.';
-  }
-
-  @override
   String get voiceNotSaved => 'Voix non enregistrée';
 
   @override

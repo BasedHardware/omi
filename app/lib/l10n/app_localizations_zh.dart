@@ -16027,11 +16027,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return '完成。下次你说话时，Omi 会学习 $name 的声音。';
-  }
-
-  @override
   String get voiceNotSaved => '声音未保存';
 
   @override

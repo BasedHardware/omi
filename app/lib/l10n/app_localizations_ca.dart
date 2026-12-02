@@ -16383,11 +16383,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Fet. Omi aprendrà la veu de $name la pròxima vegada que parleu.';
-  }
-
-  @override
   String get voiceNotSaved => 'La veu no s’ha desat';
 
   @override

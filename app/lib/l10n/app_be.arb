@@ -12426,7 +12426,6 @@
     "voiceBlockerCloudDetail": "Omi вывучае галасы па захаваных запісах. Уключыце аўдыя ў воблаку, каб Omi распазнаў {name}.",
     "voiceBlockerOwnVoiceTitle": "Спачатку Omi трэба вывучыць ваш голас",
     "voiceBlockerOwnVoiceDetail": "Навучыце Omi свайму голасу, каб ён не блытаў вас з {name}.",
-    "voiceBlockerFixed": "Гатова. Omi вывучыць голас {name}, калі вы будзеце размаўляць наступным разам.",
     "voiceNotSaved": "Голас не захаваны",
     "personVoiceSection": "Голас",
     "personVoiceRecognized": "Omi распазнае голас {name}",

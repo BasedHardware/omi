@@ -16052,11 +16052,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return '完了しました。次回話すときに、Omiが$nameの声を学習します。';
-  }
-
-  @override
   String get voiceNotSaved => '音声を保存できませんでした';
 
   @override

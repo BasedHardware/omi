@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi aprèn les veus dels enregistraments desats. Activa l’àudio al núvol perquè pugui reconèixer {name}.",
     "voiceBlockerOwnVoiceTitle": "Omi primer necessita aprendre la teva veu",
     "voiceBlockerOwnVoiceDetail": "Ensenya a Omi la teva veu perquè no et confongui amb {name}.",
-    "voiceBlockerFixed": "Fet. Omi aprendrà la veu de {name} la pròxima vegada que parleu.",
     "voiceNotSaved": "La veu no s’ha desat",
     "personVoiceSection": "Veu",
     "personVoiceRecognized": "Omi reconeix la veu de {name}",

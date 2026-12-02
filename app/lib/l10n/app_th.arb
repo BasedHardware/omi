@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi เรียนรู้เสียงจากบันทึกที่บันทึกไว้ เปิดเสียงบนคลาวด์เพื่อให้ Omi จดจำ {name} ได้",
     "voiceBlockerOwnVoiceTitle": "Omi ต้องเรียนรู้เสียงของคุณก่อน",
     "voiceBlockerOwnVoiceDetail": "สอนเสียงของคุณให้ Omi เพื่อไม่ให้ Omi เข้าใจผิดว่าคุณเป็น {name}",
-    "voiceBlockerFixed": "เรียบร้อย ครั้งหน้าที่คุณพูด Omi จะเรียนรู้เสียงของ {name}",
     "voiceNotSaved": "ไม่ได้บันทึกเสียง",
     "personVoiceSection": "เสียง",
     "personVoiceRecognized": "Omi จดจำเสียงของ {name} ได้แล้ว",

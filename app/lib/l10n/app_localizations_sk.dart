@@ -16296,11 +16296,6 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Hotovo. Omi sa naučí hlas osoby $name, keď sa nabudúce porozprávate.';
-  }
-
-  @override
   String get voiceNotSaved => 'Hlas sa neuložil';
 
   @override

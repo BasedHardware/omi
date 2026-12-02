@@ -16292,11 +16292,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Valmis. Järgmine kord, kui räägite, õpib Omi ära $name hääle.';
-  }
-
-  @override
   String get voiceNotSaved => 'Häält ei salvestatud';
 
   @override

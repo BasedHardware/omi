@@ -16435,11 +16435,6 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Tapos na. Matututuhan ni Omi ang boses ni $name sa susunod ninyong pag-uusap.';
-  }
-
-  @override
   String get voiceNotSaved => 'Hindi na-save ang boses';
 
   @override

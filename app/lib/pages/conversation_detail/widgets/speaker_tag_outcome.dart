@@ -181,7 +181,7 @@ class _SpeakerTagOutcomeCardState extends State<SpeakerTagOutcomeCard> {
     if (blocker != null) {
       return KeyedSubtree(
         key: Key('speaker_tag_outcome_voice_$state'),
-        // Per person, so "Done" from fixing one tag never carries over to the next.
+        // Per person, so a fix in progress for one tag never carries over to the next.
         child: VoiceBlockerLine(
           key: ValueKey('voice_blocker_${outcome.personId}'),
           blocker: blocker,

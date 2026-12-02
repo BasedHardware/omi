@@ -16290,11 +16290,6 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'হয়ে গেছে। পরের বার কথা বললে Omi $name-এর কণ্ঠস্বর শিখে নেবে।';
-  }
-
-  @override
   String get voiceNotSaved => 'কণ্ঠস্বর সংরক্ষিত হয়নি';
 
   @override

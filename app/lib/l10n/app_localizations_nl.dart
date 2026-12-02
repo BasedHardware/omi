@@ -16342,11 +16342,6 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Klaar. Omi leert de stem van $name de volgende keer dat jullie praten.';
-  }
-
-  @override
   String get voiceNotSaved => 'Stem niet opgeslagen';
 
   @override

@@ -276,7 +276,7 @@ Widget blockerMark(VoiceBlocker blocker) => stepFor(blocker) == null
     ? Icon(Icons.info_outline, size: 18, color: OmiColors.textSecondary)
     : Icon(Icons.schedule, size: 18, color: OmiColors.warning);
 
-/// What a blocker says, with the button that fixes it. After a fix it says so in place.
+/// What a blocker says, with the button that fixes it. After a fix the line shows the next blocker.
 class VoiceBlockerLine extends StatefulWidget {
   const VoiceBlockerLine({super.key, required this.blocker, required this.name, this.dense = false});
 
@@ -289,12 +289,10 @@ class VoiceBlockerLine extends StatefulWidget {
 }
 
 class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
-  /// The blocker the user just fixed here. "Done" stays until another fixable blocker shows up.
-  VoiceBlocker? _fixed;
   bool _busy = false;
   bool _asking = false;
 
-  Future<void> _fix(VoiceBlocker blocker, VoiceSetupStep step) async {
+  Future<void> _fix(VoiceSetupStep step) async {
     if (_asking) return;
     _asking = true;
     final bool done;
@@ -305,22 +303,13 @@ class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
     } finally {
       _asking = false;
     }
-    if (!mounted || !done) return;
-    OmiHaptics.success();
-    setState(() => _fixed = blocker);
+    // No "Done, Omi will learn it now": turning a setting on does not retry the earlier label, so
+    // the line moves straight to what is next (another setting, or labeling the person again).
+    if (mounted && done) OmiHaptics.success();
   }
 
   @override
   Widget build(BuildContext context) {
-    final fixed = _fixed;
-    if (fixed != null && (widget.blocker == fixed || stepFor(widget.blocker) == null)) {
-      return VoiceStatusLine(
-        key: const Key('voice_blocker_fixed'),
-        leading: Icon(Icons.check, size: 18, color: OmiColors.success),
-        title: context.l10n.voiceBlockerFixed(widget.name),
-        dense: widget.dense,
-      );
-    }
     final blocker = widget.blocker;
     final (title, detail) = blockerCopy(context, blocker, widget.name);
     final step = stepFor(blocker);
@@ -340,7 +329,7 @@ class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
               isLoading: _busy,
               // Synchronous on purpose: the button spins for the write only, not behind the question.
               onPressed: () {
-                _fix(blocker, step);
+                _fix(step);
               },
             ),
     );

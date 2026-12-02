@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omi 会从已保存的录音中学习声音。开启云端音频，让 Omi 识别 {name}。",
     "voiceBlockerOwnVoiceTitle": "Omi 需要先学习你的声音",
     "voiceBlockerOwnVoiceDetail": "教 Omi 识别你的声音，这样它就不会把你误认成 {name}。",
-    "voiceBlockerFixed": "完成。下次你说话时，Omi 会学习 {name} 的声音。",
     "voiceNotSaved": "声音未保存",
     "personVoiceSection": "声音",
     "personVoiceRecognized": "Omi 能识别 {name} 的声音",

@@ -4955,7 +4955,6 @@
     "voiceBlockerCloudDetail": "A Omi aprende as vozes a partir das gravações guardadas. Ative o áudio na nuvem para que possa reconhecer {name}.",
     "voiceBlockerOwnVoiceTitle": "A Omi precisa primeiro da sua voz",
     "voiceBlockerOwnVoiceDetail": "Ensine a Omi a reconhecer a sua voz para nunca o confundir com {name}.",
-    "voiceBlockerFixed": "Concluído. A Omi aprenderá a voz de {name} quando voltarem a conversar.",
     "voiceNotSaved": "Voz não guardada",
     "personVoiceSection": "Voz",
     "personVoiceRecognized": "A Omi reconhece a voz de {name}",

@@ -16360,11 +16360,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Kész. Omi legközelebb megtanulja $name hangját, amikor beszéltek.';
-  }
-
-  @override
   String get voiceNotSaved => 'A hang nem lett mentve';
 
   @override

@@ -28707,12 +28707,6 @@ abstract class AppLocalizations {
   /// **'Teach Omi your voice so it never mistakes you for {name}.'**
   String voiceBlockerOwnVoiceDetail(String name);
 
-  /// Confirmation after the user fixed the setting that blocked learning a voice; name is that person
-  ///
-  /// In en, this message translates to:
-  /// **'Done. Omi will learn {name}\'s voice next time you talk.'**
-  String voiceBlockerFixed(String name);
-
   /// After tagging a person, briefly, while Omi checks why the voice was not learned
   ///
   /// In en, this message translates to:

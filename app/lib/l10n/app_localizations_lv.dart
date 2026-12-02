@@ -16334,11 +16334,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'Gatavs. Nākamreiz, kad runāsiet, Omi mācīsies $name balsi.';
-  }
-
-  @override
   String get voiceNotSaved => 'Balss nav saglabāta';
 
   @override

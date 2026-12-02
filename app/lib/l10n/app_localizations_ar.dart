@@ -16197,11 +16197,6 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String voiceBlockerFixed(String name) {
-    return 'تم. سيتعلّم Omi صوت $name في المرة القادمة التي تتحدثان فيها.';
-  }
-
-  @override
   String get voiceNotSaved => 'لم يُحفَظ الصوت';
 
   @override

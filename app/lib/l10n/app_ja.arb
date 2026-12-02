@@ -4920,7 +4920,6 @@
     "voiceBlockerCloudDetail": "Omiは保存された録音から声を学習します。クラウド音声をオンにすると、Omiが{name}を認識できます。",
     "voiceBlockerOwnVoiceTitle": "まずあなたの声をOmiに教えてください",
     "voiceBlockerOwnVoiceDetail": "Omiにあなたの声を教えると、{name}と間違えなくなります。",
-    "voiceBlockerFixed": "完了しました。次回話すときに、Omiが{name}の声を学習します。",
     "voiceNotSaved": "音声を保存できませんでした",
     "personVoiceSection": "声",
     "personVoiceRecognized": "Omiは{name}の声を認識しています",
