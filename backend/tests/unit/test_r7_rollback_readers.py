@@ -2,7 +2,7 @@
 
 from database import home_feed, outbox_firestore, processing_attention
 from tests.unit.test_home_feed import AT, Store, conversation, reveal_display
-from utils.conversations import finalization_status
+from utils.conversations import lifecycle
 from utils.sync import processing_hold
 from utils.sync.assignment_index import AssignmentIndex
 
@@ -15,7 +15,7 @@ def test_rollback_conversation_preserves_status_and_decoded_home_card(monkeypatc
         'finalization_revision': 3,
     }
     monkeypatch.setattr(
-        finalization_status.jobs_db,
+        lifecycle.jobs_db,
         'get_finalization_job',
         lambda job: {'uid': 'u', 'conversation_id': 'c', 'status': 'completed', 'terminal_outcome': 'success'},
     )
@@ -26,7 +26,11 @@ def test_rollback_conversation_preserves_status_and_decoded_home_card(monkeypatc
         'home_projection_schema': 1,
         'home_display_version': 'go-version',
     }
-    assert finalization_status.project('u', 'c', after_go) == finalization_status.project('u', 'c', row)
+    stored = {'value': row}
+    monkeypatch.setattr(lifecycle.conversations_db, 'get_conversation', lambda *_args, **_kwargs: stored['value'])
+    baseline_status = lifecycle.get_finalization_status('u', 'c')
+    stored['value'] = after_go
+    assert baseline_status and lifecycle.get_finalization_status('u', 'c') == baseline_status
     baseline = home_feed._conversation_projection('u', row)
     carried = home_feed._conversation_projection('u', after_go)
     assert reveal_display('u', carried['home_display']) == reveal_display('u', baseline['home_display'])
