@@ -50,8 +50,9 @@ Time. The default mode compresses what has a setting so the run fits the emulato
 serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
 values. In both modes the scenario worlds start once the arms' worlds have stopped (the arms are the only
-timed comparison), so a run takes the arms plus the slowest scenario rather than the longer of the two; the
-production-timing run is measured again on its own. A paced world's interval travels on the rule's payload,
+timed comparison), so a run takes the arms plus the slowest scenario rather than the longer of the two: 129 s
+on a loaded CI runner against 98 s when the seven worlds ran beside the arms; the emulator-proofs job budget
+pays that, not a weaker comparison. A paced world's interval travels on the rule's payload,
 as an operator would set it; a production-timing world names none and gets the product's 300 s, except
 scenario 7, which names 120 s (the pace the rule is meant to start at). In both modes the pump runs one
 flight and one publication at a time, because the emulator locks a whole collection for any transaction
