@@ -906,7 +906,6 @@ class AppState: ObservableObject {
       object: nil,
       queue: .main
     ) { [weak self] _ in
-      ClientTelemetryTransport.scheduleBestEffortFlush()
       guard let self = self else { return }
       Task { @MainActor in
         if self.isTranscribing {
@@ -932,7 +931,6 @@ class AppState: ObservableObject {
       object: nil,
       queue: .main
     ) { [weak self] _ in
-      ClientTelemetryTransport.scheduleBestEffortFlush()
       guard let self = self else { return }
       Task { @MainActor in
         self.wasTranscribingBeforeSleep = self.isTranscribing
