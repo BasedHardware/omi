@@ -16285,4 +16285,42 @@ class AppLocalizationsEs extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return '¿Eliminar $duration de tu Omi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Tus dispositivos';
+
+  @override
+  String get pairingYourDevicesHint => 'Toca el dispositivo que quieras conectar.';
+
+  @override
+  String get pairingDeviceNearby => 'Cerca';
+
+  @override
+  String get pairingDeviceNotNearby => 'No está cerca';
+
+  @override
+  String get pairingDeviceChecking => 'Comprobando…';
+
+  @override
+  String get pairingDeviceCurrent => 'Dispositivo actual';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'No se pudo conectar';
+
+  @override
+  String get pairingDeviceOptions => 'Opciones del dispositivo';
+
+  @override
+  String get pairingRemoveDevice => 'Eliminar de Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'No se pudo eliminar este dispositivo. Inténtalo de nuevo o elimínalo en Configuración > Omi > Accesorios.';
+
+  @override
+  String get pairingPairNewDevice => 'Emparejar un dispositivo nuevo';
+
+  @override
+  String get pairingNewDeviceHint =>
+      '¿No aparece? Enciéndelo, mantenlo cerca del teléfono y emparéjalo como un dispositivo nuevo.';
 }

@@ -4901,5 +4901,17 @@
     "storageDeleteFromPhone": "Verwijderen van deze telefoon",
     "storageDeleteFromOmi": "Verwijderen van je Omi-apparaat",
     "storageDeletePhoneTitle": "{duration} van deze telefoon verwijderen?",
-    "storageDeleteOmiTitle": "{duration} van je Omi-apparaat verwijderen?"
+    "storageDeleteOmiTitle": "{duration} van je Omi-apparaat verwijderen?",
+    "pairingYourDevices": "Je apparaten",
+    "pairingYourDevicesHint": "Tik op het apparaat dat je wilt verbinden.",
+    "pairingDeviceNearby": "In de buurt",
+    "pairingDeviceNotNearby": "Niet in de buurt",
+    "pairingDeviceChecking": "Controleren…",
+    "pairingDeviceCurrent": "Huidig apparaat",
+    "pairingDeviceCouldNotConnect": "Kan geen verbinding maken",
+    "pairingDeviceOptions": "Apparaatopties",
+    "pairingRemoveDevice": "Verwijderen uit Omi",
+    "pairingRemoveDeviceFailed": "Dit apparaat kan niet worden verwijderd. Probeer het opnieuw of verwijder het via Instellingen > Omi > Accessoires.",
+    "pairingPairNewDevice": "Nieuw apparaat koppelen",
+    "pairingNewDeviceHint": "Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat."
 }

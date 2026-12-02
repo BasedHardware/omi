@@ -12407,5 +12407,17 @@
     "storageDeleteFromPhone": "Обриши са овог телефона",
     "storageDeleteFromOmi": "Обриши са вашег Omi",
     "storageDeletePhoneTitle": "Обрисати {duration} са овог телефона?",
-    "storageDeleteOmiTitle": "Обрисати {duration} са вашег Omi?"
+    "storageDeleteOmiTitle": "Обрисати {duration} са вашег Omi?",
+    "pairingYourDevices": "Ваши уређаји",
+    "pairingYourDevicesHint": "Додирните уређај који желите да повежете.",
+    "pairingDeviceNearby": "У близини",
+    "pairingDeviceNotNearby": "Није у близини",
+    "pairingDeviceChecking": "Провера…",
+    "pairingDeviceCurrent": "Тренутни уређај",
+    "pairingDeviceCouldNotConnect": "Повезивање није успело",
+    "pairingDeviceOptions": "Опције уређаја",
+    "pairingRemoveDevice": "Уклони из Omi",
+    "pairingRemoveDeviceFailed": "Није могуће уклонити овај уређај. Покушајте поново или га уклоните у Подешавања > Omi > Додатна опрема.",
+    "pairingPairNewDevice": "Упари нови уређај",
+    "pairingNewDeviceHint": "Није на списку? Укључите га, држите га близу телефона, па га упарите као нови уређај."
 }

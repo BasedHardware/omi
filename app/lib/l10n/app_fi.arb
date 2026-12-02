@@ -4901,5 +4901,17 @@
     "storageDeleteFromPhone": "Poista tästä puhelimesta",
     "storageDeleteFromOmi": "Poista Omi-laitteeltasi",
     "storageDeletePhoneTitle": "Poista {duration} tästä puhelimesta?",
-    "storageDeleteOmiTitle": "Poista {duration} Omi-laitteeltasi?"
+    "storageDeleteOmiTitle": "Poista {duration} Omi-laitteeltasi?",
+    "pairingYourDevices": "Laitteesi",
+    "pairingYourDevicesHint": "Napauta laitetta, jonka haluat yhdistää.",
+    "pairingDeviceNearby": "Lähellä",
+    "pairingDeviceNotNearby": "Ei lähellä",
+    "pairingDeviceChecking": "Tarkistetaan…",
+    "pairingDeviceCurrent": "Nykyinen laite",
+    "pairingDeviceCouldNotConnect": "Yhdistäminen epäonnistui",
+    "pairingDeviceOptions": "Laitteen valinnat",
+    "pairingRemoveDevice": "Poista Omi-sovelluksesta",
+    "pairingRemoveDeviceFailed": "Laitteen poistaminen epäonnistui. Yritä uudelleen tai poista se kohdassa Asetukset > Omi > Lisälaitteet.",
+    "pairingPairNewDevice": "Parita uusi laite",
+    "pairingNewDeviceHint": "Eikö laite näy luettelossa? Käynnistä se, pidä sitä lähellä puhelinta ja parita se uutena laitteena."
 }

@@ -4901,5 +4901,17 @@
     "storageDeleteFromPhone": "Elimina d'aquest telèfon",
     "storageDeleteFromOmi": "Elimina del teu Omi",
     "storageDeletePhoneTitle": "Eliminar {duration} d'aquest telèfon?",
-    "storageDeleteOmiTitle": "Eliminar {duration} del teu Omi?"
+    "storageDeleteOmiTitle": "Eliminar {duration} del teu Omi?",
+    "pairingYourDevices": "Els teus dispositius",
+    "pairingYourDevicesHint": "Toca el dispositiu que vols connectar.",
+    "pairingDeviceNearby": "A prop",
+    "pairingDeviceNotNearby": "No és a prop",
+    "pairingDeviceChecking": "Comprovant…",
+    "pairingDeviceCurrent": "Dispositiu actual",
+    "pairingDeviceCouldNotConnect": "No s'ha pogut connectar",
+    "pairingDeviceOptions": "Opcions del dispositiu",
+    "pairingRemoveDevice": "Elimina d'Omi",
+    "pairingRemoveDeviceFailed": "No s'ha pogut eliminar aquest dispositiu. Torna-ho a provar o elimina'l a Configuració > Omi > Accessoris.",
+    "pairingPairNewDevice": "Vincula un dispositiu nou",
+    "pairingNewDeviceHint": "No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula'l com a dispositiu nou."
 }

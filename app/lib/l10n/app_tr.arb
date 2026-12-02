@@ -4936,5 +4936,17 @@
     "storageDeleteFromPhone": "Bu telefondan sil",
     "storageDeleteFromOmi": "Omi'nizden sil",
     "storageDeletePhoneTitle": "Bu telefondan {duration} silinsin mi?",
-    "storageDeleteOmiTitle": "Omi'nizden {duration} silinsin mi?"
+    "storageDeleteOmiTitle": "Omi'nizden {duration} silinsin mi?",
+    "pairingYourDevices": "Cihazlarınız",
+    "pairingYourDevicesHint": "Bağlamak istediğiniz cihaza dokunun.",
+    "pairingDeviceNearby": "Yakında",
+    "pairingDeviceNotNearby": "Yakında değil",
+    "pairingDeviceChecking": "Kontrol ediliyor…",
+    "pairingDeviceCurrent": "Mevcut cihaz",
+    "pairingDeviceCouldNotConnect": "Bağlanamadı",
+    "pairingDeviceOptions": "Cihaz seçenekleri",
+    "pairingRemoveDevice": "Omi'den Kaldır",
+    "pairingRemoveDeviceFailed": "Bu cihaz kaldırılamadı. Tekrar deneyin veya Ayarlar > Omi > Aksesuarlar bölümünden kaldırın.",
+    "pairingPairNewDevice": "Yeni Cihaz Eşleştir",
+    "pairingNewDeviceHint": "Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin."
 }

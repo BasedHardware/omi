@@ -12407,5 +12407,17 @@
     "storageDeleteFromPhone": "מחק מהטלפון הזה",
     "storageDeleteFromOmi": "מחק מה-Omi שלך",
     "storageDeletePhoneTitle": "למחוק {duration} מהטלפון הזה?",
-    "storageDeleteOmiTitle": "למחוק {duration} מה-Omi שלך?"
+    "storageDeleteOmiTitle": "למחוק {duration} מה-Omi שלך?",
+    "pairingYourDevices": "המכשירים שלך",
+    "pairingYourDevicesHint": "יש להקיש על המכשיר שברצונך לחבר.",
+    "pairingDeviceNearby": "בקרבת מקום",
+    "pairingDeviceNotNearby": "לא בקרבת מקום",
+    "pairingDeviceChecking": "מתבצעת בדיקה…",
+    "pairingDeviceCurrent": "המכשיר הנוכחי",
+    "pairingDeviceCouldNotConnect": "לא ניתן להתחבר",
+    "pairingDeviceOptions": "אפשרויות המכשיר",
+    "pairingRemoveDevice": "הסרה מ-Omi",
+    "pairingRemoveDeviceFailed": "לא ניתן להסיר את המכשיר. אפשר לנסות שוב או להסיר אותו דרך הגדרות > Omi > אביזרים.",
+    "pairingPairNewDevice": "צימוד מכשיר חדש",
+    "pairingNewDeviceHint": "המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש."
 }

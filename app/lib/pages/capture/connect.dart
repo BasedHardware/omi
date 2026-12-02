@@ -166,20 +166,25 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
     );
   }
 
-  /// iOS 18+ (AccessorySetupKit): "Add Device" opens Apple's picker; no scan list.
+  /// iOS 18+ (AccessorySetupKit): the devices set up for this app, and Apple's picker for a new one.
   Widget _accessoryBody() {
     return Consumer<OnboardingProvider>(
       builder: (context, onboardingProvider, child) {
         return ListView(
           children: [
             const SizedBox(height: 16),
-            DeviceAnimationWidget(
-              isConnected: onboardingProvider.isConnected,
-              deviceName: onboardingProvider.deviceName,
-              deviceType: onboardingProvider.deviceType,
-              animatedBackground: onboardingProvider.isConnected,
+            AccessoryConnectPanel(
+              onConnected: _onConnected,
+              onSkip: widget.onSkip,
+              // Smaller while "Your devices" shows, so the list and Pair a New Device stay in view.
+              header: (compact) => DeviceAnimationWidget(
+                sizeMultiplier: compact ? 0.55 : 1,
+                isConnected: onboardingProvider.isConnected,
+                deviceName: onboardingProvider.deviceName,
+                deviceType: onboardingProvider.deviceType,
+                animatedBackground: onboardingProvider.isConnected,
+              ),
             ),
-            AccessoryConnectPanel(onConnected: _onConnected, onSkip: widget.onSkip),
           ],
         );
       },

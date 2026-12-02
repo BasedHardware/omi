@@ -4997,5 +4997,17 @@
     "storageDeleteFromPhone": "Törlés erről a telefonról",
     "storageDeleteFromOmi": "Törlés az Omi eszközödről",
     "storageDeletePhoneTitle": "{duration} törlése erről a telefonról?",
-    "storageDeleteOmiTitle": "{duration} törlése az Omi eszközödről?"
+    "storageDeleteOmiTitle": "{duration} törlése az Omi eszközödről?",
+    "pairingYourDevices": "Eszközeid",
+    "pairingYourDevicesHint": "Koppints arra az eszközre, amelyet csatlakoztatni szeretnél.",
+    "pairingDeviceNearby": "Közelben",
+    "pairingDeviceNotNearby": "Nincs a közelben",
+    "pairingDeviceChecking": "Ellenőrzés…",
+    "pairingDeviceCurrent": "Jelenlegi eszköz",
+    "pairingDeviceCouldNotConnect": "Nem sikerült csatlakozni",
+    "pairingDeviceOptions": "További eszközlehetőségek",
+    "pairingRemoveDevice": "Eltávolítás az Omiból",
+    "pairingRemoveDeviceFailed": "Nem sikerült eltávolítani ezt az eszközt. Próbáld újra, vagy távolítsd el itt: Beállítások > Omi > Kiegészítők.",
+    "pairingPairNewDevice": "Új eszköz párosítása",
+    "pairingNewDeviceHint": "Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként."
 }

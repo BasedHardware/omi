@@ -16,6 +16,8 @@ on:
   # reads as "green" and proves nothing.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     - cron: '41 4 * * *'

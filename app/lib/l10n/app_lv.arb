@@ -4901,5 +4901,17 @@
     "storageDeleteFromPhone": "Dzēst no šī telefona",
     "storageDeleteFromOmi": "Dzēst no jūsu Omi",
     "storageDeletePhoneTitle": "Dzēst {duration} no šī telefona?",
-    "storageDeleteOmiTitle": "Dzēst {duration} no jūsu Omi?"
+    "storageDeleteOmiTitle": "Dzēst {duration} no jūsu Omi?",
+    "pairingYourDevices": "Jūsu ierīces",
+    "pairingYourDevicesHint": "Pieskarieties ierīcei, kuru vēlaties savienot.",
+    "pairingDeviceNearby": "Tuvumā",
+    "pairingDeviceNotNearby": "Nav tuvumā",
+    "pairingDeviceChecking": "Pārbauda…",
+    "pairingDeviceCurrent": "Pašreizējā ierīce",
+    "pairingDeviceCouldNotConnect": "Neizdevās izveidot savienojumu",
+    "pairingDeviceOptions": "Ierīces opcijas",
+    "pairingRemoveDevice": "Noņemt no Omi",
+    "pairingRemoveDeviceFailed": "Neizdevās noņemt šo ierīci. Mēģiniet vēlreiz vai noņemiet to sadaļā Iestatījumi > Omi > Piederumi.",
+    "pairingPairNewDevice": "Savienot pārī jaunu ierīci",
+    "pairingNewDeviceHint": "Ierīce nav sarakstā? Ieslēdziet to, turiet tālruņa tuvumā un savienojiet pārī kā jaunu ierīci."
 }

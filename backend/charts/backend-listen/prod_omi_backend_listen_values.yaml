@@ -471,8 +471,6 @@ env:
     value: "off"
   - name: SPEAKER_GROUPING_SHADOW_PERCENT
     value: "0"
-  - name: SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST
-    value: ""
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: DREAM_AGENT_ENABLED
