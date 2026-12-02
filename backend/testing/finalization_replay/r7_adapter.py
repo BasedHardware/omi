@@ -48,7 +48,7 @@ def candidate_lifecycle(raw_cases, cases, binary, database, key, backend, diag):
             raise ValueError('each case needs its own replay uid')
         for state, raw_case in zip(states, raw_cases, strict=True):
             state.raw_case = raw_case
-            byok = {'active': bool(raw_case.get('own_key'))}
+            byok: dict[str, bool | datetime] = {'active': bool(raw_case.get('own_key'))}
             if byok['active']:
                 byok['last_seen_at'] = datetime.now(timezone.utc)
             state.user.set(
