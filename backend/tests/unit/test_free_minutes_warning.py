@@ -266,6 +266,25 @@ def test_the_subscription_route_dates_its_one_usage_read(monkeypatch):
     assert published.period_end == JANUARY_1
 
 
+def test_the_handler_attaches_the_object_from_what_it_read(monkeypatch):
+    monkeypatch.setattr(warning, '_no_play_history', lambda _uid: True)
+    read = {
+        'subscription': Subscription(plan=PlanType.basic),
+        'usage': {'transcription_seconds': 12600},
+        'usage_period': PERIOD,
+    }
+    response = _response()
+    warning.attach(response, UID, read, _plan(LIMIT - 12600), 'ios')
+    assert response.free_minutes_warning.used_seconds == 12600
+    assert response.free_minutes_warning.period_end == JANUARY_1
+
+    # Nothing read (the BYOK and early-return paths), or a read that crossed midnight: nothing attached.
+    for partial in ({}, {**read, 'usage_period': None}):
+        response = _response()
+        warning.attach(response, UID, partial, _plan(LIMIT - 12600), 'ios')
+        assert response.free_minutes_warning is None
+
+
 # --- the wire ---------------------------------------------------------------------------------------
 
 

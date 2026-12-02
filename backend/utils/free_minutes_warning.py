@@ -14,7 +14,7 @@ Anything unknown omits the object. It is a display hint: it never raises into th
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, Callable, Mapping, Optional, TypeVar
 
 from database import play_subscriptions as play_subscriptions_db
 from models.users import FreeMinutesWarning, PlanType, UserSubscriptionResponse
@@ -73,6 +73,24 @@ def _no_play_history(uid: str) -> bool:
     return not play_subscriptions_db.has_play_history(play_subscriptions_db.get_user_fields(uid))
 
 
+def attach(
+    response: UserSubscriptionResponse, uid: str, read: Mapping[str, Any], allowance: Any, platform: Any
+) -> None:
+    """Set ``response.free_minutes_warning`` from what the handler ``read`` while building ``response``.
+
+    Called last: it looks at the finished response (billing, held audio) and the published allowance.
+    """
+    response.free_minutes_warning = resolve(
+        uid,
+        response,
+        subscription=read.get('subscription'),
+        usage=read.get('usage'),
+        period=read.get('usage_period'),
+        allowance=allowance,
+        platform=platform,
+    )
+
+
 def resolve(
     uid: str,
     response: UserSubscriptionResponse,
@@ -82,7 +100,7 @@ def resolve(
     period: Optional[UsagePeriod],
     allowance: Any,
     platform: Optional[str],
-    no_play_history: Callable[[str], bool] = _no_play_history,
+    no_play_history: Optional[Callable[[str], bool]] = None,
 ) -> Optional[FreeMinutesWarning]:
     """The warning for this response, or ``None``.
 
@@ -118,7 +136,7 @@ def resolve(
             return None
         # Last, and only for a reader the row would reach: one read of the Play history fields. A
         # pending purchase or one bound on hold has history without the customer flag.
-        if not no_play_history(uid):
+        if not (no_play_history or _no_play_history)(uid):
             return None
         return FreeMinutesWarning(used_seconds=used, limit_seconds=limit, period_end=period.end, as_of=period.as_of)
     except Exception as exc:  # noqa: BLE001 - a display hint is never worth a 500; unknown means no row

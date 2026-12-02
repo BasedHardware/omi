@@ -1443,16 +1443,7 @@ def get_user_subscription_endpoint(
         except Exception:  # noqa: BLE001 - the map only helps bind notification-only tokens
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
-    # Last: it reads the finished response (billing, held audio) and the allowance published above.
-    response.free_minutes_warning = free_minutes_warning.resolve(
-        uid,
-        response,
-        subscription=already_read.get('subscription'),
-        usage=already_read.get('usage'),
-        period=already_read.get('usage_period'),
-        allowance=allowance,
-        platform=x_app_platform,
-    )
+    free_minutes_warning.attach(response, uid, already_read, allowance, x_app_platform)
     return response
 
 
@@ -1480,22 +1471,12 @@ def process_waiting_recordings(
 
 
 def _read_usage_with_period(uid: str, already_read: dict[str, Any]) -> Any:
-    """The month's usage plus, in ``already_read['usage_period']``, the month it was read for.
+    """The month's usage; ``already_read['usage_period']`` is its UTC month, None when the read crossed one."""
+    from utils.funded_processing import monthly_usage
 
-    The period is ``None`` when the read crossed a UTC month boundary, so nothing downstream can
-    pair one month's usage with another month's reset.
-    """
-
-    def read() -> Any:
-        if funded_processing_enabled(uid):
-            from utils.funded_processing import monthly_usage
-
-            return monthly_usage(uid)
-        return get_monthly_usage_for_subscription(uid)
-
-    usage, period = free_minutes_warning.read_in_one_month(read)
+    read = monthly_usage if funded_processing_enabled(uid) else get_monthly_usage_for_subscription
+    usage, already_read['usage_period'] = free_minutes_warning.read_in_one_month(lambda: read(uid))
     already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
-    already_read['usage_period'] = period
     return usage
 
 
@@ -1541,13 +1522,7 @@ def _user_subscription_response(
                 show_subscription_ui=False,
                 phone_call_quota=unlimited_phone_quota,
             )
-        if funded_processing_enabled(uid):
-            from utils.funded_processing import monthly_usage
-
-            usage = monthly_usage(uid)
-        else:
-            usage = get_monthly_usage_for_subscription(uid)
-        already_read['usage'] = dict(usage) if isinstance(usage, dict) else usage
+        usage = _read_usage_with_period(uid, already_read)
         basic_limits = get_basic_plan_limits()
         return UserSubscriptionResponse(
             subscription=_byok_unlimited_subscription(
