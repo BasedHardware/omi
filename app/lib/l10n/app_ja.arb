@@ -4750,14 +4750,10 @@
     "storageUploadedSubtitle": "文字起こし済みです。スマホのコピーを削除しても何も失われません。",
     "storageFreeUpSpace": "容量を空ける",
     "storageNotUploadedTitle": "未アップロード",
-    "storageOnThisPhone": "このスマホ上",
-    "storageOnYourOmi": "お使いのOmi上",
-    "storageOnPhoneAndOmi": "このスマホ上 {phone} · お使いのOmi上 {device}",
     "storageNotUploadedWarning": "削除するとこの音声は完全に失われます。",
     "storageDeleteEverything": "すべて削除",
     "storageFreeUpTitle": "{duration}を空けますか？",
     "storageFreeUpMessage": "文字起こし済みの音声について、スマホ上のコピーを削除します。会話はそのまま残ります。",
-    "storageDeletePendingTitle": "{duration}の音声を削除しますか？",
     "storageDeletePendingMessage": "この音声はアップロードされていないため復元できません。削除の間、同期は一時停止します。",
     "storageDeleteAllTitle": "すべての音声（{duration}）を削除しますか？",
     "storageDeleteAllMessage": "アップロードされていない{duration}が含まれており、復元できません。削除の間、同期は一時停止します。",
@@ -4901,5 +4897,9 @@
     "recapNotifyBody": "Omiが1日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、まとめができ次第届きます。",
     "recapNotifyAllow": "通知をオンにする",
     "livePreviewLiveTextReason": "話すと、あなたの言葉がリアルタイムで表示されます。",
-    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求は{date}頃"
+    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求は{date}頃",
+    "storageDeleteFromPhone": "この端末から削除",
+    "storageDeleteFromOmi": "Omiから削除",
+    "storageDeletePhoneTitle": "この端末から{duration}を削除しますか？",
+    "storageDeleteOmiTitle": "Omiから{duration}を削除しますか？"
 }

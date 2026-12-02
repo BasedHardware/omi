@@ -2034,7 +2034,7 @@ overlay:
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
-          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
+          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
@@ -2389,6 +2389,7 @@ overlay:
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
         env:
           # Keep the pump's existing pins when Integration preserves its serving settings.
+          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}

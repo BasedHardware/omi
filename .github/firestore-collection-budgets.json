@@ -379,6 +379,18 @@
       "reviewed": "2026-11-23"
     },
     {
+      "site": "backend/utils/batch_pipeline/live_ready.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline (SCA-6048)",
+      "unit": "five-minute elected live-ready sample",
+      "reads_per_unit_budget": 2500,
+      "reads_per_day_budget": 720000,
+      "basis": "planning-bound",
+      "source": "SCA-6048 ro-prod read: budget covers the due and measured count scans over about 488k ready / 600k clocked rows (about 1,100 index-read equivalents), a sparse untrusted-clock count bounded by the ready population (up to 489), and up to 500 candidate document reads within the six-hour window plus two-hour duration bound. One pass every five minutes (288/day); revisit if the stock, candidate volume, or cadence grows.",
+      "reviewed": "2026-12-01"
+    },
+    {
       "site": "backend/utils/batch_pipeline/parked_sweep.py",
       "expression": "f'{self.store.namespace}_leases'",
       "collection_pattern": "batch_pipeline_*_leases",
@@ -581,6 +593,21 @@
     {
       "collection": "parakeet_batch",
       "reason": "Not a Firestore collection. It is the STT adapter name in backend/testing/pipeline_lab/cassette/adapters.py (class attribute `name = 'parakeet_batch'`); the scanner resolves unrelated `.collection(name)` parameters in backend/database to it. The pipeline lab writes only to local emulators and adds no production collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/collect.py",
+      "expression": "f'{NAMESPACE}_jobs'",
+      "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/collect.py",
+      "expression": "f'{NAMESPACE}_results'",
+      "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/worker.py",
+      "expression": "f'{NAMESPACE}_jobs'",
+      "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
     }
   ]
 }

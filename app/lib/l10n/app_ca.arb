@@ -4750,14 +4750,10 @@
     "storageUploadedSubtitle": "Transcrit. En eliminar la còpia del telèfon no es perd res.",
     "storageFreeUpSpace": "Allibera espai",
     "storageNotUploadedTitle": "Encara no està pujat",
-    "storageOnThisPhone": "En aquest telèfon",
-    "storageOnYourOmi": "Al vostre Omi",
-    "storageOnPhoneAndOmi": "En aquest telèfon {phone} · Al vostre Omi {device}",
     "storageNotUploadedWarning": "Si s'elimina, aquest àudio es perd per sempre.",
     "storageDeleteEverything": "Elimina-ho tot",
     "storageFreeUpTitle": "Alliberar {duration}?",
     "storageFreeUpMessage": "Elimina la còpia de l'àudio ja transcrit que hi ha en aquest telèfon. Les converses es mantenen.",
-    "storageDeletePendingTitle": "Eliminar {duration} d'àudio?",
     "storageDeletePendingMessage": "Aquest àudio no s'ha pujat, per tant no es pot recuperar. La sincronització s'atura mentre s'elimina.",
     "storageDeleteAllTitle": "Eliminar tots els {duration} d'àudio?",
     "storageDeleteAllMessage": "Inclou {duration} que no s'ha pujat i no es pot recuperar. La sincronització s'atura mentre s'elimina.",
@@ -4901,5 +4897,9 @@
     "recapNotifyBody": "Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre cada resum tan bon punt estigui llest.",
     "recapNotifyAllow": "Activa les notificacions",
     "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles.",
-    "paywallTrialFirstChargeOn": "Si comences avui, primer càrrec cap al {date}"
+    "paywallTrialFirstChargeOn": "Si comences avui, primer càrrec cap al {date}",
+    "storageDeleteFromPhone": "Elimina d'aquest telèfon",
+    "storageDeleteFromOmi": "Elimina del teu Omi",
+    "storageDeletePhoneTitle": "Eliminar {duration} d'aquest telèfon?",
+    "storageDeleteOmiTitle": "Eliminar {duration} del teu Omi?"
 }
