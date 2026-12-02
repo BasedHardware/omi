@@ -48,15 +48,21 @@ budget breakdown before setting an experiment percentage. Keep
 `LLM_GATEWAY_BACKGROUND_FLEX_RETRY` in scoped mode on both sides of the
 gateway hop. The rolled-back fleet-wide override is outside this experiment.
 
+Before reading the baseline, verify that the deployed Cloud Run sync GMP
+profile and sync metrics exporter retain `omi_background_flex_budget_total`
+and `omi_live_close_flex_terminal_total`. Confirm the worker counters reach
+Prometheus when the corresponding events occur.
+
 After a separate Release decision, set the same approved percentage on
 Listen and its worker. The range is 1–5% per arm. Stable owner buckets
 split server-rotated live closes into equal treatment and control groups.
 Both require a platform-key close and a configured replay binding. The
-control uses the current inline Pusher path. Treatment dispatches through
-the existing Cloud Tasks owner and keeps the recorded cohort across
-redelivery. The worker limits Flex by the close deadline, task, HTTP and
-lease time remaining, with publication reserve. An admitted foreground
-promotion or observed open uses Standard for subsequent model dispatches.
+control uses the current inline Pusher path and uses Standard on Cloud Tasks
+replay. Treatment dispatches through the existing Cloud Tasks owner and
+keeps the recorded cohort across redelivery. The worker limits Flex by the
+close deadline, task, HTTP and lease time remaining, with publication reserve.
+An admitted foreground promotion or observed open uses Standard for subsequent
+model dispatches.
 Provider attempts already in flight continue under the existing fences.
 Explicit finalize, open, chat/search and BYOK entry points keep their
 existing routing.

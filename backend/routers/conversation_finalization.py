@@ -301,7 +301,9 @@ async def run_listen_finalization_job(
             trigger = trigger_for_finalization_job(job)
             arm = job.get('flex_arm')
             retry_count = max(task_retry_count, failed_attempts, int(job.get('worker_claim_count') or 1) - 1)
-            flex_eligible = trigger is ProcessingTrigger.CAPTURE_END and not job.get('requires_byok')
+            flex_eligible = (
+                arm != 'control' and trigger is ProcessingTrigger.CAPTURE_END and not job.get('requires_byok')
+            )
             background_only = None
             deadline = None
             if arm == 'treatment':
