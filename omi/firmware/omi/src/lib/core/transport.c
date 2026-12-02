@@ -24,6 +24,8 @@
 
 #include "accel.h"
 #include "battery_guard.h"
+#include "ble_pairing.h"
+#include "ble_perm.h"
 #include "boot_identity.h"
 #include "button.h"
 #include "config.h"
@@ -229,25 +231,25 @@ static struct bt_gatt_attr audio_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&audio_service_uuid),
     BT_GATT_CHARACTERISTIC(&audio_characteristic_data_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            audio_data_read_characteristic,
                            NULL,
                            NULL),
-    BT_GATT_CCC(audio_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC(audio_ccc_config_changed_handler, OMI_GATT_PERM_CCC),
     BT_GATT_CHARACTERISTIC(&audio_characteristic_format_uuid.uuid,
                            BT_GATT_CHRC_READ,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            audio_codec_read_characteristic,
                            NULL,
                            NULL),
 #ifdef CONFIG_OMI_ENABLE_SPEAKER
     BT_GATT_CHARACTERISTIC(&audio_characteristic_speaker_uuid.uuid,
                            BT_GATT_CHRC_WRITE | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_WRITE,
                            NULL,
                            audio_data_write_handler,
                            NULL),
-    BT_GATT_CCC(audio_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE), //
+    BT_GATT_CCC(audio_ccc_config_changed_handler, OMI_GATT_PERM_CCC), //
 #endif
 
 };
@@ -299,40 +301,40 @@ static struct bt_gatt_attr settings_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&settings_service_uuid),
     BT_GATT_CHARACTERISTIC(&settings_dim_ratio_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_dim_ratio_read_handler,
                            settings_dim_ratio_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&settings_mic_gain_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_mic_gain_read_handler,
                            settings_mic_gain_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&settings_charging_status_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            settings_charging_status_read_handler,
                            NULL,
                            NULL),
-    BT_GATT_CCC(charging_status_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CCC(charging_status_ccc_config_changed_handler, OMI_GATT_PERM_CCC),
     /* Appended so charging notify stays on attrs[6]. */
     BT_GATT_CHARACTERISTIC(&settings_mute_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_mute_read_handler,
                            settings_mute_write_handler,
                            NULL),
     /* Append to preserve the charging notification's attrs[6]. */
     BT_GATT_CHARACTERISTIC(&settings_power_control_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_power_control_read_handler,
                            settings_power_control_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&settings_device_name_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_READ | OMI_GATT_PERM_WRITE,
                            settings_device_name_read_handler,
                            settings_device_name_write_handler,
                            NULL),
@@ -413,13 +415,13 @@ static struct bt_gatt_attr time_sync_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&time_sync_service_uuid),
     BT_GATT_CHARACTERISTIC(&time_sync_write_characteristic_uuid.uuid,
                            BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_WRITE,
+                           OMI_GATT_PERM_WRITE,
                            NULL,
                            time_sync_write_handler,
                            NULL),
     BT_GATT_CHARACTERISTIC(&time_sync_read_characteristic_uuid.uuid,
                            BT_GATT_CHRC_READ,
-                           BT_GATT_PERM_READ,
+                           OMI_GATT_PERM_READ,
                            time_sync_read_handler,
                            NULL,
                            NULL),
@@ -1004,6 +1006,9 @@ features_read_handler(struct bt_conn *conn, const struct bt_gatt_attr *attr, voi
     // Persistent capture mute (NVS + BLE). Always present on this firmware.
     features |= OMI_FEATURE_CAPTURE_MUTE;
     features |= OMI_FEATURE_POWER_CONTROL;
+#if defined(CONFIG_OMI_REQUIRE_BLE_ENCRYPTION)
+    features |= OMI_FEATURE_ENCRYPTED_LINK;
+#endif
 
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &features, sizeof(features));
 }
@@ -1501,7 +1506,7 @@ static void log_local_ble_addresses(void)
 static int ensure_local_ble_identity(void)
 {
 #if defined(CONFIG_BT_SETTINGS)
-    /* Recovery uses unencrypted SMP; do not enter a broken settings/bond path. */
+    /* Recovery loads no stored bonds: do not enter a broken settings/bond path. */
     if (!safe_mode_active()) {
         int err = settings_load();
         if (err && err != -ENOENT) {
@@ -1630,10 +1635,18 @@ static uint16_t packet_next_index = 0;
 #define MAX_POSSIBLE_MTU 517
 static uint8_t pusher_temp_data[MAX_POSSIBLE_MTU];
 
+/* The host checks a notification against the permissions of the attribute it
+ * is handed, and the pusher hands it the characteristic declaration, which is
+ * always readable. Check the link here: audio leaves only on an encrypted link
+ * (or, in developer open mode, on the developer service). */
+static bool audio_subscribed(struct bt_conn *conn)
+{
+    return ble_link_secure(conn) && bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+}
+
 bool transport_audio_streaming(struct bt_conn *conn)
 {
-    return conn && capture_mute_should_capture() && current_mtu >= MINIMAL_PACKET_SIZE &&
-           bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+    return conn && capture_mute_should_capture() && current_mtu >= MINIMAL_PACKET_SIZE && audio_subscribed(conn);
 }
 
 static bool push_to_gatt(struct bt_conn *conn)
@@ -1802,7 +1815,7 @@ void test_pusher(void)
         } else if (!conn) {
             valid = false;
         } else if (runs_count % 100 == 0) {
-            valid = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY); // Check if subscribed
+            valid = audio_subscribed(conn); // Check if subscribed
         }
         if (valid) {
             // Expected 100 packages per seconds
@@ -1841,7 +1854,7 @@ void pusher(void)
             struct bt_conn *conn = get_current_connection_ref();
             bool is_subscribed = false;
             if (conn && current_mtu >= MINIMAL_PACKET_SIZE) {
-                is_subscribed = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+                is_subscribed = audio_subscribed(conn);
             }
 
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
@@ -1911,7 +1924,7 @@ void pusher(void)
         struct bt_conn *conn = get_current_connection_ref();
         bool drain_subscribed = false;
         if (conn && current_mtu >= MINIMAL_PACKET_SIZE) {
-            drain_subscribed = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+            drain_subscribed = audio_subscribed(conn);
         }
         if (conn) {
             bt_conn_unref(conn);
@@ -2005,6 +2018,13 @@ int transport_start_safe(void)
     if (err) {
         return err;
     }
+    /* SMP needs an encrypted link in SAFE too. Bonds are not loaded here, so a
+     * phone pairs inside the recovery window, which only the charger hold on
+     * this boot opens. */
+    err = ble_pairing_start_safe(safe_mode_entered_by_hold());
+    if (err) {
+        return err;
+    }
     log_local_ble_addresses();
     err = bt_gatt_service_register(&safe_diagnostics_service);
     if (err) {
@@ -2062,6 +2082,14 @@ int transport_start()
     err = ensure_local_ble_identity();
     if (err) {
         LOG_WRN("Continuing without confirmed BLE identity (err %d)", err);
+    }
+
+    /* After the bonds load and before advertising: install the pairing policy
+     * and finish any bond clear that is not proven yet. */
+    err = ble_pairing_start();
+    if (err) {
+        LOG_ERR("BLE pairing policy failed to start (err %d)", err);
+        return err;
     }
 
     // Production-line helper: emit local BLE addresses on UART for fixture parsing.

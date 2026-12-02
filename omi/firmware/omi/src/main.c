@@ -3,6 +3,7 @@
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/shell/shell.h>
 
+#include "lib/core/ble_pairing.h"
 #include "lib/core/button.h"
 #include "lib/core/codec.h"
 #include "lib/core/config.h"
@@ -76,6 +77,17 @@ void set_led_state()
     // If device is off, turn off all LEDs immediately
     if (is_off) {
         led_off();
+        return;
+    }
+
+    /* Pairing feedback first: blue blinks while a pairing window is open, red
+     * blinks when the bond table is full or a bond clear was not proven. */
+    if (ble_pairing_window_open() || ble_pairing_clear_failed()) {
+        bool window = ble_pairing_window_open();
+        set_led_green(false);
+        set_led_blue(window && blink_toggle);
+        set_led_red(!window && blink_toggle);
+        blink_toggle = !blink_toggle;
         return;
     }
 

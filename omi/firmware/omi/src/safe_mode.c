@@ -407,6 +407,13 @@ static enum mgmt_cb_return dfu_event(uint32_t event,
 }
 static struct mgmt_callback dfu_callback;
 
+static bool entered_by_hold;
+
+bool safe_mode_entered_by_hold(void)
+{
+    return active && entered_by_hold;
+}
+
 bool safe_mode_boot(void)
 {
     dfu_callback.callback = dfu_event;
@@ -428,6 +435,7 @@ bool safe_mode_boot(void)
         while (gpio_pin_get_dt(&button) > 0 && gpio_pin_get_dt(&charger) == 0) {
             if (held >= SAFE_ENTRY_HOLD_MS) {
                 retained.latch_reason = 2;
+                entered_by_hold = true;
                 break;
             }
             k_msleep(SAFE_ENTRY_POLL_MS);
