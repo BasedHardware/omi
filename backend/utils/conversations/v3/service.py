@@ -30,6 +30,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from utils.conversations import end_checkpoint
 from config import reliability_experiments
 from config.conversations_v3 import (
     multipart_backfill_bound,
@@ -1148,7 +1149,23 @@ async def _plan_projection(
                     promoted = False
             if promoted:
                 row['summary_covers_through'] = None
-            rewrite = bool(
+            checkpoint_cut = row.get('end_checkpoint_at')
+            if row.get('manual_end') and not checkpoint_cut:
+                for rid in row.get('v3_recording_ids', ()):
+                    cut = (recordings.get(rid) or {}).get('end_checkpoint_at')
+                    if cut and (row.get(planner.CUT_FIELD) in (None, cut)):
+                        row['end_checkpoint_at'] = checkpoint_cut = cut
+                        break
+            tail_rewrite = bool(
+                was_ended
+                and checkpoint_cut
+                and end_checkpoint.enabled()
+                and (
+                    end_checkpoint.pre_end_words(row, checkpoint_cut)
+                    - end_checkpoint.pre_end_words(prior, checkpoint_cut)
+                )
+            )
+            rewrite = tail_rewrite or bool(
                 prior is not None
                 and was_ended
                 and not custom_timing
@@ -1204,7 +1221,20 @@ async def _plan_projection(
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
                 row['v3_process_pending'] = True
-                row.pop('v3_process_retry_after', None)
+                if tail_rewrite:
+                    row['end_tail_rewrite'] = True
+                    row['v3_process_retry_after'] = now + timedelta(seconds=10)
+                    if not derive:
+                        await effect(
+                            partial(
+                                enqueue,
+                                at=row['v3_process_retry_after'],
+                                wake_key=f"end-tail:{row['id']}:{int(now.timestamp())}",
+                            ),
+                            uid,
+                        )
+                else:
+                    row.pop('v3_process_retry_after', None)
                 row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
