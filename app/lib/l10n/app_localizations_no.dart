@@ -15698,17 +15698,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get storageNotUploadedTitle => 'Ikke lastet opp ennå';
 
   @override
-  String get storageOnThisPhone => 'På denne telefonen';
-
-  @override
-  String get storageOnYourOmi => 'På Omi-en din';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'På denne telefonen $phone · På Omi-en din $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Sletter du lyden, er den borte for godt.';
 
   @override
@@ -15722,11 +15711,6 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Fjerner telefonens kopi av lyd som allerede er transkribert. Samtalene dine blir værende.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Slette $duration med lyd?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16236,5 +16220,21 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Starter du i dag, første belastning rundt $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Slett fra denne telefonen';
+
+  @override
+  String get storageDeleteFromOmi => 'Slett fra Omi-en din';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Slette $duration fra denne telefonen?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Slette $duration fra Omi-en din?';
   }
 }

@@ -22,6 +22,8 @@ A scenario is one JSON object. Times are seconds from ``t0`` (a synthetic UTC in
       "stt": {"provider": "...", "model": "...", "language": "en", "vocabulary": []},   # audio_file only
       "finish": {"at": 38, "fast_finish": true, "provisional_latency": 15,
                  "again_at": [38.4]},                    # optional: more taps of the same Finish button
+      "end": {"at": 10,                                  # optional: the owner's End (POST /v1/conversations with
+              "live_words": {"from": 1, "to": 9, "words": 20}},   # its End time), and the live words it carries
       "account": {"private_cloud_sync_enabled": true,    # optional; false = cloud audio off (live lane)
                   "sync_off_at": 45},                    # optional: the owner turns sync off at this instant
       "seed": [{"kind": "visible", "count": 60}, {"kind": "below_word_minimum", "count": 80}],
@@ -193,9 +195,13 @@ from typing import Any, Mapping, Optional, Sequence
 DEFAULT_T0 = '2026-03-14T09:00:00+00:00'
 DEFAULT_TAIL_SECONDS = 1800.0
 DEFAULT_ADMISSION_LAG = 5.0
-EVENT_ORDER = ('env', 'capture_start', 'finish', 'seal', 'sync', 'account', 'admission', 'transcript', 'checkpoint')
+EVENT_ORDER = (
+    'env', 'capture_start', 'finish', 'end', 'seal', 'sync', 'account', 'admission', 'transcript', 'checkpoint',
+)  # fmt: skip
 SOURCES = ('omi', 'phone')
 FINISH_ALIAS = '@finish'
+# ``conversation_of``: the conversation the scenario's ``end`` closed (the row that carries its instant).
+END_ALIAS = '@end'
 # A neutral, obviously synthetic vocabulary for ``fill`` lines.
 FILL_WORDS = (
     'lantern', 'harbor', 'maple', 'pebble', 'orchard', 'canvas', 'meadow', 'copper', 'willow', 'saffron',
@@ -295,6 +301,28 @@ class Finish:
     def taps(self) -> tuple[float, ...]:
         """Every tap, the first one (``at``) first."""
         return (self.at, *self.again_at)
+
+
+@dataclass(frozen=True)
+class End:
+    """The owner's End at ``at``, with ``words`` live words spread over [``words_from``, ``words_to``]."""
+
+    at: float
+    words_from: float = 0.0
+    words_to: float = 0.0
+    words: int = 0
+
+    def live_tail(self, scenario: 'Scenario') -> Optional[dict[str, Any]]:
+        """The request field as the phone sends it (words with epoch times), or None without words."""
+        if not self.words:
+            return None
+        step = (self.words_to - self.words_from) / self.words
+        entries = []
+        for index in range(self.words):
+            start = scenario.at(self.words_from + index * step).timestamp()
+            entries.append([FILL_WORDS[index % len(FILL_WORDS)], round(start, 3), round(start + step * 0.8, 3)])
+        lines = [entries[i : i + 8] for i in range(0, len(entries), 8)]
+        return {'v': 1, 'ended_at': scenario.at(self.at).timestamp(), 'lines': lines}
 
 
 @dataclass(frozen=True)
@@ -417,6 +445,7 @@ class Scenario:
     switches: tuple[Switch, ...] = ()
     llm_failures: tuple[LlmFailure, ...] = ()
     memory_faults: int = 0  # ``faults.memory_extraction``
+    end: Optional[End] = None
 
     @property
     def batch_lane(self) -> bool:
@@ -709,6 +738,8 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
         if value == FINISH_ALIAS and target_key != 'recording':
             if not has_finish:
                 raise ScenarioError(f'{where}: {FINISH_ALIAS} needs a finish')
+        elif value == END_ALIAS and target_key == 'conversation_of':
+            pass  # the conversation the scenario's ``end`` closed; without an ``end`` the check fails when run
         elif value not in labels:
             raise ScenarioError(f'{where}: unknown recording {value!r}')
         kwargs[target_key] = value
@@ -1028,7 +1059,7 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
     _keys(
         raw,
         (
-            'name', 'description', 't0', 'env', 'origins', 'recordings', 'gaps', 'sync', 'finish', 'expect',
+            'name', 'description', 't0', 'env', 'origins', 'recordings', 'gaps', 'sync', 'finish', 'end', 'expect',
             'expected_failure', 'tail_seconds', 'admission_lag', 'stt', 'budget', 'account', 'seed', 'speakers',
             'queues', 'switches', 'llm', 'faults',
         ),
@@ -1129,6 +1160,26 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
             raise ScenarioError(f'expected_failure.checks: unknown check label in {named}')
         if len(set(named)) == len(checks):
             raise ScenarioError('expected_failure.checks: leave at least one check that must pass')
+    end = None
+    if raw.get('end') is not None:
+        item = raw['end']
+        if not isinstance(item, Mapping):
+            raise ScenarioError('end: expected an object')
+        _keys(item, ('at', 'live_words'), 'end')
+        said = item.get('live_words') or {}
+        if not isinstance(said, Mapping):
+            raise ScenarioError('end.live_words: {"from": seconds, "to": seconds, "words": count}')
+        _keys(said, ('from', 'to', 'words'), 'end.live_words')
+        end = End(at=_number(item.get('at'), 'end.at'))
+        if said:
+            end = End(
+                at=end.at,
+                words_from=_number(said.get('from'), 'end.live_words.from'),
+                words_to=_number(said.get('to'), 'end.live_words.to'),
+                words=_count(said.get('words'), 'end.live_words.words'),
+            )
+            if not end.words_from < end.words_to <= end.at:
+                raise ScenarioError('end.live_words: from before to, and to at or before end.at')
     scenario = Scenario(
         name=name,
         description=str(raw.get('description') or ''),
@@ -1136,6 +1187,7 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
         origins=origins,
         recordings=tuple(recordings),
         finish=finish,
+        end=end,
         checks=checks,
         env=dict(env),
         gaps=gaps,
@@ -1255,6 +1307,8 @@ def plan_events(scenario: Scenario) -> list[ScenarioEvent]:
     if scenario.finish is not None:
         for tap, at in enumerate(scenario.finish.taps, start=1):
             add(at, 'finish', 'finish' if tap == 1 else f'finish#{tap}')
+    if scenario.end is not None:
+        add(scenario.end.at, 'end', 'end')
     if scenario.account.sync_off_at is not None:
         add(scenario.account.sync_off_at, 'account', 'sync_off')
     for index, switch in enumerate(scenario.switches):

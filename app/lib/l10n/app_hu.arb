@@ -4846,14 +4846,10 @@
     "storageUploadedSubtitle": "Átírva. A telefonon lévő másolat törlésével semmi nem vész el.",
     "storageFreeUpSpace": "Hely felszabadítása",
     "storageNotUploadedTitle": "Még nincs feltöltve",
-    "storageOnThisPhone": "Ezen a telefonon",
-    "storageOnYourOmi": "Az Omi eszközödön",
-    "storageOnPhoneAndOmi": "Ezen a telefonon {phone} · Az Omi eszközödön {device}",
     "storageNotUploadedWarning": "A törlés véglegesen eltávolítja ezt a hanganyagot.",
     "storageDeleteEverything": "Összes törlése",
     "storageFreeUpTitle": "{duration} felszabadítása?",
     "storageFreeUpMessage": "Törli a már átírt hanganyag ezen a telefonon tárolt másolatát. A beszélgetéseid megmaradnak.",
-    "storageDeletePendingTitle": "{duration} hanganyag törlése?",
     "storageDeletePendingMessage": "Ez a hanganyag nincs feltöltve, ezért nem lehet helyreállítani. A törlés alatt a szinkronizálás szünetel.",
     "storageDeleteAllTitle": "Teljes {duration} hanganyag törlése?",
     "storageDeleteAllMessage": "Ebből {duration} nincs feltöltve, és nem lehet helyreállítani. A törlés alatt a szinkronizálás szünetel.",
@@ -4997,5 +4993,9 @@
     "recapNotifyBody": "Az Omi összefoglalja a napodat: a legfontosabb eseményeket, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy minden összefoglalót azonnal megkapj, amint elkészült.",
     "recapNotifyAllow": "Értesítések bekapcsolása",
     "livePreviewLiveTextReason": "Nézd, ahogy a szavaid megjelennek beszéd közben.",
-    "paywallTrialFirstChargeOn": "Ha ma kezded, az első terhelés kb. {date}"
+    "paywallTrialFirstChargeOn": "Ha ma kezded, az első terhelés kb. {date}",
+    "storageDeleteFromPhone": "Törlés erről a telefonról",
+    "storageDeleteFromOmi": "Törlés az Omi eszközödről",
+    "storageDeletePhoneTitle": "{duration} törlése erről a telefonról?",
+    "storageDeleteOmiTitle": "{duration} törlése az Omi eszközödről?"
 }
