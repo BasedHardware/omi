@@ -179,6 +179,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallOpened | Paywall Opened | source, current_plan | active | subscription-funnel |
 | freeCapSheetChoice | Free Cap Sheet Choice | choice | active | subscription-funnel |
 | upgradePlanSelected | Upgrade Plan Selected | plan, billing_interval, source | active | subscription-funnel |
+| checkoutOpened | Checkout Opened | plan, billing_interval, source, provider | active | subscription-funnel |
+| allowanceBlockShown | Allowance Block Shown | source, current_plan, reason | active | eligible-allowance-blocks |
 | upgradeSucceededAttributed | Upgrade Succeeded Attributed | plan, billing_interval | active | subscription-funnel |
 | upgradeBillingProvider | Upgrade Billing Provider | provider, stage, billing_interval | active | subscription-funnel |
 | subscriptionPlanChanged | Subscription Plan Changed | previous_plan, new_plan, billing_interval, change_source | active | subscription-funnel |

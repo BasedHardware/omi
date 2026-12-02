@@ -84,6 +84,7 @@ import type {
 } from '@/types/user';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -999,6 +1000,7 @@ export function UsageSectionContent({
             setError(CHECKOUT_POPUP_BLOCKED);
             return;
           }
+          trackCheckoutOpened(tier, interval, 'usage_page');
           const handleFocus = () => {
             onSubscriptionUpdate();
             window.removeEventListener('focus', handleFocus);

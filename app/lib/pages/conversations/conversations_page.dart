@@ -62,6 +62,8 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 String _conversationDateRangeLabel(BuildContext context, DateTime start, DateTime? end) {
   final dates = OmiDateFormat.of(context);
@@ -691,6 +693,8 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   /// The conversations and recordings Home drew last build, so a row that leaves because it failed
   /// can say where it went.
+  AllowanceBlockPresentation? _heldAllowancePresentation;
+
   Set<String> _shownConversationIds = const {};
   Set<String> _shownSavedIds = const {};
 
@@ -842,6 +846,12 @@ class _ConversationsPageState extends State<ConversationsPage>
 
     if (defaultView) HomeRowsHealth.note(model.rows.length);
 
+    if (allowanceExhaustionReason(usage) == null || !model.rows.any((row) => row is HomeLockedRow)) {
+      _heldAllowancePresentation = null;
+    } else {
+      _heldAllowancePresentation ??= AllowanceBlockPresentation();
+    }
+    final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
     final items = <Widget>[];
     for (final (dayIndex, day) in model.days.indexed) {
@@ -856,7 +866,17 @@ class _ConversationsPageState extends State<ConversationsPage>
             )
           : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst));
       for (final row in day.rows) {
-        items.add(_rowWidget(row, day.date));
+        final child = _rowWidget(row, day.date);
+        items.add(row is HomeLockedRow && heldPresentation != null
+            ? AllowanceBlockObservation(
+                key: child.key,
+                subscription: usage,
+                source: AllowanceBlockShownSource.heldAudio,
+                presentation: heldPresentation,
+                isVisible: () => mounted && _homeTabActive,
+                child: child,
+              )
+            : child);
       }
       items.add(const SizedBox(height: 10));
     }
