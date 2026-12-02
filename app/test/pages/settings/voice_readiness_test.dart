@@ -245,6 +245,34 @@ void main() {
     });
   });
 
+  test('a fresher read brings the voice and the confidence it decides, and keeps the samples', () {
+    final shown = Person(
+      id: 'p1',
+      name: 'Maya',
+      createdAt: DateTime(2026, 11, 1),
+      updatedAt: DateTime(2026, 11, 1),
+      speechSamples: const ['a.wav'],
+      voiceLearningState: 'pending',
+      confidence: 'likely',
+      labelsToConfirm: 1,
+    );
+    final read = Person(
+      id: 'p1',
+      name: 'Maya',
+      createdAt: DateTime(2026, 11, 1),
+      updatedAt: DateTime(2026, 11, 1),
+      voiceLearningState: 'learned',
+      voiceReadiness: 'ready',
+      confidence: 'confirmed',
+    );
+    final merged = shown.withVoiceOf(read);
+    expect(merged.voiceLearningState, 'learned');
+    expect(merged.voiceReadiness, 'ready');
+    expect(merged.confidence, 'confirmed');
+    expect(merged.labelsToConfirm, isNull);
+    expect(merged.speechSamples, ['a.wav']);
+  });
+
   group('PersonVoiceStatus', () {
     testWidgets('a recognized voice says so', (tester) async {
       await _pump(tester, _Settings(cloudAudio: false), PersonVoiceStatus(person: _person('Maya', readiness: 'ready')));

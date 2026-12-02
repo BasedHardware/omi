@@ -135,8 +135,9 @@ class Person {
     );
   }
 
-  /// This person with the voice-learning fields of a fresher read of them, keeping everything else
-  /// (a single-person read leaves out the speech samples).
+  /// This person with the voice-learning fields of a fresher read of them, and the confidence the
+  /// server derives from them (a learned voice can promote the band), keeping everything else (a
+  /// single-person read leaves out the speech samples).
   Person withVoiceOf(Person fresh) => Person(
         id: id,
         name: name,
@@ -153,9 +154,9 @@ class Person {
         autoConversationCount: autoConversationCount,
         pinned: pinned,
         pinnedAt: pinnedAt,
-        confidence: confidence,
-        confidenceReasons: confidenceReasons,
-        labelsToConfirm: labelsToConfirm,
+        confidence: fresh.confidence,
+        confidenceReasons: fresh.confidenceReasons,
+        labelsToConfirm: fresh.labelsToConfirm,
         lastLabeledAt: lastLabeledAt,
         voiceLearningState: fresh.voiceLearningState,
         voiceSpeechSeconds: fresh.voiceSpeechSeconds,

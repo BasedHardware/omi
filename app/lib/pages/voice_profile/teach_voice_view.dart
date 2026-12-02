@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -281,8 +282,12 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    // Whether the running conversation is this phone's can settle after the page opened.
-    if (_phase == _Phase.busy) context.select<ConversationsV3Provider?, String?>((v3) => v3?.live?.id);
+    // Whether the running conversation is this phone's can settle after the page opened, through the
+    // live read or the capture (a busy page attached no capture listener): rebuild when it does.
+    if (_phase == _Phase.busy) {
+      context.select<ConversationsV3Provider?, bool>((_) => _endable != null);
+      context.select<CaptureProvider?, bool>((_) => _endable != null);
+    }
     return widget.frame(
       context,
       [
