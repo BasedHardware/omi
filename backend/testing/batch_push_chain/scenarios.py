@@ -11,6 +11,7 @@ in all three, so each account has its twins in the other arms.
 
 from concurrent.futures import ThreadPoolExecutor
 import time
+from urllib.error import URLError
 
 from testing.batch_push_chain import collect as rows
 from testing.batch_push_chain.common import RULES
@@ -277,38 +278,70 @@ def run_newest_fails(stack: Stack, timing: Timing) -> dict:
     return finish(world, plan, timing, progress=seen, started=started)
 
 
+# Rounds of duplicate wakes while rows flow. A round names every owner on every instance, so a few
+# rounds already make each wake of the window a duplicate many times over (early and late rounds carry
+# the rest of the count the test needs). More than that only adds contention: every accepted wake starts
+# a walk, and the walks compete with the pump's commits for the emulator's collection locks (a contended
+# transaction costs 2 s there). The old loop posted one round every 0.25 s in compressed time, which
+# starved the pump on a loaded runner and could outlast the scenario's budget.
+DURING_WAKE_ROUNDS = 4
+# How long one wake call may take to be acknowledged. A wake is a hint: the product's own sender treats
+# a call that times out as lost (``CommitWakeSender`` counts ``send_failed``) and lets the scans deliver.
+# On a loaded runner the backend can need more than the sender's 5 s to answer, so the driver allows a
+# couple of serving passes; a call that still times out is counted as lost, never a scenario failure.
+WAKE_ACK_SECONDS = 5.0
+
+
 def run_duplicates(stack: Stack, timing: Timing) -> dict:
     """Scenario 6: wakes before any row exists, many times over while rows flow, and after all is written.
 
     Every call names every account of the world, admitted or not; the worker's own wakes go to every
-    instance twice."""
+    instance twice. A few rounds while rows flow already make every wake of the window a duplicate many
+    times over, and posting more only takes the emulator's collection locks from the pump's commits. A
+    call the runner is too busy to acknowledge within the sender's budget is a hint the product would
+    have dropped too: it is counted as lost, and the rows still have to arrive."""
     cells = [('clean', True, 3), ('clean', True, 3), ('dead', True, 2), ('clean', False, 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     world = boot(stack, 'duplicates', timing, plan, wake='everywhere_twice')
     owners = [owner['id'] for owner in plan['owners']]
     ports = [item.port for item in world.instances]
     posted = {'early': [0, 0], 'during': [0, 0], 'late': [0, 0]}
+    lost = {'early': 0, 'during': 0, 'late': 0}
+    ack_seconds = WAKE_ACK_SECONDS + 2 * timing.pass_period
 
     def post(phase: str) -> None:
         for port in ports:
+            try:
+                accepted = post_wake(port, owners, timeout=ack_seconds)
+            except (TimeoutError, URLError) as error:
+                if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
+                    raise
+                # Only the numbers of acknowledged calls enter ``post``'s comparison with the route's
+                # admission; a hint the runner was too busy to acknowledge is one the product would
+                # have dropped too, and the scans still have to deliver its rows.
+                lost[phase] += 1
+                continue
             posted[phase][0] += 1
-            posted[phase][1] += post_wake(port, owners)
+            posted[phase][1] += accepted
 
     post('early')  # ahead of every row: the walk finds nothing to write
     started = world.go()
     client = rows.client_for(world.project)
     deadline = time.monotonic() + scenario_budget(timing)
     seen: dict = {}
+    rounds = 0
     try:
         while True:
-            post('during')
+            if rounds < DURING_WAKE_ROUNDS:
+                post('during')
+                rounds += 1
             seen = rows.progress(client)
             if seen['closed'] >= planned(plan):
                 break
             if time.monotonic() >= deadline:
                 seen['timed_out'] = True
                 break
-            time.sleep(0.25 if timing.tick else 2.0)
+            time.sleep(timing.pass_period)
     finally:
         client.close()
     wait_for(lambda: all(item.state()['wakes_in_memory'] == 0 for item in world.instances), 60, 'wakes to run')
@@ -322,7 +355,10 @@ def run_duplicates(stack: Stack, timing: Timing) -> dict:
         timing,
         progress=seen,
         started=started,
-        wakes_posted={phase: {'calls': calls, 'accepted': accepted} for phase, (calls, accepted) in posted.items()},
+        wakes_posted={
+            phase: {'calls': calls, 'accepted': accepted, 'lost': lost[phase]}
+            for phase, (calls, accepted) in posted.items()
+        },
         admitted_accounts=len(cohort_owners(plan)),
         text_before_late_wakes=before['text'],
     )
