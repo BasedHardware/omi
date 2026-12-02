@@ -44,6 +44,18 @@ cli.py compare: byte-exact compare of logged paths, named paths, or whole collec
 - **Transactions are copied document by document.** The target can show half of a multi-document commit for a moment.
   That is harmless before the flip, and the final reconcile runs on a frozen source.
 
+## Proven in dev (2026-12-02, PR #27118 has the full table)
+
+Both databases were created in `based-hardware-dev` for the test: a nam5 source and a us-central1 target. The run used
+synthetic load covering every value type, hot documents, deletes, multi-document commits and documents near 1 MB.
+
+- **Throughput:** 2,370–2,437 events/s sustained, which is prod peak, with 0 failed copies.
+- **Lag at peak:** commit to copied, p50 108 ms, p95 1.6 s, p99 3.2 s, using the sizing below.
+- **The race is real but rare:** before reconcile, 219 of 678,771 paths (0.032%) were stale, mostly a delete followed by
+  a slower create copy. After `reconcile` the exact compare showed 0 mismatches. A full collection-group compare of all
+  505,789 documents also showed 0, so no event was lost.
+- **Reverse mode:** the same results.
+
 ## Commands
 
 From `backend/`, with credentials for the tier named in each step:
@@ -69,10 +81,11 @@ Measured volume (2026-12-02, ro-prod): 110M writes/day; peak about 8.4M/h (2,300
 
 | Setting | Value | Why |
 |---|---|---|
-| Cloud Run `--concurrency` | 80 | Each request spends most of its time waiting on I/O (read, write, group commit) |
-| `--cpu 1 --memory 512Mi` | | Dev: see the measured events/s per instance in the PR |
-| `--min-instances` | 2 | No cold start on the first events after a quiet spell |
-| `--max-instances` | 100 | Headroom for catch-up after an outage: the Pub/Sub backlog drains at max × concurrency / latency |
+| Cloud Run `--concurrency` | 250 | Requests mostly wait on I/O (read, write, group commit); CPU p50 was about 0.37 at prod peak |
+| `--no-cpu-throttling` (instance-based billing) | | No $0.40/M request fee. Measured at prod-peak rate: about $38/day vs $73/day request-based |
+| `--cpu 1 --memory 512Mi` | | Dev at 2,370 events/s used 33–48 instances (about 56 events/s each) |
+| `--min-instances` | 3 | Scale-up bursts were the only source of rejected requests in dev |
+| `--max-instances` | 150 | Dev hit its cap of 50 at 2,437 events/s, and Cloud Run rejected about 5k requests/min (redelivered, none lost). Leave room for catch-up after an outage |
 | `--timeout` | 120 s | The Pub/Sub ack deadline is 10 s by default; raise the subscription's to 60 s |
 | `--ingress internal`, `--no-allow-unauthenticated` | | Only Eventarc invokes it |
 | Subscription dead letter | `fs-migrate-cdc-dlq` topic, 10 attempts, 7-day retention | Pub/Sub drops unacked events after 24 h; the DLQ keeps them so they can be inspected (the log already holds the paths of failed copies) |
@@ -87,9 +100,9 @@ Measured volume (2026-12-02, ro-prod): 110M writes/day; peak about 8.4M/h (2,300
 | Optional `CDC_VERIFY_AFTER_WRITE` | +110M nam5 reads | +66 |
 | Eventarc | events from Google sources: $0 | 0 |
 | Pub/Sub transport | publish + push delivery, about 2 × 110M × payload. Payload = old + new document (protobuf). At 2–4 KB per event: 0.4–0.9 TiB at $40/TiB | 18–35 |
-| Cloud Run | request-based: 110M × $0.40/M = 44, plus CPU and memory (see PR for measured vCPU-s per event) | ~50–60 |
+| Cloud Run | instance-based, measured in dev: 12,566 instance-s per 698,780 events × $0.000019 per instance-s (1 vCPU + 0.5 GiB) = $3.4e-7/event | ~38 |
 | BigQuery log | insertAll, 1 KB minimum per row: 110 GB/day × $0.05/GB = 5.5; storage about 25 GB/day × 30 d retention | ~6 |
-| **Total** | without verify-after-write | **≈ 240–265** |
+| **Total** | without verify-after-write | **≈ 225–245** |
 
 Reconcile passes add 1 nam5 read + 1 us-central1 write per *distinct* path changed in the window. The final 2 h reconcile
 at quiet hours is at most about 5M paths (≤ $7.50).
@@ -104,14 +117,13 @@ Prereqs: `omi-uc1` exists with indexes, TTL policies and rules. The Firestore co
    `roles/run.invoker` on the service, and dataset-level `WRITER` on `based-hardware:fs_migrate_cdc`.
 2. **Log table:** `cli.py ensure-log --log-project based-hardware` (dataset `fs_migrate_cdc`, US).
 3. **Image:** build `backend/scripts/firestore_migration/cdc/Dockerfile` (context: the repository root; it ships `backend/omi_logging.py`
-   and starts `cdc.main`) and push it to the prod
-   Artifact Registry through the usual GitHub Actions image path. Record the digest.
+   and starts `cdc.main`) and push it to the prod Artifact Registry through the usual GitHub Actions image path. Record the digest.
 4. **Worker** (deploy it before the trigger, so no event lands on a missing service):
    ```bash
    gcloud run deploy fs-migrate-cdc --project based-hardware --region us-central1 --image <digest> \
      --service-account fs-migrate-cdc@based-hardware.iam.gserviceaccount.com \
-     --no-allow-unauthenticated --ingress internal --concurrency 80 --cpu 1 --memory 512Mi \
-     --min-instances 2 --max-instances 100 --timeout 120 \
+     --no-allow-unauthenticated --ingress internal --concurrency 250 --no-cpu-throttling --cpu 1 --memory 512Mi \
+     --min-instances 3 --max-instances 150 --timeout 120 \
      --set-env-vars CDC_SOURCE_DB=based-hardware/(default),CDC_TARGET_DB=based-hardware/omi-uc1,CDC_LOG_PROJECT=based-hardware,CDC_LOG_DATASET=fs_migrate_cdc
    ```
 5. **Trigger** (in the database's location, nam5):
