@@ -1004,12 +1004,13 @@ final class OmiBleManager: NSObject {
         failReads(uuid)
         guard let peripheral = peripherals[uuid], peripheral.state != .disconnected else { return }
         logBle(uuid: uuid, event: "link_retired", detail: reason)
-        centralManager.cancelPeripheralConnection(peripheral)
+        centralManager?.cancelPeripheralConnection(peripheral)
     }
 
     private func failReads(_ uuid: String) {
         for key in readQueues.keys.filter({ $0.hasPrefix(uuid.lowercased() + ":") }) {
-            let waiters = readQueues.removeValue(forKey: key)?.drain() ?? []
+            guard var queue = readQueues.removeValue(forKey: key) else { continue }
+            let waiters = queue.drain()
             waiters.forEach { $0.completion(.failure(PigeonError(code: "DISCONNECTED", message: "Peripheral disconnected", details: nil))) }
         }
     }

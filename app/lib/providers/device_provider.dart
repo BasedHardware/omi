@@ -426,17 +426,19 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
               final repaired = await repairPendantPairing(device);
               if (!_isCurrent(generation) || SharedPreferencesUtil().btDevice.id != device.id) return;
               if (repaired == null) {
-                if (context.mounted)
+                if (context.mounted) {
                   await showPendantPrompt(
                       context, Platform.isIOS ? PendantPrompt.forgetIos : PendantPrompt.forgetAndroid);
+                }
                 return;
               }
               final service = ServiceManager.instance().device;
               service.clearStaleBondRecoveryRequirement(device.id);
               service.addAuthorizedDevice(repaired);
               final connection = await service.ensureConnection(repaired.id, force: true);
-              if (!_isCurrent(generation) || connection == null || SharedPreferencesUtil().btDevice.id != device.id)
+              if (!_isCurrent(generation) || connection == null || SharedPreferencesUtil().btDevice.id != device.id) {
                 return;
+              }
               await SharedPreferencesUtil().btDeviceSet(repaired);
               await scanAndConnectToDevice();
             }),
