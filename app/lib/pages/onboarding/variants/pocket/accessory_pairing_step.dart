@@ -194,6 +194,16 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             ),
             const SizedBox(height: OmiSpacing.xxs),
           ] else if (listing) ...[
+            // A slow connect to a listed device can be left for another one without waiting it out.
+            if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
+              OmiButton.secondary(
+                key: const Key('pairing_accessory_choose_different'),
+                label: l10n.pairingChooseDifferentDevice,
+                expand: true,
+                onPressed: () => unawaited(_flow.chooseDifferent()),
+              ),
+              const SizedBox(height: OmiSpacing.xxs),
+            ],
             OmiButton.secondary(
               key: const Key('pairing_accessory_pair_new'),
               label: l10n.pairingPairNewDevice,
