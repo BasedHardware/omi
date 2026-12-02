@@ -2223,9 +2223,7 @@ def test_pendant_canary_hash_is_secret_backed_for_writer_and_builder():
             'version': 'latest',
         }
 
-    chart = yaml.safe_load(
-        (root / 'charts/backend-listen/prod_omi_backend_listen_values.yaml').read_text()
-    )
+    chart = yaml.safe_load((root / 'charts/backend-listen/prod_omi_backend_listen_values.yaml').read_text())
     assert canary_key in chart['privateSecretEnv']['keys']
 
 
