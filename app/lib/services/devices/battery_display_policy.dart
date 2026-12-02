@@ -120,8 +120,12 @@ class BatteryDisplayPolicy {
     final now = _clock();
     if (charging) {
       _chargeStartedAt.putIfAbsent(deviceId, () => now);
-      // A drain seen before this charge says nothing about the reading after it.
-      if (deviceId == _deviceId) _confirmedDrain = false;
+      // A drain seen before this charge says nothing about the reading after it, and a sample
+      // from before it cannot start one.
+      if (deviceId == _deviceId) {
+        _confirmedDrain = false;
+        _drainBase = -1;
+      }
       return;
     }
     final started = _chargeStartedAt.remove(deviceId);

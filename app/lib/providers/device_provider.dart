@@ -741,9 +741,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _batteryDisplay.onSample(value, charging: isCharging);
     final notified = _updateBatteryLevel(value, refresh: refresh);
     _noteLowBattery(value);
-    // Ordinary changes keep the level throttle; only a number appearing or disappearing forces a rebuild.
-    final visibilityChanged = _noteBatteryDisplay();
-    if ((firstChargeResolved || visibilityChanged) && !notified) notifyListeners();
+    // Ordinary changes keep the level throttle; a number appearing or disappearing, or its hide
+    // reason changing, forces a rebuild.
+    final displayChanged = _noteBatteryDisplay();
+    if ((firstChargeResolved || displayChanged) && !notified) notifyListeners();
   }
 
   void _beginBatteryDisplay(String deviceId, int session) {
@@ -983,8 +984,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     final deviceId = connectedDevice?.id;
     if (deviceId != null) _batteryDisplay.onCharging(deviceId, charging);
     isCharging = charging;
-    final visibilityChanged = _noteBatteryDisplay();
-    if (changed || visibilityChanged) notifyListeners();
+    final displayChanged = _noteBatteryDisplay();
+    if (changed || displayChanged) notifyListeners();
   }
 
   Future<void> _presentFullyChargedNotification(String deviceId) async {

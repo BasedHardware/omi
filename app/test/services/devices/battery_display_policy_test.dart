@@ -80,6 +80,14 @@ void main() {
     policy.onSample(2, charging: false);
     expect(policy.hideReason(2, charging: false), BatteryHideReason.unconfirmed,
         reason: 'a sample taken while charging is not the start of a drain');
+
+    policy.beginConnection('omi');
+    policy.onSample(3, charging: false);
+    policy.onCharging('omi', true);
+    policy.onCharging('omi', false);
+    policy.onSample(2, charging: false);
+    expect(policy.hideReason(2, charging: false), BatteryHideReason.unconfirmed,
+        reason: 'a charge with no sample in between still ends the earlier drain baseline');
   });
 
   test('a new charge clears an earlier confirmed drain', () {
