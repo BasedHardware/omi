@@ -489,6 +489,8 @@ void main() {
         platform: TargetPlatform.android, home: OnDeviceModelChoicePage(controller: value));
     expect(find.text('Auto'), findsOneWidget);
     expect(find.text('Parakeet v3'), findsOneWidget);
+    // The last card sits below the fold on a 393x852 phone: it must be listed and reachable by scrolling.
+    await tester.scrollUntilVisible(find.text('Whisper base'), 200, scrollable: find.byType(Scrollable));
     expect(find.text('Whisper base'), findsOneWidget);
   });
 
