@@ -113,6 +113,13 @@
       "why": "reviewed recoverable: this is only a wakeup after the result receipt is persisted; process loss leaves the same receipt pending for the serving pass, and failed steps retry from that receipt. test_batch_pipeline_recovery_owner_only.py and test_batch_pipeline_projection_followup.py cover owner scope and retry custody"
     },
     {
+      "path": "utils/batch_pipeline/projection_followup.py",
+      "function": "ProjectionFollowups.start_retry_timer",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Timer of the in-process closing retry (rule commit_wake, 2026-12-02). It holds no obligation: the failed row is still persisted in the result log, and the timer only queues one more follow-up attempt for it after a few seconds (at most 15 s stretched by half). Losing it at SIGKILL leaves the row to the follow-up discovery read, which was the only path before this change. It belongs to the serving loop's scheduler, not to a request, so there is no request to await it in. test_batch_pipeline_closing_retry.py covers the bounds, close and shutdown."
+    },
+    {
       "path": "utils/batch_pipeline/projection_prefetch.py",
       "function": "ChainPrefetch._scout",
       "kind": "executor.submit",
