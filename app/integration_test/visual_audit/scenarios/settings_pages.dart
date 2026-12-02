@@ -285,7 +285,7 @@ final settingsPagesScenarios = <AuditScenario>[
         ),
         ...auditVoiceSettings(ownVoice: false, cloudAudio: false, rememberVoices: false),
       ]);
-      expect(find.text('0 of 3 steps done'), findsOneWidget);
+      expect(find.text('0/3 done'), findsOneWidget);
       await a.shot('Open People on a new account: three steps, the first one filled');
     },
   ),
