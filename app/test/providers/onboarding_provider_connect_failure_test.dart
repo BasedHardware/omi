@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/services.dart';
@@ -57,6 +58,12 @@ void main() {
       final provider = OnboardingProvider();
       provider.deviceProvider = DeviceProvider();
       final testDevice = _device(id: 'AA:BB:CC:DD:EE:01', name: 'Omi');
+
+      const unmanage = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.unmanageDevice';
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(
+          unmanage, (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]));
+      addTearDown(() => messenger.setMockMessageHandler(unmanage, null));
 
       final tap = provider.handleTap(device: testDevice, isFromOnboarding: true, goNext: () => fail('not connected'));
       expect(provider.connectingToDeviceId, testDevice.id);

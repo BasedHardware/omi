@@ -519,11 +519,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     connectingToDeviceId = null;
     if (!_isDisposed) notifyListeners();
     _logConnectStep(device.id, 'stopped', error: wasConnecting ? null : 'not_connecting');
-    try {
-      await ServiceManager.instance().device.disconnectDevice(device.id);
-    } catch (e) {
-      Logger.debug('cancelConnect: disconnect of ${device.id} failed: $e');
-    }
+    await ServiceManager.instance().device.disconnectDevice(device.id);
   }
 
   void _endConnectSettle() {

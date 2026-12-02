@@ -1,0 +1,1 @@
+{"change":"Connecting a pendant on iOS no longer spins forever: a connect that stalls stops after 75 seconds and says so on the device, and the Connect page shows one progress indicator, folds pendants that are not nearby and names the device it connected."}
