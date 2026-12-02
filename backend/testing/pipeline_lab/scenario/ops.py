@@ -188,6 +188,7 @@ class ScenarioOps(ProductV3Ops):
         self.stt_sources: dict[str, str] = {}  # label -> cassette source, for audio_file recordings
         self.stt_routes: dict[str, dict[str, Any]] = {}  # label -> what STT routing decided, when routing is on
         self.finish_taps: list[dict[str, Any]] = []  # one row per Finish tap (checks.finish_tap_row)
+        self.end_at: Any = None  # the instant of the scenario's ``end`` once stored (``@end`` checks)
         self.transcribe_calls = 0  # fast-finish STT provider calls (budget vendor_calls.stt)
         self.seeded: set[str] = set()  # handles of ``seed`` history rows: not the run's conversations
         # speakers/scenario.SpeakerScoring: adds a numbers-only ``speakers`` scorecard to each conversation row
@@ -360,16 +361,16 @@ class ScenarioOps(ProductV3Ops):
     def _stt(self, rec: Recording) -> dict[str, str]:
         return {'stt': self.stt_sources[rec.label]} if rec.label in self.stt_sources else {}
 
-    def _wake(self, uid: str, rec: Recording) -> None:
+    def _wake(self, uid: str, rec: Recording, **projection: Any) -> None:
         from utils.conversations.v3 import triggers
 
-        triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id})
+        triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id, **projection})
 
     # ---- events ---------------------------------------------------------------------------------
 
     async def arrive(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:  # type: ignore[override]
         handler = getattr(self, '_on_' + event.kind)
-        if event.kind in ('finish', 'checkpoint', 'account', 'env'):
+        if event.kind in ('finish', 'end', 'checkpoint', 'account', 'env'):
             return await handler(uid, event)
         rec = self.scenario.recording(event.ref)
         with capture_scope(rec.doc_id, 'scenario_' + event.kind):
@@ -445,6 +446,39 @@ class ScenarioOps(ProductV3Ops):
             'tap': tap,
         }
 
+    async def _on_end(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
+        """The owner's End as ``POST /v1/conversations`` handles it for a stored cut, in the route's order:
+        store the End with its live words, keep the listening recording's attributes with it, wake the
+        builder. The response and the listening session's own finalization are not played."""
+        from utils.conversations.process_conversation import retrieve_in_progress_conversation
+        from utils.conversations.v3 import end_record, manual_cuts
+
+        end = self.scenario.end
+        assert end is not None
+        at = self.scenario.at(end.at)
+        tail = end.live_tail(self.scenario)
+
+        def run() -> tuple[Any, Any]:
+            cut_id = (
+                manual_cuts.record_end(uid, ended_at=at, now=at)
+                if tail is None
+                else manual_cuts.record_end(uid, ended_at=at, now=at, live_tail=tail)
+            )
+            current = retrieve_in_progress_conversation(uid)
+            end_record.note_recording(uid, cut_id, current, tail)
+            # The product names the wake after the stored End's id, which the database draws at random; a
+            # name from the scenario instant keeps the run's task log the same on every repeat.
+            manual_cuts.wake(uid, cut_id and f'scenario-end-{end.at}', now=at)
+            return cut_id, current
+
+        cut_id, current = await asyncio.to_thread(run)
+        self.end_at = at if cut_id else None
+        return {
+            'outcome': 'stored' if cut_id else 'not_stored',
+            'live_words': end.words,
+            'recording': self.scenario.label_of(str(current.get('id'))) if current else None,
+        }
+
     async def _on_account(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
         from database import users as users_db
 
@@ -496,6 +530,7 @@ class ScenarioOps(ProductV3Ops):
         return detail
 
     async def _on_transcript(self, uid: str, rec: Recording) -> dict[str, Any]:
+        from config.conversations_v3 import SPEECH_LANDED_FIELD
         from database import conversations as conversations_db
         from utils.sync import capture_end
 
@@ -514,7 +549,14 @@ class ScenarioOps(ProductV3Ops):
             self._ref(uid, rec).update,
             {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, **landed},
         )
-        await asyncio.to_thread(self._wake, uid, rec)
+        projection = {}
+        if wrote is not False:
+            row = await asyncio.to_thread(self._raw, uid, rec)
+            projection = {
+                'record_projection_revision': PROJECTION_REVISION,
+                SPEECH_LANDED_FIELD: row.get(SPEECH_LANDED_FIELD),
+            }
+        await asyncio.to_thread(self._wake, uid, rec, **projection)
         return {'outcome': 'landed' if wrote is not False else 'refused', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_sync(self, uid: str, rec: Recording) -> dict[str, Any]:
@@ -553,6 +595,7 @@ class ScenarioOps(ProductV3Ops):
             'fast_finish': dict(self.fast_finish_outcomes),
             'stt_routes': dict(self.stt_routes),
             'finish_taps': list(self.finish_taps),
+            'end_at': self.end_at.isoformat() if self.end_at is not None else None,
             'queues': self.tasks.stats() if self.tasks is not None else {},
         }
 

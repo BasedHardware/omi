@@ -15722,17 +15722,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get storageNotUploadedTitle => 'Яшчэ не запампавана';
 
   @override
-  String get storageOnThisPhone => 'На гэтым тэлефоне';
-
-  @override
-  String get storageOnYourOmi => 'На вашым Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На гэтым тэлефоне $phone · На вашым Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Выдаленне згубіць гэта аўдыё назаўжды.';
 
   @override
@@ -15746,11 +15735,6 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Выдаляе з гэтага тэлефона копію ўжо расшыфраванага аўдыё. Вашы размовы застаюцца.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Выдаліць $duration аўдыё?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16264,6 +16248,22 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Калі пачаць сёння, першае спісанне каля $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Выдаліць з гэтага тэлефона';
+
+  @override
+  String get storageDeleteFromOmi => 'Выдаліць з вашага Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Выдаліць $duration з гэтага тэлефона?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Выдаліць $duration з вашага Omi?';
   }
 
   @override

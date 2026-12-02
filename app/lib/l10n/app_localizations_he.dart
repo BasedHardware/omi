@@ -15573,17 +15573,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get storageNotUploadedTitle => 'טרם הועלה';
 
   @override
-  String get storageOnThisPhone => 'בטלפון הזה';
-
-  @override
-  String get storageOnYourOmi => 'ב-Omi שלך';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'בטלפון הזה $phone · ב-Omi שלך $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'מחיקה תגרום לאיבוד האודיו הזה לצמיתות.';
 
   @override
@@ -15596,11 +15585,6 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'מסיר את העותק בטלפון של אודיו שכבר מתומלל. השיחות שלך נשמרות.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'מחיקת $duration של אודיו?';
-  }
 
   @override
   String get storageDeletePendingMessage => 'האודיו הזה לא הועלה, ולכן לא ניתן לשחזר אותו. הסנכרון מושהה בזמן המחיקה.';
@@ -16103,6 +16087,22 @@ class AppLocalizationsHe extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'אם תתחילו היום, החיוב הראשון בסביבות $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'מחק מהטלפון הזה';
+
+  @override
+  String get storageDeleteFromOmi => 'מחק מה-Omi שלך';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'למחוק $duration מהטלפון הזה?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'למחוק $duration מה-Omi שלך?';
   }
 
   @override

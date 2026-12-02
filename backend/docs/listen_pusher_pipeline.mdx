@@ -129,6 +129,12 @@ wait under either setting, and a processing successor holds until 15 minutes aft
 Set it to `off` on the v3 builder
 to restore the previous cut and silence rules; rows already written keep their boundaries.
 
+Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
+held cut can get one immediate wake when its last awaited batch transcript projects. The
+authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
+speech commit); it uses the existing builder queue or the user queue when stage queues are enabled.
+Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./listen_pusher_pipeline/changes/2026-11-30-v3-manual-end-landing-wake.md).
+
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
 recording lookup misses, an authenticated v3 owner's Finish can acknowledge the
 live derived window in the existing processing response. An optional
@@ -9340,6 +9346,11 @@ The [retention contract](batch-voice-evidence-retention.md) defines the 24h
 capture deadline, completion +1h shortening, privacy fences and physical erasure.
 Expired evidence stays anonymous; manual speaker receipts keep their authority.
 
+The default-on `BATCH_FINAL_PASS_V3_SOURCES_ENABLED` also allows sync-off v3 rows
+to use source recording receipts when the recording's current claim covers the
+whole unit and the privacy and retention fences pass. Setting it to false
+restores direct-receipt eligibility for sync-off centroids.
+
 Vendor-route units (provider STT, `recovery_version: 1`) carry the vendor's own
 unit-local speaker turns in `diarization.turns`; the vendor's labelled utterances
 already name the words. With turns present, projection gives the unit the same
@@ -10414,7 +10425,7 @@ See the [change note](./listen_pusher_pipeline/changes/2026-12-01-fresh-class-fo
 true/1/on/yes enables; unset, invalid and false/0/off/no preserve legacy
 dedicated-batch FRESH/RECENT/DEEP selection, retry discovery (no protected
 queries), and the original per-call Serving factory.
-`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–50; invalid
+`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
 uses 25). After existing FRESH service, that fraction of non-FRESH lease
 opportunities can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.

@@ -15679,17 +15679,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get storageNotUploadedTitle => 'Pole veel üles laaditud';
 
   @override
-  String get storageOnThisPhone => 'Selles telefonis';
-
-  @override
-  String get storageOnYourOmi => 'Teie Omis';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Selles telefonis $phone · Teie Omis $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Kustutamisel kaob see heli jäädavalt.';
 
   @override
@@ -15703,11 +15692,6 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Eemaldab selle telefoni koopia juba transkribeeritud helist. Teie vestlused jäävad alles.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Kustuta $duration heli?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16219,6 +16203,22 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Kui alustad täna, esimene makse umbes $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Kustuta sellest telefonist';
+
+  @override
+  String get storageDeleteFromOmi => 'Kustuta oma Omi seadmelt';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Kustuta $duration sellest telefonist?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Kustuta $duration oma Omi seadmelt?';
   }
 
   @override

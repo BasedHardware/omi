@@ -15458,17 +15458,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get storageNotUploadedTitle => '未アップロード';
 
   @override
-  String get storageOnThisPhone => 'このスマホ上';
-
-  @override
-  String get storageOnYourOmi => 'お使いのOmi上';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'このスマホ上 $phone · お使いのOmi上 $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => '削除するとこの音声は完全に失われます。';
 
   @override
@@ -15481,11 +15470,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => '文字起こし済みの音声について、スマホ上のコピーを削除します。会話はそのまま残ります。';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$durationの音声を削除しますか？';
-  }
 
   @override
   String get storageDeletePendingMessage => 'この音声はアップロードされていないため復元できません。削除の間、同期は一時停止します。';
@@ -15979,6 +15963,22 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return '今日始めた場合、初回請求は$date頃';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'この端末から削除';
+
+  @override
+  String get storageDeleteFromOmi => 'Omiから削除';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'この端末から$durationを削除しますか？';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Omiから$durationを削除しますか？';
   }
 
   @override

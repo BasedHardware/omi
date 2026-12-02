@@ -15700,17 +15700,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get storageNotUploadedTitle => 'Henüz yüklenmedi';
 
   @override
-  String get storageOnThisPhone => 'Bu telefonda';
-
-  @override
-  String get storageOnYourOmi => 'Omi\'nizde';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Bu telefonda $phone · Omi\'nizde $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Silerseniz bu ses kalıcı olarak kaybolur.';
 
   @override
@@ -15724,11 +15713,6 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Transkripti çıkarılmış sesin bu telefondaki kopyasını kaldırır. Konuşmalarınız kalır.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ses kaydı silinsin mi?';
-  }
 
   @override
   String get storageDeletePendingMessage => 'Bu ses yüklenmediği için kurtarılamaz. Silinirken eşitleme duraklatılır.';
@@ -16237,6 +16221,22 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Bugün başlarsan ilk ödeme $date civarı';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Bu telefondan sil';
+
+  @override
+  String get storageDeleteFromOmi => 'Omi\'nizden sil';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Bu telefondan $duration silinsin mi?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Omi\'nizden $duration silinsin mi?';
   }
 
   @override

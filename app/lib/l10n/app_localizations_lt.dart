@@ -15710,17 +15710,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get storageNotUploadedTitle => 'Dar neįkelta';
 
   @override
-  String get storageOnThisPhone => 'Šiame telefone';
-
-  @override
-  String get storageOnYourOmi => 'Jūsų Omi įrenginyje';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Šiame telefone $phone · Jūsų Omi įrenginyje $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Ištrynus, šis garsas prarandamas negrįžtamai.';
 
   @override
@@ -15733,11 +15722,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Pašalina šio telefono kopiją jau transkribuoto garso. Jūsų pokalbiai išlieka.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Ištrinti $duration garso?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16252,6 +16236,22 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Jei pradėsite šiandien, pirmas mokėjimas apie $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Ištrinti iš šio telefono';
+
+  @override
+  String get storageDeleteFromOmi => 'Ištrinti iš savo Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Ištrinti $duration iš šio telefono?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Ištrinti $duration iš savo Omi?';
   }
 
   @override

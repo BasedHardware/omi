@@ -85,8 +85,11 @@ worker:
   # The depth-only roll preserves each GPU Deployment's existing bindings,
   # including keys absent from its pod template.
   preserveLiveEnv:
+    - BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE
     - BATCH_PIPELINE_UID_ALLOWLIST
     - RECORD_SEAL_REPAIR_FRESH_ENABLED
+    - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
+    - BATCH_PIPELINE_PROTECTED_SHARE_PERCENT
     - ROLLOUT_POD_TEMPLATE_HASH
   # Without live state, require a private binding before the pod can start.
   uidAllowlist:

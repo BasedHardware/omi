@@ -39,6 +39,7 @@ INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
+MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
@@ -82,7 +83,18 @@ EXPERIMENTS = {
         'the last recording that already landed, later audio becomes its own conversation, and an uploaded unit '
         'joins the nearest recording row whatever Ends lie between. The conversation an End closed carries that '
         'End\'s instant (v3_manual_cut_at) and the conversation reads serve it, so the app can find the result of '
-        'an End that was answered before its conversation existed; off, the field is never stamped.'
+        'an End that was answered before its conversation existed; off, the field is never stamped. An End whose '
+        'speech has no stored text yet (still on the phone or in transcription) does not wait for it when it '
+        'carries live words (live_tail, which arrives only with live_words_cascade): the End request keeps, with '
+        'the stored End, the row attributes of the listening session\'s recording a conversation is built with '
+        '(no content), and the builder pass the End wakes writes the ended conversation itself, an ordinary '
+        'user-ended row with the End instant, the time range of the live words, no transcript and its summary '
+        'owed (utils/conversations/v3/end_record.py). The summary stage then writes its notes from the live '
+        'words alone, as live_words_cascade already adds them to a transcript. Stored text that lands later for '
+        'the time before that End joins the same conversation, and its first landing owes one more summary '
+        'pass, not counted as the one late rewrite, so notes, memories and tasks rest on the stored transcript; '
+        'until then the row owes no conversation-created delivery. Off, or for an End without live words, an '
+        'End with no stored text waits for it.'
     ),
     FAST_END_FEEDBACK_FLAG_KEY: (
         'A v3 conversation is shown as done (tile_state) as soon as its summary is stored, before folder '
@@ -158,6 +170,12 @@ EXPERIMENTS = {
         'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
         'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
         'the window unset, a refused unit waits until the document-order sweep reaches its id.'
+    ),
+    MANUAL_END_LANDING_WAKE_FLAG_KEY: (
+        'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '
+        'in an expiring Redis hint. Their first batch projections can dispatch one immediate builder wake per '
+        'cut when the last awaited recording lands. Ordinary timed wakes still cover missed signals. Both arms '
+        'measure the wait after landing. Off, the projector does not dispatch a cut-named wake.'
     ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
@@ -300,6 +318,7 @@ _resolver: Callable[[str, str], bool] | None = None
 _warmer: Callable[[str], Awaitable[Any]] | None = None
 _rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
 _everyone: Callable[[str], bool] | None = None
+_rule_active: Callable[[str], bool] | None = None
 
 
 def configure_resolver(
@@ -307,11 +326,12 @@ def configure_resolver(
     warmer: Callable[[str], Awaitable[Any]] | None = None,
     rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
     everyone: Callable[[str], bool] | None = None,
+    rule_active: Callable[[str], bool] | None = None,
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account,
-    ``everyone(key)`` whether it admits every account."""
-    global _resolver, _warmer, _rule_warmer, _everyone
-    _resolver, _warmer, _rule_warmer, _everyone = resolver, warmer, rule_warmer, everyone
+    ``everyone(key)`` whether it admits every account, ``rule_active(key)`` whether it is active at all."""
+    global _resolver, _warmer, _rule_warmer, _everyone, _rule_active
+    _resolver, _warmer, _rule_warmer, _everyone, _rule_active = resolver, warmer, rule_warmer, everyone, rule_active
 
 
 def selected() -> frozenset[str]:
@@ -349,6 +369,21 @@ def enabled_for_everyone(name: str) -> bool:
         return False
     try:
         return _everyone(name) is True
+    except Exception:
+        return False  # A switch never fails the path it guards.
+
+
+def running(name: str) -> bool:
+    """True while ``name`` is being run for anyone: an active flag store rule at any percentage, or the local
+    override. Lets an experiment measure its control arm only while it runs."""
+    _check(name)
+    names = selected()
+    if name in names or 'all' in names:
+        return True
+    if _rule_active is None:
+        return False
+    try:
+        return _rule_active(name) is True
     except Exception:
         return False  # A switch never fails the path it guards.
 

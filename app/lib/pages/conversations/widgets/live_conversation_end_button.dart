@@ -184,6 +184,7 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
               currentLiveId: open?.id, liveCaptureDeviceId: open?.v3?.captureDeviceId)) {
         return;
       }
+      capture.noteHomeRowEndTap(conversationId: conversation.id);
       _ended = true;
       HapticFeedback.mediumImpact();
       final setEndSuppressed = widget.onEndSuppressionChanged;

@@ -15433,17 +15433,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get storageNotUploadedTitle => '尚未上传';
 
   @override
-  String get storageOnThisPhone => '在此手机上';
-
-  @override
-  String get storageOnYourOmi => '在你的 Omi 上';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return '在此手机上 $phone · 在你的 Omi 上 $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => '删除后将无法找回这些音频。';
 
   @override
@@ -15456,11 +15445,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => '将删除手机上已生成文字记录的音频副本。你的对话会保留。';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '删除 $duration 的音频？';
-  }
 
   @override
   String get storageDeletePendingMessage => '这些音频尚未上传，无法恢复。删除期间同步会暂停。';
@@ -15954,6 +15938,22 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return '如果今天开始，首次扣款约在$date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => '从此手机删除';
+
+  @override
+  String get storageDeleteFromOmi => '从您的 Omi 删除';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '从此手机删除 $duration？';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '从您的 Omi 删除 $duration？';
   }
 
   @override

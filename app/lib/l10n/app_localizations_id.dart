@@ -15703,17 +15703,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get storageNotUploadedTitle => 'Belum diunggah';
 
   @override
-  String get storageOnThisPhone => 'Di ponsel ini';
-
-  @override
-  String get storageOnYourOmi => 'Di Omi Anda';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Di ponsel ini $phone · Di Omi Anda $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Menghapus akan menghilangkan audio ini secara permanen.';
 
   @override
@@ -15727,11 +15716,6 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Menghapus salinan audio yang sudah ditranskripsi dari ponsel ini. Percakapan Anda tetap ada.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Hapus $duration audio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16243,6 +16227,22 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Jika mulai hari ini, tagihan pertama sekitar $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Hapus dari ponsel ini';
+
+  @override
+  String get storageDeleteFromOmi => 'Hapus dari Omi Anda';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Hapus $duration dari ponsel ini?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Hapus $duration dari Omi Anda?';
   }
 
   @override

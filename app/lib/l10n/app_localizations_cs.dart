@@ -15686,17 +15686,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get storageNotUploadedTitle => 'Zatím nenahráno';
 
   @override
-  String get storageOnThisPhone => 'V tomto telefonu';
-
-  @override
-  String get storageOnYourOmi => 'Na vašem Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'V tomto telefonu $phone · Na vašem Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Smazáním se tento zvuk nenávratně ztratí.';
 
   @override
@@ -15709,11 +15698,6 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Smaže kopii již přepsaného zvuku v tomto telefonu. Vaše konverzace zůstanou.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Smazat $duration zvuku?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16223,6 +16207,22 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Pokud začnete dnes, první platba kolem $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Smazat z tohoto telefonu';
+
+  @override
+  String get storageDeleteFromOmi => 'Smazat z vašeho Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Smazat $duration z tohoto telefonu?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Smazat $duration z vašeho Omi?';
   }
 
   @override

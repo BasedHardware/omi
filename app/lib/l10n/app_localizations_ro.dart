@@ -15752,17 +15752,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get storageNotUploadedTitle => 'Încă neîncărcate';
 
   @override
-  String get storageOnThisPhone => 'Pe acest telefon';
-
-  @override
-  String get storageOnYourOmi => 'Pe Omi-ul tău';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Pe acest telefon $phone · Pe Omi-ul tău $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Dacă ștergi, acest audio se pierde definitiv.';
 
   @override
@@ -15776,11 +15765,6 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Elimină copia de pe telefon a înregistrărilor audio deja transcrise. Conversațiile tale rămân.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Ștergi $duration de audio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16297,6 +16281,22 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Dacă începi azi, prima plată în jurul datei de $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Șterge de pe acest telefon';
+
+  @override
+  String get storageDeleteFromOmi => 'Șterge de pe Omi-ul tău';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Ștergi $duration de pe acest telefon?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Ștergi $duration de pe Omi-ul tău?';
   }
 
   @override

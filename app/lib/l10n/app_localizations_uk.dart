@@ -15719,17 +15719,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get storageNotUploadedTitle => 'Ще не завантажено';
 
   @override
-  String get storageOnThisPhone => 'На цьому телефоні';
-
-  @override
-  String get storageOnYourOmi => 'На вашому Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На цьому телефоні $phone · На вашому Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Видалення призведе до безповоротної втрати цього аудіо.';
 
   @override
@@ -15743,11 +15732,6 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Видаляє копію вже розшифрованого аудіо з цього телефона. Ваші розмови залишаться.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Видалити $duration аудіо?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16260,6 +16244,22 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Якщо почати сьогодні, перше списання близько $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Видалити з цього телефону';
+
+  @override
+  String get storageDeleteFromOmi => 'Видалити з вашого Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Видалити $duration з цього телефону?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Видалити $duration з вашого Omi?';
   }
 
   @override

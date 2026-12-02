@@ -11,7 +11,6 @@ from config.llm_spend import (
 )
 from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
-
 from database import conversations_v3_processing as writers
 
 from database import conversations_v3_backfill_runs as backfill_runs
@@ -76,8 +75,8 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import handoff, pass_budget, triggers
-from utils.conversations.v3 import live_tail, locked_append, size_check
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, triggers
+from utils.conversations.v3 import end_record, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
@@ -794,18 +793,7 @@ async def _after_projection(
             # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
             # wake's own name, retried while the builder is busy.
             unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
-    for row in rows:
-        prior = existing.get(row['id']) or {}
-        if (
-            not row.get('home_hidden')
-            and row.get('home_hidden_reason') == 'wearer_recognition_uncertain'
-            and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
-        ):
-            metrics.safe_metric(lambda: metrics.UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
-            metrics.safe_metric(
-                lambda: metrics.VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds()))
-            )
+    metrics.observe_projection_rows(rows, existing, now)
     if not derive and not on_open and live_title_enabled():
         for row in rows:
             if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
@@ -1108,6 +1096,13 @@ async def _plan_projection(
             # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
             # it. Off, or with no such credit on the conversation, the count is unchanged.
             unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
+            # Experiment end_open_conversation: a conversation written from its End's live words alone
+            # (end_record) gets its first stored speech. Its notes read no stored text, so every landed
+            # word is new to them, and the pass this owes is not the row's one late rewrite.
+            tail_only = end_record.first_stored_words(prior, before, new_words)
+            if tail_only:
+                unseen_words = new_words
+                row[policy.END_RECORD] = False
             if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
                 row[live_tail.CREDIT_FIELD] = tail_credit
                 # A summary pass still running read these words as tail: mark the landing, so its
@@ -1180,13 +1175,16 @@ async def _plan_projection(
             rewrite = tail_rewrite or bool(
                 prior is not None
                 and was_ended
-                and not custom_timing
-                and planner.late_rewrite(
-                    previous_words=before,
-                    new_words=unseen_words,
-                    ended_at=prior['finished_at'],
-                    now=now,
-                    rewrites=prior.get('v3_rewrites', 0),
+                and (
+                    tail_only
+                    or not custom_timing
+                    and planner.late_rewrite(
+                        previous_words=before,
+                        new_words=unseen_words,
+                        ended_at=prior['finished_at'],
+                        now=now,
+                        rewrites=prior.get('v3_rewrites', 0),
+                    )
                 )
             )
             if rewrite:
@@ -1247,7 +1245,7 @@ async def _plan_projection(
                         )
                 else:
                     row.pop('v3_process_retry_after', None)
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite)
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not tail_only)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')
@@ -1343,6 +1341,7 @@ async def reconcile(
     background=False,
     report=None,
     lane=handoff.BACKGROUND,
+    finish_landed_at: datetime | None = None,
     _pass=0,
     _seed_ceiling=None,
     _sibling_reads=None,
@@ -1424,6 +1423,7 @@ async def reconcile(
     unlocked_page = None
     unlocked_wake = None
     try:
+        finish_landing.observe_builder_run(finish_landed_at)
         # The reliability experiments below are read on this event loop, which answers from what was last
         # learned for the account. Learn it on a worker thread first, so a pass never misses a switch.
         await reliability_experiments.warm(uid)
@@ -1497,6 +1497,11 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        if not derive and not on_open:
+            # Trial telemetry (SCA-6161): age of the pending rows this live pass already loaded, from
+            # v3_pending_since. Same rows, no extra read. Backfill/derive and single-conversation
+            # on-open passes measure different work, so they stay out of the matched-builder series.
+            metrics.safe_metric(lambda: metrics.observe_live_pending_age(eligible, now))
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
@@ -1522,6 +1527,17 @@ async def reconcile(
                 continuity=continuity,
                 settle_older=not (derive or on_open) and settle_older_enabled(uid),
             )
+        if not (derive or on_open):
+            held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
+            if held:
+                await run_blocking(
+                    db_executor,
+                    finish_landing.arm,
+                    uid,
+                    held['id'],
+                    held[outline.HOLD_UNTIL],
+                    held[outline.HELD_TRANSCRIPTS],
+                )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
             raise Conflict('rederive_live_open')
@@ -1617,6 +1633,15 @@ async def reconcile(
             logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
             existing.update(adopted)
             rows = await plan()
+        if not (derive or on_open):
+            # Experiment end_open_conversation: an End with live words and no stored speech gets its
+            # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
+            ends = await run_blocking(db_executor, end_record.load, uid, now)
+            for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap) if ends else ():
+                # The id may be held outside what this pass loaded, by a row the user has since deleted
+                # included: writing over it would park the owner (target_exists, target_deleted).
+                if await run_blocking(db_executor, store.id_free, uid, record['id']):
+                    rows.append(record)
         planned = {row['id'] for row in rows}
         unclaimed = _exclude_unclaimed_backfill_donors(recordings, rows, rederive=rederive) if derive else []
         # The commit removes unplanned prior copies only if they have no task or memory links.
@@ -1689,6 +1714,10 @@ async def reconcile(
                 # again. If this cleanup fails too, the partition stays unfinished until resume or undo.
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
+        if not derive and continuity:
+            applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
+            if applied_cuts:
+                await run_blocking(db_executor, finish_landing.observe_release, uid, applied_cuts, recordings, now)
         if not derive and not on_open:
             # Experiment fast_end_feedback: a client waiting on an ended conversation is woken as soon as
             # it is committed with its outline, before its summary starts. Off, nothing is published.

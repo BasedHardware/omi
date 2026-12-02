@@ -15752,17 +15752,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get storageNotUploadedTitle => 'ఇంకా అప్‌లోడ్ చేయబడలేదు';
 
   @override
-  String get storageOnThisPhone => 'ఈ ఫోన్‌లో';
-
-  @override
-  String get storageOnYourOmi => 'మీ Omiలో';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'ఈ ఫోన్‌లో $phone · మీ Omiలో $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'తొలగిస్తే ఈ ఆడియో శాశ్వతంగా పోతుంది.';
 
   @override
@@ -15776,11 +15765,6 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'ఇప్పటికే ట్రాన్‌స్క్రిప్ట్ చేయబడిన ఆడియో యొక్క ఈ ఫోన్ కాపీని తొలగిస్తుంది. మీ సంభాషణలు అలాగే ఉంటాయి.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ఆడియోను తొలగించాలా?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16290,6 +16274,22 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'ఈ ఫోన్ నుండి తొలగించు';
+
+  @override
+  String get storageDeleteFromOmi => 'మీ Omi నుండి తొలగించు';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'ఈ ఫోన్ నుండి $duration తొలగించాలా?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'మీ Omi నుండి $duration తొలగించాలా?';
   }
 
   @override

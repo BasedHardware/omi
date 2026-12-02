@@ -15738,17 +15738,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get storageNotUploadedTitle => 'ಇನ್ನೂ ಅಪ್‌ಲೋಡ್ ಆಗಿಲ್ಲ';
 
   @override
-  String get storageOnThisPhone => 'ಈ ಫೋನ್‌ನಲ್ಲಿ';
-
-  @override
-  String get storageOnYourOmi => 'ನಿಮ್ಮ Omi ನಲ್ಲಿ';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'ಈ ಫೋನ್‌ನಲ್ಲಿ $phone · ನಿಮ್ಮ Omi ನಲ್ಲಿ $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'ಅಳಿಸಿದರೆ ಈ ಆಡಿಯೊ ಶಾಶ್ವತವಾಗಿ ನಷ್ಟವಾಗುತ್ತದೆ.';
 
   @override
@@ -15762,11 +15751,6 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'ಈಗಾಗಲೇ ಪ್ರತಿಲಿಪಿ ಮಾಡಿದ ಆಡಿಯೊದ ಫೋನ್ ಪ್ರತಿಯನ್ನು ತೆಗೆದುಹಾಕುತ್ತದೆ. ನಿಮ್ಮ ಸಂವಾದಗಳು ಹಾಗೆಯೇ ಇರುತ್ತವೆ.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ಆಡಿಯೊ ಅಳಿಸಬೇಕೆ?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16278,6 +16262,22 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'ಇಂದು ಪ್ರಾರಂಭಿಸಿದರೆ, ಮೊದಲ ಶುಲ್ಕ ಸುಮಾರು $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಸಿ';
+
+  @override
+  String get storageDeleteFromOmi => 'ನಿಮ್ಮ Omi ಯಿಂದ ಅಳಿಸಿ';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'ಈ ಫೋನ್‌ನಿಂದ $duration ಅಳಿಸಿ?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'ನಿಮ್ಮ Omi ಯಿಂದ $duration ಅಳಿಸಿ?';
   }
 
   @override
