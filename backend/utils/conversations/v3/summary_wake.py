@@ -14,6 +14,7 @@ import logging
 import time
 
 from config import reliability_experiments
+from utils.conversations.v3 import metrics
 from utils.sync import stage as sync_stage
 
 logger = logging.getLogger(__name__)
@@ -105,7 +106,11 @@ async def wait(
     from database.redis_db import get_async_redis_client
 
     reached = STAGES[until]
-    deadline = time.monotonic() + seconds
+    began = time.monotonic()
+    deadline = began + seconds
+    # What ended the wait, for omi_conversations_v3_summary_wait_seconds: the first read, a wake, the
+    # timed re-read, or nothing (the wait ran out or the client left).
+    ended_by = ['first_read']
 
     async def poll(next_message):
         row = await read()
@@ -114,11 +119,13 @@ async def wait(
         while not reached(row):
             remaining = deadline - time.monotonic()
             if remaining <= 0 or await disconnected():
+                ended_by[0] = 'expired'
                 break
             woke = await next_message(min(1, remaining))
             if woke or time.monotonic() - checked >= recheck:
                 row = await read()
                 checked = time.monotonic()
+                ended_by[0] = 'wake' if woke else 'recheck'
                 # A client already waiting for notes still needs the separately
                 # committed title now. Its next request continues the same wait.
                 current_title = (row.get('structured') or {}).get('title')
@@ -149,7 +156,13 @@ async def wait(
         return bool(message and message.get('data') == conversation_id)
 
     try:
-        return await poll(next_message)
+        row, reached_state = await poll(next_message)
+        metrics.safe_metric(
+            lambda: metrics.SUMMARY_WAIT_SECONDS.labels(until, reached_state, ended_by[0]).observe(
+                time.monotonic() - began
+            )
+        )
+        return row, reached_state
     finally:
         if subscription is not None:
             try:

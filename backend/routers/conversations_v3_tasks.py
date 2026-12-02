@@ -21,6 +21,7 @@ from utils.conversations.v3 import (
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
 from utils.llm.gateway_error_contract import retryable_provider_failure_http_exception
+from config import reliability_experiments
 from config.conversations_v3 import backfill_enabled, settle_older_enabled
 
 router = APIRouter()
@@ -50,6 +51,22 @@ class ReconcileRequest(BaseModel):
         return handler(trigger)
 
 
+async def _busy(uid: str, task: str):
+    """The answer to a delivery that found its owner or conversation busy and must be delivered again.
+
+    Baseline: 503. Cloud Tasks reads a fast 503 as an overloaded target and slows the whole queue down,
+    so every other account's tasks on that queue wait as well. Experiment busy_task_retry_answer, per
+    account: the expected-retry answer the task contract prescribes (utils/workers/retry.py, 409), which
+    the queue retries with the task's own backoff and nothing else.
+    """
+    await reliability_experiments.warm(uid)
+    soft = reliability_experiments.enabled(reliability_experiments.BUSY_TASK_RETRY_ANSWER_FLAG_KEY, uid)
+    metrics.safe_metric(lambda: metrics.TASK_BUSY.labels(task, 'retry_409' if soft else 'busy_503').inc())
+    if soft:
+        return retry_response(RetryReason.LOCKED)
+    raise HTTPException(503, 'Owner busy; retry')
+
+
 async def _builder_task(body: ReconcileRequest):
     if body.stage == handoff.SUMMARY and body.cid:
         # One conversation's summary, handed off by the task that grouped the account.
@@ -71,7 +88,9 @@ async def _builder_task(body: ReconcileRequest):
     else:
         outcome = await service.reconcile(body.uid)
     if outcome in ('busy', 'deferred'):
-        raise HTTPException(503, 'Owner busy; retry')
+        return await _busy(
+            body.uid, 'summary' if body.stage == handoff.SUMMARY and body.cid else body.lane or 'builder'
+        )
     return {'outcome': outcome}
 
 
@@ -141,7 +160,7 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
             raise
         raise retryable from error
     if outcome == 'busy':
-        raise HTTPException(503, 'Owner busy; retry')
+        return await _busy(body.uid, 'memory')
     return {'outcome': outcome}
 
 

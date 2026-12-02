@@ -75,6 +75,7 @@ from utils.conversations.v3 import (
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
+from utils.conversations.v3 import summary_feed, summary_timing
 from utils.conversations.v3 import end_record, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
@@ -1222,6 +1223,7 @@ async def _plan_projection(
                 policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
             )
             if ended and waiting and (not recovered_native_notes or rewrite):
+                metrics.safe_metric(lambda: metrics.observe_back_to_transcribing(prior))
                 row['tile_state'] = 'transcribing'
                 row['v3_process_pending'] = False
                 if not derive:
@@ -1735,6 +1737,8 @@ async def reconcile(
             # Experiment fast_end_feedback: a client waiting on an ended conversation is woken as soon as
             # it is committed with its outline, before its summary starts. Off, nothing is published.
             summary_wake.publish_committed(uid, rows, existing)
+            for planned_row in rows:
+                metrics.observe_end_to_title(planned_row, existing.get(planned_row['id']), 'outline')
             cap_starts = {group['lines'][0]['start'] for group in groups if group['after_window_cap']}
             new_cap_starts = {row['started_at'] for row in rows if row['id'] not in existing} & cap_starts
             metrics.safe_metric(lambda: metrics.WINDOW_CAP_CUTS.inc(len(new_cap_starts)))
@@ -2141,7 +2145,15 @@ def pending_processing(uid):
 NOT_BEGUN = 'not_begun'
 
 
+@summary_timing.measured
 def _process(uid, row, token, lane=handoff.BACKGROUND):
+    # Experiment summary_as_written: the pass of a conversation its user ended streams its sections to a
+    # feed the stream route follows (summary_feed.py). Off, or for any other row, there is no feed.
+    with summary_feed.open(uid, row, token) as feed:
+        return _process_pass(uid, row, token, lane, feed)
+
+
+def _process_pass(uid, row, token, lane, feed):
     from utils.conversations import lifecycle
     from utils.conversations.process_conversation import process_conversation
 
@@ -2162,6 +2174,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         return
     backfill_prior = {} if row.get('backfilled') else None
     began = writers.begin_processing(uid, row, token, backfill_prior=backfill_prior)
+    summary_timing.mark('begin')
     if began is not True:
         # TERMINAL settled the row as failed. False is "not now" (not due yet, or its source is being
         # repaired): the row still owes its summary, which a task of the summary stage must not swallow.
@@ -2171,6 +2184,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     below_minimum = words < MIN_TASK_WORDS
     passive = row.get('kind') in {'media', 'background'}
     manual = policy.manual_intent(row)
+    summary_timing.user_ended(manual)
     notes = False
     tail_words = None
     # Memory extraction is its own stage for an account whose stages are split (handoff.py): this pass
@@ -2190,12 +2204,18 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             # Off, this is the baseline observer and nothing else is written.
             persisted.append(current)
             if current and reliability_experiments.enabled('fast_end_feedback', uid):
+                shown = 'error'
                 try:
-                    if writers.show_summary_stored(uid, row['id'], token):
+                    shown = 'shown' if writers.show_summary_stored(uid, row['id'], token) else 'not_shown'
+                    if shown == 'shown':
                         logger.info('event=v3_summary_shown_early outcome=shown')
                         summary_wake.publish(uid, row['id'])
                 except Exception as error:
                     logger.warning('event=v3_summary_shown_early outcome=error exception_type=%s', type(error).__name__)
+                metrics.safe_metric(lambda: metrics.SUMMARY_EARLY_SHOW.labels(shown).inc())
+                summary_timing.mark('shown')
+            if current and feed is not None:
+                feed.stored()
 
         # Experiment live_words_cascade: the live words the phone showed before the End that closed this
         # conversation, less what stored text covers, follow the transcript in the notes prompt. Off, or
@@ -2210,13 +2230,19 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                 writers.note_summary_tail(uid, row['id'], token, tail_words, tail_since)
             except Exception as error:
                 logger.warning('event=v3_live_tail outcome=stamp_error exception_type=%s', type(error).__name__)
+        summary_timing.mark('tail')
         summary_lease = None
         if not (manual or row.get('backfilled') or row.get('v3_unlocked') or policy.live_summary_target(row)):
             summary_lease = (row['id'], token, row.get('finished_at'))
         try:
             with (
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
-                models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
+                models.notes_mode(
+                    uid,
+                    backfilled=bool(row.get('backfilled')),
+                    background_lease=summary_lease,
+                    **({'emit': feed.emit} if feed is not None and feed.sections_wanted else {}),
+                ),
                 live_tail.summarising(tail_text),
             ):
                 result = process_conversation(
@@ -2262,6 +2288,8 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         metrics.safe_metric(
             lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
         )
+        titled = {**row, 'structured': {'title': getattr(result.structured, 'title', None)}}
+        metrics.safe_metric(lambda: metrics.observe_end_to_title(titled, row, 'summary'))
     metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     memory_args: dict[str, Any] = {'memory_hash': writers.processing_hash(row)} if memory_owed else {}
     word_floor_outcomes = None
@@ -2283,6 +2311,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         tail_words=tail_words if notes and tail_words is not None else None,
         **memory_args,
     )
+    summary_timing.mark('settle')
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.
     summary_wake.publish(uid, row['id'])

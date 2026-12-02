@@ -13,6 +13,7 @@ from typing import Callable
 
 import numpy as np
 
+from config import reliability_experiments
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
@@ -33,6 +34,24 @@ class BatchEvidence:
 
 
 def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attempts, reason):
+    if reliability_experiments.enabled(reliability_experiments.PARALLEL_SPEAKER_EVIDENCE_FLAG_KEY, uid):
+        # Experiment parallel_speaker_evidence: the same evidence, with the per-unit waits on Firestore,
+        # storage and the voice-vector service side by side (batch_identity_parallel.py). None means that
+        # module read nothing and this pass stays on the loop below. Off, nothing here changes.
+        from utils.conversations import batch_identity_parallel
+
+        evidence = batch_identity_parallel.load(
+            uid,
+            conversation,
+            deadline,
+            cache=cache,
+            clip_seconds=clip_seconds,
+            extract=extract,
+            max_attempts=max_attempts,
+            reason=reason,
+        )
+        if evidence is not None:
+            return evidence
     # Import only on this admitted path; reconstruction is shared with the
     # final pass, but its GPU runner, budget reservation and admission are not.
     from utils.conversations import final_pass_batch as batch

@@ -51,6 +51,9 @@ OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
+PARALLEL_SPEAKER_EVIDENCE_FLAG_KEY = 'parallel_speaker_evidence'
+SUMMARY_AS_WRITTEN_FLAG_KEY = 'summary_as_written'
+BUSY_TASK_RETRY_ANSWER_FLAG_KEY = 'busy_task_retry_answer'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -319,6 +322,37 @@ EXPERIMENTS = {
         'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
         'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
         'conversation is looked up.'
+    ),
+    PARALLEL_SPEAKER_EVIDENCE_FLAG_KEY: (
+        'The speaker evidence step that runs before a batch conversation\'s summary (voices joined across the '
+        'conversation\'s batch units and named) runs its per-unit waits side by side: the reference, result and '
+        'audio reads, the fence checks and the voice-vector requests, at most '
+        'CONVERSATION_SPEAKER_EVIDENCE_UNITS_AT_ONCE units at a time (default 4, at most 8) on the storage pool. '
+        'It returns the same evidence for the same inputs: decoding, the read and attempt allowances, cache hits '
+        'and writes, reasons and which error ends the pass all stay on the caller\'s thread in unit order '
+        '(utils/conversations/batch_identity_parallel.py). The voice-vector service gets the same requests per '
+        'conversation, up to that many in flight for one conversation instead of one. Off, one unit at a time.'
+    ),
+    SUMMARY_AS_WRITTEN_FLAG_KEY: (
+        'The summary of a conversation its user ended reaches an open conversation page while the builder task '
+        'is still writing it. The builder\'s notes model call streams for such a conversation, and each finished '
+        'section goes to a short-lived Redis list for that conversation (utils/conversations/v3/summary_feed.py). '
+        'GET /v1/conversations/{id}/summary/stream, which answers 409 while another writer holds the summary, '
+        'follows that list instead: it sends the sections as they are written, in the framing the foreground '
+        'stream already uses, then the ordinary done frame once the summary is stored; when the text is already '
+        'stored and the pass is still running its derived effects it answers done at once. What is stored, and '
+        'when, is unchanged: only a complete, fenced result is stored, and text shown from a pass that then fails '
+        'is replaced by what the next pass stores. Off, the model call returns whole, nothing is written to Redis '
+        'and the route answers 409. The mobile app reads the same rule for its half (see '
+        'app/lib/utils/reliability_experiments.dart).'
+    ),
+    BUSY_TASK_RETRY_ANSWER_FLAG_KEY: (
+        'A builder, summary or memory task that finds its owner or conversation busy and must be delivered again '
+        'is answered with the expected-retry contract of task targets (utils/workers/retry.py: 409 with status '
+        'retry, reason locked) instead of 503 Owner busy. Cloud Tasks reads a fast 503 as an overloaded target and '
+        'slows the whole queue down, so tasks of every other account on that queue wait as well; the 409 is '
+        'retried with the task\'s own backoff and nothing else. The task, its retries and what it does when '
+        'delivered again are unchanged. Off, the answer is 503.'
     ),
 }
 

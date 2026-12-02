@@ -3555,7 +3555,13 @@ async def conversation_summary_stream(
             logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
         conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
         reject_live_target(conversation)
-    token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
+    try:
+        token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
+    except HTTPException as refused:
+        followed = await v3_summary.follow_writer(uid, conversation, refused, _get_valid_conversation_by_id)
+        if followed is None:
+            raise
+        return StreamingResponse(followed, media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),
         media_type='text/event-stream',

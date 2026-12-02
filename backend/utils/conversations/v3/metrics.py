@@ -568,3 +568,77 @@ def measure_reconcile_writes(caller):
             yield
         finally:
             safe_metric(lambda: RECONCILE_BILLED_WRITES.labels(caller).observe(writes.total))
+
+
+SUMMARY_STEP_SECONDS = Histogram(
+    'omi_conversations_v3_summary_step_seconds',
+    'Wall-clock seconds of one conversation summary pass by step (summary_timing.py); total, to_text and '
+    'after_text are sums',
+    ['end', 'step'],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 40, 80, 160),
+)
+SUMMARY_EARLY_SHOW = Counter(
+    'omi_conversations_v3_summary_early_show_total',
+    'Stored summaries by whether the row was shown as done before the rest of its pass',
+    ['outcome'],
+)
+END_TO_TITLE = Histogram(
+    'omi_conversations_v3_end_to_title_seconds',
+    'A user End to the first stored title of its conversation, by the step that wrote the title',
+    ['path'],
+    buckets=(1, 2, 3, 5, 8, 12, 20, 30, 60, 120, 300, 1800),
+)
+SUMMARY_WAIT_SECONDS = Histogram(
+    'omi_conversations_v3_summary_wait_seconds',
+    'Seconds a summary wait request was held, by requested stage, answer and what ended the wait',
+    ['until', 'result', 'by'],
+    buckets=(0.25, 0.5, 1, 2, 5, 10, 15, 20, 30, 45),
+)
+SUMMARY_FEED_PASSES = Counter(
+    'omi_conversations_v3_summary_feed_passes_total',
+    'Summary passes that streamed their sections to the feed, by how the pass ended',
+    ['outcome'],
+)
+SUMMARY_FEED_SECTIONS = Counter(
+    'omi_conversations_v3_summary_feed_sections_total', 'Sections streamed to the feed by stored summary passes'
+)
+SUMMARY_FOLLOWS = Counter(
+    'omi_conversations_v3_summary_follows_total',
+    'Summary stream requests that met another writer and followed its feed, by how the request ended',
+    ['outcome'],
+)
+SUMMARY_FOLLOW_SECTIONS = Histogram(
+    'omi_conversations_v3_summary_follow_sections',
+    'Sections one followed summary stream sent before its end',
+    buckets=(0, 1, 2, 3, 5, 8, 13),
+)
+TASK_BUSY = Counter(
+    'omi_conversations_v3_task_busy_total',
+    'Builder task deliveries that found their owner or conversation busy, by task kind and answer',
+    ['task', 'answer'],
+)
+
+
+ENDED_BACK_TO_TRANSCRIBING = Counter(
+    'omi_conversations_v3_ended_back_to_transcribing_total',
+    'Builder plans that put an ended conversation already shown as writing or done back to transcribing '
+    '(a source recording still has transcription pending), by the state it was shown in',
+    ['was'],
+)
+
+
+def observe_back_to_transcribing(prior):
+    was = (prior or {}).get('tile_state')
+    if was in ('writing', 'done'):
+        ENDED_BACK_TO_TRANSCRIBING.labels(was).inc()
+
+
+def observe_end_to_title(row, prior, path, now=None):
+    """A user-ended conversation got its first title: seconds since the End, once per conversation."""
+    title = (row.get('structured') or {}).get('title')
+    if not title or ((prior or {}).get('structured') or {}).get('title'):
+        return
+    end, ended_at = _end_clock(row)
+    if end == 'manual' and isinstance(ended_at, datetime):
+        now = now or datetime.now(timezone.utc)
+        safe_metric(lambda: END_TO_TITLE.labels(path).observe(max(0, (now - ended_at).total_seconds())))

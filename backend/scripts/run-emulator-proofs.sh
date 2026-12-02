@@ -135,6 +135,11 @@ run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, ba
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
+# Two accounts in one database, one admitted to summary_as_written: the real summary stage (lease, claim, early
+# done, settle) with a stream request at three moments of the pass. The baseline is refused while the builder
+# holds the summary; the experiment's request gets the sections as written and the stored summary; same document.
+run_proof "v3 summary followed while the builder writes it, against the baseline (stream route, lease, feed)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_summary_as_written_firestore.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 

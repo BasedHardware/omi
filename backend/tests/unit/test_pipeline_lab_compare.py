@@ -437,3 +437,17 @@ def test_an_arm_overlay_lands_on_top_of_the_scenario_env(monkeypatch):
     # The arm's env wins over the profile's and the scenario's own (a sweep overrides what they pin).
     for pinned in ('PROFILE_FLAG', 'CONVERSATIONS_V3_FAST_FINISH'):
         assert scenario_overlay(scenario, arm={'name': 'x', 'env': {pinned: 'arm'}}).env[pinned] == 'arm'
+
+
+def test_an_arm_env_name_ending_in_plus_adds_to_the_scenarios_own_list(monkeypatch):
+    profile = {'name': 'prod', 'env': {}, 'serving': {}}
+    monkeypatch.setattr(runtime_env, 'overlay_from_runtime_env', lambda *a, **k: (dict(profile), {}))
+    name = 'OMI_RELIABILITY_EXPERIMENTS'
+    with_own = load_scenario(stack.SCENARIO_DIR / 'stage_queues_user_end.json')
+    without = load_scenario(stack.SCENARIO_DIR / 'finish_single_recording_fast.json')
+    arm = {'name': 'on', 'env': {name + '+': 'summary_as_written,busy_task_retry_answer'}}
+    assert scenario_overlay(with_own, arm=arm).env[name] == 'stage_queues,summary_as_written,busy_task_retry_answer'
+    assert scenario_overlay(without, arm=arm).env[name] == 'summary_as_written,busy_task_retry_answer'
+    assert name + '+' not in scenario_overlay(with_own, arm=arm).env
+    # Without the plus the arm replaces the scenario's list, as before.
+    assert scenario_overlay(with_own, arm={'name': 'x', 'env': {name: 'other'}}).env[name] == 'other'
