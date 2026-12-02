@@ -278,6 +278,7 @@ def main():
     })
     (ios / "Info.plist").write_bytes(plistlib.dumps(plist))
     defines = {
+        "FLUTTER_APP_FLAVOR": "dev",
         "OMI_PHYSICAL_QUALIFICATION": "true", "OMI_APP_PROFILE": "local_dev",
         "OMI_API_BASE_URL": args.api_url,
         "OMI_FIREBASE_AUTH_EMULATOR_HOST": args.auth_host,
