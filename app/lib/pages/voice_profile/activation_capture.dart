@@ -16,7 +16,10 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
@@ -105,15 +108,31 @@ abstract class VoiceSampleProgress {
   ValueListenable<double> get voiceProgress;
 }
 
-class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress {
-  PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false})
-      : this.withProviders(
-          context.read<CaptureProvider>(),
-          context.read<ConversationProvider>(),
-          context.read<HomeProvider>(),
-          expectDevice: expectDevice,
-          standalone: standalone,
-        );
+/// A capture that can end the recording that made [ActivationCapture.start] return
+/// [ActivationStart.busy], so the voice page can listen after it ("End Conversation and Teach").
+abstract class EndsRecordingInProgress {
+  /// Whether the running recording is one this page can end (an Omi conversation). A phone or
+  /// system-audio recording keeps its own controls.
+  bool get canEndRecordingInProgress;
+
+  /// Ends and saves the running recording, the same close as End or a pendant double-tap. True once
+  /// nothing is running any more, so [ActivationCapture.start] can listen.
+  Future<bool> endRecordingInProgress();
+}
+
+class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
+  factory PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false}) {
+    final capture = context.read<CaptureProvider>();
+    final live = context.read<ConversationsV3Provider?>();
+    return PipelineActivationCapture.withProviders(
+      capture,
+      context.read<ConversationProvider>(),
+      context.read<HomeProvider>(),
+      expectDevice: expectDevice,
+      standalone: standalone,
+      ownedLiveId: () => ownedLiveConversationId(live, capture),
+    );
+  }
 
   @visibleForTesting
   PipelineActivationCapture.withProviders(
@@ -122,7 +141,15 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     this._home, {
     this.expectDevice = false,
     this.standalone = false,
-  });
+    String? Function()? ownedLiveId,
+  }) : _ownedLiveId = ownedLiveId ?? _noOwnedLive;
+
+  static String? _noOwnedLive() => null;
+
+  /// The account's open conversation when this phone captures it (the End button's own check), or
+  /// null. The capture's in-progress snapshot is account-wide, so a conversation another device
+  /// feeds can make the page busy while an Omi streams through this phone.
+  final String? Function() _ownedLiveId;
 
   /// Whether the reader already has a recording running that the voice page must leave alone. An
   /// Omi conversation counts once it has words or photos: starting would close it early. The voice page cannot pause either and resume it
@@ -396,6 +423,56 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   }
 
   bool get _isDeviceRecording => _capture.recordingState == RecordingState.deviceRecord;
+
+  /// How long [endRecordingInProgress] waits for the capture to let go of the ended conversation.
+  @visibleForTesting
+  static Duration endTimeout = const Duration(seconds: 10);
+
+  /// Only an Omi streaming through this phone into the account's open conversation, verified the way
+  /// End verifies it: a server-side conversation may belong to another device, and a paused one
+  /// stays the reader's to resume or end.
+  @override
+  bool get canEndRecordingInProgress => _isDeviceRecording && (_endTarget ?? _ownedLiveId()) != null;
+
+  /// The conversation an End was sent for and not confirmed closed. The capture clears its local
+  /// conversation before the request goes out, so after a failure "nothing running" here is not
+  /// evidence the server closed it, and the local evidence of ownership is gone: the next End sends
+  /// again for the same conversation.
+  String? _endTarget;
+
+  @override
+  Future<bool> endRecordingInProgress() async {
+    if (_endTarget == null && !recordingInProgress(_capture)) return true;
+    if (!_isDeviceRecording) return false;
+    final target = _endTarget ?? _ownedLiveId();
+    if (target == null) return false;
+    _endTarget = target;
+    final FinishOutcome outcome;
+    try {
+      // The Finish path's typed answer, aimed at the verified conversation: the page moves on only
+      // once the server has closed it, never on a request that failed or left it open.
+      outcome = FinishOutcome.fromProcess(await _capture.finishCaptureWithOutcome(liveConversationId: target),
+          heardSomething: true);
+    } on FinishMadeNoRequest {
+      return false;
+    } catch (e) {
+      Logger.debug('Activation capture could not end the running recording: $e');
+      return false;
+    }
+    final closed = switch (outcome) {
+      FinishOpened() || FinishProcessing() || FinishDiscarded() || FinishNothingNew() => true,
+      FinishAwaitingResult() || FinishNotReceived() || FinishSavedForLater() || FinishFailed() => false,
+    };
+    if (!closed) return false;
+    _endTarget = null;
+    // The close clears the conversation from capture once the audio on disk is handed over.
+    final deadline = DateTime.now().add(endTimeout);
+    while (recordingInProgress(_capture)) {
+      if (_cancelled || DateTime.now().isAfter(deadline)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    return !_cancelled;
+  }
 
   /// A standalone page found a recording the reader is running.
   bool get _busy => standalone && recordingInProgress(_capture);

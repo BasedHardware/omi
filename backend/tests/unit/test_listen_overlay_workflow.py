@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import pytest
 import yaml
@@ -194,9 +195,25 @@ def test_evidence_uses_control_sha_and_exact_candidate_not_deploy_for_evidence()
     doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     steps = {s['name']: s for s in doc['jobs']['helm-upgrade']['steps']}
     assert steps['Checkout trusted overlay evidence controls']['with']['ref'] == '${{ github.workflow_sha }}'
-    scripts_tree = subprocess.check_output(['git', 'rev-parse', 'HEAD:.github/scripts'], cwd=ROOT, text=True).strip()
-    guard = steps['Verify staged evidence scripts before Python']['run']
-    assert f'reviewed_scripts_tree={scripts_tree}' in guard.splitlines()
+    control = steps['Checkout trusted overlay evidence controls']['with']
+    assert control['sparse-checkout-cone-mode'] is False
+    listen_scripts = [
+        line.strip().lstrip('/')
+        for line in control['sparse-checkout'].splitlines()
+        if line.strip().startswith('/.github/scripts/')
+    ]
+    # The control checkout carries exactly the scripts evidence mode runs or hashes, and the producer's own
+    # control-diff list names the same set, so the two cannot drift apart.
+    producer = (ROOT / '.github/scripts/listen_overlay_evidence.py').read_text()
+    assert sorted(listen_scripts) == sorted(set(re.findall(r"'(\.github/scripts/[^']+)'", producer)))
+    tree = subprocess.check_output(['git', 'ls-tree', 'HEAD', '--', *listen_scripts], cwd=ROOT, text=True)
+    pin = subprocess.check_output(['git', 'hash-object', '--stdin'], input=tree, text=True).strip()
+    guard_step = steps['Verify staged evidence scripts before Python']
+    # Every evidence request, not only image-only ones, runs the pin before any staged Python.
+    assert guard_step['if'] == "${{ inputs.mode == 'evidence' }}"
+    guard = guard_step['run']
+    assert f'reviewed_listen_scripts={pin}' in guard.splitlines()
+    assert f"listen_scripts='{' '.join(listen_scripts)}'" in guard.splitlines()
     assert "inputs.expected_sha" in steps['Checkout']['with']['ref']
     assert 'LISTEN_PRIVATE_VALUES_YAML' not in steps['Reconstruct evidence runtime before credentials'].get('env', {})
     receipt = steps['Produce private-overlay effect receipt without mutation']
