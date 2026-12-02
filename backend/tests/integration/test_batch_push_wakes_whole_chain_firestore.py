@@ -563,8 +563,14 @@ def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
     assert_delivered(result)
     posted, admitted = result['wakes_posted'], result['admitted_accounts']
     for phase, counts in posted.items():
-        # Every call named every account; only the cohort's are accepted.
-        assert counts['calls'] > 0 and counts['accepted'] == counts['calls'] * admitted, (phase, counts)
+        # Every attempt named every account; only the cohort's are accepted. A call the route did not
+        # acknowledge is a hint the product's sender would have dropped too, so it is counted as lost
+        # rather than failing the run; every attempt is still counted, and a phase the route never
+        # answered fails here instead of passing as if its wakes had made the duplicates.
+        assert counts['calls'] > 0, (phase, counts)
+        assert counts['acked'] + counts['lost'] == counts['calls'], (phase, counts)
+        assert counts['acked'] > 0, (phase, counts)
+        assert counts['accepted'] == counts['acked'] * admitted, (phase, counts)
     units = len(result['rows']['units'])
     assert wake_outcomes(result, 'accepted') >= 3 * units, 'too few wakes to call them duplicates'
     assert wake_outcomes(result, 'walk_empty') > 0, 'no wake found its row already written'

@@ -285,10 +285,13 @@ def run_newest_fails(stack: Stack, timing: Timing) -> dict:
 # transaction costs 2 s there). The old loop posted one round every 0.25 s in compressed time, which
 # starved the pump on a loaded runner and could outlast the scenario's budget.
 DURING_WAKE_ROUNDS = 4
-# How long one wake call may take to be acknowledged. A wake is a hint: the product's own sender treats
-# a call that times out as lost (``CommitWakeSender`` counts ``send_failed``) and lets the scans deliver.
-# On a loaded runner the backend can need more than the sender's 5 s to answer, so the driver allows a
-# couple of serving passes; a call that still times out is counted as lost, never a scenario failure.
+# How long one wake call may take to be acknowledged. The harness client allows 5 s by default
+# (``stack.post_wake``, and the worker stand-in's own sender in ``worker.py``); the product's sender
+# gives up at ``COMMIT_WAKE_TIMEOUT_SECONDS`` (3 s) and counts ``send_failed``. On a loaded runner the
+# route can need more than the harness's 5 s to answer, so the driver allows a couple of serving passes
+# on top. A call that still times out is a hint the product would have dropped: counted as lost, never
+# a scenario failure. An ack slower than the product's 3 s is a production ``send_failed`` the harness
+# does not reproduce, so the two budgets are not the same number.
 WAKE_ACK_SECONDS = 5.0
 
 
@@ -298,31 +301,33 @@ def run_duplicates(stack: Stack, timing: Timing) -> dict:
     Every call names every account of the world, admitted or not; the worker's own wakes go to every
     instance twice. A few rounds while rows flow already make every wake of the window a duplicate many
     times over, and posting more only takes the emulator's collection locks from the pump's commits. A
-    call the runner is too busy to acknowledge within the sender's budget is a hint the product would
-    have dropped too: it is counted as lost, and the rows still have to arrive."""
+    call the runner is too busy to acknowledge is a hint the harness's sender would have dropped (the
+    product's own sender would count it ``send_failed``): it is counted as lost, and the rows still have
+    to arrive. Every phase still counts its attempts, so a route that never answers fails the test
+    instead of passing as if its wakes had made the duplicates."""
     cells = [('clean', True, 3), ('clean', True, 3), ('dead', True, 2), ('clean', False, 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     world = boot(stack, 'duplicates', timing, plan, wake='everywhere_twice')
     owners = [owner['id'] for owner in plan['owners']]
     ports = [item.port for item in world.instances]
-    posted = {'early': [0, 0], 'during': [0, 0], 'late': [0, 0]}
-    lost = {'early': 0, 'during': 0, 'late': 0}
+    posted = {phase: {'calls': 0, 'acked': 0, 'accepted': 0, 'lost': 0} for phase in ('early', 'during', 'late')}
     ack_seconds = WAKE_ACK_SECONDS + 2 * timing.pass_period
 
     def post(phase: str) -> None:
         for port in ports:
+            posted[phase]['calls'] += 1
             try:
                 accepted = post_wake(port, owners, timeout=ack_seconds)
             except (TimeoutError, URLError) as error:
                 if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
                     raise
-                # Only the numbers of acknowledged calls enter ``post``'s comparison with the route's
-                # admission; a hint the runner was too busy to acknowledge is one the product would
-                # have dropped too, and the scans still have to deliver its rows.
-                lost[phase] += 1
+                # A hint the runner was too busy to acknowledge is one the product would have dropped
+                # too, and the scans still have to deliver its rows. Only acknowledged calls enter the
+                # admission comparison; the test bounds what may be lost.
+                posted[phase]['lost'] += 1
                 continue
-            posted[phase][0] += 1
-            posted[phase][1] += accepted
+            posted[phase]['acked'] += 1
+            posted[phase]['accepted'] += accepted
 
     post('early')  # ahead of every row: the walk finds nothing to write
     started = world.go()
@@ -355,10 +360,7 @@ def run_duplicates(stack: Stack, timing: Timing) -> dict:
         timing,
         progress=seen,
         started=started,
-        wakes_posted={
-            phase: {'calls': calls, 'accepted': accepted, 'lost': lost[phase]}
-            for phase, (calls, accepted) in posted.items()
-        },
+        wakes_posted=posted,
         admitted_accounts=len(cohort_owners(plan)),
         text_before_late_wakes=before['text'],
     )
