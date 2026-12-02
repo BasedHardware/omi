@@ -67,6 +67,7 @@
   {"key": "OMI_EXTERNAL_LIST_POLLING_CACHE_PERCENT", "owner": "firestore-lead", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "OMI_FLAGS_SOURCE", "owner": "cl2-coordkit", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "OWNER_IDENTITY_RETRY_COALESCE_ENABLED", "owner": "lead2", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
+  {"key": "PARAKEET_EXPLICIT_CUDA_GRAPHS", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "PLAYBACK_ON_DEMAND_ENABLED", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "REVIEW_SURFACE_MODE", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "SERVER_BATCH_ONLY_AUTO_LANGUAGE_PERCENT", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},

@@ -60,12 +60,12 @@ test. A failing cohort retains the existing processing path.
 
 ## CUDA graphs
 
-`PARAKEET_CUDA_GRAPHS` (false in both charts) selects CUDA graph decoding through
-the runtime `disable_cuda_graphs()` call only. NeMo timestamp initialization can
-undo that call; the switch that persisted the selection into the decoding config
-(`PARAKEET_EXPLICIT_CUDA_GRAPHS`) was retired on 2026-12-01 without ever being
-enabled. Keep BF16 and the chart's graph selection false. Enabling graphs with a
-resident RNNT streaming model remains forbidden. Verify the actual
+`PARAKEET_EXPLICIT_CUDA_GRAPHS=true` persists `PARAKEET_CUDA_GRAPHS` into NeMo's
+decoding config and initializes timestamp computation before first inference.
+Runtime-only `disable_cuda_graphs()` can be undone by timestamp initialization.
+Keep BF16 and the chart's graph selection false; this is a separate switch
+because making eager mode effective can change throughput. Enabling graphs
+with a resident RNNT streaming model remains forbidden. Verify the actual
 post-inference decoder's `allow_cuda_graphs`, not only environment values.
 
 ## Qualification

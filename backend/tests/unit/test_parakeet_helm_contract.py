@@ -86,7 +86,7 @@ def test_demand_scaler_renders_requests_and_queue_ages_without_raw_tail_or_gpu()
 def test_packing_is_dark_and_admission_remains_two_thirty_five():
     values = _values('prod')
     assert _literal_env(values)['PARAKEET_PACKING_ENABLED'] == 'false'
-    assert 'PARAKEET_EXPLICIT_CUDA_GRAPHS' not in _literal_env(values)
+    assert _literal_env(values)['PARAKEET_EXPLICIT_CUDA_GRAPHS'] == 'false'
     assert values['autoscaling']['requestsPerPod'] == 2
     assert values['autoscaling']['targetGPUUtilization'] == 35
 

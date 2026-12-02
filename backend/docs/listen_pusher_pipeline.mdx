@@ -1248,7 +1248,8 @@ same scheduler as live windows, one at-most-120-second GPU quantum at a time.
 Queued live windows always win the next dispatch; a running kernel cannot be
 preempted. Whole-file `/v2` speaker clustering retains the original audio and
 absolute segment times. This changes neither window session admission nor the
-2 requests / 35% capacity decision.
+2 requests / 35% capacity decision. The independent `PARAKEET_EXPLICIT_CUDA_GRAPHS`
+flag persists the existing CUDA graph selection across NeMo timestamp setup.
 The [packing runbook](runbooks/parakeet-packing.md) owns the demand-scaler train,
 warm floor, mixed-load gates and rollback.
 

@@ -54,7 +54,6 @@ def render(chart, environment='prod'):
 def test_parakeet_helm_apply_changes_only_hpa_against_origin_main(environment):
     current = deepcopy(render_resources('parakeet', environment))
     baseline = deepcopy(render_resources('parakeet', environment, git_ref='origin/main'))
-    # The retired explicit-graphs literal is still filtered so the origin/main baseline compares.
     allowed = {'PARAKEET_PACKING_ENABLED', 'PARAKEET_EXPLICIT_CUDA_GRAPHS'}
     for objects, require_flags in ((current, True), (baseline, False)):
         deployment = next(obj for obj in objects if obj['kind'] == 'Deployment')
@@ -69,7 +68,7 @@ def test_parakeet_helm_apply_changes_only_hpa_against_origin_main(environment):
         assert len(flags) == len({entry['name'] for entry in flags})
         assert all(entry == {'name': entry['name'], 'value': 'false'} for entry in flags)
         if require_flags:
-            assert {entry['name'] for entry in flags} == {'PARAKEET_PACKING_ENABLED'}
+            assert {entry['name'] for entry in flags} == allowed
         container['env'] = [entry for entry in container['env'] if entry['name'] not in allowed]
         # The language gate's one Ingress path may be added, and only onto the transcribe backend.
         ingress = next((obj for obj in objects if obj['kind'] == 'Ingress'), None)
