@@ -27,7 +27,6 @@ def entries():
         DriverEntry(
             'database.home_feed.feed',
             base={'uid': SHAPE_UID},
-            domains={'episodes_admitted': [True, False]},
             neutrals={
                 'limit': (50, 'bounded page size only'),
                 'cursor': (None, 'value continuation does not alter filters'),

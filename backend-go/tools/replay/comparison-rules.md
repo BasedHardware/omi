@@ -20,19 +20,6 @@ malformed compression, or different plaintext leaves the row unexplained.
 | `episodes/{id}.content` | Decrypt both envelopes and compare episode content. |
 | `episodes/{id}.home_display` | Decrypt both envelopes and compare card content. |
 
-## Episode attach memo
-
-Differences in `episode_links/{cid}.attach_completed`, `.attach_finalized`, and
-`.attach_revision` are by design when Go's `attach_revision`, `attach_completed`, and
-`attach_finalized` each equal the canonical key recomputed from Go's final stored conversation,
-and `attach_owner_id` matches both the episode link and conversation. Any Go failure is a `go_gap`.
-Python's values are by design only when each present memo key is absent or matches a key its own
-intake or writer path produced earlier; a present owner must bind to the link and conversation.
-Missing or changed Python cache evidence falls through to the full attach path, so older or absent
-Python memo fields use `by_design:attach_memo_cache_fallthrough`. The harness emits only boolean checks
-and value-free failure codes. See `docs/listen_pusher_pipeline/changes/2026-11-04-episode-attach-reads.md`
-for the cache behavior contract.
-
 ## Profile refresh clocks
 
 Profile `generated_at` and `refreshed_at` differences are
@@ -182,15 +169,6 @@ The four exact conversation fields `go_sync_inline_fanout_epoch`,
 `by_design:go_coordination_stamp` only when the identical field name exists in the Go row.
 The Python row is invalid if it copies any of these Go-owned stamps; near-match field names
 and mismatched values do not qualify.
-
-The attach memo fallthrough rule applies only to the case's own episode link
-and the four exact memo fields. Each side recomputes the key from its stored
-final conversation. Go's revision, completed and finalized keys must all match
-that key, and the memo owner must match both the episode link and conversation.
-An absent Python memo or a coherent memo proven by Python's own earlier writer
-is a skip-cache miss. The comparator labels differences that pass these checks
-`by_design:attach_memo_cache_fallthrough`. A failed Go check on an expected
-final memo remains a Go gap, including when the compared field values are equal.
 
 The ordinary-sync driver freezes the hourly usage bucket clock at the corpus
 date at 12:30 UTC and records the expected bucket in each observation. The

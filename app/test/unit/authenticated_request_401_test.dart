@@ -9,6 +9,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/upload_trace.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,12 +24,21 @@ void main() {
     final telemetry = <_Event>[];
     final service = _service(gateway, telemetry);
     var replayCalls = 0;
+    var clock = DateTime.fromMillisecondsSinceEpoch(2000000);
+    final trace = UploadTrace(now: () => clock)
+      ..prepare(firstFilePath: '/a.bin', oldestId: 'a', sealedAtSeconds: 1900, holdState: 'none', sealedAtMs: 1999500);
+    final upload = trace.take('/a.bin');
+    final firstHeaders = trace.holdHeadersAtSend(upload, holdEnabled: false);
+    expect(firstHeaders['X-Omi-Upload-Wal-Seal-Age-Ms'], '500');
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
       statusCode: (value) => value.statusCode,
       replay: () async {
         replayCalls++;
+        clock = clock.add(const Duration(seconds: 2));
+        final replayHeaders = trace.holdHeadersAtSend(upload, holdEnabled: false);
+        expect(replayHeaders['X-Omi-Upload-Wal-Seal-Age-Ms'], '2500');
         return http.Response('ok', 200);
       },
       expireTerminalSession: true,

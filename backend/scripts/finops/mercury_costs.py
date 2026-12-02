@@ -342,6 +342,17 @@ def spend_saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[di
     return saas_rows([row for row in rows if row['vendor'] not in split_vendors], dates, config)
 
 
+CODING_PLAN_VENDORS = frozenset(
+    {"cursor", "windsurf", "cognition", "replit", "cline", "conductor", "opencode", "codex"}
+)
+
+
+def coding_plan_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
+    """Named coding plans use the same vendor cadence and coverage as the SaaS total."""
+    members = CODING_PLAN_VENDORS | {"unmapped"}
+    return saas_rows([row for row in rows if row["vendor"] in members], dates, config)
+
+
 def infra_rows(rows: list[dict], dates: list[str], config: dict) -> list[dict]:
     """The non-GCP infra run rate (`mercury_infra_non_gcp_daily`): Modal, AWS,
     Runpod and similar — cash that is not in GCP billing, so the wall's all-in

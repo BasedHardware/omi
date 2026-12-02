@@ -22,22 +22,47 @@ def code_span(value: str) -> str:
 
 
 def render_deadlines(output: str, registry_url: str) -> tuple[str, bool]:
-    rows = []
+    upcoming = []
+    past_due: dict[str, list[dict]] = {}
     for line in output.splitlines():
-        if not line.startswith("FLAG_DUE_SOON "):
-            continue
-        match = DUE_SOON.fullmatch(line)
-        if not match:
-            raise ValueError(f"Invalid deadline warning: {line}")
-        key, owner, kind, due, breaks = match.groups()
-        rows.append(f"- {code_span(key)} ({kind}) — owner {code_span(owner)}, due {due}, fails main {breaks} UTC.")
+        if line.startswith("FLAG_PAST_DUE "):
+            row = json.loads(line.removeprefix("FLAG_PAST_DUE "))
+            past_due.setdefault(row["key"], []).append(row)
+        elif line.startswith("FLAG_DUE_SOON "):
+            match = DUE_SOON.fullmatch(line)
+            if not match:
+                raise ValueError(f"Invalid deadline warning: {line}")
+            key, owner, kind, due, breaks = match.groups()
+            upcoming.append(
+                f"- {code_span(key)} ({kind}) — owner {code_span(owner)}, due {due}, grace ends {breaks} UTC."
+            )
 
     lines = [MARKER, f"[Feature flag registry]({registry_url})", ""]
-    if rows:
-        lines.extend(["Owners, please ramp, retire, or add one extension where eligible.", "", *rows])
-    else:
-        lines.append("No feature flag deadlines are in the warning window.")
-    return "\n".join(lines) + "\n", bool(rows)
+    if upcoming:
+        lines.extend(
+            [
+                "## Approaching deadlines",
+                "",
+                "Owners, please ramp, retire, or add one extension where eligible.",
+                "",
+                *upcoming,
+            ]
+        )
+    if past_due:
+        lines.extend(["", "## Past the deadline and grace period", ""])
+        for key, deadlines in sorted(past_due.items()):
+            row = deadlines[0]
+            label = " (baseline debt)" if row["baseline"] else ""
+            dates = ", ".join(
+                f"{item['kind']} due {item['due']}, grace ended {item['breaks']} UTC" for item in deadlines
+            )
+            lines.append(
+                f"- {code_span(key)}{label} — owner {code_span(row['owner'])}. "
+                f"{dates}. Required action: {row['required_action']}."
+            )
+    if not upcoming and not past_due:
+        lines.append("No feature flag deadlines are in the warning window or past grace.")
+    return "\n".join(lines) + "\n", bool(upcoming or past_due)
 
 
 def github_api(endpoint: str, *args: str, payload: dict[str, str] | None = None) -> str:

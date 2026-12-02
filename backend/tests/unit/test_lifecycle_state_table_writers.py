@@ -40,16 +40,6 @@ UNIQUE_FIELDS = frozenset(
         'projection_state',
     }
 )
-STATUS_MODULES = frozenset(
-    {
-        'utils/conversations/lifecycle.py',
-        'database/conversations.py',
-        'database/conversation_finalization_jobs.py',
-        'database/conversation_terminal_title.py',
-        'database/episodes.py',
-        'database/episode_timeline.py',
-    }
-)
 
 
 def field_scope(module):

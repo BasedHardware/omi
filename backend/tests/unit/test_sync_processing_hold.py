@@ -60,6 +60,20 @@ def test_material_late_audio_refinalizes_once_and_cannot_reset_budget():
     assert conversation[hold.FIELD]['late_runs'] == 1
 
 
+def test_short_end_tail_debounces_from_last_arrival_and_buys_one_rewrite(state):
+    rows, _ = state
+    conversation = row()
+    conversation[hold.FIELD] = hold.completion_patch(conversation, hold.content_snapshot(conversation))
+    conversation['transcript_segments'][0]['text'] += 'last word'
+    conversation.update(end_tail_revision=2, sync_content_revision=2)
+    for arrived in (300, 307):
+        outbox.mark('u', 'c', 'en', now=arrived, end_tail=True)
+    assert rows[outbox.key('u', 'c')]['due_at'] == 317
+    assert hold.admission(conversation, {'first_pending_at': 300}, now=317) == ('ready', None)
+    conversation[hold.FIELD] = hold.completion_patch(conversation, hold.content_snapshot(conversation))
+    assert hold.admission(conversation, {'first_pending_at': 300}, now=318) == ('unchanged', None)
+
+
 def test_immaterial_and_replayed_content_buy_no_full_run():
     conversation = row()
     conversation[hold.FIELD] = hold.completion_patch(conversation, hold.content_snapshot(conversation))

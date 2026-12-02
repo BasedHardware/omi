@@ -18,6 +18,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/ring_buffer.h>
 
 #include "accel.h"
@@ -1517,7 +1518,7 @@ static int ensure_local_ble_identity(void)
 
 #define NET_BUFFER_HEADER_SIZE 3
 #define ATT_NOTIFICATION_HEADER_SIZE 3 // ATT opcode (1 byte) and attribute handle (2 bytes)
-#define RING_BUFFER_HEADER_SIZE 2
+#define RING_BUFFER_HEADER_SIZE 6      // encoded length + DMA frame ordinal
 static uint8_t tx_queue[NETWORK_RING_BUF_SIZE * (CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE)];
 static uint8_t tx_buffer[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
 static uint8_t tx_buffer_2[CODEC_OUTPUT_MAX_BYTES + RING_BUFFER_HEADER_SIZE];
@@ -1525,7 +1526,7 @@ static uint32_t tx_buffer_size = 0;
 static struct ring_buf ring_buf;
 K_SEM_DEFINE(tx_queue_sem, 0, NETWORK_RING_BUF_SIZE);
 
-static bool write_to_tx_queue(uint8_t *data, size_t size)
+static bool write_to_tx_queue(uint8_t *data, size_t size, uint32_t frame)
 {
 #ifdef CONFIG_OMI_ENABLE_MONITOR
     // Increment the counter
@@ -1540,6 +1541,7 @@ static bool write_to_tx_queue(uint8_t *data, size_t size)
     // Copy data (TODO: Avoid this copy)
     tx_buffer_2[0] = size & 0xFF;
     tx_buffer_2[1] = (size >> 8) & 0xFF;
+    sys_put_le32(frame, tx_buffer_2 + 2);
     memcpy(tx_buffer_2 + RING_BUFFER_HEADER_SIZE, data, size);
 
     // Write to ring buffer
@@ -1610,6 +1612,12 @@ static uint16_t packet_next_index = 0;
 // Define buffer sizes based on configuration and potential MTU
 #define MAX_POSSIBLE_MTU 517
 static uint8_t pusher_temp_data[MAX_POSSIBLE_MTU];
+
+bool transport_audio_streaming(struct bt_conn *conn)
+{
+    return conn && capture_mute_should_capture() && current_mtu >= MINIMAL_PACKET_SIZE &&
+           bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
+}
 
 static bool push_to_gatt(struct bt_conn *conn)
 {
@@ -1829,6 +1837,7 @@ void pusher(void)
                 sent = push_to_gatt(conn);
             }
 
+            button_audio_frame(conn, sys_get_le32(tx_buffer + 2), sent, packet_next_index);
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
             uint32_t live_session = storage_live_session();
             if (live_session != last_pack_session) {
@@ -2165,9 +2174,9 @@ struct bt_conn *get_current_connection_ref(void)
     return conn;
 }
 
-int broadcast_audio_packets(uint8_t *buffer, size_t size)
+int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame)
 {
-    if (!write_to_tx_queue(buffer, size)) {
+    if (!write_to_tx_queue(buffer, size, frame)) {
         return -1;
     }
     return 0;

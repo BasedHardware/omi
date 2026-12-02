@@ -23,7 +23,7 @@ from database.batch_account_authority_schema import (
 from database.batch_pipeline_conversation_purge import purge_cursor
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_privacy_queries import owner_documents
-from database.batch_pipeline_purge import NAMESPACES
+from database.batch_pipeline_purge import NAMESPACES, retire_recording_audio_job
 from database.batch_pipeline_shadow_hook import purge_owner
 from database.batch_privacy_late_intents import COLLECTION, DELAY, PROTECTION_FIELDS
 from database.privacy_check_metrics import (
@@ -180,9 +180,9 @@ def _settle(client, uid):
         legal_holds.settle_stuck_remote_erasure(uid, kind=GATE_KIND, token=token, firestore_client=client)
 
 
-def _authorize(client, reference, authority, uid, reason, event, artifact=None):
+def _authorize(client, reference, authority, uid, reason, event, artifact=None, *, retire_audio=None):
     @firestore.transactional
-    def read(transaction):
+    def apply(transaction):
         authority.fence(transaction)
         latest = reference.get(transaction=transaction)
         if not latest.exists or latest.update_time != event.update_time:
@@ -193,9 +193,20 @@ def _authorize(client, reference, authority, uid, reason, event, artifact=None):
             current = artifact.reference.get(transaction=transaction)
             if not current.exists or current.update_time != artifact.update_time:
                 return 'changed'
+            if retire_audio is not None:
+                namespace, segment_id, pinned_uri, now = retire_audio
+                retire_recording_audio_job(client, namespace, transaction, current, segment_id, pinned_uri, now)
+                receipt = current.to_dict() or {}
+                if receipt.get('erasure_requested') is not True or 'cleanup_after' in receipt:
+                    # Fence late admission even when the matching job does not
+                    # exist yet. Keep the receipt reachable for the gated sweep.
+                    transaction.update(
+                        current.reference, {'erasure_requested': True, 'cleanup_after': firestore.DELETE_FIELD}
+                    )
+                    return 'audio_prepared'
         return 'ready'
 
-    return read(client.transaction())
+    return apply(client.transaction())
 
 
 def _advance(
@@ -211,6 +222,7 @@ def _advance(
     complete=False,
     preserve_artifact=False,
     receipt_retry=None,
+    audio_prepared=False,
 ):
     @firestore.transactional
     def apply(transaction):
@@ -225,7 +237,16 @@ def _advance(
             return False
         if artifact is not None:
             current = artifact.reference.get(transaction=transaction)
-            if not current.exists or current.update_time != artifact.update_time:
+            if not current.exists:
+                return False
+            if audio_prepared:
+                # This transaction follows the receipt write in _authorize.
+                # Accept only that write on the original upload reservation.
+                prepared = {**(artifact.to_dict() or {}), 'erasure_requested': True}
+                prepared.pop('cleanup_after', None)
+                if current.create_time != artifact.create_time or current.to_dict() != prepared:
+                    return False
+            elif current.update_time != artifact.update_time:
                 return False
             if receipt_retry is not None:
                 debt_id = hashlib.sha256(f'{event.id}\0{artifact.reference.path}'.encode()).hexdigest()
@@ -403,22 +424,41 @@ def _run(client, event, now):
                 return _receipt_failure(
                     client, event, authority, uid, reason, now, snapshot, PermanentSweepError('recording_lane_unproven')
                 )
-            if _authorize(client, event.reference, authority, uid, reason, event, artifact=snapshot) != 'ready':
-                return 'changed'
+            uri = None
+            storage = None
             if not _already_cleaned(receipt, key):
                 storage = rpc_deadline.bind_storage_client(create_storage_client())
                 try:
                     uri = _pin(uid, receipt, storage)
                 except PermanentSweepError as error:
                     return _receipt_failure(client, event, authority, uid, reason, now, snapshot, error)
-                if uri:
-                    authority.remote(
-                        lambda: delete_batch_object(uid, uri, timeout=5, storage_client=storage),
-                        target=f'late-batch:{namespace}:{uri}',
-                    )
-                    POST_WINDOW_OPERATIONS.labels(reason, 'object_storage').inc()
+            segment_id = receipt.get('segment_id')
+            retire_audio = None
+            if reason == 'recording_policy' and receipt.get('kind') == 'audio' and _document_id(segment_id):
+                retire_audio = (namespace, segment_id, uri, now)
+            authorization = _authorize(
+                client, event.reference, authority, uid, reason, event, artifact=snapshot, retire_audio=retire_audio
+            )
+            if authorization not in {'ready', 'audio_prepared'}:
+                return 'changed'
+            if uri:
+                authority.remote(
+                    lambda: delete_batch_object(uid, uri, timeout=5, storage_client=storage),
+                    target=f'late-batch:{namespace}:{uri}',
+                )
+                POST_WINDOW_OPERATIONS.labels(reason, 'object_storage').inc()
             changes = {'after': snapshot.id, 'needs_postgres': True, 'execute_at': now + PAGE_RETRY}
-            if _advance(client, event.reference, authority, event, uid, reason, changes, artifact=snapshot):
+            if _advance(
+                client,
+                event.reference,
+                authority,
+                event,
+                uid,
+                reason,
+                changes,
+                artifact=snapshot,
+                audio_prepared=authorization == 'audio_prepared',
+            ):
                 POST_WINDOW_OPERATIONS.labels(reason, 'firestore').inc()
             return 'progress'
 

@@ -154,6 +154,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     # registration (document.proto), so stub it like utils.feedback above.
     product_metrics = install('utils.product_metrics', ModuleType('utils.product_metrics'))
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
+    product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
     redis_db = install('database.redis_db')
     redis_db.try_acquire_goal_extraction_lock = MagicMock(return_value=False)
@@ -319,6 +320,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
     auth.timeit = lambda f: f
     storage = install('utils.other.storage', ModuleType('utils.other.storage'))
     storage.get_syncing_file_temporal_signed_url = MagicMock(return_value='https://example.test/audio.wav')
+    storage.get_syncing_file_temporal_signed_url_with_receipt = MagicMock(
+        return_value=('https://example.test/audio.wav', 'receipt')
+    )
     storage.schedule_syncing_temporal_file_deletion = MagicMock()
     chat_file = install('utils.other.chat_file', ModuleType('utils.other.chat_file'))
     chat_file.FileChatTool = MagicMock()

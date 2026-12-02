@@ -73,9 +73,9 @@ COST_FIXED = [("gcpFixed", "GCP fixed", "#85847f"), ("saasInfra", "SaaS & infra"
 # Per-vendor tooltip rows (never stacked a second time) and memo lines (in no total).
 COST_DETAIL = [("vertexPaygo", "Vertex/Gemini pay-go"), ("openai", "OpenAI"), ("anthropic", "Anthropic"),
                ("soniox", "Soniox"), ("modulate", "Modulate"), ("stripeSubscription", "Stripe fees (subs)"),
-               ("pinecone", "Pinecone")]
+               ("pinecone", "Pinecone"), ("engineeringTooling", "Engineering tooling")]
 COST_MEMO = [("memoTotal", "Memo (not in totals)"), ("ptMemo", "Vertex PT (memo)"), ("devMemo", "Dev GCP (memo)"),
-             ("modulateModelled", "Modulate model (cross-check)")]
+             ("modulateModelled", "Modulate model (cross-check)"), ("codingPlansMemo", "Coding plans (memo)")]
 GOOD_MARK, BAD_MARK = "​", "⁠"  # tone markers set by the series API
 # Cohort curve: one neutral ramp, oldest dimmest → newest brightest and thickest
 # (no platform hue: the curve is not a platform split). Index = cohort age.
@@ -478,13 +478,11 @@ def margin_by_plan():
         disconnect_after(1.5)(panel)  # any missing day is a gap (e.g. no 09-29 book)
 
     return chart("Margin by plan",
-                 "Allocated estimate, not gross margin. Revenue = that day's FinOps MRR ÷ 30.4. Cost = FinOps "
-                 "fully-loaded plan cost + the shared pool (TV all-in − FinOps: BigQuery, STT, SaaS) split by each "
-                 "plan's cost-active user-days. Lines: margin % (left); Free: −$/day bars (right); $/day and the "
-                 "unattributed row in the tooltip. FinOps plan cost settles ~3 days back, so this chart ends earlier "
-                 "than the wall (its data-through day is the marginStatus frame of /api/omi/stats/wall/series/health); a day without both cost and revenue is a gap. Caveats: STT is not "
-                 "invoiced per plan (vendor cost is pooled; GCP audio is allocated by speech seconds), and plan "
-                 "membership comes from a point-in-time snapshot.",
+                 "All-in margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR ÷ 30.44, "
+                 "assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals "
+                 "reconcile to the ledger. The legacy view uses the previous FinOps allocation and shared pool. "
+                 "Paid plans show margins as percentages. Free shows cost per day. The tooltip gives the unattributed amount. "
+                 "The billed cost belongs to the whole product. Each plan's share is an estimate.",
                  [target("health", "marginByPlan", [DATE, *pct, ("basicMargin", FREE, "number"), *money])],
                  unit="percent", decimals=0, time_from="35d", soft_min=None,
                  overrides=[*[color(n, PLANS[n]) for n in PLAN_NAMES.values()], free,
@@ -654,8 +652,8 @@ COST_ORDER = ["date", "GCP usage", "GCP", "LLM", "STT", "STT actual", "STT est/m
               "Other variable", "GCP fixed", "SaaS & infra", "Other fixed", "Variable cost",
               "Vertex LLM", "Vertex/Gemini pay-go", "OpenAI", "Anthropic", "Soniox", "Modulate",
               "Stripe fees (subs)", "Pinecone", "STT measured", "STT cash (Mercury)", "Modulate modelled",
-              "STT est.", "SaaS measured (Mercury)", "SaaS est.", "Revenue", "Memo (not in totals)",
-              "Vertex PT (memo)", "Dev GCP (memo)", "Modulate model (cross-check)", "One-time excluded",
+              "STT est.", "SaaS measured (Mercury)", "SaaS est.", "Engineering tooling", "Revenue", "Memo (not in totals)",
+              "Vertex PT (memo)", "Dev GCP (memo)", "Coding plans (memo)", "Modulate model (cross-check)", "One-time excluded",
               "All-in total"]
 # Infinity's backend JSONata (Grafana 13.1.3, Infinity 4.1.1) reports an empty
 # result as a query error ("no results found") and wraps an array constructor
@@ -723,7 +721,9 @@ def cost_vs_revenue():
     # one frame (the inactive target has no fields), and the legacy render is
     # pixel-identical to the pre-ledger panel (verify_cost_panel_local.py).
     panel["transformations"] = [{"id": "merge", "options": {}}, organize(COST_ORDER)]
+    panel["title"] = "${costTitle}"
     panel["description"] = "${costHelp}"
+    panel["fieldConfig"]["defaults"]["noValue"] = "—"
     return panel
 
 
@@ -761,16 +761,30 @@ def help_selector(ledger, legacy):
             f': {json.dumps(legacy, ensure_ascii=False)}}}')
 
 
-def help_variable(name, ledger, legacy):
+def health_text_variable(name, selector, definition):
     query = target("health", "costSource", [("text", "text", "string")], "variable")
-    query["root_selector"] = help_selector(ledger, legacy)
+    query["root_selector"] = selector
     return {"type": "query", "name": name, "label": name, "datasource": DS,
             "query": {"queryType": "infinity", "infinityQuery": query, "query": "", "refId": "variable"},
-            "definition": f"{name}: help text for the serving cost model",
+            "definition": definition,
             # Hidden, kept out of the URL (kiosk links), re-read with the
             # board so a rollback switches the text on the next refresh.
             "hide": 2, "skipUrlSync": True, "refresh": 2, "includeAll": False, "multi": False,
             "sort": 0, "regex": "", "options": [], "current": {}}
+
+
+def help_variable(name, ledger, legacy):
+    return health_text_variable(name, help_selector(ledger, legacy), f"{name}: help text for the serving cost model")
+
+
+def cost_title_variable():
+    # A chart with no fields cannot display a field's noValue setting.
+    # The health response always provides a title row for the empty chart.
+    variable = health_text_variable("costTitle", "frames.variableMarginSource",
+                                    "Cost vs revenue title from the ledger status")
+    variable["query"]["infinityQuery"]["columns"][0]["selector"] = "costTitle"
+    variable["current"] = {"text": "Cost vs revenue", "value": "Cost vs revenue"}
+    return variable
 
 
 def disconnect_after(days):
@@ -878,7 +892,7 @@ def build_wall_board():
         assert y == WALL_H, (name, y)  # every column fills the TV exactly, no scroll
     return _board("omi-tv-v2", "Omi TV · v3", panels,
                   "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.",
-                  [help_variable(name, *texts) for name, texts in help_texts().items()])
+                  [cost_title_variable(), *[help_variable(name, *texts) for name, texts in help_texts().items()]])
 
 
 def build_funnel_board():

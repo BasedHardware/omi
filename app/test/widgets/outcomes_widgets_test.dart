@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,7 +18,6 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/action_items/widgets/goal_form_sheet.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversations/widgets/goals_widget.dart';
-import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/pages/episodes/finished_capture_page.dart';
 import 'package:omi/pages/home/firmware_mixin.dart';
 import 'package:omi/pages/home/firmware_update.dart';
@@ -142,7 +142,7 @@ void main() {
       required manufacturerName,
       serialNumber,
     }) async =>
-        answer ? {'version': '3.0.0', 'min_version': '1.0.0', 'draft': false} : null;
+        answer ? http.Response('{"version": "3.0.0", "min_version": "1.0.0", "draft": false}', 200) : null;
     addTearDown(() => debugLatestFirmwareLookup = null);
     final device = BtDevice(
       id: 'd',
@@ -171,6 +171,81 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets('D1: a CV1 check that finds nothing newer says newest supported, without Try Again', (tester) async {
+    debugLatestFirmwareLookup = ({
+      required deviceModelNumber,
+      required firmwareRevision,
+      required hardwareRevision,
+      required manufacturerName,
+      serialNumber,
+    }) async =>
+        http.Response('{"detail": "No suitable firmware update found for your device version."}', 404);
+    addTearDown(() => debugLatestFirmwareLookup = null);
+    final device = BtDevice(
+      id: 'd',
+      name: 'Omi',
+      type: DeviceType.omi,
+      rssi: -40,
+      modelNumber: 'Omi CV 1',
+      firmwareRevision: '3.0.21',
+      hardwareRevision: '1',
+      manufacturerName: 'Based Hardware',
+    );
+    await tester.pumpWidget(_app(
+      FirmwareUpdate(device: device),
+      providers: [ChangeNotifierProvider<DeviceProvider>.value(value: _Device())],
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your device is already on its newest supported firmware version'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('Your device is already on its newest supported firmware version')).style?.color,
+      OmiColors.textPrimary,
+      reason: 'the main result meets 4.5:1 contrast',
+    );
+    expect(find.text('Your device is up to date'), findsNothing);
+    expect(find.byKey(const Key('firmware_check_failed')), findsNothing);
+    expect(find.text('Try Again'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  for (final model in ['Omi DevKit 2', 'Friend DevKit 1', 'OMI Glass']) {
+    testWidgets('D1: $model keeps the failed check with Try Again when nothing newer is found', (tester) async {
+      debugLatestFirmwareLookup = ({
+        required deviceModelNumber,
+        required firmwareRevision,
+        required hardwareRevision,
+        required manufacturerName,
+        serialNumber,
+      }) async =>
+          http.Response('{"detail": "No suitable firmware update found for your device version."}', 404);
+      addTearDown(() => debugLatestFirmwareLookup = null);
+      final device = BtDevice(
+        id: 'd',
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+        modelNumber: model,
+        firmwareRevision: '3.0.21',
+        hardwareRevision: '1',
+        manufacturerName: 'Based Hardware',
+      );
+      await tester.pumpWidget(_app(
+        FirmwareUpdate(device: device),
+        providers: [ChangeNotifierProvider<DeviceProvider>.value(value: _Device())],
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('firmware_check_failed')), findsOneWidget);
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(find.text('Your device is up to date'), findsNothing);
+      expect(find.text('Your device is already on its newest supported firmware version'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+  }
 
   testWidgets('G2: a goal save that fails keeps the sheet open with what was typed', (tester) async {
     var ok = false;
@@ -330,20 +405,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(signedOut, 1);
-  });
-
-  testWidgets('C2: the record button with the mic blocked offers Open Settings', (tester) async {
-    await tester.pumpWidget(_app(Scaffold(
-      body: Builder(
-        builder: (context) => TextButton(onPressed: () => showMicBlocked(context), child: const Text('record')),
-      ),
-    )));
-    await tester.tap(find.text('record'));
-    await tester.pump();
-    expect(find.text('Allow the microphone to record.'), findsOneWidget);
-    expect(find.text('Open Settings'), findsOneWidget);
-    expect(find.textContaining('Something went wrong'), findsNothing);
-    await tester.pump(const Duration(seconds: 9));
   });
 
   testWidgets('C6: the processing page ends on its first read when the recording was discarded', (tester) async {

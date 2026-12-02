@@ -58,13 +58,19 @@ class ProfileConversationInput:
             raise ConversationEffectSourceChanged('profile conversation input changed')
 
 
-def _read_current_conversation(transaction, client, uid: str, conversation_id: str):
+def require_conversation_not_tombstoned(transaction, client, uid: str, conversation_id: str) -> None:
     user = client.collection('users').document(uid)
     tombstone = user.collection(TOMBSTONES).document(conversation_id).get(transaction=transaction)
     if tombstone.exists:
         raise ConversationEffectSourceChanged('conversation effect source unavailable')
+
+
+def _read_current_conversation(transaction, client, uid: str, conversation_id: str):
+    require_conversation_not_tombstoned(transaction, client, uid, conversation_id)
     snapshot = (
-        user.collection('conversations')
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
         .document(conversation_id)
         .get(transaction=transaction, field_paths=_SOURCE_FIELDS)
     )

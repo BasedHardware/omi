@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
@@ -276,6 +277,126 @@ void main() {
       expect(sent, greaterThanOrEqualTo(before.millisecondsSinceEpoch / 1000 - 0.001));
       expect(sent, lessThanOrEqualTo(after.millisecondsSinceEpoch / 1000 + 0.001));
     }
+  });
+
+  test('end_checkpoint: a lost End request retries its original ID and lane', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final requests = <ApiRequest>[];
+    final provider = _provider(
+      actions: _RecordingActions(),
+      finalizeGate: Completer<void>()..complete(),
+      processRequestSender: (request) async {
+        requests.add(request);
+        return requests.length == 2 ? null : http.Response('', 404);
+      },
+    );
+    addTearDown(provider.dispose);
+
+    ReliabilityExperiments.overrideForTesting(const {});
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.single.headers.containsKey(endIdHeader), isFalse, reason: 'off: no checkpoint');
+
+    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    final checkpointed = requests.last.headers;
+    expect(checkpointed[endIdHeader], isNotEmpty);
+    expect(checkpointed[endLaneHeader], 'none', reason: 'no socket and no batch lane carried audio');
+    expect(checkpointed.containsKey(endedAtHeader), isTrue, reason: 'the checkpoint stamps the End time too');
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.last.headers[endIdHeader], checkpointed[endIdHeader]);
+    expect(requests.last.headers[endedAtHeader], checkpointed[endedAtHeader]);
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.last.headers[endIdHeader], isNot(checkpointed[endIdHeader]));
+  });
+
+  test('a different conversation window gets a fresh checkpoint after a lost End', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final requests = <ApiRequest>[];
+    final provider = _provider(
+      actions: _RecordingActions(),
+      finalizeGate: Completer<void>()..complete(),
+      processRequestSender: (request) async {
+        requests.add(request);
+        return null;
+      },
+    );
+    addTearDown(provider.dispose);
+
+    for (final window in ['ending', 'successor']) {
+      await provider.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: window);
+      await _flushEventQueue();
+    }
+    expect(requests, hasLength(2));
+    expect(requests.first.headers[endIdHeader], isNotEmpty);
+    expect(requests.last.headers[endIdHeader], isNot(requests.first.headers[endIdHeader]));
+  });
+
+  // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658, pendant, v3, an 84 minute conversation): End spun and
+  // nothing else happened. No End request reached the server; the phone's file queue had not finished.
+  test('end_open_conversation: an End leaves while the phone file queue is still held; off, it waits', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final previousWait = CaptureController.endDiskWait;
+    CaptureController.endDiskWait = const Duration(milliseconds: 20);
+    addTearDown(() => CaptureController.endDiskWait = previousWait);
+    final requests = <ApiRequest>[];
+    final held = Completer<void>();
+    final provider = _provider(
+      actions: _RecordingActions(),
+      finalizeGate: held,
+      processRequestSender: (request) async {
+        requests.add(request);
+        return http.Response('', 404);
+      },
+    );
+    addTearDown(provider.dispose);
+
+    ReliabilityExperiments.overrideForTesting(const {});
+    final waiting = provider.forceProcessingCurrentConversation(manualFinish: true);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(requests, isEmpty, reason: 'off: the request waits for the disk');
+    held.complete();
+    await waiting;
+    await _flushEventQueue();
+    expect(requests, hasLength(1));
+  });
+
+  test('end_open_conversation: an End whose file queue never answers still reaches the server', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final previousWait = CaptureController.endDiskWait;
+    CaptureController.endDiskWait = const Duration(milliseconds: 20);
+    addTearDown(() => CaptureController.endDiskWait = previousWait);
+    final requests = <ApiRequest>[];
+    final actions = _RecordingActions();
+    final provider = _provider(
+      actions: actions,
+      finalizeGate: Completer<void>(),
+      processRequestSender: (request) async {
+        requests.add(request);
+        return http.Response('', 404);
+      },
+    );
+    addTearDown(provider.dispose);
+
+    ReliabilityExperiments.overrideForTesting({'end_open_conversation'});
+    await provider.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: 'window-1');
+    await _flushEventQueue();
+
+    expect(requests, hasLength(1), reason: 'the End does not wait behind the held queue');
+    expect(requests.single.headers.containsKey(endedAtHeader), isTrue);
+    expect(actions.manualFinishRow, isNotNull);
   });
 
   test('adds the processing placeholder before finalizeCurrentSession completes', () async {
