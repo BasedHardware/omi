@@ -193,3 +193,16 @@ def test_release_and_ordinary_drain_have_one_winner():
             assert not release_idle()
         assert store.rows['allowance_holds', key]['held_count'] == 0
         assert bool(store.rows['jobs', 'old'].get('idle_backlog')) is idle_first
+
+
+def test_reparked_double_invalid_unit_keeps_its_first_billing_period():
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    held(store, 'bad', None)
+    assert store.run(lambda tx: scheduler.promote_backlog_in_transaction(tx, tx.get('jobs', 'bad'), NOW))
+    lease = scheduler.pull(NOW)[0]
+    assert scheduler.defer('bad', lease.token, NOW, held_reason='allowance_exhausted')
+    later = epoch('2027-01-02')
+    assert policy.promotion_reason(store.rows['jobs', 'bad'], later) == 'invalid_clocks'
+    assert store.run(lambda tx: scheduler.promote_backlog_in_transaction(tx, tx.get('jobs', 'bad'), later))
+    assert store.rows['jobs', 'bad']['idle_backlog']['period'] == '2026-11'

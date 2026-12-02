@@ -72,7 +72,7 @@ def park(tx, job: dict, now: float, *, at_intake: bool = False) -> bool:
     job.update(state=STATE, merge_pending=False, allowance_held_at=now)
     from utils.batch_pipeline.input_retention import invalid_staged_clock
 
-    if invalid_staged_clock(job):
+    if invalid_staged_clock(job) or (job.get('idle_backlog') or {}).get('invalid_clocks'):
         # Explicit discovery clock even when neither legacy age index contains the row.
         job['idle_clock_check_at'] = now
     if 'retry_started_at' in job:

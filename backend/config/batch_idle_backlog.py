@@ -32,6 +32,8 @@ def capture_period(capture_at: float) -> str:
 
 
 def trustworthy_capture(job, now):
+    if 'invalid_capture_at' in job:
+        return None  # A scheduling surrogate never becomes a capture clock on replay.
     value = job.get('capture_at')
     if type(value) not in (float, int) or not math.isfinite(value) or not 0 < value <= now:
         return None
@@ -41,6 +43,8 @@ def trustworthy_capture(job, now):
 def promotion_reason(job, now):
     from utils.batch_pipeline.input_retention import invalid_staged_clock, staged_enqueue
 
+    if (job.get('idle_backlog') or {}).get('invalid_clocks'):
+        return 'invalid_clocks'
     staged = staged_enqueue(job)
     capture = trustworthy_capture(job, now)
     if invalid_staged_clock(job):

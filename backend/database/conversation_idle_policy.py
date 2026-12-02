@@ -22,7 +22,10 @@ def idle_processing_policy(uid, conversation_id, *, claim_title):
 
     @firestore.transactional
     def read(tx):
-        row = ref.get(transaction=tx).to_dict() or {}
+        snapshot = ref.get(
+            field_paths=['idle_backlog', 'structured.title', 'structured.title_provenance', 'deleted'], transaction=tx
+        )
+        row = snapshot.to_dict() or {}
         marker = row.get('idle_backlog') or {}
         if row.get('deleted') or marker.get('conversation_id') != conversation_id:
             return None, False

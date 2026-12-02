@@ -1205,20 +1205,23 @@ class Scheduler:
     def release_backlog_in_transaction(tx, job, now, *, promote=False):
         if job.get('state') != allowance_hold.STATE:
             return False
+        marker = job.get('idle_backlog') or {}
         capture = batch_idle_backlog.trustworthy_capture(job, now)
         if capture is None:
             if not promote:
                 return False
             # Preserve the corrupt original for diagnosis; WorkItem requires a
             # finite clock. Mark receipt-clock geometry as untrusted for projection.
-            job['invalid_capture_at'] = job.get('capture_at')
-            job.update(capture_at=now, capture_time_trust='untrusted')
+            if batch_idle_backlog.promotion_reason(job, now) == 'invalid_clocks':
+                marker['invalid_clocks'] = True
+            if 'invalid_capture_at' not in job:
+                job['invalid_capture_at'] = job.get('capture_at')
+                job.update(capture_at=now, capture_time_trust='untrusted')
             period = batch_idle_backlog.capture_period(batch_idle_backlog.capture_cutoff(now + 600) - 1)
         elif capture < batch_idle_backlog.capture_cutoff(now):
             period = batch_idle_backlog.capture_period(capture)
         else:
             return False
-        marker = job.get('idle_backlog') or {}
         releases = marker.get('releases', 0)
         if releases >= 3 and not promote:
             return False
@@ -1232,7 +1235,7 @@ class Scheduler:
         job.setdefault('admitted_priority', job['priority'])
         job.update(
             priority=int(Priority.DEEP if promote else Priority.BACKLOG),
-            idle_backlog=dict(period=period, released_at=now, releases=releases + 1),
+            idle_backlog=dict(marker, period=marker.get('period', period), released_at=now, releases=releases + 1),
         )
         row['held_count'] -= 1
         row['active'] = row['held_count'] > 0

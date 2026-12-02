@@ -23,9 +23,14 @@ def promote_page(store, now, cursors, metrics):
         for field, limit in (('audio_staged_at', 18), ('enqueued_at', 18), ('idle_clock_check_at', 9), ('__name__', 5)):
             key = backlog, field
             cutoff = now if field == 'idle_clock_check_at' else now - PROMOTE_AGE
+            heads = []
+            if field in ('audio_staged_at', 'enqueued_at'):
+                # Keep the oldest indexed row visible while the repair cursor advances.
+                heads = candidates(store, backlog, field, now, None, 1)
+                limit -= 1
             rows = candidates(store, backlog, field, cutoff, cursors.get(key), limit)
-            scanned += len(rows)
-            for sid, _ in rows:
+            scanned += len(heads) + len(rows)
+            for sid, _ in (*heads, *rows):
                 if sid in seen:
                     continue
                 seen.add(sid)
@@ -36,10 +41,10 @@ def promote_page(store, now, cursors, metrics):
                         job.get('state') == 'ready' and job.get('priority') == 3 and job.get('idle_backlog')
                     ):
                         return None, 0.0
+                    age = max(0.0, now - (staged_enqueue(job) or now))
                     reason = promotion_reason(job, now)
                     if not reason:
-                        return None, 0.0
-                    age = now - (staged_enqueue(job) or now)
+                        return None, age
                     if reason == 'waiting_for_month':
                         return reason, age
                     return (reason if Scheduler.promote_backlog_in_transaction(tx, job, now) else None), age
