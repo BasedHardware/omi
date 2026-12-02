@@ -1,9 +1,11 @@
 """Atomic, content-free custody transfer for absorbed sync conversations."""
 
+from datetime import datetime
 from typing import Any, Callable, TypeVar
 import uuid
 
 from google.cloud import firestore
+from google.cloud.firestore_v1.document import DocumentReference
 
 from config.record_latency import record_notes_eager_enabled
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
@@ -41,6 +43,7 @@ def mutate_with_privacy_fence(
     stale: GateResultT,
     blocked: GateResultT,
     client: Any = None,
+    committed_version: list[tuple[DocumentReference, datetime]] | None = None,
 ) -> ResultT | GateResultT:
     """Apply the row update in the same transaction that authorizes it."""
     from utils.enrichment import age_gate, outbox
@@ -89,8 +92,16 @@ def mutate_with_privacy_fence(
             transaction.update(ref, updated)
         return result
 
+    def apply(transaction):
+        result = discard(transaction)
+        # The only staged write is to this row. A committed claim can reuse
+        # its exact update time when it releases the lease.
+        if committed_version is not None and transaction.write_results:
+            committed_version.append((ref, transaction.write_results[0].update_time))
+        return result
+
     return run_with_transaction_contention_retry(
-        lambda: client.transaction(max_attempts=1), discard, operation_name='enrichment_custody_discard', max_attempts=3
+        lambda: client.transaction(max_attempts=1), apply, operation_name='enrichment_custody_discard', max_attempts=3
     )
 
 

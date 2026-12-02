@@ -17,6 +17,7 @@ Wakes (lead ruling 10-19): this implementation creates Cloud Tasks itself throug
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import re
 import uuid
@@ -25,6 +26,10 @@ from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 import dataclasses
 import functools
 import logging
+
+from google.api_core.exceptions import FailedPrecondition, NotFound
+from google.cloud import firestore
+from google.cloud.firestore_v1.document import DocumentReference
 
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
 from config.record_latency import record_notes_eager_enabled
@@ -101,13 +106,20 @@ def _outbox():
     return outbox
 
 
-def _claim(row: Mapping[str, Any], row_id: str) -> Claim:
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _VersionedClaim(Claim):
+    write_version: tuple[DocumentReference, datetime] = dataclasses.field(repr=False, compare=False)
+
+
+def _claim(
+    row: Mapping[str, Any], row_id: str, write_version: tuple[DocumentReference, datetime] | None = None
+) -> Claim:
     fields = (
         _PAYLOAD_FIELDS
         if record_notes_eager_enabled()
         else tuple(name for name in _PAYLOAD_FIELDS if name not in {'merge_hold', 'sync_hold_requested'})
     )
-    return Claim(
+    claim = Claim(
         kind=OutboxKind.ENRICHMENT,
         row_id=row_id,
         lease_token=row['owner'],
@@ -118,6 +130,9 @@ def _claim(row: Mapping[str, Any], row_id: str) -> Claim:
         payload={name: row.get(name) for name in fields},
         policy_id=row.get('policy_id'),
     )
+    if write_version is not None:
+        return _VersionedClaim(**vars(claim), write_version=write_version)
+    return claim
 
 
 # Consecutive superseded or revision-raced settlements of one row (bounded); reset by any processed settle.
@@ -402,6 +417,7 @@ class FirestoreEnrichmentOutbox:
         stamps: list[tuple[str, str]] = []
         expired_sources = []
         claim_owner = []
+        committed_version: list[tuple[DocumentReference, datetime]] = []
 
         def claim(old, load_created_at=None, source=None):
             expired_sources.clear()
@@ -472,6 +488,7 @@ class FirestoreEnrichmentOutbox:
                 stale=Outcome.STALE,
                 blocked=Outcome.DISCARDED,
                 client=self._bound_client,
+                committed_version=committed_version,
             )
             if isinstance(result, Outcome):
                 return result
@@ -490,7 +507,7 @@ class FirestoreEnrichmentOutbox:
         if outcome is Outcome.DEFERRED:
             self._rearmed(row)
             return outcome
-        return _claim(row, row_id)
+        return _claim(row, row_id, committed_version[0] if committed_version else None)
 
     def claim(self, n: int, lease_seconds: float, *, now: float) -> list[Claim]:
         """Pull: claim up to ``n`` due, unleased rows by their stored wake token.
@@ -693,6 +710,20 @@ class FirestoreEnrichmentOutbox:
         If a producer rotated the wake token under this lease, the queue retries the old (now stale) task and
         the new wake may already have been answered BUSY. Then re-arm under a fresh token and wake it.
         """
+
+        if isinstance(claim, _VersionedClaim) and claim.payload.get('sync_hold') and reason == 'callback_pending':
+            ref, version = claim.write_version
+            if ref == self._client().collection(_outbox().COLLECTION).document(claim.row_id):
+                try:
+                    ref.update(
+                        {'lease_until': 0, 'owner': None, 'summary_seen_by': firestore.DELETE_FIELD},
+                        option=firestore.LastUpdateOption(version),
+                    )
+                    return True
+                except (FailedPrecondition, NotFound):
+                    # A heartbeat, producer rotation, or deletion changed the row.
+                    # Resolve custody through the ordinary lease-token CAS.
+                    pass
 
         observed: dict[str, int] = {}
 

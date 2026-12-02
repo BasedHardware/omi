@@ -583,6 +583,52 @@ def test_verified_go_hold_settles_or_parks_without_callback(outbox, monkeypatch,
         assert latest is None
 
 
+@pytest.mark.parametrize('row_change', ['none', 'rotated', 'deleted'])
+def test_retry_release_reuses_claim_write_version(outbox, monkeypatch, row_change):
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    from database.outbox import Claim
+
+    client, uid, tasks = outbox
+    reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
+    key = reprocess.key(uid, 'c')
+    ref = client.collection(reprocess.COLLECTION).document(key)
+    original = ref.get().to_dict()
+    store = FirestoreEnrichmentOutbox(client)
+    due = original['due_at']
+    claim = store.claim_key(key, original['task_token'], 120, now=due)
+    assert isinstance(claim, Claim)
+    tasks.clear()
+    if row_change == 'rotated':
+        ref.update({'task_token': 'a' * 32, 'version': 5})
+    elif row_change == 'deleted':
+        ref.delete()
+
+    reads = []
+    get = DocumentReference.get
+
+    def count_get(document, *args, **kwargs):
+        if document.path == ref.path:
+            reads.append(document.path)
+        return get(document, *args, **kwargs)
+
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
+    assert store.release(claim, 'callback_pending', now=due) is (row_change != 'deleted')
+    assert len(reads) == int(row_change != 'none')
+    latest = get(ref).to_dict()
+    if row_change == 'deleted':
+        assert latest is None
+    else:
+        assert latest['owner'] is None and latest['lease_until'] == 0
+        if row_change == 'rotated':
+            assert latest['version'] == 5
+            assert latest['task_token'] not in (claim.wake_token, 'a' * 32)
+            assert tasks[0]['payload']['task_token'] == latest['task_token']
+        else:
+            assert latest['task_token'] == claim.wake_token
+            assert not tasks
+
+
 @pytest.mark.parametrize('change', ['none', 'clock', 'revision', 'account_deletion', 'tombstone'])
 def test_go_hold_transfer_reuses_versioned_source(outbox, monkeypatch, change):
     from google.cloud.firestore_v1.document import DocumentReference
