@@ -55,7 +55,7 @@ final _reachedDevice = throwsA(predicate((e) => '$e'.contains('Service manager i
 void main() {
   group('SDCardWalSyncImpl.deleteWal', () {
     SDCardWalSyncImpl sync({List<Wal>? wals}) => SDCardWalSyncImpl(_Listener())
-      ..testDevice = _device
+      ..testDevice = _device.copyWith(firmwareRevision: '3.0.16')
       ..testWals = wals ?? [_sdWal()];
 
     test('leaves the device alone when a phone recording is deleted', () async {

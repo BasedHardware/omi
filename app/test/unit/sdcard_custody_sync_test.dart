@@ -187,7 +187,7 @@ void main() {
       [3],
       [6]
     ]) {
-      test('$firmware rejection $ack fails immediately and cannot retry until reconnect', () async {
+      test('$firmware rejection $ack fails immediately and waits for an explicit retry or reconnect', () async {
         final wal = makeWal(totalBytes: 80);
         final local = _FakeLocalSync();
         final card = _FakeSdCard(packets: [ack]);
@@ -210,7 +210,13 @@ void main() {
 
         await expectLater(sync.syncAll().timeout(const Duration(seconds: 1)), rejected);
         await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 1)), rejected);
-        expect(card.writes, hasLength(1), reason: 'no retry on the same connection');
+        expect(card.writes, hasLength(1), reason: 'automatic retry sends no new command');
+
+        sync.prepareManualRetry();
+        await expectLater(sync.syncAll().timeout(const Duration(seconds: 1)), rejected);
+        expect(card.writes, hasLength(2), reason: 'manual retry sends a fresh read');
+        expect(wal.status, WalStatus.miss);
+        expect(card.cleared, isFalse);
 
         sync.setDevice(null);
         sync.testDevice = BtDevice(
@@ -222,7 +228,7 @@ void main() {
         );
         sync.testWals = [wal];
         await expectLater(sync.syncWal(wal: wal).timeout(const Duration(seconds: 1)), rejected);
-        expect(card.writes, hasLength(2), reason: 'disconnect clears the rejection latch');
+        expect(card.writes, hasLength(3), reason: 'disconnect clears the rejection latch');
       });
     }
   }
@@ -283,14 +289,47 @@ void main() {
     });
   }
 
-  test('ring firmware rejects direct legacy start and read without consulting the device', () async {
+  for (final firmware in ['3.0.17', '3.0.18', '3.0.19', '3.0.20', 'Unknown', '3.0.bad']) {
+    test('$firmware cannot list, read or delete from the legacy SD reader', () async {
+      final wal = makeWal(totalBytes: 80);
+      final card = _FakeSdCard(packets: []);
+      final sync = syncWith(_FakeLocalSync(), card, wal, firmware: firmware);
+      await sync.start();
+      expect(await sync.getMissingWals(), isEmpty);
+      await expectLater(sync.syncWal(wal: wal), throwsStateError);
+      await sync.deleteWal(wal);
+      expect(card.writes, isEmpty);
+    });
+  }
+
+  test('explicit retry transfers and clears audio when the device accepts the fresh read', () async {
     final wal = makeWal(totalBytes: 80);
-    final card = _FakeSdCard(packets: []);
-    final sync = syncWith(_FakeLocalSync(), card, wal, firmware: '3.0.21');
-    await sync.start();
-    expect(await sync.getMissingWals(), isEmpty);
-    await expectLater(sync.syncWal(wal: wal), throwsStateError);
-    expect(card.writes, isEmpty);
+    final local = _FakeLocalSync();
+    final card = _FakeSdCard(packets: [
+      [6]
+    ]);
+    final sync = syncWith(local, card, wal);
+
+    await expectLater(sync.syncAll(), throwsStateError);
+    expect(sync.hasReadRejection, isTrue);
+    expect(card.cleared, isFalse);
+
+    card.packets
+      ..clear()
+      ..addAll([
+        _legacyPacket(10),
+        [100]
+      ]);
+    sync.prepareManualRetry();
+    await sync.syncAll();
+    expect(sync.hasReadRejection, isFalse);
+    expect(card.writes, [
+      [1, 0, 0],
+      [1, 0, 0],
+      [1, 1, 0]
+    ]);
+    expect(wal.status, WalStatus.synced);
+    expect(local.added, hasLength(1));
   });
 
   test('admission is consulted before any chunk file is written; refusal writes nothing and keeps the card', () async {
@@ -367,7 +406,7 @@ void main() {
         [100],
       ],
     );
-    final sync = syncWith(local, card, wal, firmware: '3.0.17');
+    final sync = syncWith(local, card, wal, firmware: '3.0.16');
 
     await expectLater(sync.syncWal(wal: wal), throwsA(anything));
 
@@ -407,7 +446,7 @@ void main() {
     wal.timerStart = 1111;
     final local = _FakeLocalSync();
     final card = _FakeSdCard(packets: packets);
-    final sync = syncWith(local, card, wal, firmware: '3.0.17');
+    final sync = syncWith(local, card, wal, firmware: '3.0.16');
 
     await sync.syncWal(wal: wal);
 
@@ -433,7 +472,7 @@ void main() {
     wal.timerStart = 1111;
     final local = _FakeLocalSync();
     final card = _FakeSdCard(packets: packets);
-    final sync = syncWith(local, card, wal, firmware: '3.0.17');
+    final sync = syncWith(local, card, wal, firmware: '3.0.16');
 
     await sync.syncWal(wal: wal);
 
@@ -457,7 +496,7 @@ void main() {
     wal.timerStart = 1111;
     final local = _FakeLocalSync();
     final card = _FakeSdCard(packets: packets);
-    final sync = syncWith(local, card, wal, firmware: '3.0.17');
+    final sync = syncWith(local, card, wal, firmware: '3.0.16');
 
     await sync.syncWal(wal: wal);
 

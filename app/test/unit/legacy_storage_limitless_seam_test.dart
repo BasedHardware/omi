@@ -261,9 +261,12 @@ void main() {
   }
 
   WalSyncs walSyncsWith(_FakeLocalSync local, _FakeStorageDevice card, List<Wal> wals) {
-    final syncs = WalSyncs(_Listener());
+    final syncs = WalSyncs(_Listener())
+      ..setDevice(
+        BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40),
+        firmwareVersion: '3.0.18',
+      );
     syncs.storage
-      ..testDevice = BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40)
       ..testConnection = card
       ..testWals = wals
       ..setLocalSync(local);
