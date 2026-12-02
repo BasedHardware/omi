@@ -775,7 +775,20 @@ def pending_memory(uid, *, firestore_client=None, include_claimed=False):
     their retryable outcome goes back to Cloud Tasks.
     """
     client = firestore_client or store.get_firestore_client()
-    query = store.user_conversations(client, uid).where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+    query = (
+        store.user_conversations(client, uid)
+        .where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+        .select(
+            (
+                'v3_memory_claim_until',
+                'v3_process_pending',
+                'v3_memory_hash',
+                'v3_memory_attempts',
+                ENGINE_FIELD,
+                EPOCH_FIELD,
+            )
+        )
+    )
     now = datetime.now(timezone.utc)
     owed = []
     page = query
