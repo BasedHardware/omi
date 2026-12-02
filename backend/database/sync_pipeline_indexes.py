@@ -78,7 +78,7 @@ _BATCH_CONTROL_INDEXES = tuple(
         ),
     )
     for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev')
-    for priority in (0, 1, 2)
+    for priority in (0, 1, 2, 3)
     for pool in ('batch', 'live')
 )
 

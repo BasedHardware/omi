@@ -118,7 +118,7 @@ from models.shared import StatusResponse
 
 from utils.conversations.projection_payload import (
     client_processing_mutation,
-    sanitize_untrusted_provenance_field,
+    projection_provenance_for_log as _projection_provenance_for_log,
 )
 from utils.conversations.process_conversation import (
     AppUsageAttribution,
@@ -382,7 +382,17 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
         return current
 
     try:
-        reacquired = lifecycle_service.reacquire_deferred_processing(uid, conversation_id, admitted_at)
+        from database.conversation_idle_policy import idle_open_available
+
+        idle_first = idle_open_available(conversation, conversation_id)
+        if idle_first:
+            from database.conversation_finalization_jobs import reacquire_deferred_processing
+
+            reacquired = reacquire_deferred_processing(
+                uid, conversation_id, admitted_at=admitted_at, idle_first_open=True
+            )
+        else:
+            reacquired = lifecycle_service.reacquire_deferred_processing(uid, conversation_id, admitted_at)
     except Exception as e:
         logger.error(f"lazy enrich reacquire failed uid={uid} conv={conversation_id}: {e}")
         # A reacquire that RAISED is a broken dependency, not a lost fence.
@@ -415,6 +425,7 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
                     conv_obj,
                     app_usage_attribution=AppUsageAttribution.NON_USER_REPROCESS,
                     trigger=ProcessingTrigger.FIRST_OPEN,
+                    **({'idle_first_open_at': admitted_at} if idle_first else {}),
                 )
             # The enrichment itself succeeded here; count it now so a receipt
             # publish failure below is not misattributed to enrichment and does
@@ -491,34 +502,6 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
     conversation['deferred'] = False
     submission_accepted.set_result(True)
     return conversation
-
-
-# Provenance is untrusted client input. Bound it before it reaches a log
-# record so a newline / C0 control / oversized token cannot forge a second line.
-def _projection_provenance_for_log(raw: Any) -> tuple[Any, Any, Any]:
-    """Pull provenance for logs. Never raises; never returns body text."""
-    try:
-        if raw is None or isinstance(raw, (str, bytes, list, tuple, int, float, bool)):
-            return None, None, None
-        if isinstance(raw, dict):
-            provenance = raw.get('provenance')
-        else:
-            provenance = getattr(raw, 'provenance', None)
-        if provenance is None or isinstance(provenance, (str, bytes, list, tuple, int, float, bool)):
-            return None, None, None
-        if isinstance(provenance, dict):
-            return (
-                sanitize_untrusted_provenance_field(provenance.get('model_id')),
-                sanitize_untrusted_provenance_field(provenance.get('runtime')),
-                sanitize_untrusted_provenance_field(provenance.get('device_class')),
-            )
-        return (
-            sanitize_untrusted_provenance_field(getattr(provenance, 'model_id', None)),
-            sanitize_untrusted_provenance_field(getattr(provenance, 'runtime', None)),
-            sanitize_untrusted_provenance_field(getattr(provenance, 'device_class', None)),
-        )
-    except Exception:
-        return None, None, None
 
 
 def _log_client_projection_rejected(reason: str, raw: Any) -> None:

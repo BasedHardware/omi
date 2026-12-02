@@ -2656,3 +2656,19 @@ def test_meeting_receipt_refuses_foreign_owner(marked_row):
         _now(),
     ) == {'status': 'fenced'}
     assert transaction.updates == transaction.sets == []
+
+
+def test_idle_first_open_receipt_is_bound_to_the_stored_row_and_once_only():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=None, conversation_id='idle')
+    row = dict(status='completed', deferred=True, idle_backlog=marker)
+    assert jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == now
+    for bad in [
+        {},
+        {**marker, 'opened_at': now},
+        {**marker, 'conversation_id': 'donor'},
+        {**marker, 'mode': 'title_emoji'},
+    ]:
+        assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', {**row, 'idle_backlog': bad}), now, True)

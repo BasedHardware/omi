@@ -295,3 +295,15 @@ must not merge before the bounded exit for `allowance_held` staged input
 (#26512: age alert at 51 days and a reasoned dead-letter before deletion) and
 its `retention_contract.json` hold declaration. Watch
 `omi_batch_allowance_held_units`; it is expected to grow between rollovers.
+
+## Idle processing of closed capture months
+
+Enable the rollover hold from #26951 and install the priority-3 control and staging-age indexes before starting the backend. The backend owns admission, projection, first-open policy and the release leader. Roll workers after the backend. Release requires Pipeline design approval and the Firestore cost owner's authorization for the rollover stock.
+
+After ten minutes of UTC rollover skew protection, the leader can move 25 held units per owner to BACKLOG when fresh plus recent demand is below 64, deep demand is below 32 and BACKLOG depth is below 5,000. A pull with spare capacity can start at most eight idle leases after the ordinary queues have been checked. A flight of BACKLOG leases uses the deep-flight timer.
+
+The usage ledger attributes idle speech to its capture month. The previous closed UTC month is the fallback when both capture and staging clocks are invalid. The retention promotion counter records that case with reason `invalid_clocks`. An invalid staging clock with a valid current-month capture stays held and is counted. The independent retention guard checks every ten minutes.
+
+The default LLM mode is `title_emoji_full_on_open`. Change `BATCH_IDLE_BACKLOG_LLM_MODE` to `deterministic`, `title_emoji`, or `full` for newly created projections. Existing projections retain their mode. Set `BATCH_IDLE_BACKLOG_OPEN_EXEMPT=off` to restore the ordinary funding check at first open.
+
+Set `BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED=off` on backend and workers to stop release and idle pulls. Promotion continues unless `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`. Before reverting the code, disable both switches, allow outstanding leases to settle and run `python scripts/batch_idle_backlog_repark.py --stage prod` from the backend. For the pre-deploy day-45 count, use `--day45-census held` and `--day45-census backlog`. Sum the reason counts over pages, resuming each leg with `--after` until `next_after` is null. The read-only census costs up to two job reads per returned row and the result describes the scan window. The default prints a bounded ready-page count and the pre-December held count. With operator approval, repeat with `--apply` until the ring is empty.
