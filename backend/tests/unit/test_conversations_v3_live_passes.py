@@ -2234,6 +2234,11 @@ def test_pendant_canary_hash_is_secret_backed_for_writer_and_builder():
 
     builder = manifest['cloud_run']['services']['backend-sync']['secrets'][canary_key]
     assert builder == {'secret': canary_key, 'version': 'latest'}
+    for writer in ('backend-integration', 'backend-projection-pump'):
+        assert manifest['cloud_run']['services'][writer]['secrets'][canary_key] == {
+            'secret': canary_key,
+            'version': 'latest',
+        }
 
     chart = yaml.safe_load(
         (root / 'charts/backend-listen/prod_omi_backend_listen_values.yaml').read_text()
