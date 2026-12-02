@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-people-voice-setup.png",
+      "platform": "mobile-android",
+      "description": "People: the voice setup card with cloud audio off; 2 of 3 steps done and Turn On for the open step.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-people-voice-ready.png",
+      "platform": "mobile-android",
+      "description": "People after the last step is turned on: the card folds to one line counting voices Omi recognizes.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-android-person-voice-blocked.png",
+      "platform": "mobile-android",
+      "description": "A person's Voice section when cloud audio is off: the real reason and the button that fixes it.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-android-tag-outcome-cloud-off.png",
+      "platform": "mobile-android",
+      "description": "After tagging a speaker with cloud audio off: the card says cloud audio is off instead of 'Voice saving is off'.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-android-tag-outcome-no-audio.png",
+      "platform": "mobile-android",
+      "description": "After tagging with every setting on but no saved audio for that conversation: says so, offers no switch.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-android-teach-voice-end-and-teach.png",
+      "platform": "mobile-android",
+      "description": "Teach Omi your voice while an Omi conversation is recording: End Conversation and Teach, Skip stays.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-android-people-select.png",
+      "platform": "mobile-android",
+      "description": "People: Select goes straight into selection (here after Select All; pinned people are skipped).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-android-summary-update-button.png",
+      "platform": "mobile-android",
+      "description": "After tagging, when the automatic summary refresh did not go through: Update summary with new names as a button.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

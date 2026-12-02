@@ -66,6 +66,7 @@ Future<void> _pumpTranscript(
   ServerConversation conversation, {
   SpeakerTagOutcomeController? outcome,
   Map<String, bool>? voice,
+  bool summaryRefreshFails = false,
 }) async {
   final people = await a.tester.runAsync(_people);
   await a.pump(
@@ -79,7 +80,8 @@ Future<void> _pumpTranscript(
         create: (_) => ConversationDetailProvider(
           assignSpeaker: (_, __, {isUser, personId, speakerId}) async => true,
           rejectSpeaker: (_, __, ___, {personId, segmentIds}) async => ApiSuccess(conversation),
-          reprocess: conversationReprocess((_, {appId, requireSpeakerReceipt = false}) async => conversation),
+          reprocess: conversationReprocess(
+              (_, {appId, requireSpeakerReceipt = false}) async => summaryRefreshFails ? null : conversation),
           fetchConversation: (_) async => conversation,
         )..selectedDate = conversationLocalDayKey(conversation.createdAt),
       ),
@@ -214,6 +216,22 @@ final speakerLabelScenarios = <AuditScenario>[
       await a.tap(find.byKey(const Key('speaker_tag_outcome_review')));
       await a.shot('Tap Review: one answer per earlier conversation', step: 'review');
       outcome.dismiss();
+    },
+  ),
+  AuditScenario(
+    id: 'speaker-labels-summary-update',
+    title: 'After tagging: Update summary with new names',
+    page: 'lib/pages/conversation_detail/widgets/speaker_summary_action.dart (SpeakerSummaryAction)',
+    state: 'An unnamed speaker tagged as Maya; the automatic summary refresh did not go through, so the '
+        'summary update is offered as a button',
+    run: (a) async {
+      await _pumpTranscript(a, _unnamedConversation('summary'), summaryRefreshFails: true);
+      await _tagFirstSpeakerAsMaya(a);
+      await a.tester.pump(const Duration(seconds: 5));
+      await a.settle();
+      expect(find.byKey(const ValueKey('speaker-summary-refresh')), findsOneWidget);
+      await _scrollToTop(a);
+      await a.shot('The summary update is a button above the transcript');
     },
   ),
   AuditScenario(

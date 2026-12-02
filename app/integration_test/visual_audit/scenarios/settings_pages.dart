@@ -200,10 +200,8 @@ final settingsPagesScenarios = <AuditScenario>[
       expect(find.byKey(const Key('people_clean_up_banner')), findsOneWidget);
       await a.shot('Open People');
       await a.tap(find.byKey(const Key('people_select')));
-      await a.shot('Tap Select: plain selection or Clean Up', step: 'select-menu');
-      await a.tap(find.text('Select People'));
       await a.tap(find.byKey(const Key('people_select_all')));
-      await a.shot('Select People, then Select All (pinned people are skipped)', step: 'select');
+      await a.shot('Select, then Select All (pinned people are skipped)', step: 'select');
     },
   ),
   AuditScenario(
@@ -392,8 +390,8 @@ final settingsPagesScenarios = <AuditScenario>[
     id: 'settings-voice-profile-recording',
     title: 'Teach Omi your voice, another recording already running',
     page: 'lib/pages/voice_profile/voice_profile_page.dart (VoiceProfilePage)',
-    state: 'Opened from the Home card while a recording (for example a meeting) is running; the page '
-        'does not start',
+    state: 'Opened from the Home card while an Omi conversation (for example a meeting) is running; the '
+        'page does not start until the reader ends it',
     run: (a) async {
       await a.pump(
         VoiceProfilePage(
@@ -403,7 +401,7 @@ final settingsPagesScenarios = <AuditScenario>[
         ),
         scaffold: false,
       );
-      await a.shot('Says to finish the running recording first; no Continue, only Skip and back');
+      await a.shot('Offers to end and save the running conversation, then teach; Skip and back stay');
     },
   ),
   AuditScenario(

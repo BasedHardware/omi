@@ -118,10 +118,19 @@ class _Capture extends CaptureProvider {
   @override
   Future<void> restoreBatchModeAfterOnboarding() async => calls.add('restoreBatch');
 
+  /// End clears the conversation the way the real close does once the audio is handed over.
+  bool endClears = false;
+
   @override
   Future<void> forceProcessingCurrentConversation(
-          {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async =>
-      calls.add('forceProcessing');
+      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async {
+    calls.add(manualFinish ? 'forceProcessing(manual)' : 'forceProcessing');
+    if (endClears) {
+      segments = [];
+      conversationStartedAt = null;
+    }
+  }
+
   @override
   Future<void> pauseCapture() async => calls.add('pauseCapture');
   @override
@@ -163,6 +172,37 @@ void main() {
       expect(await _openAndLeave(capture, expectDevice: true), ActivationStart.busy);
       _expectUntouched(capture);
       expect(capture.segments, hasLength(1), reason: 'the conversation is not closed or cleared');
+    });
+  });
+
+  group('End Conversation and Teach', () {
+    test('ends a running Omi conversation the way End does, then the page can listen', () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true)..endClears = true;
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.busy);
+      expect(page.canEndRecordingInProgress, isTrue);
+      expect(await page.endRecordingInProgress(), isTrue);
+      expect(capture.calls, ['forceProcessing(manual)']);
+      expect(await page.start(), ActivationStart.listening);
+      await page.cancel();
+    });
+
+    test('gives up when the conversation does not let go', () async {
+      final saved = PipelineActivationCapture.endTimeout;
+      PipelineActivationCapture.endTimeout = const Duration(milliseconds: 300);
+      addTearDown(() => PipelineActivationCapture.endTimeout = saved);
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true);
+      final page = _page(capture, expectDevice: true);
+      expect(await page.endRecordingInProgress(), isFalse);
+      expect(capture.segments, hasLength(1));
+    });
+
+    test('a phone recording is not ended from here', () async {
+      final capture = _Capture(state: RecordingState.record, heard: true)..endClears = true;
+      final page = _page(capture);
+      expect(page.canEndRecordingInProgress, isFalse);
+      expect(await page.endRecordingInProgress(), isFalse);
+      expect(capture.calls, isEmpty);
     });
   });
 

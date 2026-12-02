@@ -203,6 +203,31 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
 
   bool _startTracked = false;
 
+  /// The running recording that blocks the page, when the reader can end it from here.
+  EndsRecordingInProgress? get _endable {
+    final Object capture = _capture;
+    return capture is EndsRecordingInProgress && capture.canEndRecordingInProgress ? capture : null;
+  }
+
+  bool _ending = false;
+
+  /// "End Conversation and Teach": the running recording is saved as any ended conversation is, then
+  /// the page listens.
+  Future<void> _endAndTeach() async {
+    final endable = _endable;
+    if (_ending || _left || endable == null) return;
+    OmiHaptics.selection();
+    setState(() => _ending = true);
+    final ended = await endable.endRecordingInProgress();
+    if (!mounted || _left) return;
+    setState(() => _ending = false);
+    if (!ended) {
+      OmiFeedback.error(context, context.l10n.voiceProfileCouldNotEnd);
+      return;
+    }
+    await _start();
+  }
+
   Future<void> _allowMicrophone() async {
     OmiHaptics.selection();
     final status = await Permission.microphone.request();
@@ -280,8 +305,12 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         else if (_phase == _Phase.failed)
           _Notice(text: l10n.firstMemoryCouldNotStart)
         else if (_phase == _Phase.busy)
-          // Another recording is running (it may be a meeting): nothing here touches it.
-          _Notice(key: const Key('voice_profile_recording_in_progress'), text: l10n.voiceProfileRecordingInProgress)
+          // Another recording is running (it may be a meeting): nothing here touches it unless the
+          // reader ends it.
+          _Notice(
+            key: const Key('voice_profile_recording_in_progress'),
+            text: _endable != null ? l10n.voiceProfileEndToTeach : l10n.voiceProfileRecordingInProgress,
+          )
         else
           // Shown from the first moment, so the reader sees Omi is hearing them before words come back.
           _LiveTranscript(
@@ -309,8 +338,18 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             expand: true,
             onPressed: _connectDevice,
           )
-        // Another recording blocks the page: nothing to continue to, only Skip (and back).
-        else if (_phase != _Phase.busy)
+        // Another recording blocks the page: end it here and teach, or Skip (and back).
+        else if (_phase == _Phase.busy)
+          _endable == null
+              ? const SizedBox.shrink()
+              : OmiButton(
+                  key: const Key('voice_profile_end_and_teach'),
+                  label: l10n.voiceProfileEndAndTeach,
+                  expand: true,
+                  isLoading: _ending,
+                  onPressed: _endAndTeach,
+                )
+        else
           ListenableBuilder(
             // The server's words count, not the phone's own (display only): they are the sample's words.
             listenable: Listenable.merge([_capture.heardText, if (_voiceGoal != null) _voiceGoal!]),

@@ -13,8 +13,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/extensions/functions.dart';
 
-/// People: the shared [PeopleList] with the management chrome — Select (plain selection or Clean
-/// Up), Add, the Clean Up banner — under the voice setup card, and the voice settings at the end.
+/// People: the shared [PeopleList] with the management chrome — Select, Add, the Clean Up banner —
+/// under the voice setup card, and the voice settings at the end.
 class UserPeoplePage extends StatefulWidget {
   const UserPeoplePage({super.key});
 
@@ -42,31 +42,6 @@ class _UserPeoplePageState extends State<UserPeoplePage> {
   }
 
   void _openCleanUp() => routeToPage(context, const PeopleCleanUpPage());
-
-  void _showSelectMenu(PeopleProvider provider) {
-    final l10n = context.l10n;
-    final unsure = provider.cleanUpCandidates.length;
-    showOmiRowMenu(
-      context,
-      title: l10n.selectOption,
-      actions: [
-        OmiMenuAction(
-          icon: Icons.check_circle_outline,
-          label: l10n.selectPeople,
-          onSelected: () {
-            OmiHaptics.light();
-            provider.beginSelection();
-          },
-        ),
-        if (unsure > 0)
-          OmiMenuAction(
-            icon: Icons.people_outline,
-            label: '${l10n.cleanUpEllipsis} · ${l10n.cleanUpUnsureCount(unsure)}',
-            onSelected: _openCleanUp,
-          ),
-      ],
-    );
-  }
 
   void _clearQuery() {
     _search.clear();
@@ -128,7 +103,10 @@ class _UserPeoplePageState extends State<UserPeoplePage> {
                 key: const Key('people_select'),
                 size: OmiButtonSize.compact,
                 label: l10n.selectOption,
-                onPressed: () => _showSelectMenu(provider),
+                onPressed: () {
+                  OmiHaptics.light();
+                  provider.beginSelection();
+                },
               ),
             OmiIconButton(
               icon: const Icon(Icons.add),

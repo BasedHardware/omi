@@ -344,7 +344,7 @@ Future<void> primeNetworkImages(WidgetTester tester, Iterable<String> urls) asyn
 
 /// The voice step's capture (first run and the voice profile page) "hearing" what a scenario
 /// says, with no audio or network.
-class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress {
+class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
   AuditVoiceCapture({required this.device, this.startResult = ActivationStart.listening});
 
   final bool device;
@@ -374,4 +374,8 @@ class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress {
       ActivationResult(transcript: _live.value);
   @override
   Future<void> cancel() async {}
+  @override
+  bool get canEndRecordingInProgress => startResult == ActivationStart.busy;
+  @override
+  Future<bool> endRecordingInProgress() async => false;
 }

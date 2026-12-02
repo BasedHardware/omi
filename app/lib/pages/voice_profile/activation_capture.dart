@@ -105,7 +105,19 @@ abstract class VoiceSampleProgress {
   ValueListenable<double> get voiceProgress;
 }
 
-class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress {
+/// A capture that can end the recording that made [ActivationCapture.start] return
+/// [ActivationStart.busy], so the voice page can listen after it ("End Conversation and Teach").
+abstract class EndsRecordingInProgress {
+  /// Whether the running recording is one this page can end (an Omi conversation). A phone or
+  /// system-audio recording keeps its own controls.
+  bool get canEndRecordingInProgress;
+
+  /// Ends and saves the running recording, the same close as End or a pendant double-tap. True once
+  /// nothing is running any more, so [ActivationCapture.start] can listen.
+  Future<bool> endRecordingInProgress();
+}
+
+class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
   PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false})
       : this.withProviders(
           context.read<CaptureProvider>(),
@@ -396,6 +408,35 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   }
 
   bool get _isDeviceRecording => _capture.recordingState == RecordingState.deviceRecord;
+
+  /// How long [endRecordingInProgress] waits for the capture to let go of the ended conversation.
+  @visibleForTesting
+  static Duration endTimeout = const Duration(seconds: 10);
+
+  @override
+  bool get canEndRecordingInProgress => switch (_capture.recordingState) {
+        RecordingState.deviceRecord || RecordingState.stop || RecordingState.initialising => true,
+        _ => false,
+      };
+
+  @override
+  Future<bool> endRecordingInProgress() async {
+    if (!recordingInProgress(_capture)) return true;
+    if (!canEndRecordingInProgress) return false;
+    try {
+      await _capture.forceProcessingCurrentConversation(manualFinish: true);
+    } catch (e) {
+      Logger.debug('Activation capture could not end the running recording: $e');
+      return false;
+    }
+    // The close clears the conversation once the audio on disk is handed over (seconds).
+    final deadline = DateTime.now().add(endTimeout);
+    while (recordingInProgress(_capture)) {
+      if (_cancelled || DateTime.now().isAfter(deadline)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    return !_cancelled;
+  }
 
   /// A standalone page found a recording the reader is running.
   bool get _busy => standalone && recordingInProgress(_capture);
