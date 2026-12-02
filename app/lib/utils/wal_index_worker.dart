@@ -102,6 +102,11 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
   final (path, seedPath, events, beforeWrite) = args;
   final requests = ReceivePort();
   final rows = <int, Map<String, dynamic>>{};
+  // Each save rewrites the whole index; re-encode only rows that changed.
+  final encodedRows = <int, String>{};
+  // The main index as this worker last wrote it. Unchanged since then, it is
+  // already known to parse, so the backup copy can skip re-decoding it.
+  FileStat? written;
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
   if (seedPath != null) {
@@ -124,8 +129,10 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
     // Keep admitted state on write failure: a later retry overwrites these same
     // tokens. No failed delta may silently vanish from a subsequent save.
     rows.addAll(changed);
+    changed.keys.forEach(encodedRows.remove);
     for (final token in removed) {
       rows.remove(token);
+      encodedRows.remove(token);
     }
     try {
       if (beforeWrite != null) {
@@ -138,7 +145,8 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       // copying also stay on this isolate, including first save after restart.
       try {
         if (await file.exists()) {
-          jsonDecode(await file.readAsString());
+          final current = written;
+          if (current == null || !_sameStat(current, await file.stat())) jsonDecode(await file.readAsString());
           final tmp = File('${backup.path}.tmp');
           await file.copy(tmp.path);
           await tmp.rename(backup.path);
@@ -152,17 +160,28 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       // Tokens retain admission order; map insertion order would reorder ties
       // after restart and change the upload queue's stable tie-breaker.
       final orderedTokens = rows.keys.toList()..sort();
-      final content = jsonEncode({
-        'version': 1,
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-        'wals': [for (final token in orderedTokens) rows[token]],
-      });
+      // Byte-identical to jsonEncode({'version': 1, 'timestamp': ..., 'wals': [...]}).
+      final wals = [for (final token in orderedTokens) encodedRows[token] ??= jsonEncode(rows[token])];
+      final content = '{"version":1,"timestamp":${DateTime.now().millisecondsSinceEpoch},"wals":[${wals.join(',')}]}';
       final tmp = File('$path.tmp');
+      written = null;
       await tmp.writeAsString(content, flush: true);
       await tmp.rename(path);
+      try {
+        written = await file.stat();
+      } on FileSystemException {
+        written = null;
+      }
       events.send((id, null));
     } catch (error) {
       events.send((id, error.toString()));
     }
   }
 }
+
+bool _sameStat(FileStat before, FileStat after) =>
+    before.type == FileSystemEntityType.file &&
+    before.type == after.type &&
+    before.size == after.size &&
+    before.modified == after.modified &&
+    before.changed == after.changed;

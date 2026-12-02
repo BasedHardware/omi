@@ -277,11 +277,22 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     if (!isActive && !phoneFirstActive) return null;
     final known = _provenance[conversationId];
     if (known != null) return known;
-    for (final row in SharedPreferencesUtil().cachedConversations) {
-      if (row.id == conversationId) return OnDeviceProvenance.fromConversation(row);
+    // Every Home row asks during build; decode the cached list once per change, not once per row.
+    final prefs = SharedPreferencesUtil();
+    final revision = prefs.cachedConversationsRevision;
+    if (_cachedProvenance == null || revision != _cachedProvenanceRevision) {
+      final byId = <String, OnDeviceProvenance?>{};
+      for (final row in prefs.cachedConversations) {
+        byId.putIfAbsent(row.id, () => OnDeviceProvenance.fromConversation(row));
+      }
+      _cachedProvenance = byId;
+      _cachedProvenanceRevision = revision;
     }
-    return null;
+    return _cachedProvenance![conversationId];
   }
+
+  Object? _cachedProvenanceRevision;
+  Map<String, OnDeviceProvenance?>? _cachedProvenance;
 
   /// Called by the on-device pipeline when it finishes a conversation.
   void recordProvenance(String conversationId, OnDeviceProvenance provenance) {

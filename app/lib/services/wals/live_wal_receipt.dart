@@ -439,10 +439,6 @@ class LiveWalReceipt {
           !await backupFile.exists()) {
         return false;
       }
-      final main = await _readIndexBindings(primaryFile);
-      final backup = await _readIndexBindings(backupFile);
-      if (main.isEmpty || backup.isEmpty) return false;
-
       final cursor = await _readRetirementCursor(pending);
       final after = cursor.after;
       final candidates = SplayTreeMap<String, ({File file, String name})>();
@@ -464,6 +460,11 @@ class LiveWalReceipt {
         await _writeRetirementCursor(pending, after: null, wrapping: false);
         return false;
       }
+      // Decode both whole indexes only when a receipt could retire: with no
+      // pending receipt, the cursor bookkeeping above needs neither index.
+      final main = await _readIndexBindings(primaryFile);
+      final backup = await _readIndexBindings(backupFile);
+      if (main.isEmpty || backup.isEmpty) return false;
       var backupFlushed = false;
       for (final candidate in page) {
         final entry = candidate.value.file;

@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
 
 /// A recoverable append journal in the EXISTING WAL wire format. All captured
 /// frames, including silence, are written before routing can suppress live send.
@@ -120,13 +121,28 @@ class MobileBatchBuffer {
     return count;
   }
 
+  /// Re-runs on every authorization, so the budget follows files the uploader
+  /// has since deleted. [directory] is Documents itself, which holds every WAL:
+  /// one listing, on a background isolate, so a large backlog never stalls frames.
   Future<void> initialize() async {
     await directory.create(recursive: true);
-    _files = directory.listSync().whereType<File>().where((f) => _isRetainedBatchAudio(f.path)).length;
-    _bytes = directory.listSync().whereType<File>().where((f) => _isRetainedBatchAudio(f.path)).fold<int>(
-          0,
-          (sum, f) => sum + f.lengthSync(),
-        );
+    final path = directory.path;
+    final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
+        size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
+    _files = usage.files;
+    _bytes = usage.bytes;
+  }
+
+  static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
+    var files = 0, bytes = 0;
+    // omi-perf-allow: sync-file-io -- Runs only inside offUiIsolate, never on the UI isolate.
+    for (final entry in Directory(path).listSync()) {
+      if (entry is! File || !_isRetainedBatchAudio(entry.path)) continue;
+      files++;
+      // omi-perf-allow: sync-file-io -- Runs only inside offUiIsolate, never on the UI isolate.
+      bytes += entry.lengthSync();
+    }
+    return (files: files, bytes: bytes);
   }
 
   /// Synchronous ownership boundary: true means these bytes belong ONLY to
@@ -326,7 +342,7 @@ class MobileBatchBuffer {
       _isBatchAudio(path) || (path.endsWith('.torn') && _isBatchAudio(path.substring(0, path.length - 5)));
 
   static bool _isBatchAudio(String path) =>
-      path.split('/').last.startsWith('audio_omimobilebatch') && path.endsWith('.bin');
+      path.endsWith('.bin') && path.startsWith('audio_omimobilebatch', path.lastIndexOf('/') + 1);
 
   /// Recover only unindexed journals. Never resurrect a completed/indexed WAL
   /// or cross ownership: the existing loader subsequently partitions by uid.
