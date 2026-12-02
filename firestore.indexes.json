@@ -7907,6 +7907,12 @@
       ]
     },
     {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "keyed_notes_result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
       "collectionGroup": "sync_backfill_pending",
       "fieldPath": "payload",
       "ttl": false,

@@ -88,6 +88,7 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
         # SCA-4388 also changes explicit-template empty handling in a hashed module.
         'notes-11': '23551a2f2a3e03f5cb27bb7dd77abbde446b65b00923b0edd2b0c848389db45f',
+        'notes-12': 'a5d271c4b094c9038f5f0e38cda41709bbea6ea4adaa607a78d1dda44a5fce59',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

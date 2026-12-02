@@ -101,6 +101,7 @@ from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import l1_admission
+from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum
@@ -810,14 +811,15 @@ def _get_structured_steps(
                 **notes_agent_inputs(main_conv, desktop_capture),
             )
             require_request_budget()
-            if async_notes:
-                structured = yield from llm_input_dedupe.notes_steps(
-                    uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
-                )
-            else:
-                structured = llm_input_dedupe.notes(
-                    uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
-                )
+            with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
+                if async_notes:
+                    structured = yield from llm_input_dedupe.notes_steps(
+                        uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
+                    )
+                else:
+                    structured = llm_input_dedupe.notes(
+                        uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
+                    )
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
