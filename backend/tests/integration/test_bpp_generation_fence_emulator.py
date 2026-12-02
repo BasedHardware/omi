@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, tmp_path):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host:
         pytest.skip('explicit loopback Firestore emulator required')
@@ -28,7 +28,12 @@ def world(monkeypatch):
     from google.cloud.firestore_v1.types import CommitRequest
     from database import _client, batch_pipeline_privacy as privacy, batch_privacy_write_fence as fence
     from database import conversations, users, recording_sessions, fsr_read_cache
+    from utils.batch_pipeline import record_wal_erasure
+    from utils.other.local_storage import LocalStorageClient
     import fakeredis
+
+    wal_storage = LocalStorageClient(tmp_path / 'wal-storage')
+    monkeypatch.setattr(record_wal_erasure, 'create_storage_client', lambda: wal_storage)
 
     client = firestore.Client(project='demo-wq26', credentials=AnonymousCredentials())
     uid = 'wq26-' + uuid4().hex
