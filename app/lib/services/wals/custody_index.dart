@@ -1,5 +1,8 @@
 import 'wal.dart';
 
+// Compact, read-only projection of the durable WAL index for pendant custody proofs: only the
+// fields `_validateIndexedWal` reads, keyed by file name. Built once per WalFileManager.indexRevision
+// (or published by the index worker for exactly the bytes it wrote); never used to mutate the index.
 abstract interface class CustodyIndexRow {
   factory CustodyIndexRow.project(Wal wal) = _ProjectedRow;
   WalStatus get status;

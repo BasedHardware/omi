@@ -1,5 +1,8 @@
 part of 'pendant_ring_custody.dart';
 
+// Custody proof validation against the durable WAL index. Proofs read the shared, revision-fenced
+// CustodyIndex instead of re-decoding wals.json per proof; a proof that overlaps an index write fails
+// closed. OMI_CUSTODY_INDEX_LOOKUP_ENABLED=false restores the per-call index load.
 const _lookupEnabled = bool.fromEnvironment('OMI_CUSTODY_INDEX_LOOKUP_ENABLED', defaultValue: true);
 @visibleForTesting
 bool? custodyLookupOverride;
