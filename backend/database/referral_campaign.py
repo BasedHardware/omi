@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from google.cloud import firestore
 
@@ -20,6 +20,7 @@ from config.summary_guarantee import first_week_enabled
 from database.users import (
     FIRST_WEEK_PENDING_PAID_START_FIELD,
     FIRST_WEEK_TRIALING_FIELD,
+    StripeGraceWriteOutcome,
     first_week_trialing_patch,
     paid_since_patch,
     pending_paid_start_patch,
@@ -368,7 +369,14 @@ def claim_months(uid: str, *, client=None, policy=None, now=None) -> tuple[dict,
 
 
 def write_commercial_subscription(
-    uid: str, subscription: dict, *, client=None, policy=None, now=None, paid_since_context: dict | None = None
+    uid: str,
+    subscription: dict,
+    *,
+    client=None,
+    policy=None,
+    now=None,
+    paid_since_context: dict | None = None,
+    guard: Callable[[Any, Any], StripeGraceWriteOutcome | None] | None = None,
 ):
     """Serialize billing installation with claims and preserve paid-overlap promo time."""
     client = _client(client)
@@ -381,6 +389,8 @@ def write_commercial_subscription(
     @firestore.transactional
     def apply(transaction):
         user = _data(user_ref, transaction)
+        if guard is not None and (refusal := guard(transaction, user.get('subscription'))) is not None:
+            return refusal
         state = _data(state_ref, transaction)
         grant = user.get(GRANT_FIELD)
         requeued = requeue_grant_for_paid_period(grant, subscription, now=now)
@@ -414,7 +424,7 @@ def write_commercial_subscription(
         transaction.update(user_ref, patch)
         if requeued is not None and requeued != grant:
             transaction.set(state_ref, {**state, 'grant': requeued})
-        return requeued
+        return 'applied' if guard is not None else requeued
 
     with writing('subscription_cache', uid):
         return run_transactional(client, apply, transient=True)
