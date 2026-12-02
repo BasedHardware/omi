@@ -1,4 +1,7 @@
-"""Keep the historical 4/16 retune witnesses separate from the live 12/12 bounds."""
+"""Keep the historical 4/16 retune witnesses separate from the production 12/24 bounds.
+
+The ceiling of 24 is a target until applied: it follows the node pool maximum.
+"""
 
 import importlib.util
 from pathlib import Path
@@ -23,10 +26,11 @@ def test_historical_volume_capacity_retains_the_retune_witness():
 def test_current_volume_capacity_stays_cool_and_at_the_audited_floor():
     result = FRONTIER.stats(FRONTIER.series, FRONTIER.cfg)
     # #25842 raised the live floor to six; the weekday-peak floor of 2026-12-01 raised it to
-    # twelve, the on-demand pool's maximum, and the ceiling of 2026-12-01 (David) matches that
-    # pool maximum. At this fixture's volume the fleet never leaves it.
+    # twelve. The ceiling is 24 (a target of 2026-12-01 that follows the pool maximum,
+    # superseding David's 12 of the same day). With the ceiling at 12 the two results below
+    # could not fail; with 24 they show that this fixture's volume never asks for a 13th worker.
     assert FRONTIER.cfg['min_replicas'] == 12
-    assert FRONTIER.cfg['max_replicas'] == 12
+    assert FRONTIER.cfg['max_replicas'] == 24
     assert result['mean'] == 12
     assert result['max'] == 12
     assert result['hot'] == 0
@@ -36,8 +40,8 @@ def test_current_volume_capacity_stays_cool_and_at_the_audited_floor():
 def test_historical_full_volume_sensitivity_retains_the_leads_hot_minute_budget():
     # A synthetic 3.7x fleet-total model, not full-volume qualification. At cap16
     # even the prior 32/0.5 shape has hot minutes; never call this zero-hot safe.
-    # This is the historical 4/16 retune witness. Full-volume capacity at
-    # the live 12/12 bounds needs a separate assessment.
+    # This is the historical 4/16 retune witness. The production 12/24 bounds
+    # have their own model reading below; neither is full-volume qualification.
     result = FRONTIER.stats(FRONTIER.full, HISTORICAL_CFG)
     assert result['mean'] == pytest.approx(11.46, abs=0.01)
     assert result['max'] == 16
@@ -49,3 +53,28 @@ def test_historical_full_volume_step_has_bounded_wait_and_catch_up():
     worst, caught = FRONTIER.r._step_load(HISTORICAL_CFG['ready_target'], 10, HISTORICAL_CFG, base=4.05, high=12)
     assert worst <= 10
     assert caught is not None and caught <= 25
+
+
+def test_full_volume_model_with_a_ceiling_of_24_uses_the_room_above_twelve():
+    # The same synthetic 3.7x model at the production floor with the ceiling of 24 (pinned
+    # here, so a ceiling rollback in the values leaves this reading in place). A fleet capped
+    # at 12 has ten hot minutes; with room to 24 the model peaks at 18 workers and has none.
+    # The model adds two workers a minute and they serve at once. Production L4 nodes arrived
+    # at about one an hour while the fleet was short (16-30 Nov 2026), so this shows what the
+    # ceiling permits, not what a real peak gets, and it is not full-volume qualification.
+    capped_cfg = dict(FRONTIER.cfg, max_replicas=12)
+    ceiling_cfg = dict(FRONTIER.cfg, max_replicas=24)
+    capped = FRONTIER.stats(FRONTIER.full, capped_cfg)
+    assert capped['max'] == 12
+    assert capped['hot'] == 10
+    result = FRONTIER.stats(FRONTIER.full, ceiling_cfg)
+    assert result['mean'] == pytest.approx(14.64, abs=0.01)
+    assert result['max'] == 18
+    assert result['hot'] == 0
+    assert result['floor']
+    # The 4.05 -> 12 chain s/s step that a fleet held at 12 never catches up with (12 workers
+    # serve 11.16) is caught in 12 minutes here, under the model's five-minute provisioning.
+    assert FRONTIER.r._step_load(capped_cfg['ready_target'], 10, capped_cfg, base=4.05, high=12)[1] is None
+    worst, caught = FRONTIER.r._step_load(ceiling_cfg['ready_target'], 10, ceiling_cfg, base=4.05, high=12)
+    assert worst <= 1
+    assert caught == 12
