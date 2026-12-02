@@ -683,7 +683,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max(omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"} and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} < 900)) or vector(0)",
+      "expression": "max(omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"})) or vector(0)",
       "file": "alerts/batch-privacy-erasure.json",
       "issues": [],
       "metrics": [
@@ -697,7 +697,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "((time() - max(omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"})) >= bool 900) or vector(1)",
+      "expression": "((time() - max((omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} > 0) and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"})) >= bool 900) or vector(1)",
       "file": "alerts/batch-privacy-erasure.json",
       "issues": [],
       "metrics": [
@@ -2792,7 +2792,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max(absent(up{job=\"cloud-run-application-metrics\"}) or (min(up{job=\"cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=\"cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
+      "expression": "max(absent(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) or (min(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
       "file": "alerts/scrape-health.json",
       "issues": [],
       "metrics": [],

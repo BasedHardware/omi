@@ -693,8 +693,8 @@ def test_tokenless_shadow_separates_fresh_and_outside_window_mismatches(monkeypa
     version = ('a' * 32, read_time.isoformat(), 0)
     decision = write_cache.Decision(read_time.timestamp(), version, 7)
     snapshot = SimpleNamespace(update_time=read_time + timedelta(seconds=1))
-    within = write_cache.TOKENLESS_SHADOW.labels('probe', 'changed_within_window')
-    outside = write_cache.TOKENLESS_SHADOW.labels('probe', 'mismatch_outside_window')
+    within = write_cache.tokenless_shadow_counter('probe', 'changed_within_window')
+    outside = write_cache.tokenless_shadow_counter('probe', 'mismatch_outside_window')
     before = within._value.get(), outside._value.get()
 
     monkeypatch.setattr(write_cache, 'time', SimpleNamespace(time=lambda: read_time.timestamp() + 5))

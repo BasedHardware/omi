@@ -136,6 +136,31 @@ void main() {
     await lane.pendingInitialization;
   }
 
+  test('a delayed close supplies the seal stamp before the publication callback', () async {
+    final sealed = <int?>[];
+    final recorder = MobileBatchBuffer(
+      directory: directory,
+      now: () => clock,
+      onSealed: (wal) => sealed.add(wal.sealedAtMs),
+      publish: (wal) async => published.add(wal),
+    );
+    expect(recorder.append([1], uid: 'owner', codec: BleAudioCodec.opus, now: clock), isTrue);
+    clock = clock.add(const Duration(minutes: 2));
+    await recorder.close();
+
+    final wal = published.single;
+    final stamp = clock.millisecondsSinceEpoch;
+    expect(stamp, greaterThan((wal.timerStart + wal.seconds) * 1000));
+    expect(sealed, [stamp]);
+    final index = wal.toJson();
+    final stamped = Wal.fromJson(index);
+    expect(stamped.sealedAtMs, stamp);
+    expect(Wal.fromJson({...index, 'sealed_at_ms': 'invalid'}).sealedAtMs, isNull);
+    final legacy = Wal.fromJson(index..remove('sealed_at_ms'));
+    expect(legacy.sealedAtMs, isNull);
+    expect(legacy.persistentFingerprint, isNot(stamped.persistentFingerprint));
+  });
+
   test('old servers and missing capability stay streaming', () async {
     final old = MessageServiceStatusEvent.fromJson({'type': 'service_status', 'status': 'ready'});
     lane.authorize(old.mobileStandardBatch);
@@ -238,6 +263,18 @@ void main() {
     expect(published.last.totalFrames, 1);
   });
 
+  test('a sealed prefix still awaiting publication prevents a batch checkpoint wait', () async {
+    await enable();
+    bool append() => buffer.append([1], uid: uid, codec: BleAudioCodec.opus, now: clock, recordingSessionId: 'capture');
+    expect(append(), true);
+    buffer.seal();
+    clock = clock.add(const Duration(seconds: 1));
+    expect(append(), true);
+    expect(lane.sealForEnd(endId: 'end', recordingId: 'capture'), false);
+    await buffer.pending;
+    expect(published, hasLength(2));
+  });
+
   test('a 15-second cap seals four files where the default seals one, losing no frame', () async {
     buffer.maxFileSeconds = MobileBatchFileCapGate.shortFileSeconds;
     await enable();
@@ -305,7 +342,7 @@ void main() {
 
   test('speech is reported with its capture time, and the two-second seal does not un-report it', () async {
     final heard = <(String?, DateTime)>[];
-    lane.onSpeech = (recording, at) => heard.add((recording, at));
+    lane.onSpeech = (recording, at, _) => heard.add((recording, at));
     lane.authorize(true);
     await lane.pendingInitialization;
     vad.value = 0.9;

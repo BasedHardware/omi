@@ -478,7 +478,7 @@ def test_title_call_never_uses_a_users_own_key(monkeypatch):
     byok.set_byok_keys({'openrouter': 'user-key', 'anthropic': 'user-key'})
     try:
         assert minimal_redrive.generate_title('uid-1', 'hello') == ('T', 'O.')
-        assert seen == [{}]  # Company gpt-5-nano lane only.
+        assert seen == [{}]  # Company gpt-6-luna lane only.
         assert byok.get_byok_keys() == {'openrouter': 'user-key', 'anthropic': 'user-key'}
     finally:
         byok.set_byok_keys({})

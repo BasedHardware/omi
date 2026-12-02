@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+
+import 'package:clock/clock.dart';
 
 import 'package:provider/provider.dart';
 
@@ -9,16 +10,20 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Recordings on their way to becoming conversations, opened from the device's Catching up
@@ -84,16 +89,24 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
       builder: (context, sync, child) {
         final p = widget.syncProvider ?? sync;
         final processing = context.watch<ConversationProvider?>()?.processingConversations ?? const [];
-        final nowSeconds = (widget.clock?.call() ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
-        final work = _PendingWork.collect(p, processing, store.pending, l, nowSeconds: nowSeconds);
+        final nowSeconds = (widget.clock?.call() ?? clock.now()).millisecondsSinceEpoch ~/ 1000;
+        final now = widget.clock?.call() ?? clock.now();
+        final localeName = OmiDateFormat.of(context).localeName;
+        final work = _PendingWork.collect(p, processing, store.pending, l,
+            nowSeconds: nowSeconds, heldStatus: (capturedAt) => heldRecordingStatus(l, localeName, capturedAt, now));
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
         // Recordings that failed or were refused recover without the user; they are not rows
         // here, but they keep the page from claiming everything is synced.
         final quiet = p.needsAttentionWalsCount > 0 || p.terminallyFailedWalsCount > 0;
         final refusals = p.refusalSummary;
+        final pipeline = p.pipelineStatus(online: online, nowSeconds: nowSeconds);
+        final cloudHeldDescribed = context.select<UsageProvider?, bool>((u) => u?.cloudHeldAudio != null);
+        // Held audio is not pending work (a kept recording waits for the phone, cloud-held audio may
+        // have no recording here), but its cards must show even when nothing else is on its way.
+        final heldAudio = cloudHeldDescribed || phoneKeptSeconds(p.allWals) > 0;
 
         final Widget body;
-        if (work.isEmpty && !quiet && stalled.isEmpty) {
+        if (work.isEmpty && !quiet && stalled.isEmpty && !heldAudio) {
           body = OmiEmptyState(icon: Icons.check_circle_outline, title: l.allRecordingsSynced);
         } else {
           final dates = dateFormat(context, widget.clock);
@@ -106,7 +119,11 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                 child: Text(
-                  online ? l.onTheWayUploadsByItself : l.onTheWayUploadsWhenOnline,
+                  pipeline.transferring
+                      ? l.onTheWayMovingFromOmi
+                      : online
+                          ? l.onTheWayUploadsByItself
+                          : l.onTheWayUploadsWhenOnline,
                   style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                 ),
               ),
@@ -129,14 +146,31 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 ]),
                 const SizedBox(height: OmiSpacing.lg),
               ],
-              // When and how, never what the user cannot do: held uploads process at the renewal,
-              // or now with a plan upgrade (ruling David 2026-11-27, SCA-5264).
-              if (work.allowanceHeldUntil > nowSeconds) ...[
+              // A server or account error is named as one; the audio waits safely on the phone.
+              if (pipeline.state == AudioPipelineState.notUploading) ...[
+                OmiSettingsGroup(children: [
+                  OmiSettingsRow(
+                    key: const Key('on_the_way_not_uploading'),
+                    title: l.uploadsNotGoingThrough,
+                    subtitle: l.uploadsSafeOnPhone(pipeline.phoneRecordings),
+                    onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
+                  ),
+                ]),
+                const SizedBox(height: OmiSpacing.lg),
+              ],
+              // Audio kept on this phone, and audio waiting in the cloud: where it is and what the
+              // reader can do (SCA-6157 C). Held cloud audio processes free after the minutes renew
+              // (contract v5).
+              const HeldAudioSection(padding: EdgeInsets.only(bottom: OmiSpacing.lg)),
+              // A server that does not describe its held audio yet: the uploads still say what
+              // happens to them, with the way out.
+              if (work.allowanceHeldUntil > nowSeconds && !cloudHeldDescribed) ...[
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
-                    title: l.onTheWayAllowanceHeldTitle(_heldDate(work.allowanceHeldUntil, l)),
-                    subtitle: l.onTheWayAllowanceHeldUpgrade,
+                    title: l.onTheWayCloudHeldTitle,
+                    subtitle:
+                        l.onTheWayCloudHeldSubtitle(heldFreeDateLabel(dates.localeName, heldFreeProcessingDate(now))),
                     onTap: () => openHeldAudioPlans(context),
                   ),
                 ]),
@@ -172,23 +206,6 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                       subtitle: l.deviceUploadsWaitingOnServerSubtitle,
                       onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
                     ),
-                  ],
-                ),
-              ],
-              if (work.checking.isNotEmpty) ...[
-                const SizedBox(height: OmiSpacing.lg),
-                _CheckingSection(
-                  key: const Key('on_the_way_checking'),
-                  summary: _totals(work.checking, l),
-                  days: [
-                    for (final day in _groupByDay(work.checking))
-                      (key: _dayKey(day.day), title: dates.dayHeader(day.day), subtitle: _totals(day.items, l)),
-                    if (work.checking.any((i) => i.start == null))
-                      (
-                        key: 'undated',
-                        title: l.onTheWayNoDate,
-                        subtitle: _totals(work.checking.where((i) => i.start == null).toList(), l),
-                      ),
                   ],
                 ),
               ],
@@ -265,15 +282,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
 }
 
 /// What On the Way lists, split by whether a trustworthy day exists.
-String _heldDate(int seconds, AppLocalizations l) {
-  // The guarded resolver: an app locale without intl date symbols degrades, never throws.
-  final parts = l.localeName.split(RegExp('[_-]'));
-  final locale = OmiDateFormat.resolveIntlLocale(Locale(parts.first, parts.length > 1 ? parts[1] : null));
-  return DateFormat.MMMd(locale).format(DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
-}
-
 class _PendingWork {
-  _PendingWork(this.dated, this.undated, [this.checking = const []]);
+  _PendingWork(this.dated, this.undated);
 
   /// The latest date by which allowance-held uploads will process, or 0 when none is held.
   int get allowanceHeldUntil =>
@@ -284,7 +294,7 @@ class _PendingWork {
   /// not a row.
   factory _PendingWork.collect(
       SyncProvider p, List<ServerConversation> processing, List<PendingWorkItem> serverWork, AppLocalizations l,
-      {required int nowSeconds}) {
+      {required int nowSeconds, required String Function(DateTime capturedAt) heldStatus}) {
     final processingIds = {for (final c in processing) c.id};
     final walRows = p.derivedWals.pendingWorkAt(nowSeconds: nowSeconds);
     // Stalled uploads are listed under Needs attention; their still-processing server
@@ -307,7 +317,6 @@ class _PendingWork {
     // Rows with no trustworthy time: server work the phone did not start, and recordings whose
     // device clock predates the plausibility floor.
     final undated = <_PendingItem>[];
-    final checking = <_PendingItem>[];
     for (final block in groupRecordingBlocks(pending, joinDeviceCopies: true)) {
       final _PendingItem item;
       if (block.state == WalSyncDisplayState.uploadRejected || SyncPendingWork.needsAttention(block.state)) {
@@ -317,16 +326,21 @@ class _PendingWork {
           step: 0,
         );
       } else if (block.wals.every((w) => w.status == WalStatus.uploaded)) {
-        // Parked behind the monthly allowance: say when it will process, not "Transcribing".
+        // Parked behind the monthly allowance: it waits for minutes, it is not "Transcribing".
         final heldUntil = block.wals.fold(0, (latest, w) => math.max(latest, w.allowanceHeldUntil));
         item = heldUntil > nowSeconds
             ? _PendingItem.block(block,
-                label: l.onTheWayDayProcessesOn(_heldDate(heldUntil, l)), step: 2, allowanceHeldUntil: heldUntil)
-            : _PendingItem.block(block, label: l.syncDetailsTranscribing, step: 2);
+                label: heldStatus(
+                    DateTime.fromMillisecondsSinceEpoch(block.representative.timerStart * 1000, isUtc: true)),
+                step: 2,
+                allowanceHeldUntil: heldUntil)
+            : _PendingItem.block(block,
+                // A hold that has ended is processing (contract §5), not yet transcribing.
+                label: heldUntil > 0 ? l.cloudHeldAudioProcessing : l.syncDetailsTranscribing,
+                step: 2);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
-        // Copies of a conversation the server already created: being checked, not queued behind
-        // the uploads that matter. They still upload; they are just not called "Next".
-        checking.add(_PendingItem.block(block, label: l.onTheWayCheckingTitle, step: 1));
+        // Backup copies of a conversation the server already has are not on their way to anything
+        // (ruling David 2026-11-29): only the Offline Sync inventory lists them. They still upload.
         continue;
       } else {
         item = _PendingItem.block(block, label: _syncingLabel(block, l), step: 1);
@@ -355,15 +369,11 @@ class _PendingWork {
               phase == SyncPhase.uploadingToCloud);
       undated.add(_PendingItem.status(label: SyncPendingWork.stageLabel(p, l), step: transferring ? 1 : 2));
     }
-    return _PendingWork(dated, undated, checking);
+    return _PendingWork(dated, undated);
   }
 
   final List<_PendingItem> dated;
   final List<_PendingItem> undated;
-
-  /// Copies of conversations the server already created, kept until it confirms nothing is
-  /// missing. Listed apart, collapsed, and never counted as Next or Queued.
-  final List<_PendingItem> checking;
 
   /// Recordings with audio behind them that have no trustworthy day.
   List<_PendingItem> get undatedRecordings => undated.where((i) => i.isRecording && !i.isServer).toList();
@@ -372,7 +382,7 @@ class _PendingWork {
   /// The stage line shown when a sync runs with no recording listed yet.
   _PendingItem? get status => undated.where((i) => !i.isRecording).firstOrNull;
 
-  bool get isEmpty => dated.isEmpty && undated.isEmpty && checking.isEmpty;
+  bool get isEmpty => dated.isEmpty && undated.isEmpty;
 
   static String _syncingLabel(RecordingBlock block, AppLocalizations l) {
     final onDevice = walIsOnDevice(block.representative);
@@ -535,61 +545,6 @@ class _DayRow extends StatelessWidget {
                       ])),
         ),
       ),
-    );
-  }
-}
-
-/// Copies of conversations the server already created, folded into one quiet row that opens to
-/// their days. They clear on their own once the server confirms nothing is missing, so they never
-/// read as a queue the user has to wait on.
-class _CheckingSection extends StatefulWidget {
-  const _CheckingSection({super.key, required this.summary, required this.days});
-
-  final String summary;
-  final List<({String key, String title, String subtitle})> days;
-
-  @override
-  State<_CheckingSection> createState() => _CheckingSectionState();
-}
-
-class _CheckingSectionState extends State<_CheckingSection> {
-  bool _open = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OmiSettingsGroup(
-          children: [
-            OmiSettingsRow(
-              key: const Key('on_the_way_checking_summary'),
-              title: l.onTheWayCheckingTitle,
-              subtitle: widget.summary,
-              showChevron: false,
-              trailing: Icon(_open ? Icons.expand_less : Icons.expand_more, color: OmiColors.textTertiary),
-              onTap: () => setState(() => _open = !_open),
-            ),
-            if (_open)
-              for (final day in widget.days)
-                _DayRow(
-                  key: Key('on_the_way_checking_day_${day.key}'),
-                  title: day.title,
-                  subtitle: day.subtitle,
-                  status: '',
-                ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
-          child: Text(
-            l.onTheWayCheckingFootnote,
-            key: const Key('on_the_way_checking_footnote'),
-            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-          ),
-        ),
-      ],
     );
   }
 }

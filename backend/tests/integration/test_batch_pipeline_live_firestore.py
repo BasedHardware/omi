@@ -102,7 +102,10 @@ def test_finalize_racing_projection_and_replay_preserve_one_visible_record(lane)
     'trigger,lease_mode,manual',
     [('client_finalize', 'off', True), ('client_finalize', 'serve', True), ('capture_end', 'off', False)],
 )
-def test_native_zero_preview_stop_wakes_v3_only_after_projection(lane, monkeypatch, trigger, lease_mode, manual):
+@pytest.mark.parametrize('silent', [False, True])
+def test_native_zero_preview_stop_wakes_v3_only_after_projection(
+    lane, monkeypatch, trigger, lease_mode, manual, silent
+):
     from config.record_audio import require_record_audio_barrier
     from database import conversation_finalization_jobs as jobs
     from utils.conversations.v3 import triggers
@@ -165,12 +168,20 @@ def test_native_zero_preview_stop_wakes_v3_only_after_projection(lane, monkeypat
     assert admitted.get('record_input_upload_revision') == (7 if lease_mode == 'serve' else None)
     assert admitted.get('v3_native_manual_input_revision') == (7 if manual else None)
     lease = lane.queue.pull(0)[0]
-    assert lane.queue.complete(WorkResult(item.segment_id, 'gs://synthetic/result#1'), lease.token, 1)
+    work = (
+        WorkResult(item.segment_id, 'gs://synthetic/result#1', 'silence')
+        if silent
+        else WorkResult(item.segment_id, 'gs://synthetic/result#1')
+    )
+    assert lane.queue.complete(work, lease.token, 1)
     lane.merge.commit_next(lane.uid, 2)
     result = lane.projector.project(item.segment_id)
     assert lane.projector.project(item.segment_id) == result
     projected = active_rows(lane)[0]
-    assert projected['transcript_segments'][-1]['text'].strip().endswith('project.')
+    if silent:
+        assert not projected.get('transcript_segments')
+    else:
+        assert projected['transcript_segments'][-1]['text'].strip().endswith('project.')
     assert bool(projected.get('v3_manual_end')) == manual
     if manual:
         assert projected['v3_pending'] is True
