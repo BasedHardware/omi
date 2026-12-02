@@ -121,15 +121,13 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
         return;
       }
       final snapshot = census;
-      // Framing results are stat-keyed and carry no ownership, so keep them even
-      // from an incomplete census; otherwise the next wake re-reads every file.
-      _orphanFrameCache = snapshot.frameCache;
       // Ownership proof is intentionally NOT required. Foreign/held references
       // reserve their own files; all accounts share the same reclaim age rule.
       if (!snapshot.complete || snapshot.summary['memory_snapshot_available'] != true || !preferences.complete) {
         result = 'incomplete_census';
         return;
       }
+      _orphanFrameCache = snapshot.frameCache;
       final candidates = <OrphanAudioFile>[];
       for (final file in snapshot.orphans) {
         final reason = !snapshot.isDocumentsFile(file) ? 'outside_documents' : file.reclaimSkipReason(_now());

@@ -122,24 +122,38 @@ class MobileBatchBuffer {
   }
 
   /// Re-runs on every authorization, so the budget follows files the uploader
-  /// has since deleted. [directory] is Documents itself, which holds every WAL:
-  /// one listing, on a background isolate, so a large backlog never stalls frames.
+  /// has since deleted. [directory] is Documents itself, which holds every WAL.
+  /// The first scan stays synchronous: the lane's readiness (and so whether
+  /// account-switch preservation can write here) must not wait on a worker.
+  /// Later scans run on a background isolate, where a large backlog cannot stall
+  /// frames, and apply only if no append raced them; the next scan catches up.
   Future<void> initialize() async {
     await directory.create(recursive: true);
     final path = directory.path;
+    if (!_scanned) {
+      final usage = _retainedBatchAudioUsage(path);
+      _files = usage.files;
+      _bytes = usage.bytes;
+      _scanned = true;
+      return;
+    }
+    final (files, bytes) = (_files, _bytes);
     final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
         size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
+    if (_files != files || _bytes != bytes) return;
     _files = usage.files;
     _bytes = usage.bytes;
   }
 
+  bool _scanned = false;
+
   static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
     var files = 0, bytes = 0;
-    // omi-perf-allow: sync-file-io -- Runs only inside offUiIsolate, never on the UI isolate.
+    // omi-perf-allow: sync-file-io -- Once per buffer inline (readiness contract); every re-scan runs in offUiIsolate.
     for (final entry in Directory(path).listSync()) {
       if (entry is! File || !_isRetainedBatchAudio(entry.path)) continue;
       files++;
-      // omi-perf-allow: sync-file-io -- Runs only inside offUiIsolate, never on the UI isolate.
+      // omi-perf-allow: sync-file-io -- Same scan; only matching batch files are measured.
       bytes += entry.lengthSync();
     }
     return (files: files, bytes: bytes);

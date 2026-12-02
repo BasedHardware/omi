@@ -451,6 +451,15 @@ class LiveWalReceipt {
 
       final hasMore = candidates.length > _maxEntries;
       final page = candidates.entries.take(_maxEntries).toList();
+      // An idle cursor with nothing pending needs neither index. Every other
+      // path reads both first, so unusable indexes still leave the cursor as is.
+      if (page.isEmpty && after == null && !cursor.wrapping) {
+        await _writeRetirementCursor(pending, after: null, wrapping: false);
+        return false;
+      }
+      final main = await _readIndexBindings(primaryFile);
+      final backup = await _readIndexBindings(backupFile);
+      if (main.isEmpty || backup.isEmpty) return false;
       if (page.isEmpty) {
         if (cursor.wrapping) {
           await _writeRetirementCursor(pending, after: null, wrapping: false);
@@ -460,11 +469,6 @@ class LiveWalReceipt {
         await _writeRetirementCursor(pending, after: null, wrapping: false);
         return false;
       }
-      // Decode both whole indexes only when a receipt could retire: with no
-      // pending receipt, the cursor bookkeeping above needs neither index.
-      final main = await _readIndexBindings(primaryFile);
-      final backup = await _readIndexBindings(backupFile);
-      if (main.isEmpty || backup.isEmpty) return false;
       var backupFlushed = false;
       for (final candidate in page) {
         final entry = candidate.value.file;

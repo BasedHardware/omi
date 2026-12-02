@@ -104,9 +104,9 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
   final rows = <int, Map<String, dynamic>>{};
   // Each save rewrites the whole index; re-encode only rows that changed.
   final encodedRows = <int, String>{};
-  // The main index as this worker last wrote it. Unchanged since then, it is
-  // already known to parse, so the backup copy can skip re-decoding it.
-  FileStat? written;
+  // The exact bytes this worker last wrote as the main index (jsonEncode output,
+  // so valid JSON). A main that still holds them needs no re-decode before backup.
+  String? written;
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
   if (seedPath != null) {
@@ -145,8 +145,8 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       // copying also stay on this isolate, including first save after restart.
       try {
         if (await file.exists()) {
-          final current = written;
-          if (current == null || !_sameStat(current, await file.stat())) jsonDecode(await file.readAsString());
+          final current = await file.readAsString();
+          if (current != written) jsonDecode(current);
           final tmp = File('${backup.path}.tmp');
           await file.copy(tmp.path);
           await tmp.rename(backup.path);
@@ -167,21 +167,10 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       written = null;
       await tmp.writeAsString(content, flush: true);
       await tmp.rename(path);
-      try {
-        written = await file.stat();
-      } on FileSystemException {
-        written = null;
-      }
+      written = content;
       events.send((id, null));
     } catch (error) {
       events.send((id, error.toString()));
     }
   }
 }
-
-bool _sameStat(FileStat before, FileStat after) =>
-    before.type == FileSystemEntityType.file &&
-    before.type == after.type &&
-    before.size == after.size &&
-    before.modified == after.modified &&
-    before.changed == after.changed;

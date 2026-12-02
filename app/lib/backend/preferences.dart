@@ -1255,15 +1255,22 @@ class SharedPreferencesUtil {
 
   int get conversationCacheSession => _conversationCacheReadSession;
 
-  /// Equal (`==`) between two reads only if [cachedConversations] would decode the same rows:
-  /// every write stores a new list object, and the counters cover deletes, clear and init.
-  Object get cachedConversationsRevision => (
-        _cachedConversationsGeneration,
-        _conversationCacheReadSession,
-        _preferences?.get('cachedConversations'),
-        _preferences?.get('cachedMemories'),
-        _preferences?.get('migratedMemories'),
-      );
+  /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
+  /// write stores a new list object, the counters cover clear and init, and the owner's persisted
+  /// evictions are the deletion filter's input.
+  Object get cachedConversationsRevision {
+    final ownerUid = uid;
+    final p = _preferences;
+    return (
+      _cachedConversationsGeneration,
+      _conversationCacheReadSession,
+      ownerUid,
+      p?.get(_conversationCacheEvictionKey(ownerUid)),
+      p?.get('cachedConversations'),
+      p?.get('cachedMemories'),
+      p?.get('migratedMemories'),
+    );
+  }
 
   bool isConversationDeleteConfirmed(String id) => _confirmedConversationDeletes.contains(id);
 

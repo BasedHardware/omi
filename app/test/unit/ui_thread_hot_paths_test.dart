@@ -87,6 +87,15 @@ void main() {
     expect(controller.provenanceFor('c1')?.summary, OnDeviceSummaryOrigin.cloud);
     await prefs.recordConfirmedConversationDelete('c1');
     expect(controller.provenanceFor('c1'), isNull, reason: 'a confirmed delete hides the row at once');
+
+    // The persisted eviction list alone (no generation bump) is also the deletion filter's input.
+    prefs.uid = 'owner';
+    prefs.cachedConversations = [
+      _conversation('c2', provenance: {'summary': 'phone'})
+    ];
+    expect(controller.provenanceFor('c2')?.summary, OnDeviceSummaryOrigin.phone);
+    await prefs.saveStringList('pendingConversationCacheEvictions:owner', ['c2']);
+    expect(controller.provenanceFor('c2'), isNull);
   });
 
   test('the custody journal resolves Documents once, and retries a failed lookup', () async {
@@ -114,14 +123,30 @@ void main() {
     final buffer = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (_) async {});
     final now = DateTime.now();
 
+    final workers = offUiIsolateWorkerCompletions;
     await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workers, reason: 'the first scan decides readiness inline');
     expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse,
         reason: 'the one retained file fills a one-file budget');
 
     await retained.delete();
     await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workers + 1, reason: 'a re-scan runs on a worker');
     expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isTrue,
         reason: 're-initialization sees the uploader deleted it');
+    await buffer.close();
+  });
+
+  test('a batch re-scan raced by an append keeps the live counts', () async {
+    final buffer = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (_) async {});
+    final now = DateTime.now();
+    await buffer.initialize();
+    final rescan = buffer.initialize();
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isTrue);
+    await rescan;
+    buffer.seal();
+    expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse,
+        reason: 'the appended file still counts against the one-file budget');
     await buffer.close();
   });
 
@@ -166,5 +191,16 @@ void main() {
     final before = offUiIsolateWorkerCompletions;
     expect(await LiveWalReceipt.retireCommitted(primary, backup), isFalse);
     expect(offUiIsolateWorkerCompletions, before);
+  });
+
+  test('receipt retirement leaves a saved cursor alone when the indexes are unusable', () async {
+    final pending = Directory(LiveWalReceipt.directory(directory).path)..createSync();
+    final cursor = File('${pending.path}/.retire-cursor');
+    const saved = '{"version":1,"after":"audio_x_wr00000000000000000000000000000000_1.bin","wrapping":false}';
+    cursor.writeAsStringSync(saved);
+    final primary = File('${directory.path}/wals.json')..writeAsStringSync('{"wals": [');
+    final backup = File('${directory.path}/wals_backup.json')..writeAsStringSync('{"wals": []}');
+    expect(await LiveWalReceipt.retireCommitted(primary, backup), isFalse);
+    expect(cursor.readAsStringSync(), saved);
   });
 }
