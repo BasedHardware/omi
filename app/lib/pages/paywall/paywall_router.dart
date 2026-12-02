@@ -18,6 +18,11 @@ import 'package:omi/utils/platform/platform_manager.dart';
 abstract final class PaywallRouter {
   /// True when a variant paywall was shown and the opener must not open the `PlansSheet`.
   /// [record] replaces the exposure sink for tests.
+  /// [firstPresentation]: for an offer that is presented once and comes back after the app was
+  /// killed on it. Asked when a page is about to open, right where the impression is counted: true
+  /// counts it, false is the same presentation coming back (no second impression), null means it
+  /// could not be kept and nothing is shown. Openers without it count every open, as before.
+  /// [onOfferPresented] (trial page): the page rendered an offer the reader can buy.
   static Future<bool> openVariant(
     BuildContext context, {
     required String source,
@@ -25,6 +30,8 @@ abstract final class PaywallRouter {
     PaywallExperimentConfig? config,
     bool Function(String key, String variant)? record,
     void Function(Object? result)? onResult,
+    Future<bool?> Function()? firstPresentation,
+    VoidCallback? onOfferPresented,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
@@ -41,10 +48,19 @@ abstract final class PaywallRouter {
     // The reader is about to see a paywall: the variant page below, or the sheet the opener shows
     // right after a false return. Either way they count for their arm.
     PaywallExperiment.recordExposure(resolved, record: record);
-    const TypedEvents().emit(PaywallVariantShown(variant: variantWire(resolved.variant), source: sourceWire(source)));
-    if (resolved.isControl || trialBlocked) return false;
+    final opensPage = !resolved.isControl && !trialBlocked;
+    var counted = true;
+    if (opensPage && firstPresentation != null) {
+      final first = await firstPresentation();
+      if (first == null || !context.mounted) return false;
+      counted = first;
+    }
+    if (counted) {
+      const TypedEvents().emit(PaywallVariantShown(variant: variantWire(resolved.variant), source: sourceWire(source)));
+    }
+    if (!opensPage) return false;
 
-    if (trackOpen) {
+    if (trackOpen && counted) {
       final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
       PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
     }
@@ -54,7 +70,7 @@ abstract final class PaywallRouter {
       PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
         OutlinePaywallPage(source: source),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
-      PaywallVariant.trial => TrialPaywallPage(source: source),
+      PaywallVariant.trial => TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
       PaywallVariant.control => null,
     };
     if (page == null) return false;

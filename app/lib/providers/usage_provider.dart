@@ -268,6 +268,9 @@ class UsageProvider with ChangeNotifier {
   bool get billingProviderFailed => billingProviderUnknown && _subscriptionReadFailed;
   bool _subscriptionReadFailed = false;
 
+  /// The last subscription read failed: what [subscription] holds is from an earlier read.
+  bool get subscriptionReadFailed => _subscriptionReadFailed;
+
   /// The last finished read of the plan failed, so [subscription] is an earlier answer. Unlike the
   /// failure flag above it holds while the next read is in flight, until one succeeds.
   bool get subscriptionStale => _subscriptionStale;

@@ -27,12 +27,25 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// "Try for a formatted zero amount" button that opens the shared Stripe checkout with a trial. Light canvas on
 /// purpose: it sits between the light onboarding steps. Prices come from the catalog.
 class TrialPaywallPage extends StatefulWidget {
-  const TrialPaywallPage({super.key, required this.source, this.offer, this.checkout, this.now, this.clock});
+  const TrialPaywallPage({
+    super.key,
+    required this.source,
+    this.offer,
+    this.checkout,
+    this.now,
+    this.clock,
+    this.onOfferPresented,
+  });
 
   /// Days before the first charge; the backend only honors it for a first-time subscriber.
   static const int trialDays = 7;
 
   final String source;
+
+  /// Called once, when the page first renders an offer the reader can buy from the provider that
+  /// sells on this build (Stripe's catalog, or Google Play's offers). Never for a page that only
+  /// loaded, or failed to load, its prices.
+  final VoidCallback? onOfferPresented;
 
   /// Test seam: a fixed offer instead of the provider's catalog.
   final PaywallOffer? offer;
@@ -58,7 +71,14 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   bool _busy = false;
   bool _dismissed = false;
   bool _monthlyOffered = false;
+  bool _offerReported = false;
   Timer? _dayTimer;
+
+  void _reportOffer() {
+    if (_offerReported) return;
+    _offerReported = true;
+    widget.onOfferPresented?.call();
+  }
 
   Clock get _clock => widget.clock ?? clock;
 
@@ -340,6 +360,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                   usage.playBilledPurchaser &&
                   usage.playOffers != null &&
                   (usage.subscription?.trialEligible != true || !_everyPlayPlanHasTrial(usage))) {
+                _reportOffer();
                 return SafeArea(
                   child: Column(
                     children: [
@@ -366,6 +387,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                 );
               }
               final offer = widget.offer ?? PaywallOffer.forUsage(usage);
+              if (offer != null) _reportOffer();
               final loading = offer == null &&
                   widget.offer == null &&
                   (usage.isLoadingPlans || usage.playOffersLoading || usage.billingProviderPending);
