@@ -572,6 +572,9 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     job_id = intent['job_id']
     job = db.collection(FINALIZATION_JOBS_COLLECTION).document(job_id)
     assert job.get().get('notes_gateway_protocol') == 2
+    byok_claim = jobs.claim_finalization_job(job_id, 1, allow_byok=True, firestore_client=db)
+    assert byok_claim['status'] == 'not_actionable'
+    assert job.get().get('status') == 'queued'
     operations = []
     toss_response = failure == 'lost_response'
 
@@ -795,6 +798,33 @@ async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, hea
     assert 'keyed_notes_result' not in attempt.to_dict()
     rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
     assert len(calls) == rollup.get().get('attempts') == 1
+
+
+async def test_v2_revisionless_retry_with_changed_prompt_does_not_dispatch(db, headers, monkeypatch):
+    from utils.llm.finalization_notes_operation import finalization_notes_operation, route_notes_operation
+
+    provider = FakeChatCompletionProvider([ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT)])
+    use_providers(monkeypatch, provider)
+    headers.pop('Idempotency-Key')
+    now = datetime.now(timezone.utc)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url='http://gateway.local',
+        event_hooks={'request': [route_notes_operation]},
+    ) as gateway:
+        with finalization_notes_operation('revisionless-fixture', 2, now):
+            first = await gateway.post('/v1/chat/completions', json=BODY, headers=headers)
+        assert first.status_code >= 500
+        with finalization_notes_operation('revisionless-fixture', 2, now):
+            retry = await gateway.post(
+                '/v1/chat/completions',
+                json={**BODY, 'messages': [{'role': 'user', 'content': 'timezone changed'}]},
+                headers=headers,
+            )
+        assert retry.status_code == 409
+        assert retry.json()['error']['code'] == 'idempotency_conflict'
+        assert retry.request.headers['Idempotency-Key'] == first.request.headers['Idempotency-Key']
+    assert len(provider.calls) == 1
 
 
 def test_v2_physical_expiry_is_dormant_and_preserves_the_attempt_fence(db, headers, monkeypatch):

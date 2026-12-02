@@ -176,12 +176,9 @@ async def route_notes_operation(request: httpx.Request) -> None:
     handback = _handback.get()
     if handback is not None and (type(revision) is not int or revision <= handback.input_revision):
         raise RuntimeError('interrupted notes must recover by GET')
-    if revision is not None and revision > 0:
-        key = notes_v2_operation_id(job_id, revision)
-    else:
-        # Older captures lack a durable source revision. They cannot hand back.
-        request_identity = json.dumps([job_id, revision, body], sort_keys=True, separators=(',', ':'), allow_nan=False)
-        key = str(UUID(bytes=sha256(request_identity.encode()).digest()[:16], version=4))
+    # Revisionless captures keep one identity for the job. A changed prompt
+    # must hit the existing request fingerprint fence even after a timeout.
+    key = notes_v2_operation_id(job_id, revision if revision is not None and revision > 0 else 0)
     request.url = request.url.copy_with(path=request.url.path.removesuffix('/v1/chat/completions') + NOTES_V2_ROUTE)
     request.headers['Idempotency-Key'] = key
 
