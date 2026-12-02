@@ -361,6 +361,12 @@ def test_group_commit_failure_reaches_every_waiter():
 def test_parse_time_and_row_json():
     assert changelog.parse_time('2026-12-02T10:00:00Z') == dt.datetime(2026, 12, 2, 10, tzinfo=dt.timezone.utc)
     assert changelog.parse_time('2026-12-02T10:00:00.5+00:00').microsecond == 500000
+    assert changelog.parse_time('2026-12-02T10:00:00.123456789Z').microsecond == 123456
+    assert changelog.parse_time('2026-12-02T12:00:00.25+02:00') == dt.datetime(
+        2026, 12, 2, 10, 0, 0, 250000, tzinfo=dt.timezone.utc
+    )
+    with pytest.raises(ValueError):
+        changelog.parse_time('yesterday')
     row = LogRow(
         'a/1',
         dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc),
@@ -418,6 +424,7 @@ def test_paths_since_filters_direction_and_pages():
                 {
                     'jobComplete': True,
                     'jobReference': {'jobId': 'j'},
+                    'totalRows': '2',
                     'rows': [{'f': [{'v': 'a/1'}]}],
                     'pageToken': 't',
                 },
@@ -536,7 +543,13 @@ def test_write_commands_require_confirm_target():
     )
     with pytest.raises(SystemExit):
         cli._check_confirm(args)
-    args.confirm_target = 'omi-uc1'
+    args.confirm_target = 'omi-uc1'  # the database id alone does not name the project
+    with pytest.raises(SystemExit):
+        cli._check_confirm(args)
+    args.confirm_target = 'other-project/omi-uc1'
+    with pytest.raises(SystemExit):
+        cli._check_confirm(args)
+    args.confirm_target = 'p/omi-uc1'
     cli._check_confirm(args)
     assert args.since < dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1, minutes=59)
 
@@ -577,3 +590,86 @@ def test_http_server_answers_a_burst_of_concurrent_events():
         server.server_close()
     assert statuses.count(200) == 300
     assert len(rows) == 300
+
+
+def test_failed_or_short_query_never_reads_as_no_changes():
+    """A job error or a truncated read must raise, not look like zero changed paths."""
+    failed = FakeSession(
+        [FakeResponse(200, {'jobComplete': True, 'jobReference': {'jobId': 'j'}, 'errors': [{'reason': 'x'}]})]
+    )
+    with pytest.raises(RuntimeError, match='query failed'):
+        changelog.BigQueryChangeLog('p', 'd', session=failed).paths_since(SRC.name, DST.name, dt.datetime(2026, 1, 1))
+    pending_then_failed = FakeSession(
+        [
+            FakeResponse(200, {'jobComplete': False, 'jobReference': {'jobId': 'j'}}),
+            FakeResponse(200, {'jobComplete': True, 'status': {'errorResult': {'reason': 'backendError'}}}),
+        ]
+    )
+    with pytest.raises(RuntimeError, match='query failed'):
+        changelog.BigQueryChangeLog('p', 'd', session=pending_then_failed).paths_since(
+            SRC.name, DST.name, dt.datetime(2026, 1, 1)
+        )
+    short = FakeSession(
+        [FakeResponse(200, {'jobComplete': True, 'jobReference': {'jobId': 'j'}, 'totalRows': '5', 'rows': []})]
+    )
+    with pytest.raises(RuntimeError, match='0 of 5'):
+        changelog.BigQueryChangeLog('p', 'd', session=short).paths_since(SRC.name, DST.name, dt.datetime(2026, 1, 1))
+
+
+class PubSubSession:
+    def __init__(self, batches: list[list[dict[str, Any]]]) -> None:
+        self.batches = batches
+        self.acked: list[str] = []
+
+    def post(self, url: str, json: Any = None, timeout: float = 0) -> FakeResponse:
+        if url.endswith(':pull'):
+            return FakeResponse(200, {'receivedMessages': self.batches.pop(0)} if self.batches else {})
+        assert url.endswith(':acknowledge')
+        self.acked += json['ackIds']
+        return FakeResponse(200, {})
+
+
+def dlq_message(ack: str, attrs: dict[str, str]) -> dict[str, Any]:
+    return {'ackId': ack, 'message': {'attributes': attrs, 'messageId': ack, 'publishTime': '2026-12-02T10:00:00Z'}}
+
+
+def test_dlq_replay_copies_logs_then_acks():
+    from scripts.firestore_migration.cdc import dlq
+
+    store = FakeStore()
+    store.put(SRC, 'users/u1', fields_of(a=v(integer_value=1)))
+    store.put(DST, 'users/gone', fields_of(a=v(integer_value=1)))
+    session = PubSubSession(
+        [
+            [
+                dlq_message('a1', {'ce-document': 'users/u1', 'ce-source': f'//firestore.googleapis.com/{SRC.name}'}),
+                dlq_message(
+                    'a2', {'document': 'users/gone', 'time': '2026-12-02T09:00:00.5Z'}
+                ),  # unprefixed attributes
+                dlq_message('a3', {'ce-document': 'users/x', 'ce-database': 'staging', 'ce-project': 'proj'}),
+                dlq_message('a4', {'ce-id': 'garbage'}),
+            ]
+        ]
+    )
+    rows: list[LogRow] = []
+    result = dlq.replay_dlq(session, 'projects/p/subscriptions/dlq', Copier(store, SRC, DST), rows.extend)
+    assert (result.pulled, result.copied, result.ignored, result.unparseable) == (4, 2, 1, 1)
+    assert canon(store, DST, 'users/u1') == canon(store, SRC, 'users/u1')
+    assert (DST.name, 'users/gone') not in store.docs
+    assert sorted(r.path for r in rows) == ['users/gone', 'users/u1'] and {r.outcome for r in rows} == {'replayed'}
+    assert sorted(session.acked) == ['a1', 'a2', 'a3']  # the unparseable message stays in the DLQ
+
+
+def test_dlq_replay_does_not_ack_when_the_log_write_fails():
+    from scripts.firestore_migration.cdc import dlq
+
+    store = FakeStore()
+    store.put(SRC, 'users/u1', fields_of(a=v(integer_value=1)))
+    session = PubSubSession([[dlq_message('a1', {'ce-document': 'users/u1'})]])
+
+    def broken(_rows: Sequence[LogRow]) -> None:
+        raise RuntimeError('bigquery down')
+
+    with pytest.raises(RuntimeError, match='bigquery down'):
+        dlq.replay_dlq(session, 'projects/p/subscriptions/dlq', Copier(store, SRC, DST), broken)
+    assert session.acked == []

@@ -65,14 +65,14 @@ python -m scripts.firestore_migration.cdc.cli ensure-log --log-project P
 python -m scripts.firestore_migration.cdc.cli lag --source P/'(default)' --since 1h          # lag p50/p95/p99, outcomes
 python -m scripts.firestore_migration.cdc.cli backlog --subscription projects/P/subscriptions/S
 python -m scripts.firestore_migration.cdc.cli reconcile --source P/'(default)' --target P/omi-uc1 --since 2h --dry-run
-python -m scripts.firestore_migration.cdc.cli reconcile --source P/'(default)' --target P/omi-uc1 --since 2h --confirm-target omi-uc1
+python -m scripts.firestore_migration.cdc.cli reconcile --source P/'(default)' --target P/omi-uc1 --since 2h --confirm-target based-hardware/omi-uc1
 python -m scripts.firestore_migration.cdc.cli compare --source P/'(default)' --target P/omi-uc1 --since 2h
 python -m scripts.firestore_migration.cdc.cli preflight --project P --database-a '(default)' --database-b omi-uc1
 ```
 
 Each command prints `rows_scanned` (source documents read) and `log_paths` (distinct paths from the log), as the workspace
 rule for production Firestore readers requires. Commands that write refuse to run unless `--confirm-target` names the
-target database. `loadgen.py` writes synthetic traffic and refuses any database not named `cdc-test*` and any prod
+target as `project/database`. `loadgen.py` writes synthetic traffic and refuses any database not named `cdc-test*` and any prod
 project.
 
 ## Sizing for prod
@@ -88,7 +88,7 @@ Measured volume (2026-12-02, ro-prod): 110M writes/day; peak about 8.4M/h (2,300
 | `--max-instances` | 150 | Dev hit its cap of 50 at 2,437 events/s, and Cloud Run rejected about 5k requests/min (redelivered, none lost). Leave room for catch-up after an outage |
 | `--timeout` | 120 s | The Pub/Sub ack deadline is 10 s by default; raise the subscription's to 60 s |
 | `--ingress internal`, `--no-allow-unauthenticated` | | Only Eventarc invokes it |
-| Subscription dead letter | `fs-migrate-cdc-dlq` topic, 10 attempts, 7-day retention | Pub/Sub drops unacked events after 24 h; the DLQ keeps them so they can be inspected (the log already holds the paths of failed copies) |
+| Subscription dead letter | `fs-migrate-cdc-dlq` topic + `fs-migrate-cdc-dlq-sub`, 10 attempts, 7-day retention | Pub/Sub drops unacked events after 24 h. An event dead-letters only when every delivery failed, possibly including its log write, so `cli.py dlq-replay` must drain it (copy, log, ack) before the final reconcile |
 | Subscription retry | min 1 s, max 60 s | The Eventarc default minimum backoff is 10 s, which sets the floor on lag after any 503 |
 
 ## Cost per day at prod volume (list prices, 2026-12-02)
@@ -136,15 +136,17 @@ Prereqs: `omi-uc1` exists with indexes, TTL policies and rules. The Firestore co
      --service-account fs-migrate-cdc@based-hardware.iam.gserviceaccount.com
    SUB=$(gcloud eventarc triggers describe fs-migrate-cdc-forward --location nam5 --format='value(transport.pubsub.subscription)')
    gcloud pubsub topics create fs-migrate-cdc-dlq --message-retention-duration 7d
+   gcloud pubsub subscriptions create fs-migrate-cdc-dlq-sub --topic fs-migrate-cdc-dlq --message-retention-duration 7d
    gcloud pubsub subscriptions update "$SUB" --ack-deadline 60 --min-retry-delay 1s --max-retry-delay 60s \
      --dead-letter-topic fs-migrate-cdc-dlq --max-delivery-attempts 10
    ```
    (The DLQ also needs the Pub/Sub service agent to have publisher on the topic and subscriber on `$SUB`.)
 6. **T0 export** at a PITR `--snapshot-time` at least 5 min after the trigger is live, then import into `omi-uc1`.
-7. **Catch up:** `cli.py reconcile --since <trigger-live time> --confirm-target omi-uc1`, then hourly
+7. **Catch up:** `cli.py reconcile --since <trigger-live time> --confirm-target based-hardware/omi-uc1`, then hourly
    `reconcile --since 2h` until `cli.py lag --since 1h` shows p99 under a few minutes and `failed` = 0.
 8. **Freeze night:** freeze writers, then `cli.py backlog --subscription $SUB` until undelivered = 0 (Monitoring lags
-   about 3 min, so wait for two zero readings) → `reconcile --since 2h` → `compare --since 2h` must print `mismatches=0` →
+   about 3 min, so wait for two zero readings) → `cli.py dlq-replay --subscription projects/based-hardware/subscriptions/fs-migrate-cdc-dlq-sub`
+   until it pulls 0 (a DLQ event may never have been logged) → `reconcile --since 2h` → `compare --since 2h` must print `mismatches=0` →
    delete `fs-migrate-cdc-forward` → flip.
 9. **Reverse** (after the flip, 72 h): deploy `fs-migrate-cdc-reverse` with source and target swapped, create its trigger
    in `us-central1` on `omi-uc1`, and run `preflight --database-a '(default)' --database-b omi-uc1` (it must pass, which

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -43,17 +44,21 @@ def rfc3339(value: dt.datetime) -> str:
     return value.astimezone(dt.timezone.utc).isoformat().replace('+00:00', 'Z')
 
 
+_RFC3339 = re.compile(r'^(?P<head>[^.]+?)(?:\.(?P<frac>\d+))?(?P<tz>Z|[+-]\d{2}:\d{2})?$')
+
+
 def parse_time(text: str) -> dt.datetime:
-    """RFC 3339 with or without fractional seconds or Z; always returns aware UTC."""
-    text = text.strip()
-    if text.endswith('Z'):
-        text = text[:-1] + '+00:00'
-    if '.' in text:
-        head, _, rest = text.partition('.')
-        digits = ''.join(ch for ch in rest if ch.isdigit())
-        tz = rest[len(digits) :]
-        text = f'{head}.{digits[:6].ljust(6, "0")}{tz}'
-    value = dt.datetime.fromisoformat(text)
+    """RFC 3339 with or without fractional seconds or offset; always returns aware UTC.
+
+    Fractions beyond microseconds (Eventarc sends nanoseconds) are truncated.
+    """
+    match = _RFC3339.match(text.strip())
+    if match is None:
+        raise ValueError(f'not an RFC 3339 time: {text!r}')
+    frac = match['frac']
+    tz = match['tz'] or ''
+    normalized = match['head'] + (f'.{frac[:6].ljust(6, "0")}' if frac else '') + ('+00:00' if tz == 'Z' else tz)
+    value = dt.datetime.fromisoformat(normalized)
     if value.tzinfo is None:
         value = value.replace(tzinfo=dt.timezone.utc)
     return value.astimezone(dt.timezone.utc)
@@ -177,18 +182,24 @@ class BigQueryChangeLog:
         r = self.session.post(self._url('queries'), json=body, timeout=180)
         if r.status_code != 200:
             raise RuntimeError(f'query: {r.status_code} {r.text[:500]}')
-        data = r.json()
+        data = _checked(r.json())
         job = data['jobReference']
         while not data.get('jobComplete'):
             time.sleep(1)
             data = self._results(job, None, page_rows)
+        total = int(data.get('totalRows', 0))
+        seen = 0
         while True:
             for row in data.get('rows', []):
+                seen += 1
                 yield [cell.get('v') for cell in row['f']]
             token = data.get('pageToken')
             if not token:
-                return
+                break
             data = self._results(job, token, page_rows)
+        # A failed or truncated read must never look like "no changed paths".
+        if seen != total:
+            raise RuntimeError(f'query returned {seen} of {total} rows')
 
     def _results(self, job: dict[str, Any], token: Optional[str], page_rows: int) -> dict[str, Any]:
         params: dict[str, Any] = {
@@ -201,7 +212,7 @@ class BigQueryChangeLog:
         r = self.session.get(self._url(f'queries/{job["jobId"]}'), params=params, timeout=120)
         if r.status_code != 200:
             raise RuntimeError(f'getQueryResults: {r.status_code} {r.text[:500]}')
-        return r.json()
+        return _checked(r.json())
 
     def paths_since(
         self, source_db: str, target_db: str, since: dt.datetime, until: Optional[dt.datetime] = None
@@ -260,6 +271,14 @@ class BigQueryChangeLog:
             'copy_ms_p50': q(r[8], 50),
             'copy_ms_p99': q(r[8], 99),
         }
+
+
+def _checked(data: dict[str, Any]) -> dict[str, Any]:
+    """Raise when a query response carries a job error, even with HTTP 200."""
+    error = data.get('errorResult') or (data.get('status') or {}).get('errorResult')
+    if error or data.get('errors'):
+        raise RuntimeError(f'query failed: {error or data.get("errors")}')
+    return data
 
 
 def _bq_time(cell: Any) -> Optional[str]:

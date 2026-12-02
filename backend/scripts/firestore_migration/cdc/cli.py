@@ -9,9 +9,10 @@ Run from backend/:  python -m scripts.firestore_migration.cdc.cli <command> ...
   lag          event-to-copied lag percentiles and outcome counts from the log
   backlog      undelivered messages and oldest-unacked age of the trigger's subscription
   preflight    list Firestore Eventarc triggers; fail if both copy directions are live
+  dlq-replay   drain the trigger's dead-letter subscription: copy, log, then ack each event
 
 Every command that reads Firestore prints ``rows_scanned``. Commands that write
-require ``--confirm-target`` equal to the target database id.
+require ``--confirm-target`` equal to the target as ``project/database``.
 """
 
 from __future__ import annotations
@@ -69,8 +70,9 @@ def _add_pair(p: argparse.ArgumentParser) -> None:
 def _check_confirm(args: argparse.Namespace) -> None:
     if getattr(args, 'dry_run', False):
         return
-    if args.confirm_target != args.target.database:
-        sys.exit(f'refusing to write: --confirm-target must be {args.target.database!r}')
+    want = f'{args.target.project}/{args.target.database}'
+    if args.confirm_target != want:
+        sys.exit(f'refusing to write: --confirm-target must be {want!r} (project/database)')
 
 
 def _print_copy(prefix: str, result: CopyResult, log_rows: Optional[int] = None) -> None:
@@ -241,6 +243,19 @@ def check_directions(triggers: Sequence[dict[str, Any]], a: str, b: str, worker_
     return None
 
 
+def cmd_dlq_replay(args: argparse.Namespace) -> int:
+    from .dlq import replay_dlq
+
+    _check_confirm(args)
+    copier = Copier(GapicDocStore(), args.source, args.target, rewrite_references=args.rewrite_references)
+    result = replay_dlq(_session(), args.subscription, copier, _log(args).insert)
+    print(
+        f'dlq-replay: pulled={result.pulled} rows_scanned={result.copied + result.failed} copied={result.copied} '
+        f'failed={result.failed} ignored={result.ignored} unparseable_left_in_dlq={result.unparseable}'
+    )
+    return 1 if (result.failed or result.unparseable) else 0
+
+
 def cmd_preflight(args: argparse.Namespace) -> int:
     triggers = firestore_triggers(_session(), args.project)
     for t in triggers:
@@ -305,6 +320,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser('backlog')
     p.add_argument('--subscription', required=True, help='projects/P/subscriptions/S (from preflight)')
     p.set_defaults(func=cmd_backlog)
+
+    p = sub.add_parser('dlq-replay')
+    _add_pair(p)
+    _add_log_args(p)
+    p.add_argument('--subscription', required=True, help='projects/P/subscriptions/<the DLQ topic subscription>')
+    p.add_argument('--confirm-target')
+    p.set_defaults(func=cmd_dlq_replay)
 
     p = sub.add_parser('preflight')
     p.add_argument('--project', required=True)
