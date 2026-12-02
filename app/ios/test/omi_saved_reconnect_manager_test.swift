@@ -155,6 +155,8 @@ final class ManagerHarness {
     var discoveryRetries: [String: Int] = [:]
     var discoveryStartedAt: [String: TimeInterval] = [:]
     var isScanning = false
+    // A Connect-page presence probe (OmiBleManager.probePresence) holds the scan; none runs here.
+    var presenceProbe: (ids: Set<String>, seen: [String: Int])?
     let defaultsSuite = "manager-reconnect-" + UUID().uuidString
     init() {
         reconnectIntent = OmiSavedReconnectIntent(defaults: UserDefaults(suiteName: defaultsSuite)!)

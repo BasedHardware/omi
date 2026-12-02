@@ -12407,5 +12407,17 @@
     "storageDeleteFromPhone": "ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಸಿ",
     "storageDeleteFromOmi": "ನಿಮ್ಮ Omi ಯಿಂದ ಅಳಿಸಿ",
     "storageDeletePhoneTitle": "ಈ ಫೋನ್‌ನಿಂದ {duration} ಅಳಿಸಿ?",
-    "storageDeleteOmiTitle": "ನಿಮ್ಮ Omi ಯಿಂದ {duration} ಅಳಿಸಿ?"
+    "storageDeleteOmiTitle": "ನಿಮ್ಮ Omi ಯಿಂದ {duration} ಅಳಿಸಿ?",
+    "pairingYourDevices": "ನಿಮ್ಮ ಸಾಧನಗಳು",
+    "pairingYourDevicesHint": "ಸಂಪರ್ಕಿಸಲು ಬಯಸುವ ಸಾಧನವನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ.",
+    "pairingDeviceNearby": "ಹತ್ತಿರದಲ್ಲಿದೆ",
+    "pairingDeviceNotNearby": "ಹತ್ತಿರದಲ್ಲಿಲ್ಲ",
+    "pairingDeviceChecking": "ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
+    "pairingDeviceCurrent": "ಪ್ರಸ್ತುತ ಸಾಧನ",
+    "pairingDeviceCouldNotConnect": "ಸಂಪರ್ಕಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
+    "pairingDeviceOptions": "ಸಾಧನದ ಆಯ್ಕೆಗಳು",
+    "pairingRemoveDevice": "Omi ಯಿಂದ ತೆಗೆದುಹಾಕಿ",
+    "pairingRemoveDeviceFailed": "ಈ ಸಾಧನವನ್ನು ತೆಗೆದುಹಾಕಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಸೆಟ್ಟಿಂಗ್‌ಗಳು > Omi > ಪರಿಕರಗಳಲ್ಲಿ ತೆಗೆದುಹಾಕಿ.",
+    "pairingPairNewDevice": "ಹೊಸ ಸಾಧನವನ್ನು ಜೋಡಿಸಿ",
+    "pairingNewDeviceHint": "ಪಟ್ಟಿಯಲ್ಲಿ ಕಾಣಿಸದಿದ್ದರೆ, ಸಾಧನವನ್ನು ಆನ್ ಮಾಡಿ, ನಿಮ್ಮ ಫೋನ್‌ನ ಹತ್ತಿರ ಹಿಡಿದು, ಹೊಸ ಸಾಧನವಾಗಿ ಜೋಡಿಸಿ."
 }

@@ -4901,5 +4901,17 @@
     "storageDeleteFromPhone": "Kustuta sellest telefonist",
     "storageDeleteFromOmi": "Kustuta oma Omi seadmelt",
     "storageDeletePhoneTitle": "Kustuta {duration} sellest telefonist?",
-    "storageDeleteOmiTitle": "Kustuta {duration} oma Omi seadmelt?"
+    "storageDeleteOmiTitle": "Kustuta {duration} oma Omi seadmelt?",
+    "pairingYourDevices": "Teie seadmed",
+    "pairingYourDevicesHint": "Puudutage seadet, mille soovite ühendada.",
+    "pairingDeviceNearby": "Läheduses",
+    "pairingDeviceNotNearby": "Pole läheduses",
+    "pairingDeviceChecking": "Kontrollimine…",
+    "pairingDeviceCurrent": "Praegune seade",
+    "pairingDeviceCouldNotConnect": "Ühendamine ebaõnnestus",
+    "pairingDeviceOptions": "Seadme valikud",
+    "pairingRemoveDevice": "Eemalda Omi rakendusest",
+    "pairingRemoveDeviceFailed": "Seda seadet ei õnnestunud eemaldada. Proovige uuesti või eemaldage see menüüst Seaded > Omi > Tarvikud.",
+    "pairingPairNewDevice": "Seo uus seade",
+    "pairingNewDeviceHint": "Seadet pole loendis? Lülitage see sisse, hoidke telefoni lähedal ja siduge see uue seadmena."
 }

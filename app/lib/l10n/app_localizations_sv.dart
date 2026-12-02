@@ -16241,4 +16241,42 @@ class AppLocalizationsSv extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Ta bort $duration från din Omi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Dina enheter';
+
+  @override
+  String get pairingYourDevicesHint => 'Tryck på enheten du vill ansluta.';
+
+  @override
+  String get pairingDeviceNearby => 'I närheten';
+
+  @override
+  String get pairingDeviceNotNearby => 'Inte i närheten';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrollerar…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuell enhet';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Kunde inte ansluta';
+
+  @override
+  String get pairingDeviceOptions => 'Enhetsalternativ';
+
+  @override
+  String get pairingRemoveDevice => 'Ta bort från Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Det gick inte att ta bort den här enheten. Försök igen eller ta bort den under Inställningar > Omi > Tillbehör.';
+
+  @override
+  String get pairingPairNewDevice => 'Parkoppla en ny enhet';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den sedan som en ny enhet.';
 }

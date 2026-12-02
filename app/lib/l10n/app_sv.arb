@@ -4901,5 +4901,17 @@
     "storageDeleteFromPhone": "Radera från den här telefonen",
     "storageDeleteFromOmi": "Radera från din Omi",
     "storageDeletePhoneTitle": "Ta bort {duration} från den här telefonen?",
-    "storageDeleteOmiTitle": "Ta bort {duration} från din Omi?"
+    "storageDeleteOmiTitle": "Ta bort {duration} från din Omi?",
+    "pairingYourDevices": "Dina enheter",
+    "pairingYourDevicesHint": "Tryck på enheten du vill ansluta.",
+    "pairingDeviceNearby": "I närheten",
+    "pairingDeviceNotNearby": "Inte i närheten",
+    "pairingDeviceChecking": "Kontrollerar…",
+    "pairingDeviceCurrent": "Aktuell enhet",
+    "pairingDeviceCouldNotConnect": "Kunde inte ansluta",
+    "pairingDeviceOptions": "Enhetsalternativ",
+    "pairingRemoveDevice": "Ta bort från Omi",
+    "pairingRemoveDeviceFailed": "Det gick inte att ta bort den här enheten. Försök igen eller ta bort den under Inställningar > Omi > Tillbehör.",
+    "pairingPairNewDevice": "Parkoppla en ny enhet",
+    "pairingNewDeviceHint": "Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den sedan som en ny enhet."
 }

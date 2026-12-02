@@ -15961,4 +15961,40 @@ class AppLocalizationsZh extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return '从您的 Omi 删除 $duration？';
   }
+
+  @override
+  String get pairingYourDevices => '您的设备';
+
+  @override
+  String get pairingYourDevicesHint => '点按要连接的设备。';
+
+  @override
+  String get pairingDeviceNearby => '附近';
+
+  @override
+  String get pairingDeviceNotNearby => '不在附近';
+
+  @override
+  String get pairingDeviceChecking => '正在检查…';
+
+  @override
+  String get pairingDeviceCurrent => '当前设备';
+
+  @override
+  String get pairingDeviceCouldNotConnect => '无法连接';
+
+  @override
+  String get pairingDeviceOptions => '设备选项';
+
+  @override
+  String get pairingRemoveDevice => '从 Omi 中移除';
+
+  @override
+  String get pairingRemoveDeviceFailed => '无法移除此设备。请重试，或前往设置 > Omi > 配件中移除。';
+
+  @override
+  String get pairingPairNewDevice => '配对新设备';
+
+  @override
+  String get pairingNewDeviceHint => '列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。';
 }

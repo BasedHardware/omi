@@ -16285,4 +16285,42 @@ class AppLocalizationsKn extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'ನಿಮ್ಮ Omi ಯಿಂದ $duration ಅಳಿಸಿ?';
   }
+
+  @override
+  String get pairingYourDevices => 'ನಿಮ್ಮ ಸಾಧನಗಳು';
+
+  @override
+  String get pairingYourDevicesHint => 'ಸಂಪರ್ಕಿಸಲು ಬಯಸುವ ಸಾಧನವನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ.';
+
+  @override
+  String get pairingDeviceNearby => 'ಹತ್ತಿರದಲ್ಲಿದೆ';
+
+  @override
+  String get pairingDeviceNotNearby => 'ಹತ್ತಿರದಲ್ಲಿಲ್ಲ';
+
+  @override
+  String get pairingDeviceChecking => 'ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…';
+
+  @override
+  String get pairingDeviceCurrent => 'ಪ್ರಸ್ತುತ ಸಾಧನ';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'ಸಂಪರ್ಕಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ';
+
+  @override
+  String get pairingDeviceOptions => 'ಸಾಧನದ ಆಯ್ಕೆಗಳು';
+
+  @override
+  String get pairingRemoveDevice => 'Omi ಯಿಂದ ತೆಗೆದುಹಾಕಿ';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'ಈ ಸಾಧನವನ್ನು ತೆಗೆದುಹಾಕಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಸೆಟ್ಟಿಂಗ್‌ಗಳು > Omi > ಪರಿಕರಗಳಲ್ಲಿ ತೆಗೆದುಹಾಕಿ.';
+
+  @override
+  String get pairingPairNewDevice => 'ಹೊಸ ಸಾಧನವನ್ನು ಜೋಡಿಸಿ';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'ಪಟ್ಟಿಯಲ್ಲಿ ಕಾಣಿಸದಿದ್ದರೆ, ಸಾಧನವನ್ನು ಆನ್ ಮಾಡಿ, ನಿಮ್ಮ ಫೋನ್‌ನ ಹತ್ತಿರ ಹಿಡಿದು, ಹೊಸ ಸಾಧನವಾಗಿ ಜೋಡಿಸಿ.';
 }

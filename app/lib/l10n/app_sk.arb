@@ -4901,5 +4901,17 @@
     "storageDeleteFromPhone": "Odstrániť z tohto telefónu",
     "storageDeleteFromOmi": "Odstrániť z vášho Omi",
     "storageDeletePhoneTitle": "Odstrániť {duration} z tohto telefónu?",
-    "storageDeleteOmiTitle": "Odstrániť {duration} z vášho Omi?"
+    "storageDeleteOmiTitle": "Odstrániť {duration} z vášho Omi?",
+    "pairingYourDevices": "Vaše zariadenia",
+    "pairingYourDevicesHint": "Klepnite na zariadenie, ktoré chcete pripojiť.",
+    "pairingDeviceNearby": "Nablízku",
+    "pairingDeviceNotNearby": "Nie je nablízku",
+    "pairingDeviceChecking": "Kontroluje sa…",
+    "pairingDeviceCurrent": "Aktuálne zariadenie",
+    "pairingDeviceCouldNotConnect": "Nepodarilo sa pripojiť",
+    "pairingDeviceOptions": "Možnosti zariadenia",
+    "pairingRemoveDevice": "Odstrániť z Omi",
+    "pairingRemoveDeviceFailed": "Toto zariadenie sa nepodarilo odstrániť. Skúste to znova alebo ho odstráňte v Nastaveniach > Omi > Príslušenstvo.",
+    "pairingPairNewDevice": "Spárovať nové zariadenie",
+    "pairingNewDeviceHint": "Nie je v zozname? Zapnite ho, podržte ho blízko telefónu a potom ho spárujte ako nové zariadenie."
 }

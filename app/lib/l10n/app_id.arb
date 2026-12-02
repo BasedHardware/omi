@@ -4936,5 +4936,17 @@
     "storageDeleteFromPhone": "Hapus dari ponsel ini",
     "storageDeleteFromOmi": "Hapus dari Omi Anda",
     "storageDeletePhoneTitle": "Hapus {duration} dari ponsel ini?",
-    "storageDeleteOmiTitle": "Hapus {duration} dari Omi Anda?"
+    "storageDeleteOmiTitle": "Hapus {duration} dari Omi Anda?",
+    "pairingYourDevices": "Perangkat Anda",
+    "pairingYourDevicesHint": "Ketuk perangkat yang ingin Anda hubungkan.",
+    "pairingDeviceNearby": "Dekat",
+    "pairingDeviceNotNearby": "Tidak dekat",
+    "pairingDeviceChecking": "Memeriksa…",
+    "pairingDeviceCurrent": "Perangkat saat ini",
+    "pairingDeviceCouldNotConnect": "Tidak dapat terhubung",
+    "pairingDeviceOptions": "Opsi perangkat",
+    "pairingRemoveDevice": "Hapus dari Omi",
+    "pairingRemoveDeviceFailed": "Tidak dapat menghapus perangkat ini. Coba lagi, atau hapus melalui Setelan > Omi > Aksesori.",
+    "pairingPairNewDevice": "Pasangkan Perangkat Baru",
+    "pairingNewDeviceHint": "Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru."
 }

@@ -16241,4 +16241,42 @@ class AppLocalizationsSr extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Обрисати $duration са вашег Omi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Ваши уређаји';
+
+  @override
+  String get pairingYourDevicesHint => 'Додирните уређај који желите да повежете.';
+
+  @override
+  String get pairingDeviceNearby => 'У близини';
+
+  @override
+  String get pairingDeviceNotNearby => 'Није у близини';
+
+  @override
+  String get pairingDeviceChecking => 'Провера…';
+
+  @override
+  String get pairingDeviceCurrent => 'Тренутни уређај';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Повезивање није успело';
+
+  @override
+  String get pairingDeviceOptions => 'Опције уређаја';
+
+  @override
+  String get pairingRemoveDevice => 'Уклони из Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Није могуће уклонити овај уређај. Покушајте поново или га уклоните у Подешавања > Omi > Додатна опрема.';
+
+  @override
+  String get pairingPairNewDevice => 'Упари нови уређај';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Није на списку? Укључите га, држите га близу телефона, па га упарите као нови уређај.';
 }

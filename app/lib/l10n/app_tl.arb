@@ -12407,5 +12407,17 @@
     "storageDeleteFromPhone": "Tanggalin sa teleponong ito",
     "storageDeleteFromOmi": "Tanggalin sa iyong Omi",
     "storageDeletePhoneTitle": "Tanggalin ang {duration} sa teleponong ito?",
-    "storageDeleteOmiTitle": "Tanggalin ang {duration} sa iyong Omi?"
+    "storageDeleteOmiTitle": "Tanggalin ang {duration} sa iyong Omi?",
+    "pairingYourDevices": "Mga Device Mo",
+    "pairingYourDevicesHint": "I-tap ang device na gusto mong ikonekta.",
+    "pairingDeviceNearby": "Malapit",
+    "pairingDeviceNotNearby": "Hindi malapit",
+    "pairingDeviceChecking": "Sinusuri…",
+    "pairingDeviceCurrent": "Kasalukuyang device",
+    "pairingDeviceCouldNotConnect": "Hindi makakonekta",
+    "pairingDeviceOptions": "Mga opsyon sa device",
+    "pairingRemoveDevice": "Alisin sa Omi",
+    "pairingRemoveDeviceFailed": "Hindi maalis ang device na ito. Subukan ulit, o alisin ito sa Mga Setting > Omi > Mga Accessory.",
+    "pairingPairNewDevice": "Magpares ng Bagong Device",
+    "pairingNewDeviceHint": "Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device."
 }
