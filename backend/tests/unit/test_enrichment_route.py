@@ -95,18 +95,20 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
 
 
 @pytest.mark.parametrize(
-    'endpoint, kind, deferred_body, processed_body',
+    'endpoint, kind, deferred_body, stale_body, processed_body',
     [
         (
             '/v2/enrichment/run',
             'enrichment',
             {'status': 'deferred', 'reason': 'not_due'},
+            {'status': 'stale', 'reason': 'stale_token'},
             {'status': 'done', 'reason': 'processed'},
         ),
         (
             '/v1/conversation-finalization-jobs/run',
             'sync_reprocess',
             {'status': 'deferred'},
+            {'status': 'stale'},
             {'status': 'processed'},
         ),
     ],
@@ -115,7 +117,16 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
     'fence_error', [DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable]
 )
 def test_survivor_vector_replays_after_the_write_fence_clears(
-    rows, client, world, monkeypatch, endpoint, kind, deferred_body, processed_body, fence_error  # noqa: F811
+    rows,
+    client,
+    world,
+    monkeypatch,
+    endpoint,
+    kind,
+    deferred_body,
+    stale_body,
+    processed_body,
+    fence_error,  # noqa: F811
 ):
     survivor = world.add(
         'survivor',
@@ -157,6 +168,18 @@ def test_survivor_vector_replays_after_the_write_fence_clears(
 
     world.vector_error = None
     now = pending['task_due_at']
+    pending_snapshot = deepcopy(pending)
+    wake_count = len(rows[1])
+
+    # The original delivery can arrive even after its replacement is due.
+    redelivery = client.post(endpoint, json=payload)
+
+    assert redelivery.status_code == 200
+    assert redelivery.json() == stale_body
+    assert rows[0][key] == pending_snapshot
+    assert len(rows[1]) == wake_count
+    assert world.vectors == []
+
     response = client.post(endpoint, json={**payload, 'task_token': pending['task_token']})
 
     assert response.status_code == 200

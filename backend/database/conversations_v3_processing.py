@@ -516,10 +516,7 @@ def settle_processing(
     for row in done_rows:
         metrics.safe_metric(lambda: metrics.observe_end_to_done(row, 'settle'))
     for path, seconds in finish_latency:
-        metrics.safe_metric(lambda: metrics.FINISH_TO_VISIBLE.labels(path).observe(seconds))
-        metrics.safe_metric(
-            lambda: metrics.FINISH_TO_VISIBLE_BY_ARM.labels(path, metrics.fast_end_feedback_arm(uid)).observe(seconds)
-        )
+        metrics.safe_metric(lambda: metrics.observe_finish_to_visible(path, seconds, uid))
     if settled and word_floor_outcomes is not None:
         metrics.safe_metric(lambda: metrics.observe_word_floor(*word_floor_outcomes))
     return armed

@@ -69,9 +69,53 @@ ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows a
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )
+# The sweep above only sees records at least ten minutes old, in whatever revision runs the
+# scheduler request. The trial guard needs the age of the pending rows a builder pass actually
+# loads, so it can compare matched builder work between the one-worker and two-worker arms.
+# Buckets sit around the 10-30 minute region the pending wait is expected in, with one open end;
+# one observation per eligible pending row per live pass, so a row retried across passes is
+# counted again by design (pass-weighted, not distinct-recording age).
+LIVE_PENDING_AGE_BUCKETS = (30, 60, 120, 300, 600, 900, 1800, 3600)
+LIVE_PENDING_AGE = Histogram(
+    'omi_conversations_v3_live_pending_age_seconds',
+    'Age of already-loaded v3 pending recordings at a live builder pass',
+    buckets=LIVE_PENDING_AGE_BUCKETS,
+)
+
+
+def observe_live_pending_age(rows, now):
+    """One sample per loaded, builder-eligible pending row. No read, no identity, no path."""
+    for row in rows:
+        try:
+            if not row.get('v3_pending'):
+                continue
+            since = row.get('v3_pending_since')
+            if not isinstance(since, datetime):
+                continue
+            LIVE_PENDING_AGE.observe(max(0.0, (now - since).total_seconds()))
+        except Exception:
+            # Best effort like the other meters: a malformed row must not cost the pass.
+            continue
+
+
 VISIBLE_LATENCY = Histogram(
     'omi_conversations_v3_first_speech_to_visible_seconds', 'First speech to visible projection'
 )
+
+
+def observe_projection_rows(rows, existing, now):
+    for row in rows:
+        prior = existing.get(row['id']) or {}
+        if (
+            not row.get('home_hidden')
+            and row.get('home_hidden_reason') == 'wearer_recognition_uncertain'
+            and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
+        ):
+            safe_metric(lambda: UNCERTAIN_SHOWN.inc())
+        if row['id'] not in existing:
+            safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
+
+
 MANUAL_END_HOME = Counter(
     'omi_conversations_v3_manual_end_home_total',
     'First successful processing settlement of each live derived manual-end row, by Home visibility and kind',
@@ -147,6 +191,20 @@ for reason in FINISH_NEWER_DECLINED_REASONS:
 
 SUMMARY_SECONDS_BUCKETS = (5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600)
 FINISH_SECONDS_BUCKETS = SUMMARY_SECONDS_BUCKETS[:-1]
+TRACKED_EXPERIMENTS = (
+    reliability_experiments.FAST_END_FEEDBACK_FLAG_KEY,
+    reliability_experiments.MANUAL_END_LANDING_WAKE_FLAG_KEY,
+)
+EXPERIMENT_ARMS = ('off', 'on')
+
+
+def experiment_arm(experiment, uid):
+    return 'on' if reliability_experiments.enabled(experiment, uid) else 'off'
+
+
+def _observe_by_experiment(histogram, kind, seconds, uid):
+    for experiment in TRACKED_EXPERIMENTS:
+        histogram.labels(kind, experiment, experiment_arm(experiment, uid)).observe(seconds)
 
 
 # One sample per eligible Finish at its first visible Home settlement. Stale stamps are dropped.
@@ -158,16 +216,20 @@ FINISH_TO_VISIBLE = Histogram(
 )
 FINISH_TO_VISIBLE_BY_ARM = Histogram(
     'omi_conversations_v3_finish_to_visible_by_arm_seconds',
-    'Finish request to first visible Home settlement, by Finish path and fast_end_feedback arm',
-    ['path', 'arm'],
+    'Finish request to first visible Home settlement, by Finish path and experiment arm',
+    ['path', 'experiment', 'arm'],
     buckets=FINISH_SECONDS_BUCKETS,
 )
 for path in FINISH_STAMP_PATHS:
     FINISH_TO_VISIBLE.labels(path)
+    for experiment in TRACKED_EXPERIMENTS:
+        for arm_name in EXPERIMENT_ARMS:
+            FINISH_TO_VISIBLE_BY_ARM.labels(path, experiment, arm_name)
 
 
-def fast_end_feedback_arm(uid):
-    return 'on' if reliability_experiments.enabled(reliability_experiments.FAST_END_FEEDBACK_FLAG_KEY, uid) else 'off'
+def observe_finish_to_visible(path, seconds, uid):
+    FINISH_TO_VISIBLE.labels(path).observe(seconds)
+    _observe_by_experiment(FINISH_TO_VISIBLE_BY_ARM, path, seconds, uid)
 
 
 BATCH_MANUAL_END = Counter(
@@ -202,6 +264,42 @@ def settle_older():
         return _settle_older
 
 
+FINISH_LANDING_WAKES = Counter(
+    'omi_conversations_v3_finish_landing_wakes_total',
+    'Results of signaling the live builder when a transcript awaited by a manual End lands',
+    ['outcome'],
+)
+for outcome in ('waiting', 'enqueued', 'deduped', 'arm_error', 'signal_error', 'dispatch_error', 'measurement_error'):
+    FINISH_LANDING_WAKES.labels(outcome)
+
+FINISH_LANDING_TO_BUILDER = Histogram(
+    'omi_conversations_v3_finish_landing_to_builder_seconds',
+    'Triggering batch transcript commit to builder lease acquired for a held manual End',
+    buckets=(0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300),
+)
+
+FINISH_LANDING_TO_RELEASE = Histogram(
+    'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
+    'Latest awaited transcript landing to the builder snapshot that released the held manual End',
+    ['arm'],
+    buckets=(0.25, 0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900),
+)
+FINISH_LANDING_HELD_CUTS = Counter(
+    'omi_conversations_v3_finish_landing_held_cuts_total',
+    'Distinct held manual Ends registered for landing measurement',
+    ['arm'],
+)
+FINISH_LANDING_EXTRA_TASKS = Counter(
+    'omi_conversations_v3_finish_landing_extra_tasks_total',
+    'Additional cut-named landing wakes created for held manual Ends',
+    ['arm'],
+)
+for arm_name in EXPERIMENT_ARMS:
+    FINISH_LANDING_TO_RELEASE.labels(arm_name)
+    FINISH_LANDING_HELD_CUTS.labels(arm_name)
+    FINISH_LANDING_EXTRA_TASKS.labels(arm_name)
+
+
 # One sample per first stored summary: the conversation's end (the End a person pressed, else its last
 # speech, so an automatic close includes the silence that closed it) to the summary write. Rewrites and
 # backfilled rows are not observed: their end is old by construction.
@@ -214,8 +312,8 @@ SUMMARY_LATENCY = Histogram(
 )
 SUMMARY_LATENCY_BY_ARM = Histogram(
     'omi_conversations_v3_end_to_summary_by_arm_seconds',
-    'Legacy end-to-summary processing latency by end and fast_end_feedback arm',
-    ['end', 'arm'],
+    'Legacy end-to-summary processing latency by end and experiment arm',
+    ['end', 'experiment', 'arm'],
     buckets=SUMMARY_SECONDS_BUCKETS,
 )
 SERVER_TO_SUMMARY = Histogram(
@@ -237,6 +335,9 @@ SUMMARY_WAIT = Counter(
 )
 for end in SUMMARY_LATENCY_ENDS:
     SUMMARY_LATENCY.labels(end)
+    for experiment in TRACKED_EXPERIMENTS:
+        for arm_name in EXPERIMENT_ARMS:
+            SUMMARY_LATENCY_BY_ARM.labels(end, experiment, arm_name)
 
 
 def summary_latency_eligible(row):
@@ -249,7 +350,7 @@ def observe_summary_latency(row, manual, now, uid=None):
     end = 'manual' if manual else 'auto'
     seconds = max(0, (now - row['finished_at']).total_seconds())
     SUMMARY_LATENCY.labels(end).observe(seconds)
-    SUMMARY_LATENCY_BY_ARM.labels(end, fast_end_feedback_arm(uid)).observe(seconds)
+    _observe_by_experiment(SUMMARY_LATENCY_BY_ARM, end, seconds, uid)
 
 
 # An outline's overview also sets summary_output_present. The real notes write owns its own
