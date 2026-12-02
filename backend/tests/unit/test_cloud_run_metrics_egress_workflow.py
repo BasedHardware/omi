@@ -76,9 +76,11 @@ def test_workflow_installs_both_pinned_releases_with_retention_safe_prod_rollbac
     assert 'stack_release=prod-omi-kube-prometheus-stack' in scripts
     assert 'EXPORTER_RELEASE=${ENV_SLUG}-omi-cloud-run-metrics-exporter' in scripts
     assert 'SYNC_EXPORTER_RELEASE=${ENV_SLUG}-omi-cloud-run-sync-metrics-exporter' in scripts
-    assert scripts.count('helm upgrade --install') == 3
-    assert scripts.count('--atomic') == 3
-    assert scripts.count('prometheus-stackdriver-exporter \\\n  --version 4.8.3') == 4
+    # Three deploy paths plus the checked scoped inverse.
+    assert scripts.count('helm upgrade --install') == 4
+    assert scripts.count('--atomic') == 4
+    # Original renders/deploys plus forward, inverse and the inverse executable.
+    assert scripts.count('prometheus-stackdriver-exporter \\\n  --version 4.8.3') == 7
     assert 'kube-prometheus-stack \\\n  --version 75.15.1' in scripts
     assert 'for release in "$EXPORTER_RELEASE" "$SYNC_EXPORTER_RELEASE"; do' in scripts
     assert 'kubectl rollout status "deployment/$release"' in scripts
@@ -305,6 +307,138 @@ def test_sync_exporter_scope_gates_only_the_reviewed_production_release() -> Non
     assert 'if' not in sync
     assert 'helm upgrade --install "$SYNC_EXPORTER_RELEASE"' in sync['run']
     assert steps['Verify deployed sync exporter']['if'] == "inputs.scope == 'sync-exporter'"
+
+
+CENSUS_PREFIX = 'prometheus.googleapis.com/omi_batch_pipeline_census_'
+ALLOWANCE_PREFIX = 'prometheus.googleapis.com/omi_batch_allowance_held_units/'
+SYNC_RELEASE = 'prod-omi-cloud-run-sync-metrics-exporter'
+
+
+def _extract_scoped_preflight(tmp_path) -> tuple[Path, dict[str, str]]:
+    steps = _workflow()['jobs']['deploy']['steps']
+    step = next(s for s in steps if s['name'] == 'Prepare census-only sync exporter forward and inverse')
+    source = step['run'].split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+    script = tmp_path / 'preflight.py'
+    script.write_text(source)
+    values = tmp_path / 'reviewed-values.yaml'
+    values.write_text(yaml.safe_dump({
+        'stackdriver': {'metrics': {'prefixes': [
+            'prometheus.googleapis.com/omi_existing_',
+            ALLOWANCE_PREFIX,
+            CENSUS_PREFIX,
+        ]}},
+    }))
+    env = {
+        **os.environ,
+        'RUNNER_TEMP': str(tmp_path),
+        'SYNC_EXPORTER_RELEASE': SYNC_RELEASE,
+        'SYNC_EXPORTER_VALUES': str(values),
+        'CENSUS_PREFIX': CENSUS_PREFIX,
+    }
+    return script, env
+
+
+def _sync_manifest(prefixes: list[str], *, memory: str = '2Gi') -> list[dict]:
+    args = [
+        '--google.project-ids=based-hardware',
+        *[f'--monitoring.metrics-prefixes={prefix}' for prefix in prefixes],
+        '--monitoring.metrics-interval=10m',
+        '--monitoring.descriptor-cache-ttl=1h',
+    ]
+    return [
+        {'apiVersion': 'v1', 'kind': 'Service', 'metadata': {'name': SYNC_RELEASE}},
+        {
+            'apiVersion': 'apps/v1',
+            'kind': 'Deployment',
+            'metadata': {'name': SYNC_RELEASE},
+            'spec': {'template': {'spec': {'containers': [{
+                'name': 'prometheus-stackdriver-exporter',
+                'image': 'prometheuscommunity/stackdriver-exporter:v0.18.0',
+                'args': args,
+                'resources': {'limits': {'memory': memory}},
+            }]}}},
+        },
+    ]
+
+
+def _run_scoped_preflight(script: Path, env: dict[str, str], command: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [os.environ.get('PYTHON', 'python3'), str(script), command],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_sync_exporter_preflight_builds_an_executable_census_only_inverse(tmp_path) -> None:
+    script, env = _extract_scoped_preflight(tmp_path)
+    live_prefixes = ['prometheus.googleapis.com/omi_existing_', 'prometheus.googleapis.com/omi_other_']
+    live_values = {
+        'stackdriver': {'metrics': {'prefixes': live_prefixes, 'interval': '10m'}},
+        'resources': {'limits': {'memory': '2Gi'}},
+    }
+    (tmp_path / 'sync-live-values.yaml').write_text(yaml.safe_dump(live_values, sort_keys=False))
+
+    prepared = _run_scoped_preflight(script, env, 'prepare-values')
+    assert prepared.returncode == 0, prepared.stderr
+    forward_values = yaml.safe_load((tmp_path / 'sync-forward-values.yaml').read_text())
+    inverse_values = yaml.safe_load((tmp_path / 'sync-inverse-values.yaml').read_text())
+    assert forward_values['stackdriver']['metrics']['prefixes'] == [*live_prefixes, CENSUS_PREFIX]
+    assert ALLOWANCE_PREFIX not in forward_values['stackdriver']['metrics']['prefixes']
+    assert forward_values['resources'] == live_values['resources']
+    assert inverse_values == live_values
+
+    live = _sync_manifest(live_prefixes)
+    forward = _sync_manifest([*live_prefixes, CENSUS_PREFIX])
+    inverse = _sync_manifest(live_prefixes)
+    (tmp_path / 'sync-live-manifest.yaml').write_text(yaml.safe_dump_all(live, sort_keys=False))
+    (tmp_path / 'sync-forward-manifest.yaml').write_text(yaml.safe_dump_all(forward, sort_keys=False))
+    (tmp_path / 'sync-inverse-manifest.yaml').write_text(yaml.safe_dump_all(inverse, sort_keys=False))
+    (tmp_path / 'sync-live-deployment.json').write_text(json.dumps(live[1]))
+
+    compared = _run_scoped_preflight(script, env, 'compare-manifests')
+    assert compared.returncode == 0, compared.stderr
+    verified = _run_scoped_preflight(script, env, 'verify-deployed-args')
+    assert verified.returncode != 0  # The pre-upgrade Deployment does not have the census prefix yet.
+    (tmp_path / 'sync-live-deployment.json').write_text(json.dumps(forward[1]))
+    verified = _run_scoped_preflight(script, env, 'verify-deployed-args')
+    assert verified.returncode == 0, verified.stderr
+    assert 'SERVING:' in verified.stdout
+
+    workflow_steps = _workflow()['jobs']['deploy']['steps']
+    prepare = next(s for s in workflow_steps if s['name'] == 'Prepare census-only sync exporter forward and inverse')
+    assert 'helm get values "$SYNC_EXPORTER_RELEASE" --all' in prepare['run']
+    assert 'sync-exporter-inverse.sh' in prepare['run']
+    assert 'bash -n "$RUNNER_TEMP/sync-exporter-inverse.sh"' in prepare['run']
+    for name in ('Render sync metrics exporter', 'Deploy isolated Cloud Run sync metrics exporter'):
+        step = next(s for s in workflow_steps if s['name'] == name)
+        assert 'sync_values="$RUNNER_TEMP/sync-forward-values.yaml"' in step['run']
+        assert '--values "$sync_values"' in step['run']
+
+
+@pytest.mark.parametrize('drift', ['allowance-prefix', 'non-prefix-setting', 'inverse-drift'])
+def test_sync_exporter_preflight_fails_closed_on_any_other_drift(tmp_path, drift) -> None:
+    script, env = _extract_scoped_preflight(tmp_path)
+    live_prefixes = ['prometheus.googleapis.com/omi_existing_']
+    live = _sync_manifest(live_prefixes)
+    forward_prefixes = [*live_prefixes, CENSUS_PREFIX]
+    if drift == 'allowance-prefix':
+        forward_prefixes.insert(1, ALLOWANCE_PREFIX)
+    forward = _sync_manifest(forward_prefixes)
+    inverse = _sync_manifest(live_prefixes)
+    if drift == 'non-prefix-setting':
+        forward[1]['spec']['template']['spec']['containers'][0]['resources']['limits']['memory'] = '4Gi'
+    if drift == 'inverse-drift':
+        inverse[1]['spec']['template']['spec']['containers'][0]['resources']['limits']['memory'] = '4Gi'
+    (tmp_path / 'sync-live-manifest.yaml').write_text(yaml.safe_dump_all(live, sort_keys=False))
+    (tmp_path / 'sync-forward-manifest.yaml').write_text(yaml.safe_dump_all(forward, sort_keys=False))
+    (tmp_path / 'sync-inverse-manifest.yaml').write_text(yaml.safe_dump_all(inverse, sort_keys=False))
+    (tmp_path / 'sync-live-deployment.json').write_text(json.dumps(live[1]))
+
+    compared = _run_scoped_preflight(script, env, 'compare-manifests')
+    assert compared.returncode != 0
+    assert 'SYNC-EXPORTER PREFLIGHT FAILED:' in compared.stderr
 
 
 def test_workflow_values_exist_for_every_environment() -> None:
