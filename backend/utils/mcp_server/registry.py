@@ -554,7 +554,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove "
             "deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by "
             "created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days "
-            "back from your newest card and dedupe by id. Pages with transcripts may hold fewer cards than limit."
+            "back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor."
         ),
         annotations=_read_annotations("Get conversations"),
         input_schema={
