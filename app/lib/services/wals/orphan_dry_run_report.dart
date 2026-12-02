@@ -14,6 +14,9 @@ class OrphanDryRunReporter {
   static const filename = 'orphan_reclaim_dry_run.json';
   static const _lastReport = 'orphanReclaimDryRun.lastReportMs';
   static const _pending = 'orphanReclaimDryRun.pending';
+  // A capturing phone may rarely finish a clean census, so incomplete passes are written too,
+  // at most this often: each one re-probes allocation for every file.
+  static const incompleteInterval = Duration(hours: 6);
   static final shared = OrphanDryRunReporter();
   bool _busy = false, _published = false, _seen = false, _priorInterrupted = false;
   int _incomplete = 0;
@@ -42,9 +45,14 @@ class OrphanDryRunReporter {
           _busy = false;
           return false;
         }
-        final published = previous['observed_at_ms'] as int;
-        if (last == null || published > last) last = published;
-        if (nowMs - last < interval) {
+        final observed = previous['observed_at_ms'] as int;
+        if (previous['census_complete'] == true) {
+          if (last == null || observed > last) last = observed;
+          if (nowMs - last < interval) {
+            _busy = false;
+            return false;
+          }
+        } else if (nowMs - observed < incompleteInterval.inMilliseconds) {
           _busy = false;
           return false;
         }
@@ -66,18 +74,12 @@ class OrphanDryRunReporter {
       Future<void> Function(Map<String, Object?>) emit = _emit}) async {
     if (!_busy) return;
     try {
-      if (counts == null || counts['census_complete'] != true) {
+      if (counts == null) {
         _incomplete++;
-        if (counts != null) {
-          _lastIncomplete = {
-            'census_evidence': counts['census_evidence'],
-            'blocking_gates': counts['blocking_gates'],
-            'files_observed': counts['files_observed']
-          };
-        }
-        _priorInterrupted |= interrupted || counts == null;
+        _priorInterrupted = true;
         return;
       }
+      final complete = counts['census_complete'] == true;
       final report = {
         ...counts,
         'observed_at_ms': now.millisecondsSinceEpoch,
@@ -95,6 +97,17 @@ class OrphanDryRunReporter {
       await tmp.create(exclusive: true);
       await tmp.writeAsString(jsonEncode(report), flush: true);
       await tmp.rename('${dir.path}/$filename');
+      if (!complete) {
+        // Counts only, on the device. The daily report and its event wait for a clean census.
+        _incomplete++;
+        _lastIncomplete = {
+          'census_evidence': counts['census_evidence'],
+          'blocking_gates': counts['blocking_gates'],
+          'files_observed': counts['files_observed']
+        };
+        _priorInterrupted |= interrupted;
+        return;
+      }
       _published = true;
       await prefs.setInt(_lastReport, now.millisecondsSinceEpoch);
       await emit(report);

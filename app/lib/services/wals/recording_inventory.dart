@@ -618,10 +618,6 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       RecordingOrphanCensus(summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache);
   if (audit) {
     try {
-      if (!census.complete) {
-        census._dryRun = _incompleteDryRun(census);
-        return census;
-      }
       final journalReadable = await _dryRunJournalReadable(documents);
       final report = withAllocationProbe(
           (probe) => _dryRunCounts(census, audio, journalReadable, dryRunObservation, probe, pace.checkpoint));

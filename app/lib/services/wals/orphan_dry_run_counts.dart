@@ -58,32 +58,6 @@ Map<String, int> _censusEvidence(Map<String, Object?> summary) => {
       'incomplete_preferences': summary['legacy_preferences_complete'] == true ? 0 : 1,
     };
 
-// A failed census has already counted its observed orphans. Keep that
-// evidence for the first complete report without probing allocation or files.
-Map<String, Object?> _incompleteDryRun(RecordingOrphanCensus census) {
-  final evidence = _censusEvidence(census.summary);
-  final observed = _DryBucket();
-  final classes = (census.summary['orphan_classification'] as Map)['classes'] as Map;
-  for (final bucket in classes.values) {
-    observed.files += bucket['count'] as int;
-    observed.logical += bucket['bytes'] as int;
-  }
-  observed.unknown = observed.files;
-  return {
-    'census_complete': false,
-    'census_evidence': evidence,
-    'files_observed': observed.json,
-    'blocking_gates': {
-      for (final reason in [
-        'incomplete_census',
-        for (final entry in evidence.entries)
-          if (entry.key != 'missing_file_references' && entry.value > 0) entry.key
-      ])
-        reason: observed.json
-    }
-  };
-}
-
 String _sourceKind(String name, bool managed, OrphanAudioFile? orphan) {
   if (managed) return 'live_receipt';
   if (name.startsWith('audio_limitless_')) return 'limitless';
