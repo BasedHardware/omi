@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'package:clock/clock.dart';
+
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
@@ -86,8 +88,11 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
       builder: (context, sync, child) {
         final p = widget.syncProvider ?? sync;
         final processing = context.watch<ConversationProvider?>()?.processingConversations ?? const [];
-        final nowSeconds = (widget.clock?.call() ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
-        final work = _PendingWork.collect(p, processing, store.pending, l, nowSeconds: nowSeconds);
+        final nowSeconds = (widget.clock?.call() ?? clock.now()).millisecondsSinceEpoch ~/ 1000;
+        final now = widget.clock?.call() ?? clock.now();
+        final localeName = OmiDateFormat.of(context).localeName;
+        final work = _PendingWork.collect(p, processing, store.pending, l,
+            nowSeconds: nowSeconds, heldStatus: (capturedAt) => heldRecordingStatus(l, localeName, capturedAt, now));
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
         // Recordings that failed or were refused recover without the user; they are not rows
         // here, but they keep the page from claiming everything is synced.
@@ -150,17 +155,18 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 const SizedBox(height: OmiSpacing.lg),
               ],
               // Audio kept on this phone, and audio waiting in the cloud: where it is and what the
-              // reader can do (SCA-6157 C). Held cloud audio no longer processes at the renewal on
-              // its own, so no date is promised.
-              HeldAudioSection(padding: const EdgeInsets.only(bottom: OmiSpacing.lg), now: widget.clock),
-              // A server that does not describe its held audio yet: the uploads still say they
-              // wait for minutes, with the way out.
+              // reader can do (SCA-6157 C). Held cloud audio processes free after the minutes renew
+              // (contract v5).
+              const HeldAudioSection(padding: EdgeInsets.only(bottom: OmiSpacing.lg)),
+              // A server that does not describe its held audio yet: the uploads still say what
+              // happens to them, with the way out.
               if (work.allowanceHeldUntil > nowSeconds && !cloudHeldDescribed) ...[
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
                     title: l.onTheWayCloudHeldTitle,
-                    subtitle: l.onTheWayCloudHeldSubtitle,
+                    subtitle:
+                        l.onTheWayCloudHeldSubtitle(heldFreeDateLabel(dates.localeName, heldFreeProcessingDate(now))),
                     onTap: () => openHeldAudioPlans(context),
                   ),
                 ]),
@@ -284,7 +290,7 @@ class _PendingWork {
   /// not a row.
   factory _PendingWork.collect(
       SyncProvider p, List<ServerConversation> processing, List<PendingWorkItem> serverWork, AppLocalizations l,
-      {required int nowSeconds}) {
+      {required int nowSeconds, required String Function(DateTime capturedAt) heldStatus}) {
     final processingIds = {for (final c in processing) c.id};
     final walRows = p.derivedWals.pendingWorkAt(nowSeconds: nowSeconds);
     // Stalled uploads are listed under Needs attention; their still-processing server
@@ -319,7 +325,11 @@ class _PendingWork {
         // Parked behind the monthly allowance: it waits for minutes, it is not "Transcribing".
         final heldUntil = block.wals.fold(0, (latest, w) => math.max(latest, w.allowanceHeldUntil));
         item = heldUntil > nowSeconds
-            ? _PendingItem.block(block, label: l.onTheWayDayWaitingForMinutes, step: 2, allowanceHeldUntil: heldUntil)
+            ? _PendingItem.block(block,
+                label: heldStatus(
+                    DateTime.fromMillisecondsSinceEpoch(block.representative.timerStart * 1000, isUtc: true)),
+                step: 2,
+                allowanceHeldUntil: heldUntil)
             : _PendingItem.block(block, label: l.syncDetailsTranscribing, step: 2);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
         // Backup copies of a conversation the server already has are not on their way to anything

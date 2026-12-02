@@ -25365,12 +25365,6 @@ abstract class AppLocalizations {
   /// **'Processing your waiting recordings…'**
   String get processingProgress;
 
-  /// Status for a recording whose transcription job is held awaiting allowance. The current monthly plan limit may be unknown or may have reset while the recording still waits.
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting for transcription allowance'**
-  String get waitingForTranscriptionAllowance;
-
   /// No description provided for @processingDeferred.
   ///
   /// In en, this message translates to:
@@ -28485,47 +28479,23 @@ abstract class AppLocalizations {
   /// **'Uploading with this month\'s minutes'**
   String get phoneKeptUploadStarted;
 
-  /// Title of a card for audio already uploaded to the cloud but waiting for monthly transcription minutes. {duration} is a compact length like '3h 5m'.
+  /// Title of a card for audio already uploaded to the cloud that waits to be processed. {duration} is a compact length like '3h 5m'.
   ///
   /// In en, this message translates to:
-  /// **'{duration} waiting in the cloud'**
+  /// **'{duration} waiting'**
   String cloudHeldAudioTitle(String duration);
 
-  /// Line on the 'waiting in the cloud' card: the oldest waiting audio is deleted on this short date (for example 'Jan 30') if it is never processed.
+  /// Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first.
   ///
   /// In en, this message translates to:
-  /// **'Deleted on {date} unless you process it'**
-  String cloudHeldAudioExpires(String date);
-
-  /// Line on the 'waiting in the cloud' card explaining that Process spends this month's cloud minutes, starting with the newest audio.
-  ///
-  /// In en, this message translates to:
-  /// **'Processing uses this month\'s minutes, newest first.'**
+  /// **'Process now uses this month\'s minutes, newest first.'**
   String get cloudHeldAudioBody;
 
-  /// Line on the 'waiting in the cloud' card when no monthly minutes remain, so Process is unavailable.
+  /// Status on the 'waiting' card, a waiting conversation, or a short toast: the server is processing the waiting audio now.
   ///
   /// In en, this message translates to:
-  /// **'No minutes left this month. Upgrade to process it now.'**
-  String get cloudHeldAudioNoMinutes;
-
-  /// Line on the 'waiting in the cloud' card while a processing run started by the user is in progress.
-  ///
-  /// In en, this message translates to:
-  /// **'Processing with this month\'s minutes'**
+  /// **'Processing'**
   String get cloudHeldAudioProcessing;
-
-  /// Settings toggle title on Plan & Usage: when monthly minutes renew, automatically process audio waiting in the cloud.
-  ///
-  /// In en, this message translates to:
-  /// **'Auto-process when minutes renew'**
-  String get heldAutoProcessTitle;
-
-  /// Subtitle under the auto-process toggle: what turning it on does.
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting cloud audio uses next month\'s minutes, newest first'**
-  String get heldAutoProcessSubtitle;
 
   /// Toast after Process: this much waiting audio is now being processed. {duration} is a compact length like '1h 20m'.
   ///
@@ -28551,53 +28521,35 @@ abstract class AppLocalizations {
   /// **'Nothing is waiting to process'**
   String get heldProcessNothingWaiting;
 
-  /// Body text on a conversation whose audio waits in the cloud for monthly transcription minutes; buttons Process and Upgrade follow.
+  /// On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for minutes. Process it now with this month\'s minutes, or upgrade.'**
-  String get heldConversationBody;
-
-  /// On the Way row title: uploaded recordings wait in the cloud for monthly transcription minutes. Tapping opens the processing options.
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting for monthly minutes'**
+  /// **'Waiting for your minutes to renew'**
   String get onTheWayCloudHeldTitle;
 
-  /// Subtitle under the 'Waiting for monthly minutes' row on On the Way.
+  /// Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.
   ///
   /// In en, this message translates to:
-  /// **'Process with this month\'s minutes, or upgrade'**
-  String get onTheWayCloudHeldSubtitle;
+  /// **'Processes free after your minutes renew on {date}'**
+  String cloudHeldAudioStatus(String date);
 
-  /// Short status at the right of one day's row on On the Way: that day's uploaded recordings wait in the cloud for monthly minutes.
+  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for minutes'**
-  String get onTheWayDayWaitingForMinutes;
+  /// **'Processes free after {date}'**
+  String heldProcessesFreeAfter(String date);
 
-  /// Warning title on the 'waiting in the cloud' card from 30 days before held audio is deleted. {duration} is a compact length like '3h 5m'; {date} is a short date like 'Jan 23'.
+  /// Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.
   ///
   /// In en, this message translates to:
-  /// **'{duration} will be deleted on {date}'**
-  String cloudHeldAudioWarningTitle(String duration, String date);
+  /// **'Processes free after your minutes renew on {date}. Process it now with this month\'s minutes, or upgrade.'**
+  String heldConversationBody(String date);
 
-  /// Warning title on the 'waiting in the cloud' card when its deletion date has already arrived. {duration} is a compact length like '3h 5m'.
+  /// Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.
   ///
   /// In en, this message translates to:
-  /// **'{duration} will be deleted soon'**
-  String cloudHeldAudioWarningSoonTitle(String duration);
-
-  /// Body under the deletion warning on the 'waiting in the cloud' card; buttons Process and Upgrade follow.
-  ///
-  /// In en, this message translates to:
-  /// **'Process it with this month\'s minutes, or upgrade to keep it.'**
-  String get cloudHeldAudioWarningBody;
-
-  /// Body under the deletion warning when no monthly minutes remain; an Upgrade button follows.
-  ///
-  /// In en, this message translates to:
-  /// **'No minutes left this month. Upgrade to keep it.'**
-  String get cloudHeldAudioWarningNoMinutes;
+  /// **'Processes free after {date}, or upgrade to process it now'**
+  String onTheWayCloudHeldSubtitle(String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

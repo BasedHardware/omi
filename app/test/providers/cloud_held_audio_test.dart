@@ -1,12 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
 
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 /// SCA-6157 C, contract §3-§5: held cloud audio from the subscription, Process with this month's
-/// minutes (idempotent), and the opt-in auto-process setting.
+/// minutes (idempotent), and the pre-emptive keep when a free account is known to be out of minutes.
 UserSubscriptionResponse subscription({CloudHeldAudio? held, int? remaining = 1800, PlanType plan = PlanType.basic}) =>
     UserSubscriptionResponse(
       subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
@@ -24,7 +28,7 @@ UserSubscriptionResponse subscription({CloudHeldAudio? held, int? remaining = 18
       cloudHeldAudio: held,
     );
 
-const _held = CloudHeldAudio(count: 12, seconds: 5400, earliestExpiresAt: 1767225600);
+const _held = CloudHeldAudio(count: 12, seconds: 5400);
 
 void main() {
   group('subscription', () {
@@ -33,15 +37,12 @@ void main() {
         ..['cloud_held_audio'] = {
           'count': 12,
           'seconds': 5400,
-          'earliest_expires_at': 1767225600,
-          'processing': false,
-          'auto_process': true,
+          'processing': true,
         };
       final parsed = UserSubscriptionResponse.fromJson(json);
       expect(parsed.cloudHeldAudio?.count, 12);
       expect(parsed.cloudHeldAudio?.seconds, 5400);
-      expect(parsed.cloudHeldAudio?.earliestExpiresAt, 1767225600);
-      expect(parsed.cloudHeldAudio?.autoProcess, isTrue);
+      expect(parsed.cloudHeldAudio?.processing, isTrue);
       final again = UserSubscriptionResponse.fromJson(parsed.toJson());
       expect(again.cloudHeldAudio?.toJson(), parsed.cloudHeldAudio?.toJson());
       expect(parsed.withTrialEligible(true).cloudHeldAudio?.count, 12);
@@ -51,8 +52,7 @@ void main() {
       expect(UserSubscriptionResponse.fromJson(subscription().toJson()).cloudHeldAudio, isNull);
       expect(CloudHeldAudio.tryParse({'count': 0, 'seconds': 0}), isNull);
       expect(CloudHeldAudio.tryParse('nope'), isNull);
-      expect(
-          CloudHeldAudio.tryParse({'count': 1, 'seconds': 30, 'earliest_expires_at': null})?.earliestExpiresAt, isNull);
+      expect(CloudHeldAudio.tryParse({'count': 1, 'seconds': 30})?.processing, isFalse);
     });
   });
 
@@ -171,25 +171,49 @@ void main() {
       usage.debugSetSubscription(subscription(remaining: null, plan: PlanType.unlimited));
       expect(usage.hasAllowanceLeft, isTrue);
     });
+  });
 
-    test('auto-process shows at once and saves only what the server stored', () async {
-      final sent = <bool>[];
-      bool? answer = true;
-      final usage = UsageProvider(
-        subscriptionRequest: () async => null,
-        heldAutoProcessRequest: (value) async {
-          sent.add(value);
-          return answer;
-        },
-      );
+  group('pre-emptive keep (David 2026-12-01)', () {
+    final now = DateTime.utc(2026, 12, 14, 10);
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      await PhoneFirst.setCapable(true);
+    });
+
+    test('only a free plan with exactly 0 seconds left is known to be out', () {
+      expect(freeOutOfCloudMinutes(subscription(remaining: 0)), isTrue);
+      expect(freeOutOfCloudMinutes(subscription(remaining: 60)), isFalse);
+      expect(freeOutOfCloudMinutes(subscription(remaining: null)), isFalse);
+      expect(freeOutOfCloudMinutes(subscription(remaining: 0, plan: PlanType.plus)), isFalse);
+      expect(freeOutOfCloudMinutes(subscription(remaining: 0, plan: PlanType.unknown('enterprise_x'))), isFalse);
+    });
+
+    test('a subscription read records it, and a later read with minutes clears it', () async {
+      var answer = subscription(remaining: 0);
+      final usage = UsageProvider(subscriptionRequest: () async => answer, now: () => now);
       addTearDown(usage.dispose);
-      usage.debugSetSubscription(subscription(held: _held));
-      usage.showAutoProcessHeldAudio(true);
-      expect(usage.cloudHeldAudio?.autoProcess, isTrue);
-      expect(await usage.saveAutoProcessHeldAudio(true), isTrue);
-      answer = null;
-      expect(await usage.saveAutoProcessHeldAudio(false), isFalse);
-      expect(sent, [true, false]);
+      await usage.fetchSubscription();
+      await Future<void>.delayed(Duration.zero);
+      expect(PhoneFirst.knownOutOfMinutes(now), isTrue);
+      answer = subscription(remaining: 600);
+      await usage.fetchSubscription(fresh: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+    });
+
+    test('unsure means upload: stale, next month, no read, or a phone that cannot transcribe', () async {
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      expect(PhoneFirst.knownOutOfMinutes(now.add(const Duration(minutes: 15))), isTrue);
+      expect(PhoneFirst.knownOutOfMinutes(now.add(const Duration(minutes: 16))), isFalse);
+      expect(PhoneFirst.knownOutOfMinutes(now.subtract(const Duration(minutes: 1))), isFalse);
+      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: DateTime.utc(2026, 11, 30, 23, 55));
+      expect(PhoneFirst.knownOutOfMinutes(DateTime.utc(2026, 12, 1, 0, 1)), isFalse);
+      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      await PhoneFirst.setCapable(false);
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
     });
   });
 }

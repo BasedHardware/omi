@@ -14148,9 +14148,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get processingProgress => 'กำลังประมวลผลบันทึกที่รออยู่…';
 
   @override
-  String get waitingForTranscriptionAllowance => 'กำลังรอโควตาการถอดเสียงที่ใช้ได้';
-
-  @override
   String get processingDeferred => 'รอประมวลผล';
 
   @override
@@ -16092,28 +16089,14 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration waiting in the cloud';
+    return '$duration waiting';
   }
 
   @override
-  String cloudHeldAudioExpires(String date) {
-    return 'Deleted on $date unless you process it';
-  }
+  String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
 
   @override
-  String get cloudHeldAudioBody => 'Processing uses this month\'s minutes, newest first.';
-
-  @override
-  String get cloudHeldAudioNoMinutes => 'No minutes left this month. Upgrade to process it now.';
-
-  @override
-  String get cloudHeldAudioProcessing => 'Processing with this month\'s minutes';
-
-  @override
-  String get heldAutoProcessTitle => 'Auto-process when minutes renew';
-
-  @override
-  String get heldAutoProcessSubtitle => 'Waiting cloud audio uses next month\'s minutes, newest first';
+  String get cloudHeldAudioProcessing => 'Processing';
 
   @override
   String heldProcessStarted(String duration) {
@@ -16132,30 +16115,25 @@ class AppLocalizationsTh extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nothing is waiting to process';
 
   @override
-  String get heldConversationBody => 'Waiting for minutes. Process it now with this month\'s minutes, or upgrade.';
+  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for monthly minutes';
-
-  @override
-  String get onTheWayCloudHeldSubtitle => 'Process with this month\'s minutes, or upgrade';
-
-  @override
-  String get onTheWayDayWaitingForMinutes => 'Waiting for minutes';
-
-  @override
-  String cloudHeldAudioWarningTitle(String duration, String date) {
-    return '$duration will be deleted on $date';
+  String cloudHeldAudioStatus(String date) {
+    return 'Processes free after your minutes renew on $date';
   }
 
   @override
-  String cloudHeldAudioWarningSoonTitle(String duration) {
-    return '$duration will be deleted soon';
+  String heldProcessesFreeAfter(String date) {
+    return 'Processes free after $date';
   }
 
   @override
-  String get cloudHeldAudioWarningBody => 'Process it with this month\'s minutes, or upgrade to keep it.';
+  String heldConversationBody(String date) {
+    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
+  }
 
   @override
-  String get cloudHeldAudioWarningNoMinutes => 'No minutes left this month. Upgrade to keep it.';
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Processes free after $date, or upgrade to process it now';
+  }
 }

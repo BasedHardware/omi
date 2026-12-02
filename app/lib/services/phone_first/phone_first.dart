@@ -57,6 +57,40 @@ abstract final class PhoneFirst {
     }
   }
 
+  static const _outOfMinutesAtPref = 'phoneFirstFreeOutOfMinutesAtMs';
+
+  /// How long a subscription read stays trusted for skipping uploads. Past this, or with no read
+  /// at all, the app uploads and lets the server decide (it answers `kept_on_device` if needed).
+  static const allowanceFreshness = Duration(minutes: 15);
+
+  /// Records what a successful subscription read said: a free plan with 0 cloud seconds left this
+  /// month ([freeOutOfMinutes]) at [at]. Anything else clears it.
+  static Future<void> recordAllowance({required bool freeOutOfMinutes, required DateTime at}) async {
+    try {
+      await SharedPreferencesUtil().saveInt(_outOfMinutesAtPref, freeOutOfMinutes ? at.millisecondsSinceEpoch : 0);
+    } catch (_) {
+      // Unknown means upload; the server still answers kept_on_device.
+    }
+  }
+
+  /// The phone can honour phone-first and a read from the last [allowanceFreshness], in the same UTC
+  /// month as [now], said this free account has no cloud minutes left. Uploads then are skipped
+  /// and the recording goes straight to on-device transcription (David 2026-12-01).
+  static bool knownOutOfMinutes(DateTime now) {
+    if (!capable) return false;
+    int ms;
+    try {
+      ms = SharedPreferencesUtil().getInt(_outOfMinutesAtPref);
+    } catch (_) {
+      return false;
+    }
+    if (ms <= 0) return false;
+    final at = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+    final utcNow = now.toUtc();
+    final age = utcNow.difference(at);
+    return !age.isNegative && age <= allowanceFreshness && at.year == utcNow.year && at.month == utcNow.month;
+  }
+
   /// Headers for sync uploads: only a phone that can transcribe kept audio asks for it.
   static Map<String, String> headers() => capable ? const {header: '1'} : const {};
 

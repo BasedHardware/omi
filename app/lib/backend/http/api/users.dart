@@ -806,22 +806,6 @@ CloudHeldProcessOutcome cloudHeldProcessOutcome(int? statusCode, String? body) {
   }
 }
 
-/// `PUT /v1/users/held-audio-settings` (contract §5). Returns the stored value, or null on failure.
-Future<bool?> setHeldAudioAutoProcess(bool autoProcess) async {
-  final response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/users/held-audio-settings',
-    headers: {},
-    method: 'PUT',
-    body: jsonEncode({'auto_process': autoProcess}),
-  );
-  if (response == null || response.statusCode != 200) return null;
-  try {
-    final decoded = jsonDecode(response.body);
-    if (decoded is Map && decoded['auto_process'] is bool) return decoded['auto_process'] as bool;
-  } catch (_) {}
-  return autoProcess;
-}
-
 /// Explicit, authenticated and idempotent backlog choice. Reset alone never calls this.
 Future<ProcessingBacklog?> processProcessingBacklog({required String idempotencyKey}) async {
   if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {

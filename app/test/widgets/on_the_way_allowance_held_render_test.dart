@@ -125,9 +125,9 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    // SCA-6157 C: no renewal date is promised; the row offers Process or Upgrade.
-    expect(find.text('Waiting for monthly minutes'), findsOneWidget);
-    expect(find.text('Waiting for minutes'), findsNWidgets(2));
+    // SCA-6157 C (contract v5): held audio processes free after the minutes renew on the 1st.
+    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
+    expect(find.text('Processes free after Dec 1'), findsNWidgets(2));
     if (_evidence.isNotEmpty) {
       await tester.runAsync(() async {
         final render = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;

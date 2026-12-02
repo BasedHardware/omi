@@ -387,9 +387,10 @@ class HeldAudioSummary {
   }
 }
 
-/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3). It is never processed on
-/// its own at the month rollover unless [autoProcess] is on; it is deleted with the 60-day staging
-/// lifecycle, the oldest at [earliestExpiresAt]. Omitted by the server when nothing is held.
+/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3, v4). It is processed on
+/// idle server capacity (usually within a few days, billed to its capture month) and never deleted;
+/// "Process now" (§4) skips the wait with this month's minutes. Omitted by the server when nothing
+/// is held.
 ///
 /// Parsed from the raw subscription JSON (not the generated wire) so the app reads the field the
 /// moment the server sends it.
@@ -397,54 +398,28 @@ class CloudHeldAudio {
   final int count;
   final int seconds;
 
-  /// Epoch seconds when the oldest held audio is deleted; null when unknown.
-  final int? earliestExpiresAt;
-
   /// A manual process run is in flight.
   final bool processing;
 
-  /// The owner's opt-in "auto-process when minutes renew" setting.
-  final bool autoProcess;
-
-  const CloudHeldAudio({
-    required this.count,
-    required this.seconds,
-    this.earliestExpiresAt,
-    this.processing = false,
-    this.autoProcess = false,
-  });
+  const CloudHeldAudio({required this.count, required this.seconds, this.processing = false});
 
   bool get isEmpty => count <= 0 && seconds <= 0;
 
   static CloudHeldAudio? tryParse(Object? json) {
     if (json is! Map) return null;
     int readInt(Object? value) => value is num ? value.toInt() : 0;
-    final expires = json['earliest_expires_at'];
     final held = CloudHeldAudio(
       count: readInt(json['count']),
       seconds: readInt(json['seconds']),
-      earliestExpiresAt: expires is num && expires > 0 ? expires.toInt() : null,
       processing: json['processing'] == true,
-      autoProcess: json['auto_process'] == true,
     );
     return held.isEmpty ? null : held;
   }
 
-  CloudHeldAudio copyWith({bool? processing, bool? autoProcess}) => CloudHeldAudio(
-        count: count,
-        seconds: seconds,
-        earliestExpiresAt: earliestExpiresAt,
-        processing: processing ?? this.processing,
-        autoProcess: autoProcess ?? this.autoProcess,
-      );
+  CloudHeldAudio copyWith({bool? processing}) =>
+      CloudHeldAudio(count: count, seconds: seconds, processing: processing ?? this.processing);
 
-  Map<String, dynamic> toJson() => {
-        'count': count,
-        'seconds': seconds,
-        'earliest_expires_at': earliestExpiresAt,
-        'processing': processing,
-        'auto_process': autoProcess,
-      };
+  Map<String, dynamic> toJson() => {'count': count, 'seconds': seconds, 'processing': processing};
 }
 
 /// Server-owned processing estimate and choice. Never infer a reset/upgrade

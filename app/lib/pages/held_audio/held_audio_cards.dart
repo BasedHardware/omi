@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+
+import 'package:clock/clock.dart';
 
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/users.dart';
-import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -24,9 +24,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// - [PhoneKeptAudioCard]: over this month's cloud minutes, kept on the phone; the phone
 ///   transcribes it for free while charging. Process on Phone Now, Use This Month's Minutes, or
 ///   Upgrade.
-/// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). Never
-///   processed on its own unless [HeldAutoProcessRow] is on; deleted at its expiry date. Process
-///   (this month's minutes, newest first) or Upgrade.
+/// - [CloudHeldAudioCard]: already in the cloud (older apps, or before phone-first shipped). The
+///   server processes it on idle capacity, usually within a few days, and never deletes it
+///   (contract v4). Process Now (this month's minutes, newest first) skips the wait; or Upgrade.
 
 /// What the phone's speech engine can do for kept audio right now.
 enum PhoneKeptEngineState { ready, transcribing, settingUp, waitingForWifi, unsupported }
@@ -46,13 +46,9 @@ PhoneKeptEngineState phoneKeptEngineState(OnDeviceTranscriptionController contro
   };
 }
 
-String _shortDate(int epochSeconds, AppLocalizations l) {
-  final parts = l.localeName.split(RegExp('[_-]'));
-  final locale = OmiDateFormat.resolveIntlLocale(Locale(parts.first, parts.length > 1 ? parts[1] : null));
-  return DateFormat.MMMd(locale).format(DateTime.fromMillisecondsSinceEpoch(epochSeconds * 1000));
-}
-
-/// A surface-1 card with a title, body lines and a wrap of actions.
+/// A surface-1 card with a title, body lines and a wrap of actions. It is as tall as its content:
+/// the column is [MainAxisSize.min], so a parent with a loose or tight bounded height (an `Align`,
+/// a sheet, a sized box) never stretches it into empty space below the buttons.
 class _HeldCard extends StatelessWidget {
   const _HeldCard({
     super.key,
@@ -61,7 +57,6 @@ class _HeldCard extends StatelessWidget {
     required this.lines,
     required this.actions,
     this.busy = false,
-    this.warning = false,
   });
 
   final IconData icon;
@@ -70,9 +65,6 @@ class _HeldCard extends StatelessWidget {
   final List<Widget> actions;
   final bool busy;
 
-  /// Something is about to be lost: warning border and icon colour (colour for state, §3).
-  final bool warning;
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -80,9 +72,10 @@ class _HeldCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: OmiColors.surface1,
         borderRadius: OmiRadius.lgAll,
-        border: Border.all(color: warning ? OmiColors.warning : OmiColors.border),
+        border: Border.all(color: OmiColors.border),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
@@ -92,7 +85,7 @@ class _HeldCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 2),
                 child: busy
                     ? const OmiSpinner(size: OmiSpinnerSize.small)
-                    : Icon(icon, size: 20, color: warning ? OmiColors.warning : OmiColors.textSecondary),
+                    : Icon(icon, size: 20, color: OmiColors.textSecondary),
               ),
               const SizedBox(width: OmiSpacing.sm),
               Expanded(child: Text(title, style: OmiType.headline)),
@@ -249,73 +242,66 @@ class _PhoneKeptAudioCardState extends State<PhoneKeptAudioCard> {
   }
 }
 
-/// "3h 5m waiting in the cloud": allowance-held audio from the subscription (contract §3).
+/// "3h 5m waiting": allowance-held cloud audio from the subscription (contract §3, v4). A status,
+/// not a warning: the server processes it on idle capacity; Process Now spends this month's
+/// minutes to skip the wait.
 class CloudHeldAudioCardView extends StatelessWidget {
   const CloudHeldAudioCardView({
     super.key,
     required this.held,
     required this.hasMinutes,
     required this.canUpgrade,
+    required this.freeFrom,
     this.processing = false,
     this.onProcess,
     this.onUpgrade,
-    this.now,
   });
 
   final CloudHeldAudio held;
   final bool hasMinutes;
   final bool canUpgrade;
+
+  /// When this month's minutes renew: held audio processes free after it (contract v5 §5).
+  final DateTime freeFrom;
   final bool processing;
   final FutureOr<void> Function()? onProcess;
   final VoidCallback? onUpgrade;
-
-  /// Injectable clock for tests and renders.
-  final DateTime Function()? now;
 
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
     final busy = processing || held.processing;
-    final expires = held.earliestExpiresAt;
-    final nowSeconds = (now ?? DateTime.now)().millisecondsSinceEpoch ~/ 1000;
-    final warning = cloudHeldExpiryWarning(expires, nowSeconds: nowSeconds);
-    final duration = OmiDuration.compact(held.seconds, l);
-    final String title;
-    if (!warning) {
-      title = l.cloudHeldAudioTitle(duration);
-    } else if (expires! > nowSeconds) {
-      title = l.cloudHeldAudioWarningTitle(duration, _shortDate(expires, l));
-    } else {
-      title = l.cloudHeldAudioWarningSoonTitle(duration);
-    }
+    final canProcess = hasMinutes && !held.processing;
     return _HeldCard(
-      key: Key(warning ? 'cloud_held_audio_card_warning' : 'cloud_held_audio_card'),
-      icon: warning ? Icons.warning_amber_rounded : Icons.cloud_queue,
-      warning: warning,
-      title: title,
+      key: const Key('cloud_held_audio_card'),
+      icon: Icons.cloud_queue,
+      title: l.cloudHeldAudioTitle(OmiDuration.compact(held.seconds, l)),
       busy: busy,
       lines: [
-        // The date is in the title while warning; otherwise it always has its own line.
-        if (expires != null && !warning) l.cloudHeldAudioExpires(_shortDate(expires, l)),
         busy
             ? l.cloudHeldAudioProcessing
-            : warning
-                ? (hasMinutes ? l.cloudHeldAudioWarningBody : l.cloudHeldAudioWarningNoMinutes)
-                : hasMinutes
-                    ? l.cloudHeldAudioBody
-                    : l.cloudHeldAudioNoMinutes,
+            : l.cloudHeldAudioStatus(heldFreeDateLabel(OmiDateFormat.of(context).localeName, freeFrom)),
+        if (!busy && hasMinutes) l.cloudHeldAudioBody,
       ],
       actions: [
-        if (hasMinutes && !held.processing)
+        if (canProcess)
           OmiButton(
             key: const Key('cloud_held_process'),
-            label: l.process,
+            label: l.processNow,
             size: OmiButtonSize.compact,
             isLoading: processing,
             onPressed: onProcess,
           ),
-        if (canUpgrade)
+        // Beside Process Now, Upgrade is the quiet second choice; alone, it is the card's button.
+        if (canUpgrade && canProcess)
           OmiButton.tertiary(
+            key: const Key('cloud_held_upgrade'),
+            label: l.upgrade,
+            size: OmiButtonSize.compact,
+            onPressed: onUpgrade,
+          )
+        else if (canUpgrade)
+          OmiButton.secondary(
             key: const Key('cloud_held_upgrade'),
             label: l.upgrade,
             size: OmiButtonSize.compact,
@@ -324,22 +310,6 @@ class CloudHeldAudioCardView extends StatelessWidget {
       ],
     );
   }
-}
-
-/// How long before deletion the cloud card warns (David 2026-12-01, contract v3): held audio is
-/// deleted 53 days after staging; the warning starts 30 days before that.
-const cloudHeldWarningWindow = Duration(days: 30);
-
-/// Whether held audio deleted at [expiresAt] (epoch seconds) is inside the warning window, which
-/// includes a date already passed (stock not cleaned up yet).
-bool cloudHeldExpiryWarning(int? expiresAt, {required int nowSeconds}) =>
-    expiresAt != null && expiresAt - nowSeconds <= cloudHeldWarningWindow.inSeconds;
-
-/// "Deleted on Jan 23 unless you process it" for one held conversation, when the server sent its
-/// date; null otherwise.
-String? heldConversationExpiryLine(BuildContext context, int? expiresAt) {
-  if (expiresAt == null) return null;
-  return context.l10n.cloudHeldAudioExpires(_shortDate(expiresAt, context.l10n));
 }
 
 /// Shows what a Process answer means, as a toast.
@@ -380,9 +350,7 @@ Future<void> processHeldAudioWithMinutes(BuildContext context, {String? conversa
 
 /// Live [CloudHeldAudioCardView]: renders nothing while nothing is held in the cloud.
 class CloudHeldAudioCard extends StatelessWidget {
-  const CloudHeldAudioCard({super.key, this.now});
-
-  final DateTime Function()? now;
+  const CloudHeldAudioCard({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -394,53 +362,19 @@ class CloudHeldAudioCard extends StatelessWidget {
       held: held,
       hasMinutes: usage.hasAllowanceLeft,
       canUpgrade: usage.showSubscriptionUI && !paid,
+      freeFrom: heldFreeProcessingDate(clock.now()),
       processing: usage.isProcessingCloudHeld(),
       onProcess: () => processHeldAudioWithMinutes(context),
       onUpgrade: () => openHeldAudioPlans(context),
-      now: now,
     );
   }
 }
 
-/// The opt-in "Auto-process when minutes renew" toggle (contract §5). Shown only while audio is
-/// held in the cloud, since that is all it affects.
-class HeldAutoProcessRow extends StatelessWidget {
-  const HeldAutoProcessRow({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final usage = context.watch<UsageProvider?>();
-    final held = usage?.cloudHeldAudio;
-    if (usage == null || held == null) return const SizedBox.shrink();
-    final l = context.l10n;
-    return OmiSettingsGroup(
-      children: [
-        OmiSettingsRow.toggle(
-          key: const Key('held_auto_process_toggle'),
-          title: l.heldAutoProcessTitle,
-          subtitle: l.heldAutoProcessSubtitle,
-          value: held.autoProcess,
-          onChanged: (value) => unawaited(applyOmiSetting<bool>(
-            context,
-            setting: HeldAutoProcessRow,
-            previous: held.autoProcess,
-            next: value,
-            show: usage.showAutoProcessHeldAudio,
-            save: usage.saveAutoProcessHeldAudio,
-          )),
-        ),
-      ],
-    );
-  }
-}
-
-/// Both cards and the toggle, stacked, for Plan & Usage and On the Way.
+/// Both cards, stacked, for Plan & Usage and On the Way.
 class HeldAudioSection extends StatelessWidget {
-  const HeldAudioSection(
-      {super.key, this.controller, this.padding = const EdgeInsets.only(top: OmiSpacing.sm), this.now});
+  const HeldAudioSection({super.key, this.controller, this.padding = const EdgeInsets.only(top: OmiSpacing.sm)});
 
   final OnDeviceTranscriptionController? controller;
-  final DateTime Function()? now;
   final EdgeInsets padding;
 
   @override
@@ -451,15 +385,12 @@ class HeldAudioSection extends StatelessWidget {
     return Padding(
       padding: padding,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (kept > 0) PhoneKeptAudioCard(controller: controller),
           if (kept > 0 && held != null) const SizedBox(height: OmiSpacing.sm),
-          if (held != null) ...[
-            CloudHeldAudioCard(now: now),
-            const SizedBox(height: OmiSpacing.sm),
-            const HeldAutoProcessRow(),
-          ],
+          if (held != null) const CloudHeldAudioCard(),
         ],
       ),
     );

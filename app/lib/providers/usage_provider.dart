@@ -19,6 +19,7 @@ import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 
 typedef SubscriptionCodeRequest = Future<ApiResult<bool>> Function(String code, {bool Function()? canSend});
@@ -30,7 +31,14 @@ typedef ProcessingBacklogRequest = Future<ProcessingBacklog?> Function({required
 typedef CloudHeldProcessRequest = Future<CloudHeldProcessOutcome> Function(
     {required String idempotencyKey, String? conversationId});
 
-typedef HeldAutoProcessRequest = Future<bool?> Function(bool autoProcess);
+/// Phone-first (SCA-6157 C): a free plan whose allowance snapshot says exactly 0 cloud seconds
+/// remain. Unknown (an unknown plan, no snapshot, null remaining) is not "out": the upload goes and
+/// the server decides (it keeps on device only for its `free` entitlement class).
+bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
+  final plan = subscription.subscription.plan;
+  if (plan.isUnknown || plan.isPaid) return false;
+  return subscription.transcriptionAllowance?.remainingSeconds == 0;
+}
 
 /// What Restore Purchases found: a paid plan, the free plan, or no answer.
 enum RestoreOutcome { paid, free, failed }
@@ -42,7 +50,6 @@ class UsageProvider with ChangeNotifier {
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
     ProcessingBacklogRequest? processBacklogRequest,
     CloudHeldProcessRequest? cloudHeldProcessRequest,
-    HeldAutoProcessRequest? heldAutoProcessRequest,
     SubscriptionCodeRequest? redeemCodeRequest,
     DateTime Function()? now,
     PlayBilling? playBilling,
@@ -52,7 +59,6 @@ class UsageProvider with ChangeNotifier {
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
         _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
-        _heldAutoProcessRequest = heldAutoProcessRequest ?? setHeldAudioAutoProcess,
         _redeemCodeRequest = redeemCodeRequest ?? redeemSubscriptionCode,
         _now = now ?? DateTime.now;
 
@@ -63,7 +69,6 @@ class UsageProvider with ChangeNotifier {
   final DateTime Function() _now;
   final ProcessingBacklogRequest _processBacklogRequest;
   final CloudHeldProcessRequest _cloudHeldProcessRequest;
-  final HeldAutoProcessRequest _heldAutoProcessRequest;
   final PlayBilling? _playBilling;
   PlayOffers? _playOffers;
   bool _playOffersLoading = false;
@@ -156,11 +161,7 @@ class UsageProvider with ChangeNotifier {
         if (outcome is CloudHeldProcessReleased && held != null && _subscription != null && conversationId == null) {
           _subscription = _subscription!.withCloudHeldAudio(outcome.leftCount > 0 || outcome.leftSeconds > 0
               ? CloudHeldAudio(
-                  count: outcome.leftCount,
-                  seconds: outcome.leftSeconds,
-                  earliestExpiresAt: held.earliestExpiresAt,
-                  processing: outcome.releasedCount > 0,
-                  autoProcess: held.autoProcess)
+                  count: outcome.leftCount, seconds: outcome.leftSeconds, processing: outcome.releasedCount > 0)
               : null);
         }
         unawaited(fetchSubscription(fresh: true));
@@ -175,22 +176,6 @@ class UsageProvider with ChangeNotifier {
         notifyListeners();
       }
     }
-  }
-
-  /// Shows the opt-in "Auto-process when minutes renew" value at once (contract §5); the page
-  /// saves it with [saveAutoProcessHeldAudio] through `applyOmiSetting`.
-  void showAutoProcessHeldAudio(bool value) {
-    final held = _subscription?.cloudHeldAudio;
-    if (held == null || held.autoProcess == value) return;
-    _subscription = _subscription!.withCloudHeldAudio(held.copyWith(autoProcess: value));
-    notifyListeners();
-  }
-
-  /// Saves the auto-process setting. True only when the server stored [value].
-  Future<bool> saveAutoProcessHeldAudio(bool value) async {
-    final generation = _sessionGeneration;
-    final stored = await _heldAutoProcessRequest(value);
-    return generation == _sessionGeneration && stored == value;
   }
 
   /// A cancelled choice ends its retry identity. An in-flight request owns its
@@ -701,6 +686,7 @@ class UsageProvider with ChangeNotifier {
       _subscription = subscription;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
+      unawaited(PhoneFirst.recordAllowance(freeOutOfMinutes: freeOutOfCloudMinutes(subscription), at: _now()));
       unawaited(_prepareOnDeviceNearCap(subscription.transcriptionAllowance));
       PlatformManager.instance.analytics.setSubscriptionTier(subscription.subscription.plan.name);
     } catch (e) {

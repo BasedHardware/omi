@@ -11,6 +11,7 @@ import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -184,6 +185,55 @@ void main() {
       expect(transcribed.keptForAllowance, isTrue);
       expect(await sync.releaseKeptAudioForUpload(), 0);
       await sync.stop();
+    });
+
+    group('known out of minutes (David 2026-12-01)', () {
+      Future<(LocalWalSyncImpl, Wal, List<int>)> drain({required bool outOfMinutes}) async {
+        await PhoneFirst.setCapable(true);
+        await PhoneFirst.recordAllowance(freeOutOfMinutes: outOfMinutes, at: now);
+        final uploads = <int>[];
+        final gate = SyncUploadGate(
+            limiter: SyncRateLimiter.instance,
+            fairUseStatusLoader: () async => {'stage': 'none'},
+            uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async {
+              uploads.add(files.length);
+              return UploadFilesResult.queued('job-1');
+            });
+        final sync = LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {}, uploadGate: gate);
+        await File('${dir.path}/fresh.bin').writeAsBytes([1, 2, 3]);
+        final wal = uploaded('fresh.bin')
+          ..status = WalStatus.miss
+          ..jobId = null;
+        sync.testWals = [wal];
+        await sync.syncAll();
+        return (sync, wal, uploads);
+      }
+
+      test('a free account known to be out keeps new audio on the phone without uploading it', () async {
+        final (sync, wal, uploads) = await drain(outOfMinutes: true);
+        expect(uploads, isEmpty);
+        expect(wal.keptForAllowance, isTrue);
+        expect(wal.onDeviceOnly, isTrue);
+        expect(wal.status, WalStatus.miss);
+        expect(isPhoneKeptWaiting(wal), isTrue);
+        expect(await File('${dir.path}/fresh.bin').readAsBytes(), [1, 2, 3]);
+        await sync.stop();
+      });
+
+      test('otherwise it uploads and the server decides', () async {
+        final (sync, wal, uploads) = await drain(outOfMinutes: false);
+        expect(uploads, [1]);
+        expect(wal.keptForAllowance, isFalse);
+        await sync.stop();
+      });
     });
 
     test('a recording the runner is transcribing is not released', () async {

@@ -3232,6 +3232,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         Logger.debug("Files are empty");
         continue;
       }
+      if (await keepIfKnownOutOfMinutes(batchWals, generation)) continue;
 
       void reportUploadProgress() {
         if (!_isCurrent(generation)) return;
@@ -3617,6 +3618,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       _notifyUpdated(generation);
       return resp;
     }
+    if (await keepIfKnownOutOfMinutes([walToSync], generation)) return resp;
 
     try {
       // Upload only — no poll-to-terminal. Reconciler resolves the job later.

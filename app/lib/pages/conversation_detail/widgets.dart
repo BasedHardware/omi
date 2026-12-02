@@ -2,6 +2,8 @@ import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
+import 'package:clock/clock.dart';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 
@@ -567,16 +569,18 @@ class GetAppsWidgets extends StatelessWidget {
               final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, usage);
               Future<void> upgrade() =>
                   FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail');
-              // SCA-6157 C: this month's minutes can process it now (contract §4, by conversation).
-              if (usage != null && usage.hasAllowanceLeft) {
+              // SCA-6157 C (contract v5): held audio processes free once its capture month has closed;
+              // until then this month's minutes can process this conversation now (§4, by conversation).
+              final capturedAt = conversation.startedAt ?? conversation.createdAt;
+              final started = heldFreeProcessingStarted(capturedAt, clock.now());
+              final date = heldFreeDateLabel(OmiDateFormat.of(context).localeName, heldFreeProcessingDate(capturedAt));
+              if (!started && usage != null && usage.hasAllowanceLeft) {
                 return SliverToBoxAdapter(
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
                     title: l.summaryTranscriptionPendingTitle,
-                    body: [heldConversationExpiryLine(context, conversation.heldExpiresAt), l.heldConversationBody]
-                        .whereType<String>()
-                        .join('\n'),
-                    actionLabel: l.process,
+                    body: l.heldConversationBody(date),
+                    actionLabel: l.processNow,
                     onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
                     secondaryLabel: upgradeMinutes == null ? null : l.upgrade,
                     onSecondary: upgradeMinutes == null ? null : upgrade,
@@ -587,9 +591,9 @@ class GetAppsWidgets extends StatelessWidget {
                 child: _SummaryWaitingNotice(
                   key: const Key('conversation_detail_held_recording'),
                   title: l.summaryTranscriptionPendingTitle,
-                  body: upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
-                  actionLabel: upgradeMinutes == null ? null : l.upgrade,
-                  onAction: upgradeMinutes == null ? null : upgrade,
+                  body: started ? l.cloudHeldAudioProcessing : l.cloudHeldAudioStatus(date),
+                  actionLabel: started || upgradeMinutes == null ? null : l.upgrade,
+                  onAction: started || upgradeMinutes == null ? null : upgrade,
                 ),
               );
             }

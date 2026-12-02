@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -136,18 +137,7 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  testWidgets('a held conversation with minutes left offers Process for that conversation (SCA-6157 C)',
-      (tester) async {
-    final held = ServerConversation.fromJson({
-      ...heldListRowJson(),
-      'transcription_admission': 'allowance_held',
-      'held_expires_at': DateTime(2027, 1, 23, 12).millisecondsSinceEpoch ~/ 1000,
-    });
-    final detail = ConversationDetailProvider(fetchConversation: (_) async => held)
-      ..selectedDate = conversationLocalDayKey(held.createdAt)
-      ..setCachedConversation(held);
-    addTearDown(detail.dispose);
-    final processed = <String?>[];
+  UsageProvider minutesLeft(List<String?> processed) {
     final usage = UsageProvider(
       subscriptionRequest: () async => null,
       cloudHeldProcessRequest: ({required idempotencyKey, conversationId}) async {
@@ -156,7 +146,6 @@ void main() {
             releasedCount: 1, releasedSeconds: 600, leftCount: 0, leftSeconds: 0, remainingSeconds: 1200);
       },
     );
-    addTearDown(usage.dispose);
     usage.debugSetSubscription(UserSubscriptionResponse(
       subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
       transcriptionSecondsUsed: 16200,
@@ -168,16 +157,51 @@ void main() {
       transcriptionAllowance:
           const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_allowance', remainingSeconds: 1800),
     ));
-    await tester.pumpWidget(_app(detail, _summary, usage: usage));
+    return usage;
+  }
+
+  ConversationDetailProvider heldDetailProvider() {
+    final held = ServerConversation.fromJson({...heldListRowJson(), 'transcription_admission': 'allowance_held'});
+    return ConversationDetailProvider(fetchConversation: (_) async => held)
+      ..selectedDate = conversationLocalDayKey(held.createdAt)
+      ..setCachedConversation(held);
+  }
+
+  testWidgets('a held conversation with minutes left offers Process Now for that conversation (SCA-6157 C)',
+      (tester) async {
+    final detail = heldDetailProvider();
+    addTearDown(detail.dispose);
+    final processed = <String?>[];
+    final usage = minutesLeft(processed);
+    addTearDown(usage.dispose);
+    // Captured Nov 16; on Nov 20 it waits for the Dec 1 renewal (contract v5).
+    await withClock(Clock.fixed(DateTime.utc(2026, 11, 20)), () async {
+      await tester.pumpWidget(_app(detail, _summary, usage: usage));
+    });
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
 
     expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
-    expect(find.text('Deleted on Jan 23 unless you process it\n${l10n.heldConversationBody}'), findsOneWidget);
-    await tester.tap(find.text(l10n.process));
+    expect(find.text(l10n.heldConversationBody('Dec 1')), findsOneWidget);
+    await tester.tap(find.text(l10n.processNow));
     await tester.pump();
     await tester.pump();
     expect(processed, [heldConversationId]);
     expect(find.text(l10n.heldProcessStarted('10m')), findsOneWidget);
+  });
+
+  testWidgets('once its capture month has closed a held conversation is processing free, with nothing to buy',
+      (tester) async {
+    final detail = heldDetailProvider();
+    addTearDown(detail.dispose);
+    final usage = minutesLeft([]);
+    addTearDown(usage.dispose);
+    await withClock(Clock.fixed(DateTime.utc(2026, 12, 3)), () async {
+      await tester.pumpWidget(_app(detail, _summary, usage: usage));
+    });
+    final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+    expect(find.text(l10n.cloudHeldAudioProcessing), findsOneWidget);
+    expect(find.text(l10n.processNow), findsNothing);
+    expect(find.text(l10n.upgrade), findsNothing);
   });
 
   testWidgets('a confirmed hold becomes processing and then shows its transcript and summary', (tester) async {
@@ -189,11 +213,13 @@ void main() {
       ..selectedDate = conversationLocalDayKey(fetched.createdAt)
       ..setCachedConversation(fetched);
     addTearDown(detail.dispose);
-    await tester.pumpWidget(_app(detail, _summary));
+    await withClock(Clock.fixed(DateTime.utc(2026, 11, 20)), () async {
+      await tester.pumpWidget(_app(detail, _summary));
+    });
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
 
     expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
-    expect(find.text(l10n.waitingForTranscriptionAllowance), findsOneWidget);
+    expect(find.text(l10n.cloudHeldAudioStatus('Dec 1')), findsOneWidget);
     expect(find.text(l10n.retry), findsNothing);
     expect(find.text(l10n.upgrade), findsNothing);
 

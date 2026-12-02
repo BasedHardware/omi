@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
@@ -334,11 +336,13 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final usage = held ? context.watch<UsageProvider?>() : null;
     final upgradeMinutes = held ? heldRecordingUpgradeLimitMinutes(c, usage) : null;
     // SCA-6157 C: this month's minutes can process this conversation now.
-    final canProcess = held && (usage?.hasAllowanceLeft ?? false);
+    // Contract v5: once its capture month has closed it processes free, so nothing is offered.
+    final freeStarted = held && heldFreeProcessingStarted(at, clock.now());
+    final canProcess = held && !freeStarted && (usage?.hasAllowanceLeft ?? false);
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
+      (true, _, _) => heldRecordingStatus(l, dates.localeName, at, clock.now()),
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ => l.processingFailed,
@@ -352,20 +356,19 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
               : status,
       subtitle: [
         if (hasTitle || held) status,
-        if (held && c.heldExpiresAt != null) heldConversationExpiryLine(context, c.heldExpiresAt)!,
         dates.dayHeader(at),
         dates.time(at),
       ].join(' · '),
       busy: _busy,
       waiting: held,
       retryLabel: canProcess
-          ? l.process
-          : upgradeMinutes != null
+          ? l.processNow
+          : upgradeMinutes != null && !freeStarted
               ? l.upgrade
               : null,
       onRetry: canProcess
           ? () => processHeldAudioWithMinutes(context, conversationId: c.id)
-          : upgradeMinutes != null
+          : upgradeMinutes != null && !freeStarted
               ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
               : held || admitted || pending
                   ? null

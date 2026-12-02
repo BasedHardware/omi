@@ -17379,10 +17379,6 @@
     "processingNewestFirst": "We'll process the newest recordings first, up to what fits. The rest will stay waiting.",
     "processingAction": "Process waiting recordings",
     "processingProgress": "Processing your waiting recordings…",
-    "waitingForTranscriptionAllowance": "Waiting for transcription allowance",
-    "@waitingForTranscriptionAllowance": {
-        "description": "Status for a recording whose transcription job is held awaiting allowance. The current monthly plan limit may be unknown or may have reset while the recording still waits."
-    },
     "processingDeferred": "Waiting for processing",
     "processingCount": "{count, plural, =1{1 conversation waiting} other{{count} conversations waiting}}",
     "@processingCount": {
@@ -19918,43 +19914,22 @@
     "@phoneKeptUploadStarted": {
         "description": "Short confirmation toast after the user chose to upload phone-kept recordings using this month's cloud minutes."
     },
-    "cloudHeldAudioTitle": "{duration} waiting in the cloud",
+    "cloudHeldAudioTitle": "{duration} waiting",
     "@cloudHeldAudioTitle": {
-        "description": "Title of a card for audio already uploaded to the cloud but waiting for monthly transcription minutes. {duration} is a compact length like '3h 5m'.",
+        "description": "Title of a card for audio already uploaded to the cloud that waits to be processed. {duration} is a compact length like '3h 5m'.",
         "placeholders": {
             "duration": {
                 "type": "String"
             }
         }
     },
-    "cloudHeldAudioExpires": "Deleted on {date} unless you process it",
-    "@cloudHeldAudioExpires": {
-        "description": "Line on the 'waiting in the cloud' card: the oldest waiting audio is deleted on this short date (for example 'Jan 30') if it is never processed.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "cloudHeldAudioBody": "Processing uses this month's minutes, newest first.",
+    "cloudHeldAudioBody": "Process now uses this month's minutes, newest first.",
     "@cloudHeldAudioBody": {
-        "description": "Line on the 'waiting in the cloud' card explaining that Process spends this month's cloud minutes, starting with the newest audio."
+        "description": "Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first."
     },
-    "cloudHeldAudioNoMinutes": "No minutes left this month. Upgrade to process it now.",
-    "@cloudHeldAudioNoMinutes": {
-        "description": "Line on the 'waiting in the cloud' card when no monthly minutes remain, so Process is unavailable."
-    },
-    "cloudHeldAudioProcessing": "Processing with this month's minutes",
+    "cloudHeldAudioProcessing": "Processing",
     "@cloudHeldAudioProcessing": {
-        "description": "Line on the 'waiting in the cloud' card while a processing run started by the user is in progress."
-    },
-    "heldAutoProcessTitle": "Auto-process when minutes renew",
-    "@heldAutoProcessTitle": {
-        "description": "Settings toggle title on Plan & Usage: when monthly minutes renew, automatically process audio waiting in the cloud."
-    },
-    "heldAutoProcessSubtitle": "Waiting cloud audio uses next month's minutes, newest first",
-    "@heldAutoProcessSubtitle": {
-        "description": "Subtitle under the auto-process toggle: what turning it on does."
+        "description": "Status on the 'waiting' card, a waiting conversation, or a short toast: the server is processing the waiting audio now."
     },
     "heldProcessStarted": "Processing {duration}",
     "@heldProcessStarted": {
@@ -19985,49 +19960,44 @@
     "@heldProcessNothingWaiting": {
         "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
     },
-    "heldConversationBody": "Waiting for minutes. Process it now with this month's minutes, or upgrade.",
-    "@heldConversationBody": {
-        "description": "Body text on a conversation whose audio waits in the cloud for monthly transcription minutes; buttons Process and Upgrade follow."
-    },
-    "onTheWayCloudHeldTitle": "Waiting for monthly minutes",
+    "onTheWayCloudHeldTitle": "Waiting for your minutes to renew",
     "@onTheWayCloudHeldTitle": {
-        "description": "On the Way row title: uploaded recordings wait in the cloud for monthly transcription minutes. Tapping opens the processing options."
+        "description": "On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans."
     },
-    "onTheWayCloudHeldSubtitle": "Process with this month's minutes, or upgrade",
-    "@onTheWayCloudHeldSubtitle": {
-        "description": "Subtitle under the 'Waiting for monthly minutes' row on On the Way."
-    },
-    "onTheWayDayWaitingForMinutes": "Waiting for minutes",
-    "@onTheWayDayWaitingForMinutes": {
-        "description": "Short status at the right of one day's row on On the Way: that day's uploaded recordings wait in the cloud for monthly minutes."
-    },
-    "cloudHeldAudioWarningTitle": "{duration} will be deleted on {date}",
-    "@cloudHeldAudioWarningTitle": {
-        "description": "Warning title on the 'waiting in the cloud' card from 30 days before held audio is deleted. {duration} is a compact length like '3h 5m'; {date} is a short date like 'Jan 23'.",
+    "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
+    "@cloudHeldAudioStatus": {
+        "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
         "placeholders": {
-            "duration": {
-                "type": "String"
-            },
             "date": {
                 "type": "String"
             }
         }
     },
-    "cloudHeldAudioWarningSoonTitle": "{duration} will be deleted soon",
-    "@cloudHeldAudioWarningSoonTitle": {
-        "description": "Warning title on the 'waiting in the cloud' card when its deletion date has already arrived. {duration} is a compact length like '3h 5m'.",
+    "heldProcessesFreeAfter": "Processes free after {date}",
+    "@heldProcessesFreeAfter": {
+        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.",
         "placeholders": {
-            "duration": {
+            "date": {
                 "type": "String"
             }
         }
     },
-    "cloudHeldAudioWarningBody": "Process it with this month's minutes, or upgrade to keep it.",
-    "@cloudHeldAudioWarningBody": {
-        "description": "Body under the deletion warning on the 'waiting in the cloud' card; buttons Process and Upgrade follow."
+    "heldConversationBody": "Processes free after your minutes renew on {date}. Process it now with this month's minutes, or upgrade.",
+    "@heldConversationBody": {
+        "description": "Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
     },
-    "cloudHeldAudioWarningNoMinutes": "No minutes left this month. Upgrade to keep it.",
-    "@cloudHeldAudioWarningNoMinutes": {
-        "description": "Body under the deletion warning when no monthly minutes remain; an Upgrade button follows."
+    "onTheWayCloudHeldSubtitle": "Processes free after {date}, or upgrade to process it now",
+    "@onTheWayCloudHeldSubtitle": {
+        "description": "Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }
