@@ -1,17 +1,12 @@
-import 'dart:io';
+import '../helpers/conversation_audio_bar_fixture.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/audio.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/structured.dart';
-import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
-import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/ui/components/omi_button.dart';
@@ -156,54 +151,11 @@ void main() {
   group('play button', () {
     setUp(PlatformManager.initializeForLocalHarness);
 
-    Future<ConversationDetailProvider> pumpBar(
-      WidgetTester tester,
-      Future<ApiResult<AudioUrlsResponse>> Function(String) fetch,
-    ) async {
-      final conversation = ServerConversation(
-        id: 'conv-audio',
-        createdAt: _start,
-        startedAt: _start,
-        structured: Structured('A call', ''),
-        audioFiles: [_file('a', duration: 120, startsAfterSeconds: 0)],
-      );
-      final provider = ConversationDetailProvider()
-        ..selectedDate = conversationLocalDayKey(conversation.createdAt)
-        ..setCachedConversation(conversation);
-      addTearDown(provider.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData.dark().copyWith(textTheme: ThemeData.dark().textTheme.apply(fontFamily: 'Roboto')),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ChangeNotifierProvider<ConversationDetailProvider>.value(
-            value: provider,
-            child: Scaffold(
-              backgroundColor: Colors.black,
-              body: Align(
-                alignment: Alignment.bottomCenter,
-                child: ConversationBottomBar(
-                  mode: ConversationBottomBarMode.detail,
-                  selectedTab: ConversationTab.transcript,
-                  onTabSelected: (_) {},
-                  onStopPressed: () {},
-                  conversation: conversation,
-                  fetchAudioUrls: fetch,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      return provider;
-    }
-
     testWidgets('a refused or failed request says so at once instead of spinning, and the next tap retries', (
       tester,
     ) async {
       var fetches = 0;
-      await pumpBar(tester, (_) async {
+      await pumpPlaybackBar(tester, (_) async {
         fetches++;
         return ApiSuccess(AudioUrlsResponse(files: []));
       });
@@ -221,18 +173,8 @@ void main() {
     });
 
     testWidgets('retry has its own filled surface and retries unavailable audio', (tester) async {
-      if (const bool.fromEnvironment('RENDER_UI_EVIDENCE')) {
-        const fontPath = String.fromEnvironment('EVIDENCE_FONT');
-        final bytes = File(fontPath).readAsBytesSync();
-        final loader = FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(bytes)));
-        await loader.load();
-        final icons = await rootBundle.load('fonts/MaterialIcons-Regular.otf');
-        await (FontLoader('MaterialIcons')..addFont(Future.value(icons))).load();
-        await tester.binding.setSurfaceSize(const Size(390, 180));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-      }
       var requests = 0;
-      await pumpBar(tester, (_) async {
+      await pumpPlaybackBar(tester, (_) async {
         requests++;
         return ApiSuccess(AudioUrlsResponse(files: []));
       });
@@ -241,20 +183,13 @@ void main() {
       final retry = find.byKey(const Key('detail_audio_retry'));
       expect(tester.widget<OmiButton>(retry).variant, OmiButtonVariant.secondary);
       expect(tester.getRect(retry).bottom, lessThan(tester.getRect(find.text('Audio Unavailable')).top));
-      if (const bool.fromEnvironment('RENDER_UI_EVIDENCE')) {
-        await expectLater(
-            find.byType(Scaffold),
-            matchesGoldenFile(
-              '../../../.agent-artifacts/ui-evidence/convo-detail/retry.png',
-            ));
-      }
       await tester.tap(retry);
       await tester.pump();
       expect(requests, 2);
     });
 
     testWidgets('audio that is gone reads as unavailable', (tester) async {
-      await pumpBar(tester, (_) async => ApiSuccess(AudioUrlsResponse(files: [_url('a', 'unavailable')])));
+      await pumpPlaybackBar(tester, (_) async => ApiSuccess(AudioUrlsResponse(files: [_url('a', 'unavailable')])));
 
       await tester.tap(find.bySemanticsLabel('Play'));
       await tester.pump();
@@ -272,7 +207,7 @@ void main() {
       ];
       var fetches = 0;
       _fakeAudioPlatformThatCannotLoad(tester);
-      await pumpBar(tester, (_) async => ApiSuccess(responses[(fetches++).clamp(0, 1)]));
+      await pumpPlaybackBar(tester, (_) async => ApiSuccess(responses[(fetches++).clamp(0, 1)]));
 
       await tester.tap(find.bySemanticsLabel('Play'));
       await tester.pump();

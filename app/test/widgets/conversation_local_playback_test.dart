@@ -263,6 +263,27 @@ void main() {
     expect(fetches, 0);
   });
 
+  testWidgets('phone-only retry stays available after the last matching WAL disappears', (tester) async {
+    var coverage = LocalConversationAudio.partialMissingFile;
+    var probes = 0;
+    await pumpBar(tester,
+        serverAudio: false,
+        local: coverage,
+        localAnswer: () async {
+          probes++;
+          return coverage;
+        },
+        fetch: (_) => throw StateError('phone-only playback contacted the server'));
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    coverage = LocalConversationAudio.none;
+    final retry = find.byKey(const Key('detail_audio_retry'));
+    await tapInRealZone(tester, retry);
+    await settle(tester);
+    expect(probes, 2);
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    expect(retry.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('retry picks up phone-only coverage recovered after opening', (tester) async {
     final player = _FakePlayer()..install(tester);
     var coverage = LocalConversationAudio.partialMissingFile;

@@ -825,7 +825,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     // server round trip. Partial coverage, or a local load that fails, plays from the server.
     final local = await _findLocal(conversation).catchError((Object _) => LocalConversationAudio.none);
     if (!mounted || generation != _loadGeneration || widget.conversation?.id != conversation.id) return false;
-    _localAudio = local;
+    // Once this phone showed a recording, losing its last row still warrants a retry surface.
+    if (!_localAudioMissing || local.coverage != LocalAudioCoverage.none) _localAudio = local;
     final coverage = switch (local.coverage) {
       LocalAudioCoverage.full => ConversationAudioReadyLocalCoverage.full,
       LocalAudioCoverage.partial => ConversationAudioReadyLocalCoverage.partial,
