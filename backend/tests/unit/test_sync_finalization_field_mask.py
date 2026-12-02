@@ -58,6 +58,7 @@ def test_notes_source_projection_preserves_sync_tail_and_arrival():
         'clock': 'device',
         'content_word_units': 4,
     }
+    assert _notes_source_projection(conversation.model_copy(update={'arrival_at': None}))['arrival_at'] is None
 
 
 def test_notes_title_evidence_recognizes_provisional_and_owner_titles():

@@ -41,7 +41,9 @@ def _notes_source_projection(conversation) -> dict:
 
     payload = conversation.model_dump()
     payload['status'] = 'completed'
-    span = write_span(payload, arrival_at=datetime.now(timezone.utc))
+    # The bound conversation already carries intake's arrival. Legacy rows
+    # without that stamp must not acquire a processing-time arrival.
+    span = write_span(payload)
     return {
         **{key: value.isoformat() if isinstance(value, datetime) else value for key, value in span.items()},
         'content_word_units': content_units(conversation.transcript_segments),

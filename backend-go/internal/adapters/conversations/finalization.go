@@ -96,7 +96,10 @@ func stageEmptyDiscardHome(fields, row map[string]any, card *finalization.SyncDi
 func stageSyncSource(fields, row map[string]any, patch Finalization, source *finalization.SyncSourceProjection) {
 	fields["recorded_start"] = source.RecordedStart
 	fields["recorded_end"] = source.RecordedEnd
-	fields["arrival_at"] = source.ArrivalAt
+	// The live intake receipt takes precedence over the notes projection.
+	if row["arrival_at"] == nil && source.ArrivalAt != nil {
+		fields["arrival_at"] = source.ArrivalAt
+	}
 	fields["clock"] = source.Clock
 	if patch.Discarded == nil || !effectiveDiscard(row, *patch.Discarded) {
 		fields["content_word_units"] = source.ContentUnits

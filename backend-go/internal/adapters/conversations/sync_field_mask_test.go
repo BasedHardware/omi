@@ -1,6 +1,31 @@
 package conversations
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+)
+
+func TestSyncSourceProjectionKeepsTheStoredArrival(t *testing.T) {
+	t.Parallel()
+	arrival := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	later := arrival.Add(time.Hour)
+	source := &finalization.SyncSourceProjection{ArrivalAt: &later}
+	fields, _ := finalizationFields(map[string]any{"arrival_at": arrival}, Finalization{SyncSourceProjection: source})
+	if _, staged := fields["arrival_at"]; staged {
+		t.Fatal("staged a replacement for the existing intake arrival")
+	}
+	fields, _ = finalizationFields(nil, Finalization{SyncSourceProjection: source})
+	if fields["arrival_at"] != &later {
+		t.Fatalf("missing trusted reference arrival: %v", fields["arrival_at"])
+	}
+	source.ArrivalAt = nil
+	fields, _ = finalizationFields(nil, Finalization{SyncSourceProjection: source})
+	if _, staged := fields["arrival_at"]; staged {
+		t.Fatal("staged a null arrival for an unstamped legacy row")
+	}
+}
 
 func TestSyncFieldMaskRelevance(t *testing.T) {
 	t.Parallel()
