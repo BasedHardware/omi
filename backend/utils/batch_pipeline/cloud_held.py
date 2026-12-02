@@ -11,9 +11,11 @@ with D's reclaim transition, so they are charged this month instead of their
 capture month and never run twice.
 """
 
+from collections import OrderedDict
 from dataclasses import dataclass
 import heapq
 import logging
+from threading import Lock
 import time
 from typing import Any
 
@@ -38,6 +40,16 @@ RUN_LEASE_SECONDS = 120.0
 PENDING_SECONDS = 900.0
 MANUAL_FIELD = 'manual_process'
 PENDING_FIELD = 'manual_pending'
+# The summary's BACKLOG lookup (one limit(1) query) is remembered per owner on
+# this instance for a minute. Implicit state: a process-local display cache.
+# It only colours ``processing`` on the subscription card, may be up to this
+# old, is bounded by size, and is never read by ``process``.
+BACKLOG_CACHE_SECONDS = 60.0
+BACKLOG_CACHE_SIZE = 4096
+_backlog_seen: 'OrderedDict[str, tuple[float, bool]]' = OrderedDict()
+_backlog_lock = Lock()
+# A unit whose recording's privacy changed mid-run went to the erasure quarantine.
+RETIRED = 'retired'
 
 
 class NothingHeld(Exception):
@@ -80,14 +92,42 @@ def _pending_seconds(row: dict, now: float) -> float:
     )
 
 
-def summary(uid: str, *, store: Any = None, now: float | None = None) -> dict | None:
-    """The subscription's ``cloud_held_audio``; None when nothing is held (the field is omitted).
+def _in_flight(row: dict, now: float) -> bool:
+    """A manual run holds this owner's lease and has not stored its result."""
+    manual = row.get(MANUAL_FIELD) or {}
+    return bool(manual.get('key')) and not isinstance(manual.get('result'), dict) and manual.get('lease_until', 0) > now
 
-    One hold-row read for every caller. An owner with a hold row adds one
-    COUNT+SUM aggregation read when units are held and, unless a manual run is
-    pending, one BACKLOG-lane lookup (SCA-6157 D): units D released from the
-    hold count as processing even when nothing is held any more. Only an owner
-    who was ever held has a hold row, and D releases only through it.
+
+def _forget_backlog(key: str) -> None:
+    with _backlog_lock:
+        _backlog_seen.pop(key, None)
+
+
+def _backlog_processing(store: Any, key: str) -> bool:
+    """D's ready-or-leased BACKLOG lookup, remembered for ``BACKLOG_CACHE_SECONDS`` on this instance."""
+    clock = time.monotonic()
+    with _backlog_lock:
+        hit = _backlog_seen.get(key)
+        if hit is not None and hit[0] > clock:
+            _backlog_seen.move_to_end(key)
+            return hit[1]
+    value = bool(batch_idle_backlog.owner_processing(store, key))
+    with _backlog_lock:
+        _backlog_seen[key] = (clock + BACKLOG_CACHE_SECONDS, value)
+        _backlog_seen.move_to_end(key)
+        while len(_backlog_seen) > BACKLOG_CACHE_SIZE:
+            _backlog_seen.popitem(last=False)
+    return value
+
+
+def summary(uid: str, *, store: Any = None, now: float | None = None) -> dict | None:
+    """The subscription's ``cloud_held_audio``; None when nothing is held or processing (the field is omitted).
+
+    Reads per call: one hold-row read for every phone-first caller; an owner
+    with held units adds one COUNT+SUM aggregation. ``processing`` is answered
+    from the hold row while a manual run is in flight or pending; otherwise D's
+    BACKLOG lookup runs, at most once a minute per owner on this instance. Only
+    an owner who was ever held has a hold row, and D releases only through it.
     """
     if not cloud_held_enabled():
         return None
@@ -100,7 +140,7 @@ def summary(uid: str, *, store: Any = None, now: float | None = None) -> dict | 
     count, seconds = 0, 0.0
     if row.get('held_count'):
         count, seconds = held_reads.held_totals(store, key, timeout=READ_TIMEOUT_SECONDS)
-    processing = _pending_seconds(row, now) > 0 or batch_idle_backlog.owner_processing(store, key)
+    processing = _pending_seconds(row, now) > 0 or _in_flight(row, now) or _backlog_processing(store, key)
     if count <= 0 and not processing:
         return None
     return {'count': max(0, count), 'seconds': int(round(seconds)), 'processing': bool(processing)}
@@ -128,10 +168,19 @@ def _backlog(row: dict) -> bool:
     return row.get('state') == 'ready' and row.get('priority') == held_reads.BACKLOG_PRIORITY
 
 
-def _ordered(rows: list[dict]) -> list[dict]:
-    """Held and BACKLOG-queued units, newest capture first."""
-    waiting = [row for row in rows if (row.get('state') == STATE or _backlog(row)) and row.get('segment_id')]
-    return sorted(waiting, key=_newest_first, reverse=True)
+def _pages(read, store: Any, key: str):
+    """Walk one newest-first paged read to its end."""
+    after = None
+    while True:
+        page = read(store, key, after, held_reads.PAGE_SIZE, timeout=READ_TIMEOUT_SECONDS)
+        yield from page
+        if len(page) < held_reads.PAGE_SIZE:
+            return
+        after = [page[-1].get('capture_at'), page[-1].get('segment_id')]
+
+
+def _seconds(rows: list[dict]) -> float:
+    return sum(held_reads.seconds_of(row.get('duration_seconds')) for row in rows)
 
 
 def process(
@@ -148,9 +197,10 @@ def process(
 
     Units already queued in the BACKLOG lane (not yet leased) are candidates
     too, merged into the same newest-first order, and are pulled back with
-    ``Scheduler.reclaim_backlog_in_transaction``. Raises ``NothingHeld`` (404), ``BudgetExhausted`` (402), ``InProgress`` (409)
-    or ``Unavailable`` (503). Repeating the last ``request_key`` returns its
-    stored result and releases nothing more.
+    ``Scheduler.reclaim_backlog_in_transaction``. ``left_*`` count held units
+    only, as the summary does. Raises ``NothingHeld`` (404), ``BudgetExhausted``
+    (402), ``InProgress`` (409) or ``Unavailable`` (503). The last
+    ``request_key``'s stored result is replayed before any query runs.
     """
     if not cloud_held_enabled():
         raise NothingHeld()
@@ -159,38 +209,20 @@ def process(
     started = monotonic()
     now = clock()
 
-    rows: list[dict] | None = None
-    queued: list[dict] = []
-    try:
-        if conversation_id is not None:
-            rows = _ordered(held_reads.conversation_rows(store, uid, conversation_id, timeout=READ_TIMEOUT_SECONDS))
-            before = Totals(len(rows), sum(held_reads.seconds_of(row.get('duration_seconds')) for row in rows))
-        else:
-            # D queues only closed-month units; an owner with more than
-            # BACKLOG_LIMIT queued gets the newest of the ones read.
-            queued = _ordered(held_reads.backlog_rows(store, key, timeout=READ_TIMEOUT_SECONDS))
-            count, seconds = held_reads.held_totals(store, key, timeout=READ_TIMEOUT_SECONDS)
-            before = Totals(
-                count + len(queued),
-                seconds + sum(held_reads.seconds_of(row.get('duration_seconds')) for row in queued),
-            )
-    except Exception as error:
-        raise Unavailable('held units unavailable') from error
-
     def claim(tx):
         row = tx.get(OWNERS, key)
+        if not row:
+            return 'empty', None, 0.0, 0
         manual = row.get(MANUAL_FIELD) or {}
         if manual.get('key') == request_key and isinstance(manual.get('result'), dict):
-            return 'replay', manual['result'], 0.0
-        if manual.get('lease_until', 0) > now and manual.get('key') and not isinstance(manual.get('result'), dict):
-            return 'busy', None, 0.0
-        if not row or before.count <= 0:
-            return 'empty', None, 0.0
+            return 'replay', manual['result'], 0.0, 0
+        if _in_flight(row, now):
+            return 'busy', None, 0.0, 0
         row[MANUAL_FIELD] = {'key': request_key, 'lease_until': now + RUN_LEASE_SECONDS, 'started_at': now}
         tx.put(OWNERS, key, row)
-        return 'claimed', None, _pending_seconds(row, now)
+        return 'claimed', None, _pending_seconds(row, now), row.get('held_count') or 0
 
-    outcome, stored, pending = store.run(claim)
+    outcome, stored, pending, held_count = store.run(claim)
     if outcome == 'replay':
         return stored
     if outcome == 'busy':
@@ -198,32 +230,53 @@ def process(
     if outcome == 'empty':
         raise NothingHeld()
 
-    released, released_seconds, truncated, lost, blocked = 0, 0.0, False, False, False
+    overflow = False
+    held_rows: list[dict] = []
+    queued_rows: list[dict] = []
     try:
+        if conversation_id is not None:
+            held_rows = held_reads.conversation_held(store, uid, conversation_id, timeout=READ_TIMEOUT_SECONDS)
+            queued_rows = held_reads.conversation_backlog(store, uid, conversation_id, timeout=READ_TIMEOUT_SECONDS)
+            overflow = (
+                len(held_rows) > held_reads.CONVERSATION_LIMIT or len(queued_rows) > held_reads.CONVERSATION_LIMIT
+            )
+            held_rows = held_rows[: held_reads.CONVERSATION_LIMIT]
+            queued_rows = queued_rows[: held_reads.CONVERSATION_LIMIT]
+            before = Totals(len(held_rows), _seconds(held_rows))
+            anything = bool(held_rows or queued_rows)
+        else:
+            before = Totals(0, 0.0)
+            if held_count:
+                before = Totals(*held_reads.held_totals(store, key, timeout=READ_TIMEOUT_SECONDS))
+            # Nothing held: one limit(1) peek decides whether D queued anything.
+            anything = before.count > 0 or bool(
+                held_reads.newest_backlog_page(store, key, None, 1, timeout=READ_TIMEOUT_SECONDS)
+            )
+        if not anything:
+            raise NothingHeld()
         remaining = budget_of(uid)
+    except (NothingHeld, Unavailable):
+        _settle(store, key, request_key, None, 0.0, now)
+        raise
     except Exception as error:
         _settle(store, key, request_key, None, 0.0, now)
-        if isinstance(error, Unavailable):
-            raise
-        raise Unavailable('allowance unavailable') from error
+        raise Unavailable('held units unavailable') from error
     budget = None if remaining is None else max(0.0, remaining - pending)
 
-    def held_pages():
-        after = None
-        while True:
-            page = held_reads.newest_held_page(store, key, after, held_reads.PAGE_SIZE, timeout=READ_TIMEOUT_SECONDS)
-            yield from page
-            if len(page) < held_reads.PAGE_SIZE:
-                return
-            after = [page[-1].get('capture_at'), page[-1].get('segment_id')]
-
     def candidates():
-        if rows is not None:
-            return iter(rows)
-        return heapq.merge(held_pages(), queued, key=_newest_first, reverse=True)
+        if conversation_id is not None:
+            return heapq.merge(held_rows, queued_rows, key=_newest_first, reverse=True)
+        return heapq.merge(
+            _pages(held_reads.newest_held_page, store, key),
+            _pages(held_reads.newest_backlog_page, store, key),
+            key=_newest_first,
+            reverse=True,
+        )
 
-    # A spent allowance pages no held rows; repeated taps cost a count, the
-    # owner's BACKLOG read and a claim.
+    released, released_seconds, truncated, lost = 0, 0.0, False, False
+    held_released, held_released_seconds, held_retired, held_retired_seconds = 0, 0.0, 0, 0.0
+    # A spent allowance pages no rows; repeated taps cost the claim, a count
+    # (or a one-row peek) and the allowance read, and the route is rate limited.
     blocked = budget is not None and budget <= 0
     try:
         for candidate in () if blocked else candidates():
@@ -235,14 +288,22 @@ def process(
                 # Newest first: an older unit never jumps a newer one that did not fit.
                 blocked = True
                 break
-            move = _reclaim_one if _backlog(candidate) else _release_one
-            result = move(store, key, candidate['segment_id'], request_key, now)
+            queued = _backlog(candidate)
+            result = (_reclaim_one if queued else _release_one)(store, key, candidate['segment_id'], request_key, now)
             if result is None:
                 lost = True
                 break
+            if result == RETIRED:
+                if not queued:
+                    held_retired += 1
+                    held_retired_seconds += seconds
+                continue
             if result:
                 released += 1
                 released_seconds += seconds
+                if not queued:
+                    held_released += 1
+                    held_released_seconds += seconds
                 if budget is not None:
                     budget -= seconds
     except Exception as error:
@@ -263,26 +324,49 @@ def process(
     result = {
         'released_count': released,
         'released_seconds': int(round(released_seconds)),
-        'left_count': max(0, before.count - released),
-        'left_seconds': int(round(max(0.0, before.seconds - released_seconds))),
+        'left_count': max(0, before.count - held_released - held_retired),
+        'left_seconds': int(round(max(0.0, before.seconds - held_released_seconds - held_retired_seconds))),
         'remaining_seconds': None if budget is None else int(budget),
-        'truncated': truncated or lost,
+        'truncated': truncated or lost or overflow,
     }
     _settle(store, key, request_key, result, released_seconds, now)
     logger.info(
-        'event=cloud_held_process outcome=released units=%s scope=%s truncated=%s',
+        'event=cloud_held_process outcome=released units=%s retired=%s scope=%s truncated=%s',
         released,
+        held_retired,
         'conversation' if conversation_id is not None else 'owner',
         result['truncated'],
     )
     return result
 
 
-def _release_one(store: Any, key: str, segment: str, request_key: str, now: float) -> bool | None:
+def _retire(store: Any, key: str, segment: str, now: float, *, held: bool) -> bool:
+    """Hand a privacy-blocked unit to the erasure-owned quarantine, as the controller's revoke path does.
+
+    Only a unit the fence actually quarantined leaves the hold count; a held
+    unit decrements it, a BACKLOG unit was already counted out by D.
+    """
+    if not store.quarantine_fenced(segment, now):
+        return False
+    if held:
+
+        def retire(tx):
+            row = tx.get(OWNERS, key)
+            if row:
+                row['held_count'] = max(0, row.get('held_count', 0) - 1)
+                row['active'] = row['held_count'] > 0
+                tx.put(OWNERS, key, row)
+
+        store.run(retire)
+    return True
+
+
+def _release_one(store: Any, key: str, segment: str, request_key: str, now: float) -> bool | str | None:
     """The controller's release transition for one unit under this run's lease.
 
     None: the run lost its lease. False: the unit is no longer held (released,
-    erased or re-parked elsewhere) or its recording's privacy changed.
+    erased or re-parked elsewhere). ``RETIRED``: its recording's privacy changed
+    and the erasure quarantine took it.
     """
 
     def release(tx):
@@ -302,15 +386,15 @@ def _release_one(store: Any, key: str, segment: str, request_key: str, now: floa
     try:
         return store.run(release)
     except BatchPrivacyBlocked:
-        # The controller's revoke path retires a unit whose recording changed privacy.
-        return False
+        return RETIRED if _retire(store, key, segment, now, held=True) else False
 
 
-def _reclaim_one(store: Any, key: str, segment: str, request_key: str, now: float) -> bool | None:
+def _reclaim_one(store: Any, key: str, segment: str, request_key: str, now: float) -> bool | str | None:
     """D's reclaim transition for one BACKLOG-queued unit under this run's lease.
 
     None: the run lost its lease. False: a worker leased it, D promoted it, or
     it left the lane; the unit is not touched, so it never runs twice.
+    ``RETIRED``: its recording's privacy changed and the erasure quarantine took it.
     """
 
     def reclaim(tx):
@@ -323,11 +407,15 @@ def _reclaim_one(store: Any, key: str, segment: str, request_key: str, now: floa
         # The helper writes the job only when it reclaims it.
         return Scheduler.reclaim_backlog_in_transaction(tx, dict(job, allowance_manual_release_at=now), now)
 
-    return store.run(reclaim)
+    try:
+        return store.run(reclaim)
+    except BatchPrivacyBlocked:
+        return RETIRED if _retire(store, key, segment, now, held=False) else False
 
 
 def _settle(store: Any, key: str, request_key: str, result: dict | None, seconds: float, now: float) -> None:
     """End this run's lease. A stored result makes the key replayable; released seconds stay pending."""
+    _forget_backlog(key)
 
     def settle(tx):
         row = tx.get(OWNERS, key)

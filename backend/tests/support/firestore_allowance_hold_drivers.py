@@ -97,13 +97,19 @@ def entries():
             neutrals={'limit': (100, 'page bound only'), 'timeout': (5.0, 'RPC deadline')},
         ),
         DriverEntry(
-            'database.batch_pipeline_cloud_held.backlog_rows',
-            domains={'store': stores},
+            'database.batch_pipeline_cloud_held.newest_backlog_page',
+            domains={'store': stores, 'after': [None, [1.0, 'previous']]},
             base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'limit': (100, 'page bound only'), 'timeout': (5.0, 'RPC deadline')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_cloud_held.conversation_held',
+            domains={'store': stores},
+            base={'uid': 'synthetic-owner', 'conversation_id': 'synthetic-conversation'},
             neutrals={'timeout': (5.0, 'RPC deadline')},
         ),
         DriverEntry(
-            'database.batch_pipeline_cloud_held.conversation_rows',
+            'database.batch_pipeline_cloud_held.conversation_backlog',
             domains={'store': stores},
             base={'uid': 'synthetic-owner', 'conversation_id': 'synthetic-conversation'},
             neutrals={'timeout': (5.0, 'RPC deadline')},

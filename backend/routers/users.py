@@ -1477,6 +1477,11 @@ _CLOUD_HELD_ERRORS = {
 }
 
 
+# Each tap claims the owner's lease and reads the allowance; a per-user ceiling
+# bounds scripted taps before any of that (SCA-6157 C).
+_cloud_held_process_uid = auth.with_rate_limit(auth.get_current_user_uid, 'users:cloud_held_process', fail_closed=True)
+
+
 @router.post(
     '/v1/users/cloud-held-audio/process',
     response_model=CloudHeldProcessResponse,
@@ -1485,7 +1490,7 @@ _CLOUD_HELD_ERRORS = {
 )
 def process_cloud_held_audio(
     body: Optional[CloudHeldProcessRequest] = None,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(_cloud_held_process_uid),
     idempotency_key: str = Header(..., alias='Idempotency-Key', min_length=8, max_length=128),
 ):
     """Process audio held in the cloud, newest first, within this month's remaining allowance."""

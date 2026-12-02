@@ -79,6 +79,7 @@ _BOOST_EXEMPT_DEFAULT = (
     "storefront:plans,import:upload,action_items:list,action_items:list_hot_client,static_map:get,"
     "dev:memories,dev:memories_write_burst,dev:conversations,dev:conversations_from_segments,"
     "mcp:oauth_url_client,mcp:oauth_url_client_global,screen_task:gate,screen_task:gate_daily,users:budget_choice,"
+    "users:cloud_held_process,"
     "conversations:task-presence,google_calendar:selection,"
     "conversations:historical_summary_open,conversations:historical_summary_open_daily"
 )
@@ -105,6 +106,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "spaces:mutations": (120, 3600),
     "users:surface_state": (60, 60),  # Multiple devices plus foreground transitions; metadata only.
     "users:budget_choice": (6, 60),  # Shared GET/PUT ceiling before monthly usage reads.
+    # Process now (SCA-6157 C): opening a few held conversations in a row, not polling.
+    "users:cloud_held_process": (12, 60),
     # A plans sheet opens on user intent; bound accidental polling before provider reads.
     "storefront:plans": (12, 60),
     # Each attempt looks up a promotion code; a low ceiling stops code guessing.

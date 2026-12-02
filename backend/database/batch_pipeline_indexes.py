@@ -93,6 +93,25 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
             ('desc', (_desc('capture_at'), _desc('segment_id'), _desc('__name__'))),
         )
     ),
+    # SCA-6157 C: Process now walks the owner's BACKLOG-queued units and one
+    # conversation's held or queued units newest first, ordered before the limit.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_allowance_{name}',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            head + (_desc('capture_at'), _desc('segment_id'), _desc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+        for name, head in (
+            ('backlog_desc', (_asc('owner_key'), _asc('priority'), _asc('state'))),
+            ('conversation_held_desc', (_asc('state'), _asc('owner_id'), _asc('conversation_id'))),
+            (
+                'conversation_backlog_desc',
+                (_asc('owner_id'), _asc('conversation_id'), _asc('priority'), _asc('state')),
+            ),
+        )
+    ),
     *(
         FirestoreIndexRequirement(
             f'{stage}_batch_allowance_migration',

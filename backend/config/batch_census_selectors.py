@@ -118,12 +118,28 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
     ),
-    'database.batch_pipeline_cloud_held.backlog_rows': _legacy(
-        "SCA-6157 C owner-requested process: one owner's units D queued in BACKLOG, pulled back before a worker leases them",
-        256,
-        'per owner tap of Process (lease-guarded, <=200 units/request)',
+    'database.batch_pipeline_cloud_held.newest_backlog_page': _legacy(
+        "SCA-6157 C owner-requested process: one owner's units D queued in BACKLOG, newest first, pulled back before a worker leases them",
+        100,
+        'per owner tap of Process (lease-guarded, rate-limited, <=200 units/request)',
         'Replace when held audio gets a per-owner due inbox',
-        '45b1fb499d6ba3fb5a096674b984a54ca8b3e96839736988209a987405b7cb4d',
+        'eae1802075e8250fd9ab36a2cd7e5a4378c5a0c20440f3f6e709314aa9bbf41e',
+        owner='omi-pipeline',
+    ),
+    'database.batch_pipeline_cloud_held.conversation_held': _legacy(
+        "SCA-6157 C process-on-open: one conversation's held units, newest first",
+        257,
+        'per owner tap of Process (lease-guarded, rate-limited)',
+        'Replace when held audio gets a per-owner due inbox',
+        'e68e4bcaf1e3c706176d190aa875b8a766b804a53780d47d89aecd993f2334ae',
+        owner='omi-pipeline',
+    ),
+    'database.batch_pipeline_cloud_held.conversation_backlog': _legacy(
+        "SCA-6157 C process-on-open: one conversation's BACKLOG-queued units, newest first",
+        257,
+        'per owner tap of Process (lease-guarded, rate-limited)',
+        'Replace when held audio gets a per-owner due inbox',
+        '0d15f39422c50eb97279c7ddba21a649dd9bd44c6c776076f422dd9d92c8675f',
         owner='omi-pipeline',
     ),
     'database.batch_pipeline_cloud_held.newest_held_page': _legacy(

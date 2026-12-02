@@ -83,6 +83,21 @@
       "review_by": "2026-12-14",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_ALLOWANCE_KEEP_ON_DEVICE_ENABLED": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_ALLOWANCE_CLOUD_HELD_ENABLED": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_CONTROL_CANDIDATE_FANOUT": {
       "owner": "planscost",
       "review_by": "2026-12-06",

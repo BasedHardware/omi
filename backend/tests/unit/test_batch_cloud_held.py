@@ -176,39 +176,55 @@ def parked(monkeypatch):
         rows = [row for row in held_jobs(store) if row['owner_key'] == key]
         return len(rows), float(sum(row['duration_seconds'] for row in rows))
 
-    def newest(_store, key, after, limit, *, timeout):
-        rows = sorted(
-            (row for row in held_jobs(store) if row['owner_key'] == key),
-            key=lambda row: (row['capture_at'], row['segment_id']),
-            reverse=True,
-        )
+    def jobs(**match):
+        rows = [
+            v
+            for (table, _), v in store.rows.items()
+            if table == 'jobs' and all(v.get(field) == value for field, value in match.items())
+        ]
+        # Ordered before any limit, as the indexed queries are.
+        return sorted(rows, key=lambda row: (row['capture_at'], row['segment_id']), reverse=True)
+
+    def page(rows, after, limit):
         if after is not None:
             rows = [row for row in rows if (row['capture_at'], row['segment_id']) < tuple(after)]
         return [dict(row) for row in rows[:limit]]
 
-    def conversation(_store, uid, conversation_id, *, timeout):
-        return [
-            dict(v)
-            for (table, _), v in store.rows.items()
-            if table == 'jobs' and v['owner_id'] == uid and v.get('conversation_id') == conversation_id
-        ]
+    def queued(**match):
+        return jobs(priority=Priority.BACKLOG, state='ready', **match)
 
-    def in_backlog(key, states):
-        return [
-            dict(v)
-            for (table, _), v in store.rows.items()
-            if table == 'jobs' and v['owner_key'] == key and v['priority'] == Priority.BACKLOG and v['state'] in states
-        ]
+    def newest_held(_store, key, after, limit, *, timeout):
+        return page(jobs(state=STATE, owner_key=key), after, limit)
+
+    def newest_backlog(_store, key, after, limit, *, timeout):
+        return page(queued(owner_key=key), after, limit)
+
+    def conversation_held(_store, uid, conversation_id, *, timeout):
+        rows = jobs(state=STATE, owner_id=uid, conversation_id=conversation_id)
+        return page(rows, None, held_reads.CONVERSATION_LIMIT + 1)
+
+    def conversation_backlog(_store, uid, conversation_id, *, timeout):
+        rows = queued(owner_id=uid, conversation_id=conversation_id)
+        return page(rows, None, held_reads.CONVERSATION_LIMIT + 1)
+
+    def owner_processing(_store, key):
+        return any(row['state'] in ('ready', 'leased') for row in jobs(owner_key=key, priority=Priority.BACKLOG))
 
     monkeypatch.setattr(held_reads, 'held_totals', totals)
-    monkeypatch.setattr(held_reads, 'newest_held_page', newest)
-    monkeypatch.setattr(held_reads, 'conversation_rows', conversation)
-    monkeypatch.setattr(held_reads, 'backlog_rows', lambda _store, key, *, timeout: in_backlog(key, {'ready'}))
-    monkeypatch.setattr(
-        batch_idle_backlog, 'owner_processing', lambda _store, key: bool(in_backlog(key, {'ready', 'leased'}))
-    )
+    monkeypatch.setattr(held_reads, 'newest_held_page', newest_held)
+    monkeypatch.setattr(held_reads, 'newest_backlog_page', newest_backlog)
+    monkeypatch.setattr(held_reads, 'conversation_held', conversation_held)
+    monkeypatch.setattr(held_reads, 'conversation_backlog', conversation_backlog)
+    monkeypatch.setattr(batch_idle_backlog, 'owner_processing', owner_processing)
     monkeypatch.delenv('BATCH_ALLOWANCE_CLOUD_HELD_ENABLED', raising=False)
     return store
+
+
+@pytest.fixture(autouse=True)
+def fresh_backlog_cache():
+    cloud_held._backlog_seen.clear()
+    yield
+    cloud_held._backlog_seen.clear()
 
 
 def to_backlog(store, segment):
@@ -323,7 +339,7 @@ def test_a_unit_a_worker_already_leased_from_backlog_is_never_pulled_back(parked
     to_backlog(parked, 'held-5')
     stale = dict(parked.rows['jobs', 'held-5'])  # The run read it while still queued...
     parked.rows['jobs', 'held-5'].update(state='leased', token='worker')  # ...then a worker leased it.
-    monkeypatch.setattr(held_reads, 'backlog_rows', lambda *a, **kw: [stale])
+    monkeypatch.setattr(held_reads, 'newest_backlog_page', lambda _s, key, after, limit, **kw: [] if after else [stale])
     result = run(parked, budget=600.0)
     assert result['released_count'] == 4  # held-4..held-1; held-5 runs once, in BACKLOG.
     job = parked.rows['jobs', 'held-5']
@@ -337,9 +353,11 @@ def test_summary_reports_processing_while_d_holds_units_in_backlog_even_with_non
     assert parked.rows['allowance_holds', KEY]['held_count'] == 0
     assert cloud_held.summary(UID, store=parked, now=NOW) == {'count': 0, 'seconds': 0, 'processing': True}
     parked.rows['jobs', 'held-5']['state'] = 'leased'
+    cloud_held._backlog_seen.clear()
     assert cloud_held.summary(UID, store=parked, now=NOW)['processing'] is True
     for index in range(1, 6):
         parked.rows['jobs', f'held-{index}']['state'] = 'done'
+    cloud_held._backlog_seen.clear()
     assert cloud_held.summary(UID, store=parked, now=NOW) is None
 
 
@@ -347,6 +365,110 @@ def test_summary_skips_the_backlog_lookup_while_a_manual_run_is_pending(parked, 
     run(parked, budget=30.0)
     monkeypatch.setattr(batch_idle_backlog, 'owner_processing', lambda *a: pytest.fail('looked up backlog'))
     assert cloud_held.summary(UID, store=parked, now=NOW)['processing'] is True
+
+
+def test_backlog_pages_are_walked_newest_first_across_page_boundaries(parked, monkeypatch):
+    # F1: queued units are read ordered before the limit, page after page.
+    monkeypatch.setattr(held_reads, 'PAGE_SIZE', 2)
+    for index in (1, 2, 4):
+        to_backlog(parked, f'held-{index}')
+    order = []
+    release, reclaim = cloud_held._release_one, cloud_held._reclaim_one
+
+    def spying(real):
+        def move(store, key, segment, request_key, now):
+            order.append(segment)
+            return real(store, key, segment, request_key, now)
+
+        return move
+
+    monkeypatch.setattr(cloud_held, '_release_one', spying(release))
+    monkeypatch.setattr(cloud_held, '_reclaim_one', spying(reclaim))
+    result = run(parked, budget=None)
+    assert order == ['held-5', 'held-4', 'held-3', 'held-2', 'held-1']
+    assert result['released_count'] == 5 and result['left_count'] == 0
+
+
+def test_conversation_scope_reads_only_eligible_units_and_flags_more_than_one_request(parked, monkeypatch):
+    # F2: rows in other states never crowd held units out of the limit.
+    parked.rows['jobs', 'held-4']['state'] = 'done'
+    result = run(parked, conversation_id='conversation-b', budget=600.0)
+    assert result['released_count'] == 1 and not result['truncated']
+    to_backlog(parked, 'held-1')
+    parked.rows['jobs', 'held-1']['conversation_id'] = 'conversation-c'
+    parked.rows['jobs', 'held-2']['conversation_id'] = 'conversation-c'
+    parked.rows['jobs', 'held-3']['conversation_id'] = 'conversation-c'
+    monkeypatch.setattr(held_reads, 'CONVERSATION_LIMIT', 1)
+    result = run(parked, 'request-0002', conversation_id='conversation-c', budget=600.0)
+    # Newest of each kind fits the per-request read; the response says to ask again.
+    assert result['released_count'] == 2 and result['truncated']
+
+
+def test_replay_and_unknown_owners_answer_before_any_query(parked, monkeypatch):
+    # F3: a retried key and an owner never held cost one hold-row read.
+    first = run(parked, budget=30.0)
+    for name in ('held_totals', 'newest_held_page', 'newest_backlog_page', 'conversation_held', 'conversation_backlog'):
+        monkeypatch.setattr(held_reads, name, lambda *a, **kw: pytest.fail('queried'))
+
+    def no_budget(uid):
+        raise AssertionError('allowance read')
+
+    assert cloud_held.process(UID, 'request-0001', store=parked, budget_of=no_budget, clock=lambda: NOW) == first
+    with pytest.raises(cloud_held.NothingHeld):
+        cloud_held.process('never-held', 'request-0009', store=parked, budget_of=no_budget, clock=lambda: NOW)
+
+
+def test_process_route_is_rate_limited_per_user():
+    from routers import users
+    from utils import rate_limit_config
+
+    assert rate_limit_config.get_effective_limit('users:cloud_held_process') == (12, 60)
+    assert 'users:cloud_held_process' in rate_limit_config.BOOST_EXEMPT_POLICIES
+    route = next(r for r in users.router.routes if getattr(r, 'path', '') == '/v1/users/cloud-held-audio/process')
+    assert any(d.call is users._cloud_held_process_uid for d in route.dependant.dependencies)
+
+
+def test_summary_remembers_the_backlog_lookup_for_a_minute(parked, monkeypatch):
+    # F5: repeated subscription polls do not repeat D's query on this instance.
+    calls = []
+    monkeypatch.setattr(batch_idle_backlog, 'owner_processing', lambda store, key: calls.append(key) or True)
+    clock = [1000.0]
+    monkeypatch.setattr(cloud_held.time, 'monotonic', lambda: clock[0])
+    assert cloud_held.summary(UID, store=parked, now=NOW)['processing'] is True
+    assert cloud_held.summary(UID, store=parked, now=NOW)['processing'] is True
+    assert calls == [KEY]
+    clock[0] += cloud_held.BACKLOG_CACHE_SECONDS + 1
+    cloud_held.summary(UID, store=parked, now=NOW)
+    assert calls == [KEY, KEY]
+
+
+def test_summary_answers_processing_from_an_in_flight_run_without_a_lookup(parked, monkeypatch):
+    # F6: a lease held by a running Process skips D's query.
+    parked.rows['allowance_holds', KEY]['manual_process'] = {'key': 'other-run', 'lease_until': NOW + 60}
+    monkeypatch.setattr(batch_idle_backlog, 'owner_processing', lambda *a: pytest.fail('looked up backlog'))
+    assert cloud_held.summary(UID, store=parked, now=NOW)['processing'] is True
+
+
+@pytest.mark.parametrize('quarantined', [True, False])
+def test_a_privacy_blocked_unit_goes_to_the_erasure_quarantine(parked, monkeypatch, quarantined):
+    # F7: never released and never silently dropped; erasure's fence decides.
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    fenced = []
+    monkeypatch.setattr(parked, 'quarantine_fenced', lambda segment, now: fenced.append(segment) or quarantined)
+    real = Scheduler.release_allowance_in_transaction
+
+    def blocked(tx, job, now, **kw):
+        if job['segment_id'] == 'held-5':
+            raise BatchPrivacyBlocked('account_deleted')
+        return real(tx, job, now, **kw)
+
+    monkeypatch.setattr(Scheduler, 'release_allowance_in_transaction', staticmethod(blocked))
+    result = run(parked, budget=60.0)
+    assert fenced == ['held-5']
+    assert result['released_count'] == 2  # held-4 and held-3; held-5 spent no allowance.
+    held = 2 if quarantined else 3
+    assert parked.rows['allowance_holds', KEY]['held_count'] == held and result['left_count'] == held
 
 
 def test_allowance_unavailable_is_503_and_frees_the_lease(parked):
@@ -410,6 +532,7 @@ def client(monkeypatch):
     app = FastAPI()
     app.include_router(users.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: UID
+    app.dependency_overrides[users._cloud_held_process_uid] = lambda: UID
     return TestClient(app), users
 
 

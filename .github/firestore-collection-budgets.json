@@ -542,9 +542,9 @@
       "basis": "planning-bound",
       "reviewed": "2026-12-01",
       "unit": "phone-first subscription read of an owner with held units, or one manual process run",
-      "reads_per_unit_budget": 580,
-      "reads_per_day_budget": 8000000,
-      "source": "SCA-6157 C. Read only for clients sending X-Omi-Phone-First: 1 and only after the owner's hold row shows held units. Summary: one COUNT+SUM aggregation (1 read per 1,000 index entries; <=20 at 20k held units). Manual run (owner tap, lease-guarded): the same aggregation, one read of the owner's <=256 units queued in the idle BACKLOG lane (SCA-6157 D), plus <=3 newest-first pages of 100 projected rows for <=200 released units; or one conversation's <=256 rows. The 2026-12-01 re-park plan counted ~2.2k owners with released stock; planning assumes up to 50k phone-first owners with held units: 5 subscription reads/day x 21 reads (~5.3M) plus 10% running Process once a day x 300 reads (~1.5M) stays under 8M/day; a run against a full BACKLOG read (<=556) is bounded by the same tap rate. Release transactions are budgeted with the existing allowance controller rows."
+      "reads_per_unit_budget": 640,
+      "reads_per_day_budget": 9000000,
+      "source": "SCA-6157 C. Read only for clients sending X-Omi-Phone-First: 1 and only after the owner's hold row exists. Summary: one COUNT+SUM aggregation when units are held (1 read per 1,000 index entries; <=20 at 20k held units). Manual run (owner tap, rate-limited to 12/min per user, lease-guarded; a replayed key or an owner without a hold row reads nothing here): owner scope is the same aggregation, a one-row BACKLOG peek when nothing is held, then newest-first pages of 100 from the held and the BACKLOG-queued streams for <=200 released units (<=3 pages each, <=620 reads); conversation scope is two ordered reads of <=257 eligible rows (<=514). Planning assumes up to 50k phone-first owners with held units: 5 subscription reads/day x 21 reads (~5.3M) plus 10% running Process once a day x <=620 reads (~3.1M) is ~8.4M worst case; typical runs stop at the first misfit after one page per stream. Release transactions are budgeted with the existing allowance controller rows."
     },
     {
       "site": "backend/database/batch_idle_backlog.py",
