@@ -693,6 +693,8 @@ class OrderedMerge:
 
                 return merge_ready(tx, candidate, now)
             over_cap = bool(depth and candidate and _awaiting_projection(tx, owner) >= depth)
+            if require_queued_gpu_head and not over_cap:
+                return None
             if candidate:
                 head['catch_up'] = _catch_up(candidate)
                 head['backlog'] = _backlog_held(candidate)
@@ -1304,7 +1306,7 @@ class OrderedMerge:
             ):
                 # The head wait can select held provider stock or a catch-up result at the
                 # depth cap. Re-select fresh after the same wait. For queued GPU heads, check
-                # the head again so a concurrent lease or settlement keeps its normal path.
+                # the head and depth again in case the job or projection has advanced.
                 require_queued_gpu_head = not held.get('backlog')
                 try:
                     entry = self.store.run(
