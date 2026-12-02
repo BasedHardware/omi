@@ -115,21 +115,35 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   bool _afterPairingRunning = false;
 
-  Future<void> _leavePairing(bool connected) async {
-    PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
-    _deviceConnected = connected;
+  void _leavePairing(bool connected) {
     final afterPairing = widget.afterPairing;
     if (afterPairing != null) {
-      // The step stays on screen while this runs: a second tap must not start it again.
-      if (_afterPairingRunning) return;
-      _afterPairingRunning = true;
+      unawaited(_leavePairingThen(connected, afterPairing));
+      return;
+    }
+    PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
+    _deviceConnected = connected;
+    _show(kFirstMemoryPage);
+  }
+
+  /// Leaves pairing through [afterPairing]. The step stays on screen while it runs, so a second
+  /// tap in that time does nothing: one step completion, one pass. The guard lasts only as long as
+  /// the pass, so coming back to Connect (system Back) and leaving it again works.
+  Future<void> _leavePairingThen(bool connected, Future<void> Function() afterPairing) async {
+    if (_afterPairingRunning) return;
+    _afterPairingRunning = true;
+    try {
+      PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
+      _deviceConnected = connected;
       // Connect is done whatever happens to the offer: a relaunch from here resumes at the offer
       // the reader has not answered and then the next step, never at Connect again.
       await SharedPreferencesUtil().saveInt(resumeKey(SharedPreferencesUtil().uid), kFirstMemoryPage);
       if (!mounted) return;
       await afterPairing();
+    } finally {
+      _afterPairingRunning = false;
     }
-    _show(kFirstMemoryPage);
+    if (mounted) _show(kFirstMemoryPage);
   }
 
   /// After the first conversation, show the button walkthrough for CV1.

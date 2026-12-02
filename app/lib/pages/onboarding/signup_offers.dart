@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 
@@ -17,16 +15,15 @@ abstract final class SignupOffers {
   static const _closed = 'closed';
   static const _purchased = 'purchased';
 
-  /// After-Connect order only: the paywall rendered its offer and has no answer yet.
+  /// Enrolled runs only: the paywall was opened and has no answer yet.
   static const _presented = 'presented';
 
   /// The two arms of an enrolled run, as stored and as sent to analytics.
   static const atSignup = OnboardingTrialPaywallPlacement.atSignup;
   static const afterConnect = OnboardingTrialPaywallPlacement.afterConnect;
-  static const _unassigned = 'unassigned';
 
-  /// A run with no order yet whose sign-up paywall was never answered: the only kind an arm can
-  /// still be assigned to.
+  /// A run with no arm whose sign-up paywall was never answered: the only kind an arm can still be
+  /// assigned to.
   static bool undecided(String uid) {
     final prefs = SharedPreferencesUtil();
     return uid.isNotEmpty && prefs.getString(placementKey(uid)).isEmpty && prefs.getString(paywallKey(uid)).isEmpty;
@@ -39,23 +36,11 @@ abstract final class SignupOffers {
     await SharedPreferencesUtil().saveString(placementKey(uid), arm);
   }
 
-  /// Whether this onboarding run offers the paywall after the Connect step instead of at sign-up.
-  /// Reads what is stored and nothing else: no network, no wait. A run without an assigned arm at
-  /// this point is pinned to the sign-up order, unassigned, so nothing that arrives later (a slow
-  /// lookup, a rule change, a relaunch) moves it.
-  static bool offeredAfterConnect(String uid) {
-    if (uid.isEmpty) return false;
-    final prefs = SharedPreferencesUtil();
-    final stored = prefs.getString(placementKey(uid));
-    if (stored == afterConnect) return true;
-    if (stored.isEmpty) {
-      // Only the after-Connect order marks an offer as presented, so a run whose arm write was
-      // lost (the app was killed before it reached disk) keeps its order.
-      final wasAfterConnect = paywallPresented(uid) || upsellPresented(uid);
-      unawaited(prefs.saveString(placementKey(uid), wasAfterConnect ? afterConnect : _unassigned));
-      return wasAfterConnect;
-    }
-    return false;
+  /// The arm an active rule assigned this run ([atSignup] or [afterConnect]), or null for a run
+  /// outside the experiment, which stores nothing. Reads only.
+  static String? assignedPlacement(String uid) {
+    final stored = uid.isEmpty ? '' : SharedPreferencesUtil().getString(placementKey(uid));
+    return stored == afterConnect || stored == atSignup ? stored : null;
   }
 
   /// Nothing is left to offer this run: the reader bought, or closed the paywall and answered the
@@ -66,29 +51,27 @@ abstract final class SignupOffers {
     return stored == _purchased || (stored == _closed && SharedPreferencesUtil().getBool(upsellKey(uid)));
   }
 
-  /// The arm an active rule assigned this run ([atSignup] or [afterConnect]), or null when the run
-  /// kept the sign-up order by default. Only an assigned run is an experiment exposure.
-  static String? assignedPlacement(String uid) {
-    final stored = uid.isEmpty ? '' : SharedPreferencesUtil().getString(placementKey(uid));
-    return stored == afterConnect || stored == atSignup ? stored : null;
+  /// Enrolled runs, either arm: the paywall is about to open and count as an impression. True for
+  /// its first presentation, stored before it counts; false when the same presentation is coming
+  /// back after the app was killed on it; null when it could not be stored, and then it is not
+  /// shown. The arm is written again with it, so a stored presentation always has its arm.
+  static Future<bool?> claimPaywallPresentation(String uid, String arm) async {
+    if (uid.isEmpty) return null;
+    final prefs = SharedPreferencesUtil();
+    final stored = prefs.getString(paywallKey(uid));
+    if (stored == _presented) return false;
+    if (stored.isNotEmpty) return null;
+    if (!await prefs.saveString(placementKey(uid), arm)) return null;
+    return await prefs.saveString(paywallKey(uid), _presented) ? true : null;
   }
 
-  /// After-Connect order: the paywall rendered its offer. A relaunch before the reader answers
-  /// brings the same paywall back without counting a second impression.
-  static void markPaywallPresented(String uid) {
-    if (uid.isEmpty || SharedPreferencesUtil().getString(paywallKey(uid)).isNotEmpty) return;
-    unawaited(SharedPreferencesUtil().saveString(paywallKey(uid), _presented));
+  /// Enrolled runs, either arm: the same boundary for the downsell sheet.
+  static Future<bool?> claimUpsellPresentation(String uid) async {
+    if (uid.isEmpty) return null;
+    final prefs = SharedPreferencesUtil();
+    if (prefs.getBool(upsellPresentedKey(uid))) return false;
+    return await prefs.saveBool(upsellPresentedKey(uid), true) ? true : null;
   }
-
-  static bool paywallPresented(String uid) =>
-      uid.isNotEmpty && SharedPreferencesUtil().getString(paywallKey(uid)) == _presented;
-
-  /// After-Connect order: the same for the downsell sheet.
-  static void markUpsellPresented(String uid) {
-    if (uid.isNotEmpty) unawaited(SharedPreferencesUtil().saveBool(upsellPresentedKey(uid), true));
-  }
-
-  static bool upsellPresented(String uid) => uid.isNotEmpty && SharedPreferencesUtil().getBool(upsellPresentedKey(uid));
 
   /// Shows the sign-up paywall through [open] unless this account already left it. [open] returns
   /// whether the reader bought, or null when no paywall page was shown (nothing is stored then, so the

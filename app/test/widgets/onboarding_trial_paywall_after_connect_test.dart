@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -25,17 +26,20 @@ import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 // The experiment that offers the trial after the Connect step, through the real wrapper, the real
 // analytics manager and a subscription the test controls:
-//  - the sign-up order runs exactly as before, whatever the flag store is doing;
-//  - only a fresh answer from an active rule enrolls a run, and only an enrolled run is an exposure;
+//  - a build without enrollment (the shipped default) never asks the rule and stores nothing;
+//  - in a build with it, only a fresh answer from an active rule enrolls a run, and only an
+//    enrolled run is an exposure;
 //  - after Connect the same paywall and downsell show once, to a reader who is still eligible,
 //    and a relaunch at any point neither repeats Connect nor counts an offer twice.
-// Stored keys and event names are spelled out so this file also runs against earlier builds.
+// Every test runs a build with enrollment unless it says otherwise. The shipped sign-up order is
+// pinned on its own in onboarding_signup_order_parity_test.dart.
 
 const _flag = 'onboarding-trial-paywall-after-connect';
 // The phone splits enrolled accounts by a hash of the account id: these two land on either side.
@@ -99,6 +103,17 @@ UserSubscriptionResponse _subscription({PlanType plan = PlanType.basic, bool tri
       showSubscriptionUi: true,
     );
 
+/// The catalog is what the test's [_World] has; nothing is fetched.
+class _Usage extends UsageProvider {
+  _Usage(this.world) : super(subscriptionRequest: world.account.read);
+  final _World world;
+
+  @override
+  Future<void> loadAvailablePlans() async {
+    if (world.catalog != null) debugSetAvailablePlans(world.catalog);
+  }
+}
+
 /// The account's plan on the server, as the app's subscription read sees it.
 class _Account {
   UserSubscriptionResponse? plan = _subscription();
@@ -119,6 +134,7 @@ class _Account {
 class _FlagStore
     implements
         AnalyticsAdapter,
+        AnalyticsDeliveryAdapter,
         AnalyticsIdentityAdapter,
         AnalyticsFeatureFlagAdapter,
         AnalyticsBooleanFlagAdapter,
@@ -127,6 +143,12 @@ class _FlagStore
   Future<bool> Function() reload = () async => true;
   int reloads = 0;
   final events = <(String, Map<String, Object>)>[];
+
+  /// Holds the analytics identity unsettled until completed.
+  Completer<void>? identityHold;
+
+  /// The identity the SDK ends up with, when it is not the account that signed in.
+  String? settlesAs;
   bool _initialized = false;
 
   /// The rule is active and enrolls this account.
@@ -145,7 +167,14 @@ class _FlagStore
       events.add((eventName, Map.of(properties ?? {})));
 
   @override
-  Future<String> settleIdentity(String? identity, {required bool reset}) async => identity ?? 'anonymous';
+  Future<void> deliver({required String eventName, required Map<String, Object> properties}) async =>
+      events.add((eventName, Map.of(properties)));
+
+  @override
+  Future<String> settleIdentity(String? identity, {required bool reset}) async {
+    await identityHold?.future;
+    return settlesAs ?? identity ?? 'anonymous';
+  }
 
   @override
   bool isBooleanFeatureEnabledCached(String key) => key == _flag && cached;
@@ -183,7 +212,21 @@ class _World {
   final flags = _FlagStore();
   late UsageProvider usage;
 
+  /// Stripe's catalog as the app can load it; null is a catalog that does not load.
+  Map<String, dynamic>? catalog = _plans;
+
   String stored(String Function(String) key) => SharedPreferencesUtil().getString(key(uid));
+
+  /// Every key onboarding keeps on disk for the account.
+  Future<Set<String>> keys() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    return {
+      for (final key in prefs.getKeys())
+        if (key.startsWith('onboarding/') && key != _resumeKey(uid)) key,
+    };
+  }
+
   int get resumeStep => SharedPreferencesUtil().getInt(_resumeKey(uid), defaultValue: -1);
   int count(String event) => flags.events.where((e) => e.$1 == event).length;
   List<Object?> get exposures => [
@@ -214,7 +257,8 @@ Future<void> _boot(WidgetTester tester, _World world, {bool subscriptionRead = t
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   AuthService.installLocalHarnessTokenGateway(_SignedInGateway(world.uid));
-  world.usage = UsageProvider(subscriptionRequest: world.account.read)..debugSetAvailablePlans(_plans);
+  world.usage = _Usage(world);
+  if (world.catalog != null) world.usage.debugSetAvailablePlans(world.catalog);
   if (subscriptionRead) await world.usage.fetchSubscription();
   await tester.pumpWidget(MultiProvider(
     providers: [
@@ -246,9 +290,11 @@ Future<_World> _launch(
   Map<String Function(String), Object> stored = const {},
   void Function(_World world)? arrange,
   bool subscriptionRead = true,
+  bool enrollmentBuilt = true,
 }) async {
   final world = _World(uid);
   arrange?.call(world);
+  OnboardingTrialPaywallPlacement.enrollmentForTesting = enrollmentBuilt;
   SharedPreferences.setMockInitialValues({});
   await SharedPreferencesUtil.init();
   SharedPreferencesUtil().uid = uid;
@@ -282,6 +328,13 @@ Future<void> _relaunch(WidgetTester tester, _World world, {bool subscriptionRead
   await _boot(tester, world, subscriptionRead: subscriptionRead);
 }
 
+/// The analytics identity, held so far, settles.
+Future<void> _identitySettles(WidgetTester tester, _World world) async {
+  world.flags.identityHold!.complete();
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+  await _settle(tester, 3);
+}
+
 Future<void> _agree(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('ai_consent_agree')));
   await tester.pump();
@@ -310,7 +363,48 @@ void main() {
       // No connectivity plugin in tests; the services the pairing page reads are created first.
     }
   });
-  tearDown(AnalyticsManager.resetForTesting);
+  tearDown(() {
+    AnalyticsManager.resetForTesting();
+    OnboardingTrialPaywallPlacement.resetForTesting();
+  });
+
+  group('a build without enrollment', () {
+    testWidgets('an active rule that enrolls the account is never asked: the shipped order, nothing new stored',
+        (tester) async {
+      final world = await _launch(tester,
+          uid: _afterConnectUid, consent: false, enrollmentBuilt: false, arrange: (world) => world.flags.enroll());
+      await _agree(tester);
+      await _settle(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(world.flags.reloads, 0);
+      expect(await world.keys(), isEmpty);
+      await _close(tester);
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+      await _close(tester, false);
+      expect(find.byType(PocketOnboardingFlow), findsOneWidget);
+      expect(await world.keys(), {_paywallKey(world.uid), _upsellKey(world.uid)});
+      expect(world.flags.reloads, 0);
+      await _deliver(tester);
+      expect(world.exposures, isEmpty);
+      expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Trial Upsell Shown'), 1);
+    });
+
+    testWidgets('an arm left on the phone by another build is ignored: the shipped order, no exposure', (tester) async {
+      final world = await _launch(tester,
+          uid: _afterConnectUid, step: _pairingStep, stored: _afterConnect, enrollmentBuilt: false);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(find.byType(PocketOnboardingFlow), findsNothing);
+      await _close(tester);
+      await _close(tester, false);
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      await _deliver(tester);
+      expect(world.exposures, isEmpty);
+      expect(world.count('Paywall Opened'), 1);
+    });
+  });
 
   group('offer after the Connect step', () {
     testWidgets('no paywall at sign-up: the run opens on its step', (tester) async {
@@ -347,6 +441,51 @@ void main() {
       await _settle(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       expect(find.byType(TrialUpsellContent), findsNothing);
+      await _deliver(tester);
+      expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Onboarding Step Pairing Completed'), 1);
+    });
+
+    testWidgets('system Back to Connect after both offers, then Not Now again: on to the next step, nothing twice',
+        (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
+      await _skipPairing(tester);
+      await _close(tester);
+      await _close(tester, false);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+
+      await _skipPairing(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(find.byType(PocketPairingStep), findsNothing);
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      await _deliver(tester);
+      expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Trial Upsell Shown'), 1);
+      // The reader left Connect twice, one tap each time.
+      expect(world.count('Onboarding Step Pairing Completed'), 2);
+    });
+
+    testWidgets('system Back to Connect while the paywall has no answer yet: leaving Connect again goes on',
+        (tester) async {
+      // Prices never loaded, so closing the paywall is not an answer and there is no downsell.
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: (w) => w.catalog = null);
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      await _close(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(world.stored(_paywallKey), 'presented');
+
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      await _skipPairing(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 1);
     });
@@ -386,7 +525,7 @@ void main() {
   });
 
   group('a relaunch after leaving Connect', () {
-    testWidgets('killed before the offer rendered: the paywall comes first, counted once', (tester) async {
+    testWidgets('killed while the plan was being read: the paywall comes first, counted once', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
       // The plan is read again when the reader leaves Connect; the app dies while that is in flight.
       final held = world.account.hold = Completer<void>();
@@ -409,7 +548,8 @@ void main() {
       expect(world.count('Paywall Variant Shown'), 1);
     });
 
-    testWidgets('killed with the paywall open: the same paywall, no Connect, no second impression', (tester) async {
+    testWidgets('killed right after the paywall rendered: the same paywall, no Connect, no second impression',
+        (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
       await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
@@ -483,22 +623,70 @@ void main() {
       expect(find.byType(FirstMemoryStep), findsOneWidget);
     });
 
-    testWidgets('the arm survives a lost write: the run stays after Connect and is not offered twice', (tester) async {
-      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
+    testWidgets('killed while the paywall waits for its prices: the same presentation comes back, counted once',
+        (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: (w) => w.catalog = null);
       await _skipPairing(tester);
+      // The route is open with no price on it yet. It is already stored, with its arm, where it
+      // was counted.
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      // The arm never reached storage, the presented paywall did.
-      await SharedPreferencesUtil().remove(_placementKey(world.uid));
+      expect(find.textContaining('269.91'), findsNothing);
+      expect(await world.keys(), {_placementKey(world.uid), _paywallKey(world.uid)});
+      expect(world.stored(_paywallKey), 'presented');
+      await _deliver(tester);
+      expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Paywall Variant Shown'), 1);
+
+      // The next launch has prices.
+      world.catalog = _plans;
+      await _relaunch(tester, world);
+      expect(find.byType(PocketPairingStep), findsNothing);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(find.textContaining('269.91'), findsWidgets);
+      await _deliver(tester);
+      expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Paywall Variant Shown'), 1);
+
+      await _close(tester);
+      expect(world.stored(_paywallKey), 'closed');
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+    });
+
+    testWidgets('a paywall that never showed a price is not an answer: closing it stores none, and no downsell',
+        (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: (w) => w.catalog = null);
+      await _skipPairing(tester);
+      await _close(tester);
+      expect(world.stored(_paywallKey), 'presented');
+      expect(find.byType(TrialUpsellContent), findsNothing);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      await _deliver(tester);
+      expect(world.count('Trial Upsell Shown'), 0);
+    });
+
+    testWidgets('the enrolled sign-up arm keeps the same books: killed on its paywall, counted once', (tester) async {
+      // The manager counts an exposure once per account and arm for the whole process: a fresh account.
+      final world = await _launch(tester, uid: 'signup-books', step: _pairingStep, stored: {_placementKey: 'signup'});
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      expect(world.stored(_paywallKey), 'presented');
 
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      expect(world.stored(_placementKey), 'after_connect');
+      expect(find.byType(PocketOnboardingFlow), findsNothing);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 1);
+      expect(world.count('Paywall Variant Shown'), 1);
+
       await _close(tester);
+      expect(world.stored(_paywallKey), 'closed');
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+      await _relaunch(tester, world);
+      expect(find.byType(TrialUpsellContent), findsOneWidget);
+      await _deliver(tester);
+      expect(world.count('Trial Upsell Shown'), 1);
       await _close(tester, false);
-      expect(find.byType(FirstMemoryStep), findsOneWidget);
-      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(world.stored(_placementKey), 'signup');
     });
   });
 
@@ -601,7 +789,7 @@ void main() {
       await _agree(tester);
       await _settle(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      expect(world.stored(_placementKey), 'unassigned');
+      expect(await world.keys(), isEmpty);
       await _deliver(tester);
       expect(world.exposures, isEmpty);
     });
@@ -619,7 +807,7 @@ void main() {
         await _agree(tester);
         await _settle(tester);
         expect(find.byType(TrialPaywallPage), findsOneWidget);
-        expect(world.stored(_placementKey), 'unassigned');
+        expect(await world.keys(), isEmpty);
         await _deliver(tester);
         expect(world.exposures, isEmpty);
       });
@@ -655,7 +843,81 @@ void main() {
       await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(FirstMemoryStep), findsOneWidget);
-      expect(world.stored(_placementKey), 'unassigned');
+      expect(await world.keys(), {_paywallKey(world.uid), _upsellKey(world.uid)});
+      expect(world.flags.reloads, 0);
+      await _deliver(tester);
+      expect(world.exposures, isEmpty);
+    });
+
+    testWidgets('the window closes when the reader agrees: a lookup still waiting for the identity stops listening',
+        (tester) async {
+      final world = await _launch(tester,
+          uid: _afterConnectUid,
+          consent: false,
+          arrange: (world) => world.flags
+            ..enroll()
+            ..identityHold = Completer<void>());
+      expect(OnboardingTrialPaywallPlacement.watchingForTesting, isTrue);
+      await _agree(tester);
+      await _settle(tester);
+      expect(OnboardingTrialPaywallPlacement.watchingForTesting, isFalse);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+
+      // The identity settles now: nothing is asked and nothing is assigned.
+      await _identitySettles(tester, world);
+      expect(world.flags.reloads, 0);
+      expect(await world.keys(), isEmpty);
+      await _deliver(tester);
+    });
+
+    testWidgets('the window closes when the consent screen goes away', (tester) async {
+      await _launch(tester,
+          uid: _afterConnectUid,
+          consent: false,
+          arrange: (world) => world.flags
+            ..enroll()
+            ..identityHold = Completer<void>());
+      expect(OnboardingTrialPaywallPlacement.watchingForTesting, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(OnboardingTrialPaywallPlacement.watchingForTesting, isFalse);
+      AnalyticsManager.resetForTesting();
+    });
+  });
+
+  group('exposure', () {
+    testWidgets('an identity that settles after the reader entered: counted then, with the time of entry',
+        (tester) async {
+      final world = await _launch(tester,
+          uid: 'late-identity',
+          step: _pairingStep,
+          stored: _afterConnect,
+          arrange: (world) => world.flags.identityHold = Completer<void>());
+      final entered = clock.now().toUtc();
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      await _deliver(tester);
+      expect(world.exposures, isEmpty);
+
+      await tester.pump(const Duration(seconds: 40));
+      await _identitySettles(tester, world);
+      await _deliver(tester);
+      expect(world.exposures, ['after_connect']);
+      final exposure =
+          world.flags.events.singleWhere((e) => e.$1 == r'$feature_flag_called' && e.$2[r'$feature_flag'] == _flag);
+      final occurred = DateTime.parse(exposure.$2['occurred_at'] as String);
+      expect(entered.difference(occurred).abs(), lessThan(const Duration(seconds: 5)));
+      // Sent well after it happened.
+      expect(clock.now().toUtc().difference(occurred), greaterThan(const Duration(seconds: 30)));
+    });
+
+    testWidgets('an identity that settles as someone else: no exposure', (tester) async {
+      final world = await _launch(tester,
+          uid: 'other-identity',
+          step: _pairingStep,
+          stored: _afterConnect,
+          arrange: (world) => world.flags
+            ..identityHold = Completer<void>()
+            ..settlesAs = 'someone-else');
+      await _identitySettles(tester, world);
       await _deliver(tester);
       expect(world.exposures, isEmpty);
     });
@@ -675,11 +937,11 @@ void main() {
       await _settle(tester, 3);
       expect(answer.isCompleted, isFalse);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      expect(world.stored(_placementKey), 'unassigned');
+      expect(await world.keys(), isEmpty);
 
       answer.complete(true);
       await _settle(tester);
-      expect(world.stored(_placementKey), 'unassigned');
+      expect(await world.keys(), isEmpty);
       await _close(tester);
       expect(find.byType(TrialUpsellContent), findsOneWidget);
       await _close(tester, false);
@@ -740,7 +1002,7 @@ void main() {
       expect(SharedPreferencesUtil().getBool(_upsellKey(world.uid)), isFalse);
       answer.complete(true);
       await _settle(tester);
-      expect(world.stored(_placementKey), 'unassigned');
+      expect(await world.keys(), {_paywallKey(world.uid)});
     });
 
     testWidgets('downsell left open at a kill: offered when the plan has landed', (tester) async {

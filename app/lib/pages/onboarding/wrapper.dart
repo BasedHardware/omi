@@ -20,6 +20,7 @@ import 'package:omi/pages/onboarding/auth.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
@@ -44,8 +45,9 @@ class OnboardingWrapper extends StatefulWidget {
   final bool forceAuthPage;
 
   @visibleForTesting
-  static bool? signupPaywallAnswerForTesting({required bool shown, required bool purchased, required bool offered}) =>
-      _OnboardingWrapperState.signupPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
+  static bool? signupPaywallAnswerForTesting(
+          {required bool shown, required bool purchased, Map<String, dynamic>? plans}) =>
+      _OnboardingWrapperState.signupPaywallAnswer(shown: shown, purchased: purchased, plans: plans);
 
   /// Debug builds with `--dart-define=OMI_ONBOARDING_RERUN=1` walk onboarding again on a
   /// signed-in account; startup routing honours it so the reader lands in the wrapper.
@@ -127,6 +129,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
 
   @override
   void dispose() {
+    _closeEnrollment();
     _onboardingAttempt?.complete(ProductOutcome.unobserved, failure: ProductFailure.incomplete);
     _backgroundAnimationController.dispose();
     super.dispose();
@@ -194,13 +197,13 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   }
 
   /// The `trial` arm's placement: once per onboarding run, right after sign-up and consent, before
-  /// the first step, or after the Connect step ([_offersAfterConnect]). Dismissing it (close button)
-  /// just continues onboarding; a relaunch after that resumes at the reader's step ([SignupOffers]).
-  /// [afterConnect] is the after-Connect order: the reader's plan was just read again, the paywall
-  /// is marked once it renders its offer, and a relaunch brings it back as the same presentation.
+  /// the first step. Dismissing it (close button) just continues onboarding; a relaunch after that
+  /// resumes at the reader's step ([SignupOffers]).
+  /// [placement] is the arm of a run enrolled in the placement experiment ([_placement]), and null
+  /// for every other run, which gets the shipped sequence unchanged.
   bool _signupPaywallPurchased = false;
 
-  Future<void> _maybeShowSignupPaywall({bool afterConnect = false}) async {
+  Future<void> _maybeShowSignupPaywall({String? placement}) async {
     if (_signupPaywallShown) return;
     final config = PaywallExperiment.current;
     if (!mounted || config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
@@ -208,34 +211,61 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     final uid = SharedPreferencesUtil().uid;
     _signupPaywallPurchased = await SignupOffers.paywall(uid, () async {
       // The router needs the subscription (trial eligibility) that sign-in only started fetching.
+      // After Connect it was just read again ([_showOffersAfterConnect]).
       final usage = context.read<UsageProvider>();
-      if (!afterConnect && usage.subscription == null) await usage.fetchSubscription();
+      if (placement != SignupOffers.afterConnect && usage.subscription == null) await usage.fetchSubscription();
       if (!mounted) return null;
       bool purchased = false;
+      if (placement == null) {
+        final shown = await PaywallRouter.openVariant(
+          context,
+          source: 'onboarding',
+          config: config,
+          onResult: (result) => purchased = result == true,
+        );
+        return signupPaywallAnswer(shown: shown, purchased: purchased, plans: usage.availablePlans);
+      }
       bool offered = false;
       final shown = await PaywallRouter.openVariant(
         context,
         source: 'onboarding',
         config: config,
-        restored: afterConnect && SignupOffers.paywallPresented(uid),
-        onOfferPresented: () {
-          offered = true;
-          if (afterConnect) SignupOffers.markPaywallPresented(uid);
-        },
+        firstPresentation: () => SignupOffers.claimPaywallPresentation(uid, placement),
+        onOfferPresented: () => offered = true,
         onResult: (result) => purchased = result == true,
       );
-      return signupPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
+      return enrolledPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
     });
   }
 
   /// What the sign-up paywall's return counts as: bought, closed, or null (not stored) when no page
-  /// was shown or the page never rendered an offer the reader could buy. [offered] comes from the
-  /// page itself, so it follows the provider that sells on this build (Stripe's catalog or Google
-  /// Play's offers), never the other one's.
-  static bool? signupPaywallAnswer({required bool shown, required bool purchased, required bool offered}) {
+  /// was shown or the page could not load the plans and so offered nothing.
+  static bool? signupPaywallAnswer({required bool shown, required bool purchased, Map<String, dynamic>? plans}) {
+    if (!shown) return null;
+    if (purchased) return true;
+    return PaywallOffer.fromCatalog(plans) == null ? null : false;
+  }
+
+  /// The same for a run enrolled in the placement experiment, in either arm. [offered] comes from
+  /// the page itself: it rendered an offer the reader could buy from the provider that sells on
+  /// this build (Stripe's catalog or Google Play's offers), never the other one's.
+  static bool? enrolledPaywallAnswer({required bool shown, required bool purchased, required bool offered}) {
     if (!shown) return null;
     if (purchased) return true;
     return offered ? false : null;
+  }
+
+  /// The 30-day downsell, once, after the paywall was closed without a purchase.
+  Future<void> _showDownsell({String? placement}) {
+    final uid = SharedPreferencesUtil().uid;
+    return SignupOffers.upsell(
+      uid,
+      () => TrialUpsellSheet.show(
+        context,
+        source: 'onboarding',
+        firstPresentation: placement == null ? null : () => SignupOffers.claimUpsellPresentation(uid),
+      ),
+    );
   }
 
   /// The after-Connect order: the same paywall, then the same 30-day downsell when it was closed
@@ -255,44 +285,43 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       return;
     }
     if (!mounted || usage.subscriptionReadFailed || usage.subscription == null) return;
-    await _maybeShowSignupPaywall(afterConnect: true);
+    await _maybeShowSignupPaywall(placement: SignupOffers.afterConnect);
     if (!mounted) return;
-    if (_signupPaywallShown && !_signupPaywallPurchased) {
-      await SignupOffers.upsell(
-        uid,
-        () => TrialUpsellSheet.show(
-          context,
-          source: 'onboarding',
-          restored: SignupOffers.upsellPresented(uid),
-          onPresented: () => SignupOffers.markUpsellPresented(uid),
-        ),
-      );
-    }
+    if (_signupPaywallShown && !_signupPaywallPurchased) await _showDownsell(placement: SignupOffers.afterConnect);
   }
 
-  /// Starts the enrollment lookup for a run that has no order yet. Off the path to the first step:
-  /// the reader is on the consent screen and nothing waits for the answer.
+  Object? _enrollmentWindow;
+
+  /// Starts the enrollment lookup for a run that has no arm yet. Off the path to the first step:
+  /// the reader is on the consent screen and nothing waits for the answer. Never runs in a build
+  /// without [OnboardingTrialPaywallPlacement.enrollmentEnabled].
   void _lookUpPlacement() {
+    if (!OnboardingTrialPaywallPlacement.enrollmentEnabled || _enrollmentWindow != null) return;
     final config = PaywallExperiment.current;
     if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
     final uid = SharedPreferencesUtil().uid;
     if (SharedPreferencesUtil().onboardingCompleted || !SignupOffers.undecided(uid)) return;
-    OnboardingTrialPaywallPlacement.lookUp(uid, assign: SignupOffers.assign);
+    _enrollmentWindow = OnboardingTrialPaywallPlacement.lookUp(uid, assign: SignupOffers.assign);
   }
 
-  /// Whether this run offers the sign-up paywall after the Connect step instead of before the
-  /// first step. Read from what is stored, with no wait ([SignupOffers.offeredAfterConnect]), so
-  /// the sign-up order runs exactly as before. Only the `trial` arm has a sign-up paywall to move.
-  bool _offersAfterConnect() {
+  /// The reader agreed, or left the consent screen: an answer that arrives from here on assigns
+  /// nothing, and a lookup still waiting for the identity stops listening.
+  void _closeEnrollment() {
+    OnboardingTrialPaywallPlacement.close(_enrollmentWindow);
+    _enrollmentWindow = null;
+  }
+
+  /// The arm of a run enrolled in the placement experiment, or null: every run in a build without
+  /// [OnboardingTrialPaywallPlacement.enrollmentEnabled], and every run no active rule enrolled.
+  /// Read from what is stored, with no wait. Only the `trial` arm has a sign-up paywall to move.
+  String? _placement() {
+    if (!OnboardingTrialPaywallPlacement.enrollmentEnabled) return null;
     final config = PaywallExperiment.current;
-    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return false;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return null;
     final uid = SharedPreferencesUtil().uid;
-    final after = SignupOffers.offeredAfterConnect(uid);
-    // A run no active rule enrolled is not an exposure.
-    if (SignupOffers.assignedPlacement(uid) case final placement?) {
-      OnboardingTrialPaywallPlacement.recordExposure(placement);
-    }
-    return after;
+    final placement = SignupOffers.assignedPlacement(uid);
+    if (placement != null) OnboardingTrialPaywallPlacement.recordExposure(uid, placement);
+    return placement;
   }
 
   /// Pocket owns first-run onboarding after sign-in and consent.
@@ -301,13 +330,14 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     if (_entryPage != null) _stepTelemetry.exit();
     setState(() => _enteringSteps = true);
     try {
-      final afterConnect = _offersAfterConnect();
+      _closeEnrollment();
+      final placement = _placement();
+      final afterConnect = placement == SignupOffers.afterConnect;
       if (!afterConnect) {
-        await _maybeShowSignupPaywall();
+        await _maybeShowSignupPaywall(placement: placement);
         if (!mounted) return;
         if (_signupPaywallShown && !_signupPaywallPurchased) {
-          await SignupOffers.upsell(
-              SharedPreferencesUtil().uid, () => TrialUpsellSheet.show(context, source: 'onboarding'));
+          await _showDownsell(placement: placement);
           if (!mounted) return;
         }
       } else if (PocketOnboardingFlow.resumesPastPairing(SharedPreferencesUtil().uid)) {
@@ -330,6 +360,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
 
   /// "Use a Different Account" on the consent step: sign out and start again from the beginning.
   Future<void> _useDifferentAccount() async {
+    _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);
     final rootContext = globalNavigatorKey.currentContext;
     if (rootContext != null && rootContext.mounted) clearAllUserState(rootContext);

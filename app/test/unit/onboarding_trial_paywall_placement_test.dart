@@ -44,7 +44,10 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    OnboardingTrialPaywallPlacement.resetForTesting();
+    OnboardingTrialPaywallPlacement.enrollmentForTesting = true;
   });
+  tearDown(OnboardingTrialPaywallPlacement.resetForTesting);
 
   group('the run keeps its order', () {
     test('an assigned arm is kept across relaunches, and a later answer does not replace it', () async {
@@ -53,30 +56,23 @@ void main() {
       await _relaunch();
       await SignupOffers.assign('u1', SignupOffers.atSignup);
       await SignupOffers.assign('u2', SignupOffers.afterConnect);
-      expect(SignupOffers.offeredAfterConnect('u1'), isTrue);
-      expect(SignupOffers.offeredAfterConnect('u2'), isFalse);
       expect(SignupOffers.assignedPlacement('u1'), SignupOffers.afterConnect);
       expect(SignupOffers.assignedPlacement('u2'), SignupOffers.atSignup);
       expect(SignupOffers.assignedPlacement(''), isNull);
     });
 
-    test('a run with no arm when the steps start is pinned to the sign-up order, unassigned', () async {
-      expect(SignupOffers.offeredAfterConnect('u1'), isFalse);
+    test('a run with no arm stores nothing, and reading its arm writes nothing', () async {
       expect(SignupOffers.assignedPlacement('u1'), isNull);
-      expect(SignupOffers.undecided('u1'), isFalse);
-      // The answer that arrives a moment later, or on any later launch, changes nothing.
-      await SignupOffers.assign('u1', SignupOffers.afterConnect);
+      expect(SignupOffers.undecided('u1'), isTrue);
       await _relaunch();
-      await SignupOffers.assign('u1', SignupOffers.afterConnect);
-      expect(SignupOffers.offeredAfterConnect('u1'), isFalse);
-      expect(SignupOffers.assignedPlacement('u1'), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getKeys().where((key) => key.startsWith('onboarding/')), isEmpty);
     });
 
     test('a reader who already left the sign-up paywall is never assigned', () async {
       await SignupOffers.paywall('u1', () async => false);
       expect(SignupOffers.undecided('u1'), isFalse);
       await SignupOffers.assign('u1', SignupOffers.afterConnect);
-      expect(SignupOffers.offeredAfterConnect('u1'), isFalse);
       expect(SignupOffers.assignedPlacement('u1'), isNull);
     });
 
@@ -85,26 +81,29 @@ void main() {
       await SignupOffers.assign('u1', 'something-else');
       await SignupOffers.assign('', SignupOffers.afterConnect);
       expect(SignupOffers.undecided('u1'), isTrue);
-      expect(SignupOffers.offeredAfterConnect(''), isFalse);
+      expect(SignupOffers.assignedPlacement(''), isNull);
     });
 
     test('each account has its own order, and completing onboarding clears it', () async {
       await SignupOffers.assign('u1', SignupOffers.afterConnect);
       await SignupOffers.assign('u2', SignupOffers.atSignup);
-      SignupOffers.markUpsellPresented('u1');
+      await SignupOffers.claimUpsellPresentation('u1');
       SignupOffers.clear('u1');
       expect(_stored('u1'), isEmpty);
-      expect(SignupOffers.upsellPresented('u1'), isFalse);
+      expect(await SignupOffers.claimUpsellPresentation('u1'), isTrue);
       expect(_stored('u2'), SignupOffers.atSignup);
     });
   });
 
-  group('an offer on screen is stored apart from its answer', () {
-    test('a presented paywall is still unanswered: it opens again, as the same presentation', () async {
-      SignupOffers.markPaywallPresented('u1');
+  group('a presentation is stored where it is counted', () {
+    test('the first claim counts and is on disk before it returns; the same offer coming back does not', () async {
+      await SignupOffers.assign('u1', SignupOffers.afterConnect);
+      expect(await SignupOffers.claimPaywallPresentation('u1', SignupOffers.afterConnect), isTrue);
       await _relaunch();
-      expect(SignupOffers.paywallPresented('u1'), isTrue);
+      expect(SharedPreferencesUtil().getString(SignupOffers.paywallKey('u1')), 'presented');
+      expect(await SignupOffers.claimPaywallPresentation('u1', SignupOffers.afterConnect), isFalse);
       expect(SignupOffers.settled('u1'), isFalse);
+      // Still unanswered: it opens again.
       var opened = 0;
       expect(
           await SignupOffers.paywall('u1', () async {
@@ -113,10 +112,24 @@ void main() {
           }),
           isFalse);
       expect(opened, 1);
-      // Answered: no longer "presented", and marking it again does not undo the answer.
-      SignupOffers.markPaywallPresented('u1');
-      expect(SignupOffers.paywallPresented('u1'), isFalse);
+      // Answered: there is nothing left to present, and a claim does not undo the answer.
+      expect(await SignupOffers.claimPaywallPresentation('u1', SignupOffers.afterConnect), isNull);
+      expect(SharedPreferencesUtil().getString(SignupOffers.paywallKey('u1')), 'closed');
       await SignupOffers.paywall('u1', () async => fail('offered twice'));
+    });
+
+    test('the arm is written with the presentation, so a stored presentation always has its arm', () async {
+      expect(await SignupOffers.claimPaywallPresentation('u1', SignupOffers.afterConnect), isTrue);
+      await _relaunch();
+      expect(SignupOffers.assignedPlacement('u1'), SignupOffers.afterConnect);
+      expect(await SignupOffers.claimPaywallPresentation('', SignupOffers.afterConnect), isNull);
+    });
+
+    test('the downsell: counted once, then the same sheet', () async {
+      expect(await SignupOffers.claimUpsellPresentation('u1'), isTrue);
+      await _relaunch();
+      expect(await SignupOffers.claimUpsellPresentation('u1'), isFalse);
+      expect(await SignupOffers.claimUpsellPresentation(''), isNull);
     });
 
     test('nothing is left to offer after a purchase, or after the paywall and the downsell were both left', () async {
@@ -124,21 +137,11 @@ void main() {
       expect(SignupOffers.settled('u1'), isTrue);
       await SignupOffers.paywall('u2', () async => false);
       expect(SignupOffers.settled('u2'), isFalse);
-      SignupOffers.markUpsellPresented('u2');
+      await SignupOffers.claimUpsellPresentation('u2');
       expect(SignupOffers.settled('u2'), isFalse);
       await SignupOffers.upsell('u2', () async => false);
       expect(SignupOffers.settled('u2'), isTrue);
       expect(SignupOffers.settled(''), isFalse);
-    });
-
-    test('an arm whose write was lost is recovered from the offer it presented', () async {
-      SignupOffers.markPaywallPresented('u1');
-      SignupOffers.markUpsellPresented('u2');
-      await _relaunch();
-      expect(_stored('u1'), isEmpty);
-      expect(SignupOffers.offeredAfterConnect('u1'), isTrue);
-      expect(SignupOffers.offeredAfterConnect('u2'), isTrue);
-      expect(SignupOffers.assignedPlacement('u1'), SignupOffers.afterConnect);
     });
   });
 
@@ -183,6 +186,24 @@ void main() {
       expect(asked, hasLength(1));
     });
 
+    test('a build without enrollment never asks, whatever the rule says', () async {
+      OnboardingTrialPaywallPlacement.enrollmentForTesting = false;
+      expect(OnboardingTrialPaywallPlacement.enrollmentBuilt, isFalse);
+      expect(OnboardingTrialPaywallPlacement.enrollmentEnabled, isFalse);
+      final identity = ValueNotifier<String?>('u3');
+      var asked = 0;
+      final window =
+          OnboardingTrialPaywallPlacement.lookUp('u3', assign: assign, identity: identity, readFresh: (_) async {
+        asked++;
+        return true;
+      });
+      await _turns();
+      expect(window, isNull);
+      expect(asked, 0);
+      expect(assigned, isEmpty);
+      expect(OnboardingTrialPaywallPlacement.watchingForTesting, isFalse);
+    });
+
     test('not enrolled, an error and a read that never answers assign nothing', () async {
       final identity = ValueNotifier<String?>('u3');
       OnboardingTrialPaywallPlacement.lookUp('u3', assign: assign, identity: identity, readFresh: (_) async => false);
@@ -219,13 +240,114 @@ void main() {
       expect(assigned, ['u4=after_connect']);
     });
 
-    test('exposure names the arm under the flag key', () {
-      final sent = <String>[];
-      OnboardingTrialPaywallPlacement.recordExposure(SignupOffers.afterConnect, record: (key, variant) {
-        sent.add('$key=$variant');
+    test('an answer that arrives after the window closed assigns nothing', () async {
+      final identity = ValueNotifier<String?>('u3');
+      final answer = Completer<bool>();
+      final window = OnboardingTrialPaywallPlacement.lookUp('u3',
+          assign: assign, identity: identity, readFresh: (_) => answer.future);
+      await _turns();
+      OnboardingTrialPaywallPlacement.close(window);
+      answer.complete(true);
+      await _turns();
+      expect(assigned, isEmpty);
+    });
+
+    test('a lookup whose identity never settles stops listening when the window closes', () async {
+      final identity = ValueNotifier<String?>(null);
+      var asked = 0;
+      final window =
+          OnboardingTrialPaywallPlacement.lookUp('u3', assign: assign, identity: identity, readFresh: (_) async {
+        asked++;
         return true;
       });
-      expect(sent, ['onboarding-trial-paywall-after-connect=after_connect']);
+      expect(OnboardingTrialPaywallPlacement.watchingForTesting, isTrue);
+      OnboardingTrialPaywallPlacement.close(window);
+      expect(OnboardingTrialPaywallPlacement.watchingForTesting, isFalse);
+      identity.value = 'u3';
+      await _turns();
+      expect(asked, 0);
+      expect(assigned, isEmpty);
+    });
+
+    test('closing an old window leaves a newer lookup alone', () async {
+      final identity = ValueNotifier<String?>(null);
+      final old = OnboardingTrialPaywallPlacement.lookUp('u3',
+          assign: assign, identity: identity, readFresh: (_) async => true);
+      OnboardingTrialPaywallPlacement.lookUp('u4', assign: assign, identity: identity, readFresh: (_) async => true);
+      OnboardingTrialPaywallPlacement.close(old);
+      OnboardingTrialPaywallPlacement.close(null);
+      identity.value = 'u4';
+      await _turns();
+      expect(assigned, ['u4=after_connect']);
+    });
+  });
+
+  group('exposure', () {
+    late List<String> sent;
+    bool record(String key, String variant, DateTime at) {
+      sent.add('$key=$variant@${at.toIso8601String()}');
+      return true;
+    }
+
+    final entry = DateTime.utc(2026, 12, 2, 9, 30);
+    const key = 'onboarding-trial-paywall-after-connect';
+    setUp(() => sent = []);
+
+    test('names the arm under the flag key, once per account and arm', () {
+      final identity = ValueNotifier<String?>('u3');
+      for (var i = 0; i < 2; i++) {
+        OnboardingTrialPaywallPlacement.recordExposure('u3', 'after_connect',
+            at: entry, identity: identity, record: record);
+      }
+      expect(sent, ['$key=after_connect@2026-12-02T09:30:00.000Z']);
+    });
+
+    test('an identity that settles late: sent then, with the time the reader was exposed', () {
+      final identity = ValueNotifier<String?>(null);
+      OnboardingTrialPaywallPlacement.recordExposure('u3', 'after_connect',
+          at: entry, identity: identity, record: record);
+      expect(sent, isEmpty);
+      identity.value = 'u3';
+      expect(sent, ['$key=after_connect@2026-12-02T09:30:00.000Z']);
+      // Sent once: a later identity change does not send it again.
+      identity.value = null;
+      identity.value = 'u3';
+      expect(sent, hasLength(1));
+    });
+
+    test('another identity settles instead: dropped, and not sent if the account comes back later', () {
+      final identity = ValueNotifier<String?>(null);
+      OnboardingTrialPaywallPlacement.recordExposure('u3', 'after_connect',
+          at: entry, identity: identity, record: record);
+      identity.value = 'someone-else';
+      identity.value = null;
+      identity.value = 'u3';
+      expect(sent, isEmpty);
+    });
+
+    test('an account switch replaces the waiting exposure: only the new account is sent, as itself', () {
+      final identity = ValueNotifier<String?>(null);
+      OnboardingTrialPaywallPlacement.recordExposure('u3', 'after_connect',
+          at: entry, identity: identity, record: record);
+      OnboardingTrialPaywallPlacement.recordExposure('u1', 'signup',
+          at: entry.add(const Duration(minutes: 1)), identity: identity, record: record);
+      identity.value = 'u1';
+      expect(sent, ['$key=signup@2026-12-02T09:31:00.000Z']);
+      identity.value = 'u3';
+      expect(sent, hasLength(1));
+    });
+
+    test('an exposure that could not be sent is tried again on the next entry', () {
+      final identity = ValueNotifier<String?>('u3');
+      var accept = false;
+      bool flaky(String key, String variant, DateTime at) => accept && record(key, variant, at);
+      OnboardingTrialPaywallPlacement.recordExposure('u3', 'after_connect',
+          at: entry, identity: identity, record: flaky);
+      expect(sent, isEmpty);
+      accept = true;
+      OnboardingTrialPaywallPlacement.recordExposure('u3', 'after_connect',
+          at: entry, identity: identity, record: flaky);
+      expect(sent, hasLength(1));
     });
   });
 
@@ -267,6 +389,11 @@ void main() {
       }
       expect(AnalyticsManager.settledIdentity.value, uid);
     }
+
+    List<Map> captures() => [
+          for (final call in calls)
+            if (call.method == 'capture') call.arguments as Map,
+        ];
 
     /// The app's own lookup, with nothing injected; returns once the store was asked and answered.
     Future<void> lookUp(String uid) async {
@@ -345,14 +472,24 @@ void main() {
       store = {_flag: off};
       await lookUp(enrolled);
       await _relaunch();
-      expect(SignupOffers.offeredAfterConnect(enrolled), isTrue);
+      expect(SignupOffers.assignedPlacement(enrolled), SignupOffers.afterConnect);
 
       final later = _uidIn(SignupOffers.afterConnect, from: 1000);
       await signIn(later);
       await lookUp(later);
       expect(_stored(later), isEmpty);
-      expect(SignupOffers.offeredAfterConnect(later), isFalse);
       expect(SignupOffers.assignedPlacement(later), isNull);
+    });
+
+    test('a build without enrollment does not reload the flags, even for an active rule', () async {
+      OnboardingTrialPaywallPlacement.enrollmentForTesting = false;
+      final uid = _uidIn(SignupOffers.afterConnect);
+      store = {_flag: on};
+      await signIn(uid);
+      OnboardingTrialPaywallPlacement.lookUp(uid, assign: SignupOffers.assign);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(refreshes, 0);
+      expect(_stored(uid), isEmpty);
     });
 
     test('an enrolled run sends one exposure, with the arm as the response and on later events', () async {
@@ -361,15 +498,12 @@ void main() {
       await signIn(uid);
       await lookUp(uid);
       calls.clear();
-      expect(OnboardingTrialPaywallPlacement.recordExposure(SignupOffers.assignedPlacement(uid)!), isTrue);
-      expect(OnboardingTrialPaywallPlacement.recordExposure(SignupOffers.assignedPlacement(uid)!), isFalse);
+      final placement = SignupOffers.assignedPlacement(uid)!;
+      OnboardingTrialPaywallPlacement.recordExposure(uid, placement);
+      OnboardingTrialPaywallPlacement.recordExposure(uid, placement);
       await AnalyticsManager.flushPending(force: true);
       await _turns();
-      final captures = [
-        for (final call in calls)
-          if (call.method == 'capture') call.arguments as Map,
-      ];
-      final exposure = captures.singleWhere((capture) => capture['eventName'] == r'$feature_flag_called');
+      final exposure = captures().singleWhere((capture) => capture['eventName'] == r'$feature_flag_called');
       final properties = exposure['properties'] as Map;
       expect(properties[r'$feature_flag'], _flag);
       expect(properties[r'$feature_flag_response'], 'after_connect');
@@ -378,6 +512,44 @@ void main() {
           if (call.method == 'register') (call.arguments as Map)['key']: (call.arguments as Map)['value'],
       };
       expect(registered['\$feature/$_flag'], 'after_connect');
+    });
+
+    test('an exposure from before the identity settled is sent after, as that account, with its own time', () async {
+      final uid = _uidIn(SignupOffers.afterConnect, from: 3000);
+      store = {_flag: on};
+      await signIn(uid);
+      // The account signs in again: the identity is unsettled while the reader enters the steps.
+      final entry = DateTime.utc(2026, 12, 2, 9, 30);
+      AnalyticsManager().bindIdentity(null);
+      AnalyticsManager().bindIdentity(uid);
+      expect(AnalyticsManager.settledIdentity.value, isNull);
+      calls.clear();
+      OnboardingTrialPaywallPlacement.recordExposure(uid, 'after_connect', at: entry);
+      for (var i = 0; i < 50 && AnalyticsManager.settledIdentity.value != uid; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await AnalyticsManager.flushPending(force: true);
+      await _turns();
+      final exposure = captures().singleWhere((capture) => capture['eventName'] == r'$feature_flag_called');
+      final properties = exposure['properties'] as Map;
+      expect(properties[r'$feature_flag_response'], 'after_connect');
+      expect(properties['occurred_at'], '2026-12-02T09:30:00.000Z');
+    });
+
+    test('an exposure waiting for one account is never sent as the account that signs in instead', () async {
+      final uid = _uidIn(SignupOffers.afterConnect, from: 4000);
+      final other = _uidIn(SignupOffers.atSignup, from: 4000);
+      store = {_flag: on};
+      await signIn(uid);
+      AnalyticsManager().bindIdentity(other);
+      calls.clear();
+      OnboardingTrialPaywallPlacement.recordExposure(uid, 'after_connect');
+      for (var i = 0; i < 50 && AnalyticsManager.settledIdentity.value != other; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await AnalyticsManager.flushPending(force: true);
+      await _turns();
+      expect(captures().where((capture) => capture['eventName'] == r'$feature_flag_called'), isEmpty);
     });
   });
 }
