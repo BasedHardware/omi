@@ -311,7 +311,7 @@ allowance check for every unit. It is read per decision on these roles:
 
 backend and backend-sync-backfill mount the same routers. The GPU workers, record-seal jobs and listen never call a reader. Operator scripts (speech redrive, projection repair, held disposition, terminal-empty, the release below) read their own process env.
 
-**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. Each of those scripts refuses to run unless `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED` is set explicitly to `on` or `off`, and its receipt prints the value as `legacy_period_switch`. While dark, export `off`. The one exception is the release script below: its dry run accepts `off`, so it can size the release while dark, but apply requires `on`.
+**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. Operator scripts follow the [operator switch contract](#operator-switch-contract) below.
 
 | Allowance check site | Legacy handling |
 | --- | --- |
@@ -338,6 +338,39 @@ would be a separate usage repair.
 **Deploy order:** the code ships dark with the next backend deploy, with no ordering constraint, because
 every reading role is pinned `off`. Activation then flips the four roles in one runtime-env change.
 Recorded stamps bill on any build that has this code, whatever the switch reads.
+
+### Operator switch contract
+
+Decision (SCA-6157 owner, 2026-12-02): an operator script bills exactly as the
+serving path would, so it runs with the value the services serve.
+
+**Rule:** set `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED` in the operator shell to
+the value on the serving revisions of backend-integration and backend-sync:
+`off` while dark, `on` after activation. Read it from the env of the revision
+that serves traffic, or from the latest Release `READBACK:` on SCA-6157. If the
+two services serve different values, do not run.
+
+Every script checks the switch before any identity check or cloud read, in
+either mode. Only `on` and `off` pass. Unset, blank, `false`, `true`, `0`,
+`no` and any other value are refused. "Runs" below means the switch check
+passes; every other precondition still applies.
+
+| Script | Dry run, `off` | Dry run, `on` | Apply, `off` | Apply, `on` | Unset or ambiguous |
+| --- | --- | --- | --- | --- | --- |
+| `batch_pipeline_speech_redrive.py` | runs | runs | runs | runs | refused, `legacy_period_switch_required` |
+| `batch_pipeline_projection_repair.py` | runs | runs | runs | runs | refused, exit 2 |
+| `batch_pipeline_held_disposition.py` | runs | runs | runs | runs | refused, `legacy_period_switch_required` |
+| `batch_pipeline_terminal_empty.py` | runs | runs | runs | runs | refused, `legacy_period_switch_required` |
+| `batch_pipeline_allowance_legacy_release.py` | runs (sizes the release) | runs | refused, `switch is off` | runs | refused, `must be set explicitly` |
+
+**Release script:** apply requires `on`. Releasing legacy stock is its only
+purpose, and while dark admission would re-park every released row. Its dry run
+accepts `off`, so the release can be sized before activation.
+
+**Mismatch:** every receipt prints the value it ran under as
+`legacy_period_switch`. If that value differs from the serving value at the time
+of the run, the run is invalid: stop, and report it on SCA-6157 with the receipt
+and the serving value.
 
 ### One-time release of re-parked legacy rows
 

@@ -57,32 +57,32 @@ def unset(monkeypatch):
     monkeypatch.delenv('GCP_AGENT_TIER', raising=False)
 
 
-@pytest.mark.parametrize(
-    'name,argv',
-    [
-        ('batch_pipeline_held_disposition', ['--stage', 'prod', '--quarantined-before', CUTOFF, '--expect-count', '1']),
-        ('batch_pipeline_terminal_empty', ['--stage', 'prod', '--quarantined-before', CUTOFF, '--expect-count', '1']),
-        (
-            'batch_pipeline_speech_redrive',
-            [
-                '--stage',
-                'prod',
-                '--quarantined-before',
-                CUTOFF,
-                '--quarantined-after',
-                '2026-11-01T00:00:00Z',
-                '--cohort-file',
-                'unused.json',
-                '--expect-count',
-                '1',
-                '--expect-speech-count',
-                '1',
-                '--paid-epoch',
-                '2',
-            ],
-        ),
-    ],
-)
+REPAIR_SCRIPTS = [
+    ('batch_pipeline_held_disposition', ['--stage', 'prod', '--quarantined-before', CUTOFF, '--expect-count', '1']),
+    ('batch_pipeline_terminal_empty', ['--stage', 'prod', '--quarantined-before', CUTOFF, '--expect-count', '1']),
+    (
+        'batch_pipeline_speech_redrive',
+        [
+            '--stage',
+            'prod',
+            '--quarantined-before',
+            CUTOFF,
+            '--quarantined-after',
+            '2026-11-01T00:00:00Z',
+            '--cohort-file',
+            'unused.json',
+            '--expect-count',
+            '1',
+            '--expect-speech-count',
+            '1',
+            '--paid-epoch',
+            '2',
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize('name,argv', REPAIR_SCRIPTS)
 @pytest.mark.parametrize('value', [None, 'false'])
 def test_redrive_scripts_refuse_without_an_explicit_switch(monkeypatch, unset, name, argv, value):
     if value is not None:
@@ -93,6 +93,39 @@ def test_redrive_scripts_refuse_without_an_explicit_switch(monkeypatch, unset, n
         module.main()
     assert type(refused.value).__name__ == 'Refused'
     assert str(refused.value) == 'legacy_period_switch_required'
+
+
+@pytest.mark.parametrize('name,argv', REPAIR_SCRIPTS)
+@pytest.mark.parametrize('mode', [[], ['--apply']])
+@pytest.mark.parametrize('value', ['on', 'off'])
+def test_repair_scripts_run_with_the_serving_value_in_either_mode(monkeypatch, unset, name, argv, mode, value):
+    """The runbook's operator switch contract: a repair runs with whatever the services serve.
+
+    Apply with ``off`` is accepted while the services are dark, as is ``on`` after activation.
+    The switch check passes, so the run stops at the next precondition (no identity is set).
+    """
+    monkeypatch.setenv(SWITCH, value)
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    module = load(name)
+    monkeypatch.setattr(sys, 'argv', [name, *argv, *mode])
+    with pytest.raises(RuntimeError) as refused:
+        module.main()
+    assert type(refused.value).__name__ == 'Refused'
+    assert str(refused.value) == 'wrong_identity'
+
+
+@pytest.mark.parametrize('mode', [[], ['--apply']])
+@pytest.mark.parametrize('value', ['on', 'off'])
+def test_projection_repair_runs_with_the_serving_value_in_either_mode(monkeypatch, capsys, unset, mode, value):
+    monkeypatch.setenv(SWITCH, value)
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    module = load('batch_pipeline_projection_repair')
+    monkeypatch.setattr(sys, 'argv', ['repair', '--stage', 'prod', *mode])
+    with pytest.raises(SystemExit) as stopped:
+        module.main()
+    assert stopped.value.code == 2
+    err = capsys.readouterr().err
+    assert 'wrong identity' in err and SWITCH not in err
 
 
 def test_projection_repair_refuses_without_an_explicit_switch(monkeypatch, capsys, unset):
@@ -146,6 +179,12 @@ def test_legacy_release_dry_run_sizes_the_release_while_dark(monkeypatch, value)
     monkeypatch.setenv(SWITCH, value)
     monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED', raising=False)
     assert release.require_enabled(apply=False) == value
+
+
+def test_legacy_release_apply_runs_only_with_on(monkeypatch):
+    monkeypatch.setenv(SWITCH, 'on')
+    monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED', raising=False)
+    assert release.require_enabled(apply=True) == 'on'
 
 
 def test_legacy_release_prints_the_resolved_switch_first(monkeypatch, capsys):
