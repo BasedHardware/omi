@@ -158,6 +158,25 @@ void main() {
     await buffer.close();
   });
 
+  test('a failed inline re-read refuses instead of throwing out of append', () async {
+    File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin').writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (_) async {});
+    final now = DateTime.now();
+    await buffer.initialize();
+
+    // A regular file where the directory was: the listing throws a FileSystemException.
+    directory.deleteSync(recursive: true);
+    File(directory.path).writeAsStringSync('not a directory');
+    final rescan = buffer.initialize();
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse,
+        reason: 'the caller keeps the audio on its own path');
+    await expectLater(rescan, throwsA(isA<FileSystemException>()));
+
+    File(directory.path).deleteSync();
+    directory.createSync();
+    await buffer.close();
+  });
+
   test('the index worker writes exactly jsonEncode of the envelope and never backs up a corrupt main', () async {
     final path = '${directory.path}/wals.json';
     final backup = File('${directory.path}/wals_backup.json');

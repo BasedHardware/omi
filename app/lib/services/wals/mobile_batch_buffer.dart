@@ -173,7 +173,12 @@ class MobileBatchBuffer {
   void _refreshIfRefused(bool Function() refused) {
     if (_pendingRescans == 0 || _inlineRefreshed || !refused()) return;
     _inlineRefreshed = true;
-    _setUsage(_retainedBatchAudioUsage(directory.path));
+    try {
+      _setUsage(_retainedBatchAudioUsage(directory.path));
+    } on FileSystemException {
+      // A file the uploader deleted mid-scan, or no directory: keep the counts. The refusal
+      // leaves the audio on the caller's live/WAL path, and the pending scan corrects them.
+    }
   }
 
   static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
