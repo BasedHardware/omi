@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Read the B5 `prod-train` lock: is any prod deploy or config-train running or queued?
 
-Every prod deploy writer (backend train, listen Helm, LLM gateway, pusher, GPU
-workers, config-train) takes the GitHub Actions concurrency group `prod-train`.
+The shared backend-stack writers (backend train, listen Helm, LLM gateway,
+config-train, sync cutover) take the GitHub Actions concurrency group `prod-train`.
+Since 2026-12-02 (David, per-surface prod locks) Pusher, the batch/GPU workers and
+Parakeet serialize on their own release's lock instead, but they still hold this
+lock read: the ramp controller refuses while any prod writer runs.
 GitHub exposes no API for a concurrency group, so the lock is read from its
 holders: active runs of those workflows whose environment is prod. A run's
 environment comes from the deployment GitHub records for its `environment:`

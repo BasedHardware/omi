@@ -132,8 +132,11 @@ def test_cli_read_failure_is_unknown():
 
 def test_lock_workflow_list_matches_the_concurrency_policy():
     policy = (Path(__file__).resolve().parents[3] / '.github/scripts/check-deployment-concurrency.py').read_text()
+    # Every prod writer holds the ramp: the shared prod-train writers and the per-surface ones (2026-12-02).
+    audited = policy.split('PROD_TRAIN_WRITERS = {', 1)[1].split('\n}', 1)[0]
+    audited += policy.split('SURFACE_WRITERS = {', 1)[1].split('\n}', 1)[0]
     for path in lock.PROD_TRAIN_WORKFLOWS:
-        assert f'"{path.rsplit("/", 1)[-1]}":' in policy.split('PROD_TRAIN_WRITERS = {', 1)[1].split('}', 1)[0]
+        assert f'"{path.rsplit("/", 1)[-1]}":' in audited
 
 
 def test_an_old_prod_train_behind_a_full_page_still_holds_it():
