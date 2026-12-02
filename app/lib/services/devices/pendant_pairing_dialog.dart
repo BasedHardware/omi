@@ -1,3 +1,5 @@
+// Shared mobile guidance for CV1 enrollment and pairing repair.
+// The caller chooses the prompt from the current link and platform state.
 import 'package:flutter/material.dart';
 
 import 'package:omi/services/devices/secure_link.dart';
