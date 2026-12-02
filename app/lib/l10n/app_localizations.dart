@@ -29121,12 +29121,6 @@ abstract class AppLocalizations {
   /// **'Stop connecting'**
   String get pairingStopConnecting;
 
-  /// Status line after a device connects on the Connect page. {device} is the device's name and short ID, like 'Omi · DEA5'.
-  ///
-  /// In en, this message translates to:
-  /// **'Connected to {device}'**
-  String pairingConnectedTo(String device);
-
   /// Row in the 'Your devices' list that expands to show the set-up devices that are not near the phone. {count} is how many there are.
   ///
   /// In en, this message translates to:

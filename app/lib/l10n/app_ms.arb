@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Masih menyambung · letakkan ia di sebelah telefon anda",
     "pairingDeviceTapToRetry": "Ketik untuk cuba lagi",
     "pairingStopConnecting": "Hentikan penyambungan",
-    "pairingConnectedTo": "Disambungkan ke {device}",
     "pairingNotNearbyCount": "Tidak berdekatan ({count})"
 }

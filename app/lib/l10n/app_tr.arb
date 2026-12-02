@@ -5024,6 +5024,5 @@
     "pairingDeviceStillConnecting": "Hâlâ bağlanıyor · telefonunuzun yanına koyun",
     "pairingDeviceTapToRetry": "Tekrar denemek için dokunun",
     "pairingStopConnecting": "Bağlanmayı durdurun",
-    "pairingConnectedTo": "{device} cihazına bağlandı",
     "pairingNotNearbyCount": "Yakında değil ({count})"
 }

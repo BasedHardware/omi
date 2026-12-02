@@ -16573,11 +16573,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pairingStopConnecting => 'कनेक्ट होणे थांबवा';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$device सह कनेक्ट झाले';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'जवळ नाही ($count)';
   }

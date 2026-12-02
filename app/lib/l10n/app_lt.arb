@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Vis jungiamasi · laikykite jį šalia telefono",
     "pairingDeviceTapToRetry": "Palieskite, kad bandytumėte dar kartą",
     "pairingStopConnecting": "Stabdyti jungimąsi",
-    "pairingConnectedTo": "Prijungta prie {device}",
     "pairingNotNearbyCount": "Nėra netoliese ({count})"
 }

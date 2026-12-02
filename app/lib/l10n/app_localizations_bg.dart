@@ -16626,11 +16626,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get pairingStopConnecting => 'Спрете свързването';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Свързано с $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Извън обхват ($count)';
   }

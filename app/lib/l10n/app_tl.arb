@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono",
     "pairingDeviceTapToRetry": "I-tap para subukan ulit",
     "pairingStopConnecting": "Itigil ang pagkonekta",
-    "pairingConnectedTo": "Konektado sa {device}",
     "pairingNotNearbyCount": "Hindi malapit ({count})"
 }

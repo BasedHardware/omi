@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Η σύνδεση συνεχίζεται · κρατήστε το δίπλα στο τηλέφωνό σας",
     "pairingDeviceTapToRetry": "Πατήστε για να δοκιμάσετε ξανά",
     "pairingStopConnecting": "Διακοπή σύνδεσης",
-    "pairingConnectedTo": "Συνδέθηκε με {device}",
     "pairingNotNearbyCount": "Εκτός εμβέλειας ({count})"
 }

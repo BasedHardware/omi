@@ -16694,11 +16694,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingStopConnecting => 'இணைப்பதை நிறுத்தவும்';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$device உடன் இணைக்கப்பட்டது';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'அருகில் இல்லை ($count)';
   }

@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "अजून कनेक्ट होत आहे · ते तुमच्या फोनजवळ ठेवा",
     "pairingDeviceTapToRetry": "पुन्हा प्रयत्न करण्यासाठी टॅप करा",
     "pairingStopConnecting": "कनेक्ट होणे थांबवा",
-    "pairingConnectedTo": "{device} सह कनेक्ट झाले",
     "pairingNotNearbyCount": "जवळ नाही ({count})"
 }

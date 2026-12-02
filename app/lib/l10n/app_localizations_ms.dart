@@ -16608,11 +16608,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingStopConnecting => 'Hentikan penyambungan';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Disambungkan ke $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Tidak berdekatan ($count)';
   }

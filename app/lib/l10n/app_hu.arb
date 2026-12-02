@@ -5085,6 +5085,5 @@
     "pairingDeviceStillConnecting": "Még csatlakozik · tartsd a telefonod közelében",
     "pairingDeviceTapToRetry": "Koppints az újrapróbáláshoz",
     "pairingStopConnecting": "Csatlakozás leállítása",
-    "pairingConnectedTo": "Csatlakoztatva: {device}",
     "pairingNotNearbyCount": "Nincs a közelben ({count})"
 }

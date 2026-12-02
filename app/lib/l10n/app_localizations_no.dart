@@ -16571,11 +16571,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingStopConnecting => 'Stopp tilkoblingen';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Koblet til $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Ikke i nærheten ($count)';
   }

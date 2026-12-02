@@ -16631,11 +16631,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingStopConnecting => 'కనెక్ట్ చేయడం ఆపండి';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$deviceకు కనెక్ట్ చేయబడింది';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'సమీపంలో లేదు ($count)';
   }

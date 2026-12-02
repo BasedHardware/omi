@@ -16593,11 +16593,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingStopConnecting => 'Stabdyti jungimąsi';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Prijungta prie $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Nėra netoliese ($count)';
   }

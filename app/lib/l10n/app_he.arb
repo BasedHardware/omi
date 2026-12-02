@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "עדיין מתחבר · השאר אותו ליד הטלפון שלך",
     "pairingDeviceTapToRetry": "הקש כדי לנסות שוב",
     "pairingStopConnecting": "עצור חיבור",
-    "pairingConnectedTo": "מחובר אל {device}",
     "pairingNotNearbyCount": "לא בסביבה ({count})"
 }

@@ -16705,11 +16705,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingStopConnecting => 'Itigil ang pagkonekta';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Konektado sa $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Hindi malapit ($count)';
   }

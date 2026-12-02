@@ -16604,11 +16604,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingStopConnecting => 'Pārtraukt savienošanu';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Savienots ar $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Nav tuvumā ($count)';
   }

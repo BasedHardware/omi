@@ -181,7 +181,7 @@ void main() {
       )));
       await tester.pump();
       expect(picks, 0);
-      expect(find.text(_l10n.pairingAddDeviceHint), findsOneWidget);
+      expect(find.text(_l10n.pairingPowerOnTitle), findsOneWidget, reason: 'nothing set up yet: a titled intro');
       expect(find.byKey(const Key('connect_accessory_not_now')), findsNothing, reason: 'Home has no skip');
 
       await tester.tap(find.byKey(const Key('connect_accessory_add_device')));
@@ -193,7 +193,8 @@ void main() {
       pending.complete(_picked('ID-1'));
       await tester.pump();
       await tester.pump();
-      expect(find.text(_l10n.pairingConnectedTo('Omi · ID1')), findsOneWidget, reason: 'says which device');
+      expect(find.text('Omi · ID1'), findsOneWidget, reason: 'says which device');
+      expect(find.text(_l10n.deviceReadyToUse), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       expect(connected, isTrue);
     });

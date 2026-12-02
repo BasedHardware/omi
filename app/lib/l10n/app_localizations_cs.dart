@@ -16564,11 +16564,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get pairingStopConnecting => 'Zastavit připojování';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Připojeno k $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Mimo dosah ($count)';
   }

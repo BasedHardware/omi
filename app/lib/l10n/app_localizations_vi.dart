@@ -16571,11 +16571,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingStopConnecting => 'Dừng kết nối';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Đã kết nối với $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Không ở gần ($count)';
   }

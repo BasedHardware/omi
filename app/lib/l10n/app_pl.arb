@@ -5024,6 +5024,5 @@
     "pairingDeviceStillConnecting": "Nadal trwa łączenie · trzymaj urządzenie przy telefonie",
     "pairingDeviceTapToRetry": "Dotknij, aby spróbować ponownie",
     "pairingStopConnecting": "Zatrzymaj łączenie",
-    "pairingConnectedTo": "Połączono z {device}",
     "pairingNotNearbyCount": "Nie w pobliżu ({count})"
 }

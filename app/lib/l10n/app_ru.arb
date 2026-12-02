@@ -5024,6 +5024,5 @@
     "pairingDeviceStillConnecting": "Всё ещё подключаемся · держите устройство рядом с телефоном",
     "pairingDeviceTapToRetry": "Коснитесь, чтобы попробовать снова",
     "pairingStopConnecting": "Остановить подключение",
-    "pairingConnectedTo": "Подключено к {device}",
     "pairingNotNearbyCount": "Не поблизости ({count})"
 }

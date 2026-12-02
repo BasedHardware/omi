@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Yhdistetään yhä · pidä laite puhelimen vieressä",
     "pairingDeviceTapToRetry": "Yritä uudelleen napauttamalla",
     "pairingStopConnecting": "Lopeta yhdistäminen",
-    "pairingConnectedTo": "Yhdistetty laitteeseen {device}",
     "pairingNotNearbyCount": "Ei lähellä ({count})"
 }

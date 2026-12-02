@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "সংযোগ এখনও চলছে · এটি ফোনের পাশে রাখুন",
     "pairingDeviceTapToRetry": "আবার চেষ্টা করতে ট্যাপ করুন",
     "pairingStopConnecting": "সংযোগ বন্ধ করুন",
-    "pairingConnectedTo": "{device} এর সাথে সংযুক্ত",
     "pairingNotNearbyCount": "কাছাকাছি নেই ({count})"
 }

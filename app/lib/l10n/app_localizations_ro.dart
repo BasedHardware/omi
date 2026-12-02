@@ -16642,11 +16642,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingStopConnecting => 'Oprește conectarea';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Conectat la $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Nu sunt în apropiere ($count)';
   }

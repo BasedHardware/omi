@@ -16579,11 +16579,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get pairingStopConnecting => 'جوڑنا بند کریں';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$device سے متصل ہے';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'قریب میں نہیں ($count)';
   }

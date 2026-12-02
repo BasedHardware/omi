@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "अभी भी कनेक्ट हो रहा है · इसे अपने फ़ोन के पास रखें",
     "pairingDeviceTapToRetry": "फिर से प्रयास करने के लिए टैप करें",
     "pairingStopConnecting": "कनेक्ट करना रोकें",
-    "pairingConnectedTo": "{device} से कनेक्ट हो गया",
     "pairingNotNearbyCount": "पास में नहीं ({count})"
 }

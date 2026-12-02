@@ -176,16 +176,15 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
             AccessoryConnectPanel(
               onConnected: _onConnected,
               onSkip: widget.onSkip,
-              // None while "Your devices" shows: a generic picture stands for no device in the list and
-              // pushed the list and Pair a New Device out of view.
-              header: (compact) => compact
-                  ? const SizedBox.shrink()
-                  : DeviceAnimationWidget(
-                      isConnected: onboardingProvider.isConnected,
-                      deviceName: onboardingProvider.deviceName,
-                      deviceType: onboardingProvider.deviceType,
-                      animatedBackground: onboardingProvider.isConnected,
-                    ),
+              // Small while "Your devices" shows: it keeps the page's look (as the Bluetooth scan page
+              // had) without pushing the list and Pair a New Device out of view.
+              header: (compact) => DeviceAnimationWidget(
+                sizeMultiplier: compact ? 0.35 : 1,
+                isConnected: onboardingProvider.isConnected,
+                deviceName: onboardingProvider.deviceName,
+                deviceType: onboardingProvider.deviceType,
+                animatedBackground: onboardingProvider.isConnected,
+              ),
             ),
           ],
         );

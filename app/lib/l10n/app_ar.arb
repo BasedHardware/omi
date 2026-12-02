@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "لا يزال جارٍ التوصيل · أبقِه بجوار هاتفك",
     "pairingDeviceTapToRetry": "اضغط للمحاولة مرة أخرى",
     "pairingStopConnecting": "إيقاف التوصيل",
-    "pairingConnectedTo": "تم التوصيل بـ {device}",
     "pairingNotNearbyCount": "ليست في الجوار ({count})"
 }

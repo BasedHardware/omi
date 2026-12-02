@@ -16559,11 +16559,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get pairingStopConnecting => 'সংযোগ বন্ধ করুন';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$device এর সাথে সংযুক্ত';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'কাছাকাছি নেই ($count)';
   }

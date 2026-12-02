@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "연결 중입니다 · 휴대폰 가까이에 두세요",
     "pairingDeviceTapToRetry": "탭하여 다시 시도",
     "pairingStopConnecting": "연결 중지",
-    "pairingConnectedTo": "{device}에 연결됨",
     "pairingNotNearbyCount": "근처에 없음({count})"
 }

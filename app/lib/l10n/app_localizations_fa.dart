@@ -16562,11 +16562,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingStopConnecting => 'توقف اتصال';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'به $device متصل شد';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'نزدیک نیست ($count)';
   }

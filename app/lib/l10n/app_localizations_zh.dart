@@ -16287,11 +16287,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingStopConnecting => '停止连接';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '已连接到 $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return '不在附近（$count）';
   }

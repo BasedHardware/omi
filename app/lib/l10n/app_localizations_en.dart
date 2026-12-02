@@ -16543,11 +16543,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingStopConnecting => 'Stop connecting';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Connected to $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Not nearby ($count)';
   }

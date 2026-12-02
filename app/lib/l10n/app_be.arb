@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "Усё яшчэ падключаем · трымаеце побач з тэлефонам",
     "pairingDeviceTapToRetry": "Націсніце, каб паспрабаваць яшчэ раз",
     "pairingStopConnecting": "Спыніць падключэнне",
-    "pairingConnectedTo": "Падключана да {device}",
     "pairingNotNearbyCount": "Не поблизу ({count})"
 }

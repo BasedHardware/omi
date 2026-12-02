@@ -2,30 +2,37 @@
   "version": 1,
   "images": [
     {
-      "file": "001-mobile-ios-connect-idle-before-after.png",
+      "file": "001-mobile-ios-connect-list-vs-bluetooth.png",
       "platform": "mobile-ios",
-      "description": "Connect page, 7 set-up pendants (4 nearby): before (main) and after; current device first, distant ones folded, no header image",
+      "description": "Device list: the Bluetooth-era scan page (98f2a81575b3) beside this branch; small pendant picture, current device first, distant devices folded",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "002-mobile-ios-connect-slow-before-after.png",
+      "file": "002-mobile-ios-connect-slow-vs-main.png",
       "platform": "mobile-ios",
-      "description": "Connect past 20 s: before shows two spinners and pushes the list down; after shows the state on the row only, with Stop connecting",
+      "description": "Connect past 20 s, main beside this branch: one indicator on the row, nothing jumps, Stop connecting",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "003-mobile-ios-connect-failed-before-after.png",
+      "file": "003-mobile-ios-connect-failed-vs-bluetooth.png",
       "platform": "mobile-ios",
-      "description": "Connect failed on a listed device: before repeats it in gray above the list; after marks the row with an error and Tap to try again",
+      "description": "Connect failed: the Bluetooth-era failure card beside this branch's row-level error with Tap to try again",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "004-mobile-ios-connect-connected-before-after.png",
+      "file": "004-mobile-ios-connect-empty-vs-bluetooth.png",
       "platform": "mobile-ios",
-      "description": "Connected: before says Connected; after names the device (Connected to Omi · DEA5)",
+      "description": "Nothing set up: Bluetooth-era No Omi Found beside this branch's titled Power on your Omi intro over Add Device",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-connect-connected-vs-bluetooth.png",
+      "platform": "mobile-ios",
+      "description": "Connected: device name over Ready to use, as the Bluetooth-era page showed it",
       "captured_by": "agent",
       "source": "visual-audit"
     }

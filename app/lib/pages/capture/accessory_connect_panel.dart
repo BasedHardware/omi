@@ -161,14 +161,14 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     final onListedDevice = listing && _flow.onListedDevice;
     final device = _flow.device;
     return switch (_flow.phase) {
-      AccessoryPairingPhase.idle || AccessoryPairingPhase.cancelled => listing ? null : l10n.pairingAddDeviceHint,
+      // Nothing set up yet: [_FirstDeviceIntro] says it, with a title.
+      AccessoryPairingPhase.idle || AccessoryPairingPhase.cancelled => null,
       AccessoryPairingPhase.picking => l10n.pairingLookingForDevice,
       AccessoryPairingPhase.connecting when onListedDevice => null,
       AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
       AccessoryPairingPhase.connecting => l10n.pairingConnecting,
-      // Several set-up devices share one name: say which one connected.
-      AccessoryPairingPhase.connected =>
-        device == null ? l10n.pairingConnected : l10n.pairingConnectedTo(accessoryDeviceLabel(device)),
+      // [_ConnectedDevice] names the device instead.
+      AccessoryPairingPhase.connected => device == null ? l10n.pairingConnected : null,
       AccessoryPairingPhase.failed when onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
@@ -188,6 +188,12 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.header != null) widget.header!(listing),
+          if (connected && _flow.device != null) _ConnectedDevice(device: _flow.device!),
+          // Only once the list is known to be empty, so it never flashes before "Your devices".
+          if (!listing &&
+              (!_flow.listsDevices || _flow.choicesLoaded) &&
+              (phase == AccessoryPairingPhase.idle || phase == AccessoryPairingPhase.cancelled))
+            const _FirstDeviceIntro(),
           if (status != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
@@ -292,6 +298,72 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Connected: the device's name (several set-up devices share one) over "Ready to use", as the
+/// Bluetooth scan page showed it.
+class _ConnectedDevice extends StatelessWidget {
+  const _ConnectedDevice({required this.device});
+
+  final BtDevice device;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
+      child: Semantics(
+        liveRegion: true,
+        child: Column(
+          children: [
+            Text(
+              accessoryDeviceLabel(device),
+              key: const Key('connect_accessory_connected_name'),
+              textAlign: TextAlign.center,
+              style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                const SizedBox(width: OmiSpacing.xs),
+                Text(context.l10n.deviceReadyToUse, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Nothing set up for this app yet: a title and one line over Add Device.
+class _FirstDeviceIntro extends StatelessWidget {
+  const _FirstDeviceIntro();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
+      child: Column(
+        children: [
+          Text(
+            l10n.pairingPowerOnTitle,
+            key: const Key('connect_accessory_intro_title'),
+            textAlign: TextAlign.center,
+            style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+          ),
+          const SizedBox(height: OmiSpacing.xxs),
+          Text(
+            l10n.pairingPowerOnSubtitle,
+            textAlign: TextAlign.center,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+          ),
         ],
       ),
     );

@@ -16586,11 +16586,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingStopConnecting => 'Hentikan penghubungan';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Terhubung ke $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Tidak di dekat ($count)';
   }

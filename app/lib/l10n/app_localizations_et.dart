@@ -16559,11 +16559,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingStopConnecting => 'Peata ühendamine';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Ühendatud seadmega $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Pole lähedal ($count)';
   }

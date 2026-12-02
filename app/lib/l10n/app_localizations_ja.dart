@@ -16312,11 +16312,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingStopConnecting => '接続を停止';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$deviceに接続しました';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return '近くにない（$count）';
   }

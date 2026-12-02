@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "接続中です · スマホの近くに置いてください",
     "pairingDeviceTapToRetry": "タップして再試行",
     "pairingStopConnecting": "接続を停止",
-    "pairingConnectedTo": "{device}に接続しました",
     "pairingNotNearbyCount": "近くにない（{count}）"
 }

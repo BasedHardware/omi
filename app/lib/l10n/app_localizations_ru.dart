@@ -16622,11 +16622,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingStopConnecting => 'Остановить подключение';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Подключено к $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Не поблизости ($count)';
   }

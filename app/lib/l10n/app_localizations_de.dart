@@ -16696,11 +16696,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingStopConnecting => 'Verbindungsaufbau stoppen';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Verbunden mit $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Nicht in der Nähe ($count)';
   }

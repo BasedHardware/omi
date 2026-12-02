@@ -16464,11 +16464,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingStopConnecting => 'إيقاف التوصيل';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'تم التوصيل بـ $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'ليست في الجوار ($count)';
   }

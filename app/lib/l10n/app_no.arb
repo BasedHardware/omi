@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Kobler fortsatt · hold enheten nær telefonen din",
     "pairingDeviceTapToRetry": "Trykk for å prøve igjen",
     "pairingStopConnecting": "Stopp tilkoblingen",
-    "pairingConnectedTo": "Koblet til {device}",
     "pairingNotNearbyCount": "Ikke i nærheten ({count})"
 }

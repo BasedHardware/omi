@@ -16620,11 +16620,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingStopConnecting => 'ಸಂಪರ್ಕಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಿ';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$device ಗೆ ಸಂಪರ್ಕಿಸಲಾಗಿದೆ';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'ಹತ್ತಿರದಲ್ಲಿಲ್ಲ ($count)';
   }

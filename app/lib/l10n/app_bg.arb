@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Все още се свързва · дръжте го до телефона ви",
     "pairingDeviceTapToRetry": "Докоснете, за да опитате отново",
     "pairingStopConnecting": "Спрете свързването",
-    "pairingConnectedTo": "Свързано с {device}",
     "pairingNotNearbyCount": "Извън обхват ({count})"
 }

@@ -16572,11 +16572,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingStopConnecting => 'Lopeta yhdistäminen';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Yhdistetty laitteeseen $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Ei lähellä ($count)';
   }

@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Connessione in corso · tienilo vicino al telefono",
     "pairingDeviceTapToRetry": "Tocca per riprovare",
     "pairingStopConnecting": "Interrompi connessione",
-    "pairingConnectedTo": "Connesso a {device}",
     "pairingNotNearbyCount": "Non nelle vicinanze ({count})"
 }

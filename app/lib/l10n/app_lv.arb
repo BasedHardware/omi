@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Vēl savienojas · turiet to blakus tālrunim",
     "pairingDeviceTapToRetry": "Pieskarieties, lai mēģinātu vēlreiz",
     "pairingStopConnecting": "Pārtraukt savienošanu",
-    "pairingConnectedTo": "Savienots ar {device}",
     "pairingNotNearbyCount": "Nav tuvumā ({count})"
 }

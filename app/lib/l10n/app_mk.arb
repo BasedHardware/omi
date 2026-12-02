@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "Сè уште се поврзува · држете го до телефонот",
     "pairingDeviceTapToRetry": "Допрнете за повторен обид",
     "pairingStopConnecting": "Запрете го поврзувањето",
-    "pairingConnectedTo": "Поврзан со {device}",
     "pairingNotNearbyCount": "Не е во близина ({count})"
 }

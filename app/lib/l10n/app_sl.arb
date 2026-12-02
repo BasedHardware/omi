@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "Povezovanje še poteka · držite napravo poleg telefona",
     "pairingDeviceTapToRetry": "Tapnite za ponovni poskus",
     "pairingStopConnecting": "Ustavite povezovanje",
-    "pairingConnectedTo": "Povezano z {device}",
     "pairingNotNearbyCount": "Ni v bližini ({count})"
 }

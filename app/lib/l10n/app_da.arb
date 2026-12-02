@@ -5031,6 +5031,5 @@
     "pairingDeviceStillConnecting": "Tilslutter stadig · hold den tæt på telefonen",
     "pairingDeviceTapToRetry": "Tryk for at prøve igen",
     "pairingStopConnecting": "Stop tilslutningen",
-    "pairingConnectedTo": "Tilsluttet {device}",
     "pairingNotNearbyCount": "Ikke i nærheden ({count})"
 }

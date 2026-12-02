@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Encara s'està connectant · manteniu-lo al costat del telèfon",
     "pairingDeviceTapToRetry": "Toqueu per tornar-ho a provar",
     "pairingStopConnecting": "Aturar la connexió",
-    "pairingConnectedTo": "Connectat a {device}",
     "pairingNotNearbyCount": "Fora d'abast ({count})"
 }

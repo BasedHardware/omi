@@ -16654,11 +16654,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get pairingStopConnecting => 'Interrompi connessione';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Connesso a $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Non nelle vicinanze ($count)';
   }

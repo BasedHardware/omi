@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Nog steeds aan het verbinden · houd hem bij je telefoon",
     "pairingDeviceTapToRetry": "Tik om opnieuw te proberen",
     "pairingStopConnecting": "Stop met verbinden",
-    "pairingConnectedTo": "Verbonden met {device}",
     "pairingNotNearbyCount": "Niet in de buurt ({count})"
 }

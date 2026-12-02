@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "ยังเชื่อมต่ออยู่ · วางไว้ข้างโทรศัพท์ของคุณ",
     "pairingDeviceTapToRetry": "แตะเพื่อลองอีกครั้ง",
     "pairingStopConnecting": "หยุดการเชื่อมต่อ",
-    "pairingConnectedTo": "เชื่อมต่อกับ {device} แล้ว",
     "pairingNotNearbyCount": "ไม่อยู่ใกล้ ({count})"
 }

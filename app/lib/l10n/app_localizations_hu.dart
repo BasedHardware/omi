@@ -16629,11 +16629,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingStopConnecting => 'Csatlakozás leállítása';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Csatlakoztatva: $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Nincs a közelben ($count)';
   }

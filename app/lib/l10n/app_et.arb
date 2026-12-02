@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Endiselt ühendatakse · hoidke see telefoni kõrval",
     "pairingDeviceTapToRetry": "Uuesti proovimiseks puudutage",
     "pairingStopConnecting": "Peata ühendamine",
-    "pairingConnectedTo": "Ühendatud seadmega {device}",
     "pairingNotNearbyCount": "Pole lähedal ({count})"
 }

@@ -16618,11 +16618,6 @@ class AppLocalizationsPl extends AppLocalizations {
   String get pairingStopConnecting => 'Zatrzymaj łączenie';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Połączono z $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Nie w pobliżu ($count)';
   }

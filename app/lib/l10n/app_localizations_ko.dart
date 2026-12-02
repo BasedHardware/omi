@@ -16321,11 +16321,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingStopConnecting => '연결 중지';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$device에 연결됨';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return '근처에 없음($count)';
   }

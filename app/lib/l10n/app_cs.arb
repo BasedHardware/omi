@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Stále se připojuje · držte zařízení u telefonu",
     "pairingDeviceTapToRetry": "Klepnutím to zkusíte znovu",
     "pairingStopConnecting": "Zastavit připojování",
-    "pairingConnectedTo": "Připojeno k {device}",
     "pairingNotNearbyCount": "Mimo dosah ({count})"
 }

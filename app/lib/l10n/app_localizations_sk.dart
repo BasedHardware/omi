@@ -16565,11 +16565,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pairingStopConnecting => 'Zastaviť pripájanie';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Pripojené k $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Nie v blízkosti ($count)';
   }

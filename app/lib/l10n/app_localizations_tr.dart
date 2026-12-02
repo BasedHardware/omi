@@ -16579,11 +16579,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingStopConnecting => 'Bağlanmayı durdurun';
 
   @override
-  String pairingConnectedTo(String device) {
-    return '$device cihazına bağlandı';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Yakında değil ($count)';
   }

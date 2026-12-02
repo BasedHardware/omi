@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Verbindung wird noch hergestellt · Gerät neben dem Telefon behalten",
     "pairingDeviceTapToRetry": "Zum Wiederholen tippen",
     "pairingStopConnecting": "Verbindungsaufbau stoppen",
-    "pairingConnectedTo": "Verbunden mit {device}",
     "pairingNotNearbyCount": "Nicht in der Nähe ({count})"
 }

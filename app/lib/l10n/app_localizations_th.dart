@@ -16484,11 +16484,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingStopConnecting => 'หยุดการเชื่อมต่อ';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'เชื่อมต่อกับ $device แล้ว';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'ไม่อยู่ใกล้ ($count)';
   }

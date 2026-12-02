@@ -5024,6 +5024,5 @@
     "pairingDeviceStillConnecting": "Masih menghubungkan · jaga agar tetap di dekat ponsel Anda",
     "pairingDeviceTapToRetry": "Ketuk untuk mencoba lagi",
     "pairingStopConnecting": "Hentikan penghubungan",
-    "pairingConnectedTo": "Terhubung ke {device}",
     "pairingNotNearbyCount": "Tidak di dekat ({count})"
 }

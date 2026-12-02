@@ -16685,11 +16685,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingStopConnecting => 'Διακοπή σύνδεσης';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Συνδέθηκε με $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Εκτός εμβέλειας ($count)';
   }

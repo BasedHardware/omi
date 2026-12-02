@@ -16576,11 +16576,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get pairingStopConnecting => 'Зауставите повезивање';
 
   @override
-  String pairingConnectedTo(String device) {
-    return 'Повезано са $device';
-  }
-
-  @override
   String pairingNotNearbyCount(int count) {
     return 'Нису у близини ($count)';
   }

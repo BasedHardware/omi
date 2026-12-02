@@ -12495,6 +12495,5 @@
     "pairingDeviceStillConnecting": "همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید",
     "pairingDeviceTapToRetry": "برای تلاش دوباره ضربه بزنید",
     "pairingStopConnecting": "توقف اتصال",
-    "pairingConnectedTo": "به {device} متصل شد",
     "pairingNotNearbyCount": "نزدیک نیست ({count})"
 }

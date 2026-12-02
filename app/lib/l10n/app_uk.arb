@@ -4989,6 +4989,5 @@
     "pairingDeviceStillConnecting": "Триває підключення · тримайте пристрій поруч із телефоном",
     "pairingDeviceTapToRetry": "Торкніться, щоб спробувати ще раз",
     "pairingStopConnecting": "Скасувати підключення",
-    "pairingConnectedTo": "Підключено до {device}",
     "pairingNotNearbyCount": "Немає поруч ({count})"
 }
