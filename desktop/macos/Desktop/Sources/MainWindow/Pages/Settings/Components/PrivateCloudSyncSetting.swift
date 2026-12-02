@@ -16,6 +16,19 @@ final class PrivateCloudSyncSetting {
 
   private(set) var phase: Phase = .idle
 
+  func loadAfterOwnerTransition<Authorization: Sendable>(
+    capture: @escaping @Sendable () throws -> Authorization,
+    read: (Authorization) async throws -> Bool
+  ) async {
+    await load {
+      // The owner-change notification arrives while authorization is revoked.
+      // Take the snapshot after that transition, then release the lease before the HTTP read.
+      let authorization = try await LocalMutationAuthorization.unrestricted
+        .withCommitLeaseSuppressingSupersededResult { try capture() }
+      return try await read(authorization)
+    }
+  }
+
   func load(read: () async throws -> Bool) async {
     switch phase {
     case .loading, .saving:

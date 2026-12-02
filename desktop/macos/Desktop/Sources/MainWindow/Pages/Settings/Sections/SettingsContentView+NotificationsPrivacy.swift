@@ -558,10 +558,13 @@ extension SettingsContentView {
     }
     let setting = privateCloudSyncSetting
     Task {
-      await setting.load {
+      await setting.loadAfterOwnerTransition(capture: {
         guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
           throw AuthError.userChangedDuringRequest
         }
+        return authorization
+      }) { authorization in
+        guard setting === privateCloudSyncSetting else { throw AuthError.userChangedDuringRequest }
         let response = try await APIClient.shared.getPrivateCloudSync(authorizationSnapshot: authorization)
         guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization), setting === privateCloudSyncSetting else {
           throw AuthError.userChangedDuringRequest

@@ -1,10 +1,50 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+
+import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/env/env.dart';
 
 import 'package:omi/providers/user_provider.dart';
 
+import '../helpers/home_fixture_env.dart';
+import '../helpers/private_cloud_sync_auth_fixture.dart';
+
 void main() {
+  test('a late 401 cannot replay a cloud opt-in under the replacement account', () async {
+    Env.init(HomeFixtureEnv());
+    final fixture = PrivateCloudSyncAuthFixture();
+    final firstSend = Completer<void>();
+    final response = Completer<http.Response>();
+    final sentTo = <String?>[];
+    final write = setPrivateCloudSyncEnabled(
+      true,
+      execution: ApiExecutionSeams(
+        auth: fixture.service,
+        headers: (_) async => {'Authorization': 'Bearer ${fixture.owner}'},
+        transport: (request) {
+          sentTo.add(request.headers['Authorization']);
+          if (sentTo.length == 1) {
+            firstSend.complete();
+            return response.future;
+          }
+          return Future.value(http.Response('{"status":"ok"}', 200));
+        },
+      ),
+    );
+
+    await firstSend.future;
+    fixture.switchTo('account-b');
+    response.complete(http.Response('', 401));
+
+    expect(await write, isFalse);
+    expect(sentTo, ['Bearer account-a']);
+    expect(fixture.refreshCalls, 0);
+    expect(fixture.service.captureSessionSnapshot()?.ownerUid, 'account-b');
+  });
+
   group('UserProvider private cloud sync loading', () {
     test('applies the fetched value on success', () async {
       final provider = UserProvider(privateCloudSyncFetcher: () async => true);
@@ -121,10 +161,32 @@ void main() {
       final pending = provider.setPrivateCloudSync(true);
       provider.clearUserData();
       write.complete(true);
-      await pending;
+      expect(await pending, isFalse);
 
       expect(provider.privateCloudSyncKnown, isFalse);
       expect(provider.privateCloudSyncEnabled, isFalse);
+    });
+
+    test('serializes edits across cloud setting screens in the same account', () async {
+      final firstWrite = Completer<bool>();
+      final writes = <bool>[];
+      final provider = UserProvider(privateCloudSyncSetter: (value) {
+        writes.add(value);
+        return writes.length == 1 ? firstWrite.future : Future.value(true);
+      });
+      addTearDown(provider.dispose);
+
+      final pending = provider.setPrivateCloudSync(true);
+      expect(provider.privateCloudSyncSaving, isTrue);
+      expect(await provider.setPrivateCloudSync(true), isFalse);
+      expect(writes, [true]);
+
+      firstWrite.complete(true);
+      expect(await pending, isTrue);
+      expect(provider.privateCloudSyncSaving, isFalse);
+      expect(await provider.setPrivateCloudSync(false), isTrue);
+      expect(provider.privateCloudSyncEnabled, isFalse);
+      expect(writes, [true, false]);
     });
 
     test('rethrows when the write throws', () async {

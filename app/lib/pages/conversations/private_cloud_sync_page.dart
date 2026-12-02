@@ -19,7 +19,6 @@ class PrivateCloudSyncPage extends StatefulWidget {
 
 class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
   bool _isRefreshing = true;
-  bool _isSaving = false;
 
   @override
   void initState() {
@@ -37,6 +36,8 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
 
   Future<void> _togglePrivateCloudSync(bool value) async {
     final userProvider = context.read<UserProvider>();
+    final ownerIsCurrent = userProvider.capturePrivateCloudSyncOwner();
+    if (userProvider.privateCloudSyncSaving || !ownerIsCurrent()) return;
     final l10n = context.l10n;
     if (value) {
       final confirmed = await showOmiConfirm(
@@ -48,16 +49,13 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
       if (!confirmed || !mounted) return;
     }
 
-    setState(() => _isSaving = true);
     try {
-      await userProvider.setPrivateCloudSync(value);
-      if (!mounted) return;
-      setState(() => _isSaving = false);
+      final saved = await userProvider.setPrivateCloudSync(value, ownerIsCurrent: ownerIsCurrent);
+      if (!saved || !mounted || !ownerIsCurrent()) return;
       OmiFeedback.confirm(context, value ? l10n.cloudStorageEnabled : l10n.cloudStorageDisabled);
     } catch (e) {
       Logger.debug('Error toggling cloud storage: $e');
-      if (!mounted) return;
-      setState(() => _isSaving = false);
+      if (!mounted || !ownerIsCurrent()) return;
       OmiFeedback.error(context, l10n.failedToUpdateSettings(readableError(e)));
     }
   }
@@ -83,7 +81,7 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
                               leading: const FaIcon(FontAwesomeIcons.cloud),
                               title: l10n.enableCloudStorage,
                               value: userProvider.privateCloudSyncEnabled,
-                              onChanged: _isSaving ? null : _togglePrivateCloudSync,
+                              onChanged: userProvider.privateCloudSyncSaving ? null : _togglePrivateCloudSync,
                             ),
                           ],
                         ),

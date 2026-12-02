@@ -1,4 +1,5 @@
 import XCTest
+import os
 
 @testable import Omi_Computer
 
@@ -25,6 +26,53 @@ final class PrivateCloudSyncSettingTests: XCTestCase {
     await setting.save(false) { _ in XCTFail("An unread setting must not send a write") }
     completeRead.yield(false)
     await load.value
+    XCTAssertEqual(setting.phase, .ready(false))
+  }
+
+  func testReloadWaitsUntilNewOwnerCanAuthorizeTheRead() async {
+    let setting = PrivateCloudSyncSetting()
+    let fence = EffectiveOwnerTransitionFence.shared
+    let owner = OSAllocatedUnfairLock(initialState: "owner-a")
+    let authority = RuntimeOwnerAuthorizationAuthority()
+    XCTAssertNotNil(authority.capture(ownerID: "owner-a", expectedOwnerID: nil))
+    let (changed, notifyOwnerChange) = AsyncStream<Void>.makeStream()
+    let (allowed, allowTransitionToFinish) = AsyncStream<Void>.makeStream()
+    let transition = Task {
+      await fence.performEffectiveOwnerTransition(
+        currentOwner: { owner.withLock { $0 } },
+        plannedNextOwner: { _ in "owner-b" },
+        beginAuthorizationRevocation: { _ in authority.beginTransition() },
+        endAuthorizationRevocation: { authority.endTransition(ownerID: "owner-b") },
+        quiescePreviousOwner: { _, _ in },
+        prepareLocalStorageTransition: { _, _ in },
+        transition: { owner.withLock { $0 = "owner-b" } },
+        retargetLocalStorage: { _, _ in },
+        ownerDidChange: {
+          notifyOwnerChange.yield(())
+          var permission = allowed.makeAsyncIterator()
+          _ = await permission.next()
+        })
+    }
+    var changes = changed.makeAsyncIterator()
+    _ = await changes.next()
+    XCTAssertNil(authority.capture(ownerID: "owner-b", expectedOwnerID: nil))
+
+    let pendingLoad = Task {
+      await setting.loadAfterOwnerTransition(capture: {
+        guard let snapshot = authority.capture(ownerID: owner.withLock({ $0 }), expectedOwnerID: nil) else {
+          throw Unavailable()
+        }
+        return snapshot
+      }) { authorization in
+        XCTAssertEqual(authorization.ownerID, "owner-b")
+        return false
+      }
+    }
+    await fence.waitUntilMutationIsPending()
+    XCTAssertEqual(setting.phase, .loading)
+    allowTransitionToFinish.yield(())
+    await transition.value
+    await pendingLoad.value
     XCTAssertEqual(setting.phase, .ready(false))
   }
 

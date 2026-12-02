@@ -9,6 +9,8 @@ import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../helpers/private_cloud_sync_auth_fixture.dart';
+
 Future<void> pumpPage(WidgetTester tester, UserProvider provider) {
   return tester.pumpWidget(
     ChangeNotifierProvider.value(
@@ -51,6 +53,37 @@ void main() {
 
     expect(tester.widget<OmiSwitch>(find.byType(OmiSwitch)).value, isFalse);
     expect(writes, isEmpty);
+  });
+
+  testWidgets('a cloud audio confirmation belongs only to the account that opened it', (tester) async {
+    final auth = PrivateCloudSyncAuthFixture();
+    final writes = <bool>[];
+    final provider = UserProvider(
+      privateCloudSyncAuth: auth.service,
+      privateCloudSyncFetcher: () async => false,
+      privateCloudSyncSetter: (value) async {
+        writes.add(value);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+
+    await pumpPage(tester, provider);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(OmiSwitch));
+    await tester.pumpAndSettle();
+    final l10n = AppLocalizations.of(tester.element(find.byType(PrivateCloudSyncPage)));
+    final confirm = find.descendant(of: find.byType(OmiAlertDialog), matching: find.text(l10n.enable));
+    expect(confirm, findsOneWidget);
+
+    auth.switchTo('account-b');
+    // Auth changes immediately even if the page and provider have not been reset yet.
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+
+    expect(writes, isEmpty);
+    expect(find.text(l10n.cloudStorageEnabled), findsNothing);
+    expect(provider.privateCloudSyncEnabled, isFalse);
   });
 
   testWidgets('loads the server state on entry and keeps Off after a delayed previous read', (tester) async {
