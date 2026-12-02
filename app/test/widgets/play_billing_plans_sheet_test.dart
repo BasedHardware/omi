@@ -108,7 +108,10 @@ class _Usage extends UsageProvider {
 }
 
 class _Harness extends StatefulWidget {
-  const _Harness();
+  const _Harness({this.source});
+
+  /// The surface the plans were opened from; Settings' own when not given.
+  final String? source;
 
   @override
   State<_Harness> createState() => _HarnessState();
@@ -130,6 +133,7 @@ class _HarnessState extends State<_Harness> with TickerProviderStateMixin {
         arrowController: _animation,
         arrowAnimation: _animation,
         readStorefrontGate: () async => false,
+        analyticsSource: widget.source ?? 'usage_page',
       );
 }
 
@@ -336,6 +340,38 @@ void main() {
     expect(world.server.received, isEmpty);
     expect(find.byType(PaymentWebViewPage), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  // Home's free-minutes row is not shown on a build that sells through Google Play, but the phone can
+  // still hold a Stripe answer when its Upgrade is tapped. The plans' own read then says Google Play.
+  for (final from in ['free_minutes_warning', 'usage_page']) {
+    testWidgets('plans opened from $from on a Stripe answer; the read behind them says Google Play', (tester) async {
+      final world = await _pump(
+        tester,
+        [_response(play: null), _response()],
+        child: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => Scaffold(body: _Harness(source: from))),
+            ),
+            child: const Text('home'),
+          ),
+        ),
+      );
+      expect(world.usage.buysThroughPlay, isFalse, reason: 'the answer on hand at the tap is Stripe\'s');
+      await tester.tap(find.text('home'));
+      await tester.pumpAndSettle();
+
+      expect(world.usage.buysThroughPlay, isTrue);
+      expect(world.platform.launched, isEmpty);
+      if (from == 'free_minutes_warning') {
+        expect(find.byType(PlansSheet), findsNothing, reason: 'Play\'s Subscribe is never offered from the row');
+        expect(find.byKey(const Key('play_subscribe')), findsNothing);
+        expect(find.text('home'), findsOneWidget);
+      } else {
+        expect(find.byType(PlayPlansContent), findsOneWidget, reason: 'Settings shows Play\'s plans, as before');
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
 
   testWidgets('pending Play payment says so and grants nothing yet', (tester) async {
     final world = await _pump(tester, [_response()]);

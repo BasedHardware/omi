@@ -902,6 +902,14 @@ class _PlansSheetState extends State<PlansSheet> {
           });
           return const SizedBox.shrink();
         }
+        // Home's free-minutes row is never shown on a build that sells through Google Play, but the
+        // phone can hold an older answer when its Upgrade is tapped. Once the read behind these plans
+        // says Google Play, they close: Play's Subscribe is never offered from that row.
+        if (provider.buysThroughPlay && PaywallCheckout.singleOfferSources.contains(widget.analyticsSource)) {
+          final route = ModalRoute.of(context);
+          WidgetsBinding.instance.addPostFrameCallback((_) => _closeOffer(route));
+          return const SizedBox.shrink();
+        }
         if (provider.billingProviderUnknown) return const PlayPlansLoading();
         if (provider.playBilledPurchaser || provider.subscription?.subscription.billedByPlay == true) {
           return PlayPlansContent(analyticsSource: widget.analyticsSource);
