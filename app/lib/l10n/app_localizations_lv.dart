@@ -13288,6 +13288,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Jaunākie AI modeļi';
 
   @override
+  String get paywallTrialProofLabel => 'Ko saka cilvēki';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16419,4 +16422,154 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi';
+
+  @override
+  String get storageOnThisPhone => 'Šajā tālrunī';
+
+  @override
+  String get storageOnYourOmi => 'Jūsu Omi ierīcē';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Šajā tālrunī $phone · Jūsu Omi ierīcē $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Dzēst $duration audio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration tālrunī';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Pārsniegts šī mēneša mākoņa minūšu limits. Tālrunis bez maksas transkribēs ierakstu, kamēr tas lādēsies.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Transkribēšana šajā tālrunī…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Sagatavo transkribēšanu tālrunī';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Izveidojiet savienojumu ar Wi-Fi, lai iestatītu transkribēšanu tālrunī';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Šis tālrunis nevar transkribēt ierakstu. Izmantojiet šī mēneša minūtes vai jauniniet plānu.';
+
+  @override
+  String get processOnPhoneNow => 'Transkribēt tālrunī tagad';
+
+  @override
+  String get useThisMonthsMinutes => 'Izmantot šī mēneša minūtes';
+
+  @override
+  String get phoneKeptUploadStarted => 'Augšupielāde, izmantojot šī mēneša minūtes';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return 'Gaida $duration';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Apstrādājot tagad, tiek izmantotas šī mēneša minūtes, sākot ar jaunākajiem ierakstiem.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Apstrāde';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Apstrādā $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Apstrādā $processed. $left neietilpa šī mēneša minūtēs.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Šajā mēnesī minūtes ir beigušās';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nav ierakstu, kas gaidītu apstrādi';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Gaida minūšu atjaunošanu';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Bezmaksas apstrāde pēc $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date. Apstrādājiet tagad, izmantojot šī mēneša minūtes, vai jauniniet plānu.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Bezmaksas apstrāde pēc $date, vai jauniniet plānu, lai apstrādātu tagad';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Lejupielādēt tikai uzlādes laikā';
+
+  @override
+  String get onDeviceModelChoice => 'Modelis';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Katrs modelis atbalsta citas valodas. Tiks lejupielādēts tikai jūsu izmantotais modelis.';
+
+  @override
+  String get onDeviceModelAuto => 'Automātiski';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automātiski ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Izvēlas modeli atbilstoši transkripcijas valodai. Jūs izmantojat $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 Eiropas valodas, tostarp angļu, spāņu, franču, vācu, itāļu, portugāļu, poļu, holandiešu, krievu un ukraiņu.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Ķīniešu, kantoniešu, japāņu, korejiešu un angļu valoda.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Gandrīz 100 valodas. Izmantojiet šo modeli, ja pārējie neatbalsta jūsu valodu.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Gandrīz 100 valodas. Mazāks un ātrāks, bet mazāk precīzs.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Šajā tālrunī ir mazāk nekā 6 GB atmiņas, tāpēc lielāko modeļu vietā tiek izmantots Whisper base.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Pārslēgt runas modeli?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Pašreizējais modelis tiks dzēsts no šī tālruņa, un tiks lejupielādēts $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Pārslēgt';
 }

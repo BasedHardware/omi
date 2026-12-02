@@ -13160,6 +13160,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialFeatureModels => 'מודלי ה-AI העדכניים ביותר';
 
   @override
+  String get paywallTrialProofLabel => 'מה אנשים אומרים';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16260,4 +16263,149 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול';
+
+  @override
+  String get storageOnThisPhone => 'בטלפון הזה';
+
+  @override
+  String get storageOnYourOmi => 'ב-Omi שלך';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'בטלפון הזה $phone · ב-Omi שלך $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'מחיקת $duration של אודיו?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration בטלפון שלך';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle => 'מעבר למכסת הדקות בענן החודש. הטלפון שלך מתמלל את ההקלטה בחינם בזמן הטעינה.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'מתמלל בטלפון הזה…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'מכין תמלול בטלפון';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'התחבר ל-Wi-Fi כדי להגדיר תמלול בטלפון';
+
+  @override
+  String get phoneKeptAudioUnsupported => 'אי אפשר לתמלל את ההקלטה בטלפון הזה. השתמש בדקות של החודש או שדרג.';
+
+  @override
+  String get processOnPhoneNow => 'תמלל עכשיו בטלפון';
+
+  @override
+  String get useThisMonthsMinutes => 'השתמש בדקות של החודש';
+
+  @override
+  String get phoneKeptUploadStarted => 'מעלה באמצעות דקות החודש';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration בהמתנה';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'עיבוד עכשיו מנצל את דקות החודש, מההקלטות החדשות ביותר.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'העיבוד מתבצע';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'מעבד $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'מעבד $processed. לא ניתן לכלול $left בדקות החודש.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'לא נותרו דקות לחודש הזה';
+
+  @override
+  String get heldProcessNothingWaiting => 'אין דבר שממתין לעיבוד';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'ממתין לחידוש הדקות שלך';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'יעובד בחינם אחרי $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date. אפשר לעבד עכשיו עם דקות החודש או לשדרג.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'יעובד בחינם אחרי $date, או שדרג כדי לעבד אותו עכשיו';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'להוריד רק בזמן טעינה';
+
+  @override
+  String get onDeviceModelChoice => 'מודל';
+
+  @override
+  String get onDeviceModelChoiceBody => 'כל מודל תומך בשפות שונות. רק המודל שבשימוש יורד למכשיר.';
+
+  @override
+  String get onDeviceModelAuto => 'אוטומטי';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'אוטומטי ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'בחירת המודל נעשית לפי שפת התמלול שלך. המודל שלך הוא $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 שפות אירופיות, בהן אנגלית, ספרדית, צרפתית, גרמנית, איטלקית, פורטוגזית, פולנית, הולנדית, רוסית ואוקראינית.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'סינית, קנטונזית, יפנית, קוריאנית ואנגלית.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'כמעט 100 שפות. כדאי להשתמש בו אם המודלים האחרים לא תומכים בשפה שלך.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'כמעט 100 שפות. קטן ומהיר יותר, אך פחות מדויק.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'במכשיר הזה יש פחות מ־6 GB זיכרון, לכן הוא משתמש ב־Whisper base במקום במודלים הגדולים יותר.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'להחליף מודל דיבור?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'המודל הנוכחי יימחק מהמכשיר הזה, ו־$model ($size) יורד למכשיר.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'החלפה';
 }

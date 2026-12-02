@@ -13256,6 +13256,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De nyeste AI-modellene';
 
   @override
+  String get paywallTrialProofLabel => 'Dette sier folk';
+
+  @override
   String get paywallTrialFeatureAsk => 'Ubegrenset Ask Omi';
 
   @override
@@ -16388,4 +16391,152 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Nevn noen i en samtale, så lærer Omi stemmen deres';
+
+  @override
+  String get storageOnThisPhone => 'På denne telefonen';
+
+  @override
+  String get storageOnYourOmi => 'På Omi-en din';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'På denne telefonen $phone · På Omi-en din $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Slette $duration med lyd?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration på telefonen din';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Utover denne månedens skyminutter. Telefonen transkriberer opptakene gratis mens den lader.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Transkriberer på denne telefonen…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Klargjør transkribering på telefonen';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Koble til Wi-Fi for å klargjøre transkribering på telefonen';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Denne telefonen kan ikke transkribere opptaket. Bruk månedens minutter eller oppgrader.';
+
+  @override
+  String get processOnPhoneNow => 'Behandle på telefonen nå';
+
+  @override
+  String get useThisMonthsMinutes => 'Bruk månedens minutter';
+
+  @override
+  String get phoneKeptUploadStarted => 'Laster opp med månedens minutter';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration venter';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Behandle nå bruker månedens minutter, med de nyeste opptakene først.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Behandler';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Behandler $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Behandler $processed. $left fikk ikke plass innenfor månedens minutter.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Ingen minutter igjen denne måneden';
+
+  @override
+  String get heldProcessNothingWaiting => 'Ingenting venter på behandling';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Venter på at minuttene dine fornyes';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Behandles gratis når minuttene dine fornyes $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Behandles gratis etter $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Behandles gratis når minuttene dine fornyes $date. Behandle opptaket nå med månedens minutter, eller oppgrader.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Behandles gratis etter $date, eller oppgrader for å behandle det nå';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Last ned bare mens telefonen lader';
+
+  @override
+  String get onDeviceModelChoice => 'Modell';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Hver modell støtter ulike språk. Bare modellen du bruker, lastes ned.';
+
+  @override
+  String get onDeviceModelAuto => 'Auto';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Auto ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Velger modell for transkripsjonsspråket ditt. Du bruker $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 europeiske språk, blant annet engelsk, spansk, fransk, tysk, italiensk, portugisisk, polsk, nederlandsk, russisk og ukrainsk.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kinesisk, kantonesisk, japansk, koreansk og engelsk.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Nesten 100 språk. Bruk denne når de andre modellene ikke støtter språket ditt.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Nesten 100 språk. Mindre og raskere, men mindre nøyaktig.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Denne telefonen har mindre enn 6 GB minne, så den bruker Whisper base i stedet for de større modellene.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Bytte talmodell?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Den nåværende modellen slettes fra denne telefonen, og $model ($size) lastes ned.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Bytt';
 }

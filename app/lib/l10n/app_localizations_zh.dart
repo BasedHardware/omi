@@ -13049,6 +13049,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialFeatureModels => '最新 AI 模型';
 
   @override
+  String get paywallTrialProofLabel => '用户评价';
+
+  @override
   String get paywallTrialFeatureAsk => '无限 Ask Omi';
 
   @override
@@ -16109,4 +16112,147 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => '在对话中说出某个人的名字，Omi 就会学习对方的声音';
+
+  @override
+  String get storageOnThisPhone => '在此手机上';
+
+  @override
+  String get storageOnYourOmi => '在你的 Omi 上';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return '在此手机上 $phone · 在你的 Omi 上 $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '删除 $duration 的音频？';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration 留在手机上';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle => '已超出本月云端分钟数。手机充电时会免费转录。';
+
+  @override
+  String get phoneKeptAudioTranscribing => '正在此手机上转录…';
+
+  @override
+  String get phoneKeptAudioSettingUp => '正在准备手机端转录';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => '连接 Wi-Fi 以设置手机端转录';
+
+  @override
+  String get phoneKeptAudioUnsupported => '此手机无法转录。请使用本月分钟数或升级。';
+
+  @override
+  String get processOnPhoneNow => '立即在手机上处理';
+
+  @override
+  String get useThisMonthsMinutes => '使用本月分钟数';
+
+  @override
+  String get phoneKeptUploadStarted => '正在使用本月分钟数上传';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration 正在等待';
+  }
+
+  @override
+  String get cloudHeldAudioBody => '立即处理将使用本月分钟数，并优先处理最新录音。';
+
+  @override
+  String get cloudHeldAudioProcessing => '正在处理';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '正在处理 $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '正在处理 $processed。$left 超出本月剩余分钟数。';
+  }
+
+  @override
+  String get heldProcessNoMinutes => '本月没有剩余分钟数';
+
+  @override
+  String get heldProcessNothingWaiting => '没有待处理内容';
+
+  @override
+  String get onTheWayCloudHeldTitle => '等待分钟数续订';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '您的分钟数将于 $date 续订，之后录音会免费处理';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date 后免费处理';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '您的分钟数将于 $date 续订，之后录音会免费处理。您可以使用本月分钟数立即处理，或升级。';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date 后免费处理，或升级以立即处理';
+  }
+
+  @override
+  String get onDeviceChargingOnly => '仅在充电时下载';
+
+  @override
+  String get onDeviceModelChoice => '模型';
+
+  @override
+  String get onDeviceModelChoiceBody => '每种模型支持的语言不同。只会下载你使用的模型。';
+
+  @override
+  String get onDeviceModelAuto => '自动';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return '自动（$model）';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return '根据你的转录语言选择模型。你使用的是 $model。';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody => '支持 25 种欧洲语言，包括英语、西班牙语、法语、德语、意大利语、葡萄牙语、波兰语、荷兰语、俄语和乌克兰语。';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => '中文、粤语、日语、韩语和英语。';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => '支持近 100 种语言。其他模型不支持你的语言时可使用此模型。';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => '支持近 100 种语言。体积更小、速度更快，但准确度较低。';
+
+  @override
+  String get onDeviceModelLowMemory => '这部手机的内存不足 6 GB，因此使用 Whisper base，而不使用更大的模型。';
+
+  @override
+  String get onDeviceModelSwitchTitle => '切换语音模型？';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return '当前模型将从这部手机中删除，并下载 $model ($size)。';
+  }
+
+  @override
+  String get onDeviceModelSwitch => '切换';
 }

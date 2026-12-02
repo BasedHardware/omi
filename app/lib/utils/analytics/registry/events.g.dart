@@ -3283,6 +3283,15 @@ final class PaywallMonthlyFallbackDismissed extends RegisteredEvent {
   Map<String, Object> get properties => {"trial": trial};
 }
 
+final class PaywallProofShown extends RegisteredEvent {
+  const PaywallProofShown({required this.quotes});
+  final int quotes;
+  @override
+  String get wireName => "Paywall Proof Shown";
+  @override
+  Map<String, Object> get properties => {"quotes": quotes};
+}
+
 final class OnboardingWebviewShown extends RegisteredEvent {
   const OnboardingWebviewShown();
   @override

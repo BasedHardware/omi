@@ -360,7 +360,8 @@ def evidence_commands_bound(text: str) -> bool:
             {}
             if name.startswith('Reconstruct')
             else {
-                'LISTEN_PRIVATE_VALUES_YAML': ("${{ fromJSON(inputs.evidence_request).overlay_state != 'references' "
+                'LISTEN_PRIVATE_VALUES_YAML': ("${{ inputs.mode == 'evidence' && "
+                                               "fromJSON(inputs.evidence_request).overlay_state != 'references' "
                                                "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"),
             }
         )

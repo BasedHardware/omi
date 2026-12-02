@@ -13292,6 +13292,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Найноўшыя мадэлі штучнага інтэлекту';
 
   @override
+  String get paywallTrialProofLabel => 'Што кажуць людзі';
+
+  @override
   String get paywallTrialFeatureAsk => 'Неабмежаваны Ask Omi';
 
   @override
@@ -16422,4 +16425,154 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Назавіце кагосьці ў размове, і Omi вывучыць голас';
+
+  @override
+  String get storageOnThisPhone => 'На гэтым тэлефоне';
+
+  @override
+  String get storageOnYourOmi => 'На вашым Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На гэтым тэлефоне $phone · На вашым Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Выдаліць $duration аўдыё?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration на вашым тэлефоне';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Гэты запіс перавышае ваш ліміт хвілін у воблаку за гэты месяц. Тэлефон бясплатна расшыфруе яго падчас зарадкі.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Расшыфроўка на гэтым тэлефоне…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Падрыхтоўка расшыфроўкі на тэлефоне';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Падключыцеся да Wi-Fi, каб наладзіць расшыфроўку на тэлефоне';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Гэты тэлефон не можа расшыфраваць запіс. Выкарыстайце хвіліны гэтага месяца або абнавіце план.';
+
+  @override
+  String get processOnPhoneNow => 'Апрацаваць на тэлефоне зараз';
+
+  @override
+  String get useThisMonthsMinutes => 'Выкарыстаць хвіліны гэтага месяца';
+
+  @override
+  String get phoneKeptUploadStarted => 'Загрузка з выкарыстаннем хвілін гэтага месяца';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration чакае';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Апрацоўка зараз выкарыстоўвае хвіліны гэтага месяца, пачынаючы з самых новых запісаў.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Апрацоўваецца';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Апрацоўваецца $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Апрацоўваецца $processed. На $left не хапіла хвілін гэтага месяца.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'На гэты месяц хвілін не засталося';
+
+  @override
+  String get heldProcessNothingWaiting => 'Няма запісаў, якія чакаюць апрацоўкі';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Чакае абнаўлення вашых хвілін';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date. Апрацуйце зараз за хвіліны гэтага месяца або абнавіце план.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Бясплатная апрацоўка пачнецца пасля $date, або абнавіце план, каб апрацаваць зараз';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Спампоўваць толькі падчас зарадкі';
+
+  @override
+  String get onDeviceModelChoice => 'Мадэль';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Кожная мадэль падтрымлівае розныя мовы. Спампоўваецца толькі тая, якой вы карыстаецеся.';
+
+  @override
+  String get onDeviceModelAuto => 'Аўтаматычна';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Аўтаматычна ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Выбірае мадэль для мовы транскрыпцыі. У вас выкарыстоўваецца $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 еўрапейскіх моў, у тым ліку англійская, іспанская, французская, нямецкая, італьянская, партугальская, польская, нідэрландская, руская і ўкраінская.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Кітайская, кантонская, японская, карэйская і англійская мовы.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Амаль 100 моў. Выкарыстоўвайце яе, калі іншыя мадэлі не падтрымліваюць вашу мову.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Амаль 100 моў. Меншая і хутчэйшая, але менш дакладная.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'У гэтым тэлефоне менш за 6 ГБ памяці, таму ён выкарыстоўвае Whisper base замест большых мадэляў.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Пераключыць мадэль распазнавання маўлення?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Бягучая мадэль будзе выдалена з гэтага тэлефона, а $model ($size) будзе спампавана.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Пераключыць';
 }

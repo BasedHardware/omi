@@ -13253,6 +13253,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Najnovšie modely AI';
 
   @override
+  String get paywallTrialProofLabel => 'Čo hovoria ľudia';
+
+  @override
   String get paywallTrialFeatureAsk => 'Neobmedzené Ask Omi';
 
   @override
@@ -16382,4 +16385,152 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get voiceSetupReadyEmpty =>
       'Vyslovte meno niekoho počas rozhovoru a Omi sa naučí rozpoznávať hlas tejto osoby';
+
+  @override
+  String get storageOnThisPhone => 'V tomto telefóne';
+
+  @override
+  String get storageOnYourOmi => 'Na vašom Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'V tomto telefóne $phone · Na vašom Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Odstrániť $duration zvuku?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration v telefóne';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Nad limitom cloudových minút na tento mesiac. Telefón bezplatne prepíše nahrávky počas nabíjania.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Prepisuje sa v tomto telefóne…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Pripravuje sa prepisovanie v telefóne';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Pripojte sa k Wi-Fi a nastavte prepisovanie v telefóne';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Tento telefón nedokáže nahrávku prepísať. Použite minúty na tento mesiac alebo prejdite na vyšší plán.';
+
+  @override
+  String get processOnPhoneNow => 'Spracovať teraz v telefóne';
+
+  @override
+  String get useThisMonthsMinutes => 'Použiť minúty na tento mesiac';
+
+  @override
+  String get phoneKeptUploadStarted => 'Nahrávanie s použitím minút na tento mesiac';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return 'Čaká sa: $duration';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Spracovanie teraz použije minúty na tento mesiac, najnovšie nahrávky ako prvé.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Spracováva sa';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Spracúva sa $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Spracúva sa $processed. Na $left už tento mesiac nezostali minúty.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Na tento mesiac už nezostali žiadne minúty';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nič nečaká na spracovanie';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Čaká sa na obnovenie minút';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Bezplatne sa spracuje po obnovení minút $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Bezplatné spracovanie po $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Bezplatne sa spracuje po obnovení minút $date. Spracujte nahrávku teraz pomocou minút na tento mesiac alebo prejdite na vyšší plán.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Bezplatné spracovanie po $date alebo prejdite na vyšší plán a spracujte to teraz';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Sťahovať iba počas nabíjania';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Každý model podporuje iné jazyky. Stiahne sa iba model, ktorý používate.';
+
+  @override
+  String get onDeviceModelAuto => 'Automaticky';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automaticky ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Vyberie model podľa jazyka prepisu. U vás sa používa $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 európskych jazykov vrátane angličtiny, španielčiny, francúzštiny, nemčiny, taliančiny, portugalčiny, poľštiny, holandčiny, ruštiny a ukrajinčiny.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Čínština, kantončina, japončina, kórejčina a angličtina.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Takmer 100 jazykov. Použite ho, keď ostatné modely nepodporujú váš jazyk.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Takmer 100 jazykov. Je menší a rýchlejší, ale menej presný.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Tento telefón má menej ako 6 GB pamäte, preto používa Whisper base namiesto väčších modelov.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Prepnúť rečový model?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Aktuálny model sa z tohto telefónu odstráni a stiahne sa $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Prepnúť';
 }

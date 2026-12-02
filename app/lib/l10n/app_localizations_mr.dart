@@ -13260,6 +13260,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'नवीनतम AI मॉडेल्स';
 
   @override
+  String get paywallTrialProofLabel => 'लोक काय म्हणतात';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16389,4 +16392,153 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'संभाषणात कोणाचे तरी नाव घ्या आणि Omi त्यांचा आवाज शिकेल';
+
+  @override
+  String get storageOnThisPhone => 'या फोनवर';
+
+  @override
+  String get storageOnYourOmi => 'तुमच्या Omi वर';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'या फोनवर $phone · तुमच्या Omi वर $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ऑडिओ हटवायचे?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return 'फोनवर $duration';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'या महिन्याच्या क्लाउड मिनिटांची मर्यादा ओलांडली आहे. फोन चार्ज होत असताना ऑडिओचे मोफत लिप्यंतरण करेल.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'या फोनवर लिप्यंतरण सुरू आहे…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'फोनवरील लिप्यंतरण तयार करत आहे';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'फोनवरील लिप्यंतरण सेट करण्यासाठी Wi-Fi शी कनेक्ट करा';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'या फोनवर याचे लिप्यंतरण होऊ शकत नाही. या महिन्याची मिनिटे वापरा किंवा अपग्रेड करा.';
+
+  @override
+  String get processOnPhoneNow => 'आत्ताच फोनवर लिप्यंतरण करा';
+
+  @override
+  String get useThisMonthsMinutes => 'या महिन्याची मिनिटे वापरा';
+
+  @override
+  String get phoneKeptUploadStarted => 'या महिन्याच्या मिनिटांचा वापर करून अपलोड करत आहे';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration प्रतीक्षेत';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'आत्ताच प्रक्रिया केल्यास या महिन्याची मिनिटे वापरली जातील; सर्वात नवीन रेकॉर्डिंग आधी.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'प्रक्रिया सुरू आहे';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration ची प्रक्रिया सुरू आहे';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed ची प्रक्रिया सुरू आहे. $left या महिन्याच्या मिनिटांमध्ये बसले नाही.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'या महिन्यासाठी मिनिटे शिल्लक नाहीत';
+
+  @override
+  String get heldProcessNothingWaiting => 'प्रक्रियेसाठी काहीही प्रतीक्षेत नाही';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'मिनिटे रीसेट होण्याची प्रतीक्षा';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date नंतर मोफत प्रक्रिया होईल';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'चार्जिंग सुरू असतानाच डाउनलोड करा';
+
+  @override
+  String get onDeviceModelChoice => 'मॉडेल';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'प्रत्येक मॉडेल वेगवेगळ्या भाषा समर्थित करते. तुम्ही वापरत असलेलेच मॉडेल डाउनलोड केले जाते.';
+
+  @override
+  String get onDeviceModelAuto => 'स्वयंचलित';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'स्वयंचलित ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'तुमच्या लिप्यंतरणाच्या भाषेसाठी मॉडेल निवडते. तुमच्यासाठी $model वापरले जाते.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      'इंग्रजी, स्पॅनिश, फ्रेंच, जर्मन, इटालियन, पोर्तुगीज, पोलिश, डच, रशियन आणि युक्रेनियनसह २५ युरोपीय भाषा.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'चिनी, कँटोनीज, जपानी, कोरियन आणि इंग्रजी.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'जवळपास १०० भाषा. इतर मॉडेल तुमची भाषा समर्थित करत नसल्यास हे वापरा.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'जवळपास १०० भाषा. आकाराने लहान आणि वेगवान, पण कमी अचूक.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'या फोनमध्ये ६ GB पेक्षा कमी मेमरी आहे, त्यामुळे मोठ्या मॉडेलऐवजी Whisper base वापरले जाते.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'भाषण मॉडेल बदलायचे?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'सध्याचे मॉडेल या फोनवरून हटवले जाईल आणि $model ($size) डाउनलोड होईल.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'बदला';
 }

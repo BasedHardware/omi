@@ -909,7 +909,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       onDevice.ensureLoaded().then((_) {
         if (!mounted) return;
         updateEntitlement();
-        if (!onDevice.isActive) return;
+        unawaited(usage.refreshIfCloudHeldMissed());
+        // Phone-first: audio the server kept on this phone needs the runner even for readers who
+        // never chose on-device transcription.
+        if (!onDevice.isActive && !onDevice.phoneFirstActive) return;
         final sync = ServiceManager.instance().wal.getSyncs().phone;
         if (sync is LocalWalSyncImpl) {
           _onDeviceRunner = OnDeviceRunner(

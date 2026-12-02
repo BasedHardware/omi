@@ -13249,6 +13249,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Uusimad AI mudelid';
 
   @override
+  String get paywallTrialProofLabel => 'Mida inimesed ütlevad';
+
+  @override
   String get paywallTrialFeatureAsk => 'Piiramatu Ask Omi';
 
   @override
@@ -16377,4 +16380,151 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Nimeta vestluses keegi ja Omi õpib tema häält ära tundma';
+
+  @override
+  String get storageOnThisPhone => 'Selles telefonis';
+
+  @override
+  String get storageOnYourOmi => 'Teie Omis';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Selles telefonis $phone · Teie Omis $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Kustuta $duration heli?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration sinu telefonis';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Ületab selle kuu pilveminutite limiidi. Telefon transkribeerib selle laadimise ajal tasuta.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Selles telefonis transkribeerimine…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Telefonis transkribeerimise ettevalmistamine';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Ühenda Wi-Fi-ga, et seadistada telefonis transkribeerimine';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'See telefon ei saa seda transkribeerida. Kasuta selle kuu minuteid või uuenda paketti.';
+
+  @override
+  String get processOnPhoneNow => 'Transkribeeri telefonis kohe';
+
+  @override
+  String get useThisMonthsMinutes => 'Kasuta selle kuu minuteid';
+
+  @override
+  String get phoneKeptUploadStarted => 'Laadimine selle kuu minutite arvelt';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration ootel';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Kohe töötlemine kasutab selle kuu minuteid, alustades uusimatest.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Töötlemine';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Töödeldakse $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Töödeldakse $processed. $left ei mahtunud selle kuu minutite sisse.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Sellel kuul pole minuteid alles';
+
+  @override
+  String get heldProcessNothingWaiting => 'Töötlemist ootavaid salvestisi pole';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Ootab sinu minutite uuenemist';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Töödeldakse tasuta pärast $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date. Töötle kohe selle kuu minutite eest või uuenda paketti.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Töödeldakse tasuta pärast $date või uuenda paketti, et töödelda kohe';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Laadi alla ainult laadimise ajal';
+
+  @override
+  String get onDeviceModelChoice => 'Mudel';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Iga mudel toetab eri keeli. Alla laaditakse ainult see, mida kasutad.';
+
+  @override
+  String get onDeviceModelAuto => 'Automaatne';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automaatne ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Valib mudeli sinu transkriptsioonikeele järgi. Sinu puhul kasutatakse mudelit $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 Euroopa keelt, sealhulgas inglise, hispaania, prantsuse, saksa, itaalia, portugali, poola, hollandi, vene ja ukraina keel.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Hiina, kantoni, jaapani, korea ja inglise keel.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'Peaaegu 100 keelt. Kasuta seda, kui teised sinu keelt ei toeta.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Peaaegu 100 keelt. Väiksem ja kiirem, kuid vähem täpne.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Selles telefonis on vähem kui 6 GB mälu, seega kasutab see suuremate mudelite asemel Whisper base’i.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Kas vahetada kõnemudelit?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Praegune mudel kustutatakse sellest telefonist ja alla laaditakse $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Vaheta';
 }

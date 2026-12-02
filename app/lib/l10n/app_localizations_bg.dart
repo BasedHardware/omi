@@ -13303,6 +13303,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Най-новите AI модели';
 
   @override
+  String get paywallTrialProofLabel => 'Какво казват хората';
+
+  @override
   String get paywallTrialFeatureAsk => 'Неограничен Ask Omi';
 
   @override
@@ -16441,4 +16444,154 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Назовете човек в разговор и Omi ще научи гласа';
+
+  @override
+  String get storageOnThisPhone => 'На този телефон';
+
+  @override
+  String get storageOnYourOmi => 'На вашия Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На този телефон $phone · На вашия Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Изтриване на $duration аудио?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration на телефона ви';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Този запис надхвърля месечните ви облачни минути. Телефонът ви го транскрибира безплатно, докато се зарежда.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Транскрибиране на този телефон…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Подготовка на транскрибирането на телефона';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Свържете се с Wi-Fi, за да настроите транскрибиране на телефона';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Този телефон не може да транскрибира записа. Използвайте минутите за този месец или надстройте плана.';
+
+  @override
+  String get processOnPhoneNow => 'Обработи на телефона сега';
+
+  @override
+  String get useThisMonthsMinutes => 'Използвай минутите за този месец';
+
+  @override
+  String get phoneKeptUploadStarted => 'Качване с минутите за този месец';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration в изчакване';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Обработката сега използва минутите за този месец, като започва с най-новите записи.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Обработва се';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Обработват се $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Обработват се $processed. Минутите за този месец не стигнаха за $left.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Няма останали минути за този месец';
+
+  @override
+  String get heldProcessNothingWaiting => 'Няма нищо в изчакване за обработка';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'В изчакване на подновяването на минутите ви';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Ще бъде обработен безплатно след подновяване на минутите ви на $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Ще бъде обработен безплатно след $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Ще бъде обработен безплатно след подновяване на минутите ви на $date. Обработете го сега с минутите за този месец или надстройте плана.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Ще бъде обработен безплатно след $date или надстройте плана, за да го обработите сега';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Изтегляй само при зареждане';
+
+  @override
+  String get onDeviceModelChoice => 'Модел';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Всеки модел поддържа различни езици. Изтегля се само моделът, който използвате.';
+
+  @override
+  String get onDeviceModelAuto => 'Автоматично';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Автоматично ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Избира модел според езика на транскрипцията ви. За вас се използва $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 европейски езика, включително английски, испански, френски, немски, италиански, португалски, полски, нидерландски, руски и украински.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Китайски, кантонски, японски, корейски и английски.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Почти 100 езика. Използвайте го, ако другите модели не поддържат вашия език.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Почти 100 езика. По-малък и по-бърз, но с по-ниска точност.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Този телефон има по-малко от 6 GB памет, затова използва Whisper base вместо по-големите модели.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Да смените ли модела за разпознаване на реч?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Текущият модел ще бъде изтрит от този телефон и ще се изтегли $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Смяна';
 }

@@ -13266,6 +13266,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Model AI terbaru';
 
   @override
+  String get paywallTrialProofLabel => 'Kata mereka';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16402,4 +16405,153 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get voiceSetupReadyEmpty =>
       'Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya';
+
+  @override
+  String get storageOnThisPhone => 'Di ponsel ini';
+
+  @override
+  String get storageOnYourOmi => 'Di Omi Anda';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Di ponsel ini $phone · Di Omi Anda $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Hapus $duration audio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration di ponsel Anda';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Melebihi menit cloud bulan ini. Ponsel Anda akan mentranskripsikannya gratis saat mengisi daya.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Mentranskripsikan di ponsel ini…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Menyiapkan transkripsi di ponsel';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Hubungkan ke Wi-Fi untuk menyiapkan transkripsi di ponsel';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ponsel ini tidak bisa mentranskripsikannya. Gunakan menit bulan ini atau tingkatkan paket.';
+
+  @override
+  String get processOnPhoneNow => 'Transkripsikan Sekarang di Ponsel';
+
+  @override
+  String get useThisMonthsMinutes => 'Gunakan Menit Bulan Ini';
+
+  @override
+  String get phoneKeptUploadStarted => 'Mengunggah dengan menit bulan ini';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration menunggu';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Proses Sekarang menggunakan menit bulan ini, dimulai dari rekaman terbaru.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Memproses';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Memproses $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Memproses $processed. $left tidak tercakup oleh menit bulan ini.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Tidak ada menit tersisa bulan ini';
+
+  @override
+  String get heldProcessNothingWaiting => 'Tidak ada yang menunggu untuk diproses';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Menunggu menit Anda diperbarui';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Diproses gratis setelah $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date. Proses sekarang dengan menit bulan ini, atau tingkatkan paket.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Diproses gratis setelah $date, atau tingkatkan paket untuk memprosesnya sekarang';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Unduh hanya saat mengisi daya';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Setiap model mendukung bahasa yang berbeda. Hanya model yang digunakan yang akan diunduh.';
+
+  @override
+  String get onDeviceModelAuto => 'Otomatis';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Otomatis ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Memilih model sesuai bahasa transkripsi Anda. Model yang digunakan adalah $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 bahasa Eropa, termasuk Inggris, Spanyol, Prancis, Jerman, Italia, Portugis, Polandia, Belanda, Rusia, dan Ukraina.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Mandarin, Kanton, Jepang, Korea, dan Inggris.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Hampir 100 bahasa. Gunakan model ini jika model lain tidak mendukung bahasa Anda.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Hampir 100 bahasa. Lebih kecil dan cepat, tetapi kurang akurat.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Memori ponsel ini kurang dari 6 GB, jadi ponsel ini menggunakan Whisper base sebagai pengganti model yang lebih besar.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Ganti model suara?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Model saat ini akan dihapus dari ponsel ini, lalu $model ($size) akan diunduh.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Ganti';
 }

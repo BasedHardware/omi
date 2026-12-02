@@ -684,6 +684,9 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         )
         + ','
         + '\n        '
+        + json.dumps({'name': 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED', 'value': 'off'})
+        + ','
+        + '\n        '
         + json.dumps({'name': 'FIRESTORE_READ_LEDGER', 'value': '1'})
         + ',\n        '
         + json.dumps({'name': 'FIRESTORE_READ_LEDGER_SERVICE', 'value': match.group('service')})
@@ -4121,6 +4124,26 @@ def test_allowance_intake_parking_is_bound_only_to_upload_roles(environment, mon
         # SCA-3120: the projection pump derives integration's env; it takes no uploads (internal ingress).
         expected['backend-projection-pump'] = ALLOWANCE_INTAKE_PARK_BY_SERVICE['backend-integration']
     assert rendered == {service: [value] for service, value in expected.items()}
+
+
+@pytest.mark.parametrize('environment', ['dev', 'prod'])
+def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monkeypatch):
+    """SCA-6157 (#26997) merges dark: the code default is on, so every reading role pins 'off'.
+
+    backend-sync serves the GPU admission RPC; backend-integration serves provider STT, recovery,
+    the allowance-hold release and projection; the pump derives integration's env. backend and
+    backend-sync-backfill mount the same routers, so they are pinned too.
+    """
+    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    state = render_cloud_run_state(config, monkeypatch)
+    rendered = {
+        service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED']
+        for service, target in state['services'].items()
+    }
+    assert set(rendered) >= {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'}
+    if environment == 'prod':
+        assert 'backend-projection-pump' in rendered
+    assert rendered == {service: ['off'] for service in rendered}
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])

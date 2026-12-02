@@ -13181,6 +13181,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'أحدث نماذج الذكاء الاصطناعي';
 
   @override
+  String get paywallTrialProofLabel => 'ماذا يقول الناس';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16280,4 +16283,150 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'اذكر اسم شخص في محادثة ليتعلم Omi الصوت';
+
+  @override
+  String get storageOnThisPhone => 'على هذا الهاتف';
+
+  @override
+  String get storageOnYourOmi => 'على جهاز Omi الخاص بك';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'على هذا الهاتف $phone · على جهاز Omi الخاص بك $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'حذف $duration من الصوت؟';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration على هاتفك';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'يتجاوز هذا التسجيل دقائقك السحابية لهذا الشهر. يحوّله هاتفك إلى نص مجانًا أثناء الشحن.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'جارٍ تحويل التسجيل إلى نص على هذا الهاتف…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'جارٍ تجهيز تحويل الصوت إلى نص على الهاتف';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'اتصل بشبكة Wi-Fi لإعداد تحويل الصوت إلى نص على الهاتف';
+
+  @override
+  String get phoneKeptAudioUnsupported => 'لا يستطيع هذا الهاتف تحويله إلى نص. استخدم دقائق هذا الشهر أو رقِّ خطتك.';
+
+  @override
+  String get processOnPhoneNow => 'عالج على الهاتف الآن';
+
+  @override
+  String get useThisMonthsMinutes => 'استخدم دقائق هذا الشهر';
+
+  @override
+  String get phoneKeptUploadStarted => 'جارٍ الرفع باستخدام دقائق هذا الشهر';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration قيد الانتظار';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'تستخدم المعالجة الآن دقائق هذا الشهر، بدءًا بالأحدث.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'جارٍ المعالجة';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'جارٍ معالجة $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'جارٍ معالجة $processed. لم تتسع دقائق هذا الشهر لـ $left.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'لا توجد دقائق متبقية لهذا الشهر';
+
+  @override
+  String get heldProcessNothingWaiting => 'لا شيء بانتظار المعالجة';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'بانتظار تجديد دقائقك';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'ستتم معالجته مجانًا بعد تجديد دقائقك في $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'ستتم معالجته مجانًا بعد $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'ستتم معالجته مجانًا بعد تجديد دقائقك في $date. عالجه الآن باستخدام دقائق هذا الشهر أو رقِّ خطتك.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'ستتم معالجته مجانًا بعد $date، أو رقِّ خطتك لمعالجته الآن';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'التنزيل أثناء الشحن فقط';
+
+  @override
+  String get onDeviceModelChoice => 'النموذج';
+
+  @override
+  String get onDeviceModelChoiceBody => 'يدعم كل نموذج لغات مختلفة. لا يُنزَّل إلا النموذج الذي تستخدمه.';
+
+  @override
+  String get onDeviceModelAuto => 'تلقائي';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'تلقائي ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'يختار النموذج المناسب للغة النسخ لديك. النموذج المستخدم لديك هو $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 لغة أوروبية، منها الإنجليزية والإسبانية والفرنسية والألمانية والإيطالية والبرتغالية والبولندية والهولندية والروسية والأوكرانية.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'الصينية والكانتونية واليابانية والكورية والإنجليزية.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'نحو 100 لغة. استخدمه إذا لم تدعم النماذج الأخرى لغتك.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'نحو 100 لغة. أصغر وأسرع، لكن دقته أقل.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'تقل ذاكرة هذا الهاتف عن 6 جيجابايت، لذا يستخدم Whisper base بدلًا من النماذج الأكبر.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'تبديل نموذج التعرّف على الكلام؟';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'سيُحذف النموذج الحالي من هذا الهاتف، وسيتم تنزيل $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'تبديل';
 }

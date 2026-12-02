@@ -1047,6 +1047,9 @@ environments:
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1433,6 +1436,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -1839,6 +1845,9 @@ environments:
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2214,6 +2223,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -4022,6 +4034,9 @@ environments:
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4632,6 +4647,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -5256,6 +5274,9 @@ environments:
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
               category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5842,6 +5863,9 @@ environments:
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
               category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6384,6 +6408,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'

@@ -13294,6 +13294,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallTrialFeatureModels => 'ಇತ್ತೀಚಿನ AI ಮಾದರಿಗಳು';
 
   @override
+  String get paywallTrialProofLabel => 'ಜನರು ಏನು ಹೇಳುತ್ತಾರೆ';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16436,4 +16439,153 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'ಸಂಭಾಷಣೆಯಲ್ಲಿ ಯಾರಾದರೂ ಒಬ್ಬರ ಹೆಸರನ್ನು ಹೇಳಿ, Omi ಅವರ ಧ್ವನಿಯನ್ನು ಕಲಿಯುತ್ತದೆ';
+
+  @override
+  String get storageOnThisPhone => 'ಈ ಫೋನ್‌ನಲ್ಲಿ';
+
+  @override
+  String get storageOnYourOmi => 'ನಿಮ್ಮ Omi ನಲ್ಲಿ';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'ಈ ಫೋನ್‌ನಲ್ಲಿ $phone · ನಿಮ್ಮ Omi ನಲ್ಲಿ $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ಆಡಿಯೊ ಅಳಿಸಬೇಕೆ?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'ಈ ತಿಂಗಳ ಕ್ಲೌಡ್ ನಿಮಿಷಗಳ ಮಿತಿಯನ್ನು ಮೀರಿದೆ. ಫೋನ್ ಚಾರ್ಜ್ ಆಗುವಾಗ ಅದನ್ನು ಉಚಿತವಾಗಿ ಲಿಪ್ಯಂತರಿಸುತ್ತದೆ.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'ಈ ಫೋನ್‌ನಲ್ಲಿ ಲಿಪ್ಯಂತರಿಸಲಾಗುತ್ತಿದೆ…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'ಫೋನ್‌ನಲ್ಲೇ ಲಿಪ್ಯಂತರಣವನ್ನು ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'ಫೋನ್‌ನಲ್ಲೇ ಲಿಪ್ಯಂತರಣವನ್ನು ಹೊಂದಿಸಲು Wi-Fi ಗೆ ಸಂಪರ್ಕಿಸಿ';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'ಈ ಫೋನ್‌ನಲ್ಲಿ ಇದನ್ನು ಲಿಪ್ಯಂತರಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳನ್ನು ಬಳಸಿ ಅಥವಾ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ.';
+
+  @override
+  String get processOnPhoneNow => 'ಈಗಲೇ ಫೋನ್‌ನಲ್ಲಿ ಲಿಪ್ಯಂತರಿಸಿ';
+
+  @override
+  String get useThisMonthsMinutes => 'ಈ ತಿಂಗಳ ನಿಮಿಷಗಳನ್ನು ಬಳಸಿ';
+
+  @override
+  String get phoneKeptUploadStarted => 'ಈ ತಿಂಗಳ ನಿಮಿಷಗಳನ್ನು ಬಳಸಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲಾಗುತ್ತಿದೆ';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration ಕಾಯುತ್ತಿದೆ';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'ಈಗ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿದರೆ ಈ ತಿಂಗಳ ನಿಮಿಷಗಳು ಬಳಕೆಯಾಗುತ್ತವೆ; ಹೊಸ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಂದ ಮೊದಲು.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳಲ್ಲಿ $left ಸೇರಲಿಲ್ಲ.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'ಈ ತಿಂಗಳು ನಿಮಿಷಗಳು ಉಳಿದಿಲ್ಲ';
+
+  @override
+  String get heldProcessNothingWaiting => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಯಾವುದೂ ಕಾಯುತ್ತಿಲ್ಲ';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'ನಿಮಿಷಗಳು ನವೀಕರಣಗೊಳ್ಳುವವರೆಗೆ ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '$date ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '$date ರಂದು ನಿಮ್ಮ ನಿಮಿಷಗಳು ನವೀಕರಿಸಿದ ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ. ಈ ತಿಂಗಳ ನಿಮಿಷಗಳನ್ನು ಬಳಸಿ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ ಅಥವಾ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ, ಅಥವಾ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'ಚಾರ್ಜ್ ಮಾಡುವಾಗ ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ';
+
+  @override
+  String get onDeviceModelChoice => 'ಮಾದರಿ';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'ಪ್ರತಿಯೊಂದು ಮಾದರಿಯು ಬೇರೆ ಬೇರೆ ಭಾಷೆಗಳನ್ನು ಬೆಂಬಲಿಸುತ್ತದೆ. ನೀವು ಬಳಸುವ ಮಾದರಿಯನ್ನು ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಲಾಗುತ್ತದೆ.';
+
+  @override
+  String get onDeviceModelAuto => 'ಸ್ವಯಂಚಾಲಿತ';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'ಸ್ವಯಂಚಾಲಿತ ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'ನಿಮ್ಮ ಲಿಪ್ಯಂತರ ಭಾಷೆಗೆ ಮಾದರಿಯನ್ನು ಆಯ್ಕೆಮಾಡುತ್ತದೆ. ನಿಮ್ಮದು $model ಬಳಸುತ್ತದೆ.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      'ಇಂಗ್ಲಿಷ್, ಸ್ಪ್ಯಾನಿಷ್, ಫ್ರೆಂಚ್, ಜರ್ಮನ್, ಇಟಾಲಿಯನ್, ಪೋರ್ಚುಗೀಸ್, ಪೋಲಿಷ್, ಡಚ್, ರಷ್ಯನ್ ಮತ್ತು ಉಕ್ರೇನಿಯನ್ ಸೇರಿದಂತೆ 25 ಯುರೋಪಿಯನ್ ಭಾಷೆಗಳು.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'ಚೈನೀಸ್, ಕ್ಯಾಂಟನೀಸ್, ಜಪಾನೀಸ್, ಕೊರಿಯನ್ ಮತ್ತು ಇಂಗ್ಲಿಷ್.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'ಸುಮಾರು 100 ಭಾಷೆಗಳು. ಇತರ ಮಾದರಿಗಳು ನಿಮ್ಮ ಭಾಷೆಯನ್ನು ಬೆಂಬಲಿಸದಿದ್ದರೆ ಇದನ್ನು ಬಳಸಿ.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'ಸುಮಾರು 100 ಭಾಷೆಗಳು. ಚಿಕ್ಕದು ಮತ್ತು ವೇಗವಾದದ್ದು, ಆದರೆ ನಿಖರತೆ ಕಡಿಮೆ.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'ಈ ಫೋನ್‌ನಲ್ಲಿ 6 GB ಗಿಂತ ಕಡಿಮೆ ಮೆಮೊರಿ ಇದೆ, ಆದ್ದರಿಂದ ದೊಡ್ಡ ಮಾದರಿಗಳ ಬದಲಿಗೆ Whisper base ಬಳಸುತ್ತದೆ.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'ಧ್ವನಿ ಮಾದರಿಯನ್ನು ಬದಲಾಯಿಸಬೇಕೇ?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'ಪ್ರಸ್ತುತ ಮಾದರಿಯನ್ನು ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು $model ($size) ಡೌನ್‌ಲೋಡ್ ಆಗುತ್ತದೆ.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'ಬದಲಾಯಿಸಿ';
 }

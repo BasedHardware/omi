@@ -13307,6 +13307,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialFeatureModels => 'A legújabb AI modellek';
 
   @override
+  String get paywallTrialProofLabel => 'Mit mondanak mások';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16445,4 +16448,153 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját';
+
+  @override
+  String get storageOnThisPhone => 'Ezen a telefonon';
+
+  @override
+  String get storageOnYourOmi => 'Az Omi eszközödön';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration hanganyag törlése?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration a telefonodon';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Túllépi az e havi felhőperceket. A telefonod töltés közben ingyen leírja a felvételt.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Átírás ezen a telefonon…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Telefonos átírás előkészítése';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Csatlakozz Wi-Fi-hez a telefonos átírás beállításához';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ez a telefon nem tudja átírni. Használd fel az e havi perceket, vagy válts magasabb csomagra.';
+
+  @override
+  String get processOnPhoneNow => 'Átírás most a telefonon';
+
+  @override
+  String get useThisMonthsMinutes => 'E havi percek felhasználása';
+
+  @override
+  String get phoneKeptUploadStarted => 'Feltöltés e havi percekkel';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration várakozik';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Feldolgozás';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration feldolgozása';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed feldolgozása. $left nem fért bele az e havi percekbe.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Nem maradt több perc erre a hónapra';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'A perceid megújulására vár';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date után ingyen dolgozzuk fel';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel. Feldolgozhatod most e havi percekkel, vagy magasabb csomagra válthatsz.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Letöltés csak töltés közben';
+
+  @override
+  String get onDeviceModelChoice => 'Modell';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'A modellek különböző nyelveket támogatnak. Csak a használt modell töltődik le.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatikus';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatikus ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'A modellt a leiratozás nyelve alapján választja ki. Nálad a $model modell van használatban.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 európai nyelv, köztük az angol, a spanyol, a francia, a német, az olasz, a portugál, a lengyel, a holland, az orosz és az ukrán.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kínai, kantoni, japán, koreai és angol.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Közel 100 nyelv. Akkor használd, ha a többi modell nem támogatja a nyelvedet.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Közel 100 nyelv. Kisebb és gyorsabb, de kevésbé pontos.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Ezen a telefonon kevesebb mint 6 GB memória van, ezért a nagyobb modellek helyett a Whisper base modellt használja.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Beszédmodell váltása?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'A jelenlegi modell törlődik erről a telefonról, és letöltődik a(z) $model ($size) modell.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Váltás';
 }
