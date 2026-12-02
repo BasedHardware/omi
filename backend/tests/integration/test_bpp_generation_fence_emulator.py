@@ -829,3 +829,75 @@ def test_privacy_writers_refuse_to_recreate_erased_user(world):
         assert not w.user.get().exists
     assert 'account_epoch' not in w.token.get().to_dict()
     assert not list(w.token.collection('account_operations').stream())
+
+
+# SCA-3508 step a: an update_time CAS proves existence, so a metadata-only CAS
+# keeps the token; stale or missing-row CAS fails without recreating anything,
+# and a CAS that touches an authority field still rotates in the same commit.
+
+
+def _cas(w, data, snapshot):
+    w.source.update(data, option=w.client.write_option(last_update_time=snapshot.update_time))
+
+
+def test_cas_metadata_update_keeps_token(world, monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    w = world
+    before = w.token.get().to_dict()
+    _cas(w, {'summary_processing_owner': 'worker-1', 'structured.title': 'kept'}, w.source.get())
+    assert w.source.get().get('summary_processing_owner') == 'worker-1'
+    assert w.token.get().to_dict() == before
+    assert all(not wr.update.name.endswith(w.token.path) for wr in w.requests[-1].writes)
+
+
+@pytest.mark.parametrize('deleted_row', [False, True])
+def test_stale_cas_fails_and_never_recreates(world, monkeypatch, deleted_row):
+    from google.api_core.exceptions import FailedPrecondition, NotFound
+
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    w = world
+    stale = w.source.get()
+    if deleted_row:
+        w.source.delete()
+    else:
+        w.source.update({'title': 'changed by someone else'})
+    after_change = w.source.get()
+    token = w.token.get().to_dict()
+    with pytest.raises((FailedPrecondition, NotFound)):
+        _cas(w, {'summary_processing_owner': 'late-worker'}, stale)
+    current = w.source.get()
+    assert current.exists is (not deleted_row)
+    assert (current.to_dict() if current.exists else None) == (after_change.to_dict() if after_change.exists else None)
+    assert w.token.get().to_dict() == token
+
+
+@pytest.mark.parametrize(
+    'patch',
+    [
+        {'deleted': True},
+        {'private_cloud_sync_enabled': False},
+        {'sync_merged_into': 'canonical', 'deleted': True},
+        {'record_lane_owner': '__delete__'},
+    ],
+)
+def test_cas_authority_change_rotates_in_same_commit(world, monkeypatch, patch):
+    from google.cloud import firestore
+
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    w = world
+    patch = {k: firestore.DELETE_FIELD if v == '__delete__' else v for k, v in patch.items()}
+    before = w.token.get().to_dict().get(w.fence.TOKEN_FIELD)
+    _cas(w, patch, w.source.get())
+    after = w.token.get().to_dict()
+    assert after.get(w.fence.TOKEN_FIELD) and after[w.fence.TOKEN_FIELD] != before
+    assert after['generation'] == 7
+    names = [wr.update.name for wr in w.requests[-1].writes]
+    assert any(name.endswith(w.source.path) for name in names) and any(name.endswith(w.token.path) for name in names)
+
+
+def test_kill_switch_restores_rotation_for_cas_metadata(world, monkeypatch):
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')
+    w = world
+    before = w.token.get().to_dict().get(w.fence.TOKEN_FIELD)
+    _cas(w, {'summary_processing_owner': 'worker-1'}, w.source.get())
+    assert w.token.get().to_dict().get(w.fence.TOKEN_FIELD) != before
