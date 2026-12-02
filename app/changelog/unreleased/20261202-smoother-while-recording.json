@@ -1,0 +1,4 @@
+{
+  "change": "The app stays smooth while recording: opening the live conversation and scrolling Home no longer stutter while audio is being saved and synced in the background",
+  "platforms": ["ios", "android"]
+}
