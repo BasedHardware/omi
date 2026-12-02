@@ -33,7 +33,7 @@ on:
         description: 'Image-only source SHA with main Release Eligibility proof'
         type: string
       expected_generation:
-        description: 'Live Cloud Run Job generation approved for this image-only operation'
+        description: 'Live Cloud Run Job generation approved for this image-only or env-only operation'
         type: string
       validation_run:
         description: 'Successful image-only or env-only validation run ID (required for apply and rollback)'

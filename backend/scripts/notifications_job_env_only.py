@@ -85,7 +85,8 @@ def change_env(request, *, mode, direction, generation, receipt=None):
             and receipt['uid'] == baseline['uid']
             and receipt['generation'] == generation
             and receipt['base_sha256'] == digest
-            and receipt['terminal'] is True,
+            and receipt['terminal'] is True
+            and receipt['applied'] is False,
             'Live job differs from the env-only validation receipt',
         )
 

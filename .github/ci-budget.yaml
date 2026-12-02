@@ -6264,7 +6264,7 @@
               "type": "choice"
             },
             "expected_generation": {
-              "description": "Live Cloud Run Job generation approved for this image-only operation",
+              "description": "Live Cloud Run Job generation approved for this image-only or env-only operation",
               "type": "string"
             },
             "mode": {

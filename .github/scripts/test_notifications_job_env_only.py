@@ -65,6 +65,8 @@ class EnvOnlyTest(unittest.TestCase):
 
     def test_moved_generation_or_config_rejects_the_receipt(self):
         receipt = self.change("env-only-validate", "forward")
+        with self.assertRaisesRegex(ValueError, "validation receipt"):
+            self.change("env-only-apply", "forward", receipt=dict(receipt, applied=True))
         moved = dict(receipt, generation="65")
         with self.assertRaisesRegex(ValueError, "validation receipt"):
             self.change("env-only-apply", "forward", receipt=moved)
@@ -103,6 +105,24 @@ class EnvOnlyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "etag changed during validation"):
             self.change("env-only-validate", "forward")
         self.assertEqual(self.api.writes, 0)
+
+
+    def test_workflow_gates_and_isolates_the_env_only_job(self):
+        workflow = (ROOT / ".github/workflows/gcp_notifications_job.yml").read_text()
+        self.assertIn("options: [full, image-only-validate, image-only-apply, image-only-rollback, env-only-validate, env-only-apply]", workflow)
+        self.assertIn("group: deploy-cloud-run-notifications-job-${{ github.event.inputs.environment }}", workflow)
+        env_only = workflow.split("\n  env-only:\n", 1)[1]
+        self.assertNotIn("\n  image-only:\n", env_only)
+        self.assertIn("    if: startsWith(inputs.mode, 'env-only-')", env_only)
+        self.assertIn("    environment: prod", env_only)
+        for line in ('test "$GITHUB_REF" = refs/heads/main', 'test "$TARGET_ENVIRONMENT" = prod',
+                     'test "$GCP_PROJECT" = based-hardware', 'env-only-validate) test -z "$VALIDATION_RUN" ;;'):
+            self.assertIn(line, env_only)
+        self.assertIn("- name: Read the successful env-only validation receipt\n        if: inputs.mode == 'env-only-apply'", env_only)
+        self.assertIn("run: python3 backend/scripts/notifications_job_env_only.py", env_only)
+        for forbidden in ("docker", "build-push-action", "deploy-cloudrun", "scheduler_reconcile", "gcloud monitoring",
+                          "gcloud logging", "attach_cloud_run_gmp_sidecar", "jobs run", "notifications_job_image_only"):
+            self.assertNotIn(forbidden, env_only)
 
 
 if __name__ == "__main__":
