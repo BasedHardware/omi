@@ -933,7 +933,7 @@ def test_interrupted_go_to_python_handback_uses_one_gateway_receipt(db, headers,
         assert (len(provider.calls), rollup.get().get('attempts')) == (dispatches, attempts)
 
     def apply(revision, text, expected_title):
-        claim = jobs.claim_finalization_job(job_id, 1, firestore_client=db)
+        claim = jobs.claim_finalization_job(job_id, 1, count_worker_claim=True, firestore_client=db)
         assert claim['status'] == 'claimed', claim
         lease = claim['lease_epoch']
         marker = claim['interrupted_notes_receipt']
@@ -1013,9 +1013,11 @@ def test_interrupted_go_to_python_handback_uses_one_gateway_receipt(db, headers,
             assert not transferred.get('structured', {}).get('title')
             job = db.collection(FINALIZATION_JOBS_COLLECTION).document(job_id)
             assert job.get().get(INTERRUPTED_RECEIPT_FIELD) == transferred[CUSTODY_FIELD][INTERRUPTED_RECEIPT_FIELD]
+            assert jobs.claim_finalization_job(job_id, 1, firestore_client=db)['status'] == 'not_actionable'
             row.update({EPOCH_FIELD: 4})
             assert (
-                jobs.claim_finalization_job(job_id, 1, firestore_client=db)['status'] == 'finalization_owned_elsewhere'
+                jobs.claim_finalization_job(job_id, 1, count_worker_claim=True, firestore_client=db)['status']
+                == 'finalization_owned_elsewhere'
             )
             row.update({EPOCH_FIELD: 3})
             old_key = notes_v2_operation_id(job_id, 4)

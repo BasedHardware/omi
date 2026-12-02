@@ -1024,6 +1024,10 @@ def _claim_finalization_job_txn(
 
     handback = None
     if INTERRUPTED_RECEIPT_FIELD in job:
+        # The continuation is managed work for the Cloud Tasks worker. A
+        # live pusher claim may carry a different provider credential scope.
+        if not count_worker_claim:
+            return _claim_result('not_actionable')
         uid, conversation_id = job.get('uid'), job.get('conversation_id')
         if firestore_client is None or not isinstance(uid, str) or not isinstance(conversation_id, str):
             return _claim_result(FINALIZATION_OWNER_REFUSAL)
