@@ -91,7 +91,6 @@
   {"key": "STT_LEARNED_LANGUAGE_PROFILE", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "STT_LIVE_DEMAND_PERCENT", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
-  {"key": "STT_PAID_SPILLOVER_BUDGET_ENABLED", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "STT_PRERECORDED_LANGUAGE_GATE_PERCENT", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "STT_ROUTING_MODE", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "STT_ROUTING_ON_PERCENT", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
