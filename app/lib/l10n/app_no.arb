@@ -4750,14 +4750,10 @@
     "storageUploadedSubtitle": "Transkribert. Du mister ingenting ved å fjerne kopien på telefonen.",
     "storageFreeUpSpace": "Frigjør plass",
     "storageNotUploadedTitle": "Ikke lastet opp ennå",
-    "storageOnThisPhone": "På denne telefonen",
-    "storageOnYourOmi": "På Omi-en din",
-    "storageOnPhoneAndOmi": "På denne telefonen {phone} · På Omi-en din {device}",
     "storageNotUploadedWarning": "Sletter du lyden, er den borte for godt.",
     "storageDeleteEverything": "Slett alt",
     "storageFreeUpTitle": "Frigjøre {duration}?",
     "storageFreeUpMessage": "Fjerner telefonens kopi av lyd som allerede er transkribert. Samtalene dine blir værende.",
-    "storageDeletePendingTitle": "Slette {duration} med lyd?",
     "storageDeletePendingMessage": "Denne lyden er ikke lastet opp og kan derfor ikke gjenopprettes. Synkroniseringen settes på pause mens den slettes.",
     "storageDeleteAllTitle": "Slette alle {duration} med lyd?",
     "storageDeleteAllMessage": "Inkluderer {duration} som ikke er lastet opp og ikke kan gjenopprettes. Synkroniseringen settes på pause mens den slettes.",
@@ -4901,5 +4897,9 @@
     "recapNotifyBody": "Omi oppsummerer dagen din: høydepunkter, beslutninger og oppgaver. Slå på varsler for å få hver oppsummering så snart den er klar.",
     "recapNotifyAllow": "Slå på varsler",
     "livePreviewLiveTextReason": "Se ordene dine dukke opp mens du snakker.",
-    "paywallTrialFirstChargeOn": "Starter du i dag, første belastning rundt {date}"
+    "paywallTrialFirstChargeOn": "Starter du i dag, første belastning rundt {date}",
+    "storageDeleteFromPhone": "Slett fra denne telefonen",
+    "storageDeleteFromOmi": "Slett fra Omi-en din",
+    "storageDeletePhoneTitle": "Slette {duration} fra denne telefonen?",
+    "storageDeleteOmiTitle": "Slette {duration} fra Omi-en din?"
 }

@@ -4785,14 +4785,10 @@
     "storageUploadedSubtitle": "Расшифровано. Удалив копию с телефона, вы ничего не потеряете.",
     "storageFreeUpSpace": "Освободить место",
     "storageNotUploadedTitle": "Ещё не загружено",
-    "storageOnThisPhone": "На этом телефоне",
-    "storageOnYourOmi": "На вашем Omi",
-    "storageOnPhoneAndOmi": "На этом телефоне {phone} · На вашем Omi {device}",
     "storageNotUploadedWarning": "После удаления аудио будет утрачено безвозвратно.",
     "storageDeleteEverything": "Удалить всё",
     "storageFreeUpTitle": "Освободить {duration}?",
     "storageFreeUpMessage": "Удаляет копию уже расшифрованного аудио с этого телефона. Ваши разговоры сохранятся.",
-    "storageDeletePendingTitle": "Удалить {duration} аудио?",
     "storageDeletePendingMessage": "Это аудио не загружено, поэтому его нельзя восстановить. Синхронизация приостанавливается на время удаления.",
     "storageDeleteAllTitle": "Удалить все {duration} аудио?",
     "storageDeleteAllMessage": "Включая {duration} аудио, которое не загружено и не может быть восстановлено. Синхронизация приостанавливается на время удаления.",
@@ -4936,5 +4932,9 @@
     "recapNotifyBody": "Omi подводит итоги дня: главное, решения и задачи. Включите уведомления, чтобы получать каждую сводку сразу после её готовности.",
     "recapNotifyAllow": "Включить уведомления",
     "livePreviewLiveTextReason": "Смотрите, как ваши слова появляются во время разговора.",
-    "paywallTrialFirstChargeOn": "Если начать сегодня, первое списание около {date}"
+    "paywallTrialFirstChargeOn": "Если начать сегодня, первое списание около {date}",
+    "storageDeleteFromPhone": "Удалить с этого телефона",
+    "storageDeleteFromOmi": "Удалить с вашего Omi",
+    "storageDeletePhoneTitle": "Удалить {duration} с этого телефона?",
+    "storageDeleteOmiTitle": "Удалить {duration} с вашего Omi?"
 }

@@ -138,7 +138,8 @@ void main() {
     if (tempDir.existsSync()) await tempDir.delete(recursive: true);
   });
 
-  test('deleting not-uploaded audio stops an active pendant read, clears phone and pendant, then resumes', () async {
+  test('deleting not-uploaded audio per place stops an active pendant read, clears only that place, then resumes',
+      () async {
     if (!ringDrainRecoveryEnabled) return;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     Wal phoneWal(int ago, WalStatus status) => Wal(
@@ -175,20 +176,29 @@ void main() {
     expect(provider.storageAmounts.phonePendingSeconds, 120);
 
     final phases = <StorageClearPhase>[];
-    final outcome = await provider.clearStorage(
-      StorageClearScope.notUploaded,
+    final onPhone = await provider.clearStorage(
+      StorageClearScope.notUploadedPhone,
       firmwareVersion: '3.0.21',
       onProgress: (p) => phases.add(p.phase),
     );
 
-    expect(ring.events, ['clear'], reason: 'the read stopped before the ring clear, so it was not refused');
-    expect(outcome.complete, isTrue);
-    expect(outcome.deletedSeconds, 11 * 3600 + 120);
+    expect(ring.events, isEmpty, reason: "deleting the phone's audio leaves the pendant's copy alone");
+    expect(onPhone.complete, isTrue);
+    expect(onPhone.deletedSeconds, 120);
     expect(phases.first, StorageClearPhase.stopping);
     expect(phases, contains(StorageClearPhase.deleting));
     expect(phases.last, StorageClearPhase.verifying);
-    expect(provider.allWals, unorderedEquals([uploaded, accepted]), reason: 'uploaded audio is not part of this scope');
+    expect(provider.allWals, unorderedEquals([ring.pending, uploaded, accepted]));
+    expect(provider.storageAmounts.devicePendingSeconds, 11 * 3600);
     expect(syncs.transfersHeldForClear, isFalse, reason: 'the hold is released on the way out');
+
+    final onOmi = await provider.clearStorage(StorageClearScope.notUploadedOmi, firmwareVersion: '3.0.21');
+
+    expect(ring.events, ['clear'], reason: 'the read stopped before the ring clear, so it was not refused');
+    expect(onOmi.complete, isTrue);
+    expect(onOmi.deletedSeconds, 11 * 3600);
+    expect(provider.allWals, unorderedEquals([uploaded, accepted]), reason: 'uploaded audio is not part of this scope');
+    expect(syncs.transfersHeldForClear, isFalse);
 
     final readsBefore = ring.reads;
     ring.pending.status = WalStatus.miss; // the pendant kept recording
@@ -257,7 +267,7 @@ void main() {
     await provider.initialized;
 
     final outcome = await provider.clearStorage(
-      StorageClearScope.notUploaded,
+      StorageClearScope.notUploadedPhone,
       settleTimeout: const Duration(milliseconds: 200),
     );
     expect(outcome.failed, isTrue);
@@ -293,8 +303,8 @@ void main() {
     });
     await provider.initialized;
 
-    final outcome =
-        await provider.clearStorage(StorageClearScope.notUploaded, settleTimeout: const Duration(milliseconds: 300));
+    final outcome = await provider.clearStorage(StorageClearScope.notUploadedPhone,
+        settleTimeout: const Duration(milliseconds: 300));
 
     expect(outcome.failed, isTrue);
     expect(outcome.deletedSeconds, 0);

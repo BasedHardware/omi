@@ -4750,14 +4750,10 @@
     "storageUploadedSubtitle": "已生成文字记录。删除手机副本不会丢失任何内容。",
     "storageFreeUpSpace": "释放空间",
     "storageNotUploadedTitle": "尚未上传",
-    "storageOnThisPhone": "在此手机上",
-    "storageOnYourOmi": "在你的 Omi 上",
-    "storageOnPhoneAndOmi": "在此手机上 {phone} · 在你的 Omi 上 {device}",
     "storageNotUploadedWarning": "删除后将无法找回这些音频。",
     "storageDeleteEverything": "删除全部",
     "storageFreeUpTitle": "释放 {duration}？",
     "storageFreeUpMessage": "将删除手机上已生成文字记录的音频副本。你的对话会保留。",
-    "storageDeletePendingTitle": "删除 {duration} 的音频？",
     "storageDeletePendingMessage": "这些音频尚未上传，无法恢复。删除期间同步会暂停。",
     "storageDeleteAllTitle": "删除全部 {duration} 的音频？",
     "storageDeleteAllMessage": "其中包括尚未上传且无法恢复的 {duration}。删除期间同步会暂停。",
@@ -4901,5 +4897,9 @@
     "recapNotifyBody": "Omi 为你回顾一天：精彩时刻、决定和任务。开启通知，在每份回顾准备好时立即收到。",
     "recapNotifyAllow": "开启通知",
     "livePreviewLiveTextReason": "说话时即可看到您的文字实时显示。",
-    "paywallTrialFirstChargeOn": "如果今天开始，首次扣款约在{date}"
+    "paywallTrialFirstChargeOn": "如果今天开始，首次扣款约在{date}",
+    "storageDeleteFromPhone": "从此手机删除",
+    "storageDeleteFromOmi": "从您的 Omi 删除",
+    "storageDeletePhoneTitle": "从此手机删除 {duration}？",
+    "storageDeleteOmiTitle": "从您的 Omi 删除 {duration}？"
 }

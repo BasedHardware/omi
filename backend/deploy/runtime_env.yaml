@@ -4978,6 +4978,12 @@ environments:
             BATCH_VENDOR_OVERFLOW_PRIORITIES:
               value: fresh,recent
               category: config
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -5586,6 +5592,12 @@ environments:
               category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '7200'
               category: ops_kill
@@ -6028,7 +6040,7 @@ environments:
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
-            BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
+            BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
             CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
               value: '2048'
               category: config
@@ -6137,6 +6149,12 @@ environments:
               category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill
@@ -6674,6 +6692,12 @@ environments:
               category: ops_kill
             BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
+            BATCH_VENDOR_OVERFLOW_ENTER_SECONDS:
+              value: '600'
+              category: config
+            BATCH_VENDOR_HEALTH_THRESHOLDS:
+              value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}'
+              category: config
             BATCH_ALLOWANCE_HOLD_RETRY_SECONDS:
               value: '86400'
               category: ops_kill

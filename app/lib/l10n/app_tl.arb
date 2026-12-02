@@ -12256,14 +12256,10 @@
     "storageUploadedSubtitle": "Na-transcribe na. Walang mawawala kapag tinanggal ang kopya sa telepono.",
     "storageFreeUpSpace": "Palayain ang espasyo",
     "storageNotUploadedTitle": "Hindi pa na-upload",
-    "storageOnThisPhone": "Sa teleponong ito",
-    "storageOnYourOmi": "Sa Omi mo",
-    "storageOnPhoneAndOmi": "Sa teleponong ito {phone} · Sa Omi mo {device}",
     "storageNotUploadedWarning": "Kapag tinanggal, tuluyang mawawala ang audio na ito.",
     "storageDeleteEverything": "Tanggalin lahat",
     "storageFreeUpTitle": "Palayain ang {duration}?",
     "storageFreeUpMessage": "Tinatanggal ang kopya ng audio sa teleponong naka-transcribe na. Mananatili ang mga pag-uusap mo.",
-    "storageDeletePendingTitle": "Tanggalin ang {duration} na audio?",
     "storageDeletePendingMessage": "Hindi pa na-upload ang audio na ito, kaya hindi ito maibabalik. Pansamantalang hihinto ang pag-sync habang tinatanggal ito.",
     "storageDeleteAllTitle": "Tanggalin lahat ng {duration} na audio?",
     "storageDeleteAllMessage": "Kasama rito ang {duration} na hindi pa na-upload at hindi maibabalik. Pansamantalang hihinto ang pag-sync habang tinatanggal ito.",
@@ -12407,5 +12403,9 @@
     "recapNotifyBody": "Binubuod ni Omi ang araw mo: mahahalagang pangyayari, desisyon, at gawain. I-on ang mga notification para matanggap ang bawat buod kapag handa na ito.",
     "recapNotifyAllow": "I-on ang mga Notification",
     "livePreviewLiveTextReason": "Kitang-kita ang iyong mga salita habang nagsasalita ka.",
-    "paywallTrialFirstChargeOn": "Kung magsisimula ka ngayon, unang singil bandang {date}"
+    "paywallTrialFirstChargeOn": "Kung magsisimula ka ngayon, unang singil bandang {date}",
+    "storageDeleteFromPhone": "Tanggalin sa teleponong ito",
+    "storageDeleteFromOmi": "Tanggalin sa iyong Omi",
+    "storageDeletePhoneTitle": "Tanggalin ang {duration} sa teleponong ito?",
+    "storageDeleteOmiTitle": "Tanggalin ang {duration} sa iyong Omi?"
 }
