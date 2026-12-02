@@ -67,6 +67,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     remove: widget.pick == null
         ? (device) => removeAccessoryDevice(device, provider: context.read<DeviceProvider?>())
         : null,
+    // Choose a Different Device on a slow listed connect: stop it (and its reconnect) but keep it set up.
+    stop: (device) async {
+      if (widget.connect != null) return;
+      await ServiceManager.instance().device.disconnectDevice(device.id, userInitiated: true);
+    },
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // A wrong pick gives the device back: the connect stops and the picker can list it again.

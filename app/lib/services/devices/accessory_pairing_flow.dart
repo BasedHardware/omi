@@ -83,6 +83,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
     Future<Map<String, int>> Function(List<String> ids)? nearby,
     Future<AccessoryPick> Function()? pickNew,
     Future<bool> Function(BtDevice device)? remove,
+    Future<void> Function(BtDevice device)? stop,
   })  : _pick = pick,
         _connect = connect,
         _release = release,
@@ -90,6 +91,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
         _nearby = nearby,
         _pickNew = pickNew,
         _remove = remove,
+        _stop = stop,
         // Marked "Current device": the one the app uses now, when given; else every saved one.
         _saved = current != null
             ? {if (current.isNotEmpty) current.toUpperCase()}
@@ -99,6 +101,9 @@ class AccessoryPairingFlow extends ChangeNotifier {
   final Future<AccessoryPick> Function(List<String> skipKnown) _pick;
   final Future<bool> Function(BtDevice device) _connect;
   final Future<void> Function(BtDevice device)? _release;
+
+  /// Stops a connect to a listed device without giving up the app's access to it.
+  final Future<void> Function(BtDevice device)? _stop;
   final Future<List<BtDevice>> Function()? _devices;
   final Future<Map<String, int>> Function(List<String> ids)? _nearby;
   final Future<AccessoryPick> Function()? _pickNew;
@@ -305,6 +310,22 @@ class AccessoryPairingFlow extends ChangeNotifier {
     if (_disposed || _phase == AccessoryPairingPhase.connected || _phase == AccessoryPairingPhase.picking) return;
     if (_phase == AccessoryPairingPhase.connecting) {
       if (_switching) return;
+      final listed = _device;
+      if (listed != null && !_deviceFresh && listsDevices) {
+        // A listed device stays set up: stop its connect and go back to the list now, ignoring
+        // whatever the stopped attempt reports later.
+        ++_attempt;
+        _slowTimer?.cancel();
+        _device = null;
+        _set(AccessoryPairingPhase.idle);
+        try {
+          await _stop?.call(listed);
+        } catch (_) {
+          // Best effort: the attempt's result is already ignored.
+        }
+        if (!_disposed) await loadChoices();
+        return;
+      }
       _switching = true;
       notifyListeners();
       final device = _device;

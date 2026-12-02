@@ -16,6 +16,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -66,6 +67,11 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     pick: (skip) => widget.pick?.call(skip) ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
     // A new device only: a set-up one is chosen from the list, never handed back in its place.
     pickNew: () => widget.pick?.call(const []) ?? AccessorySetup.instance.pick(),
+    // Choose a Different Device on a slow listed connect: stop it (and its reconnect) but keep it set up.
+    stop: (device) async {
+      if (widget.connect != null) return;
+      await ServiceManager.instance().device.disconnectDevice(device.id, userInitiated: true);
+    },
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // Tests inject [connect]; only the real path gives a failed pick's access back.

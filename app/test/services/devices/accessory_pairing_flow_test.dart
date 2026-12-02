@@ -314,6 +314,33 @@ void main() {
       expect(flow.phase, AccessoryPairingPhase.connected);
     });
 
+    test('choosing another device mid-connect stops a listed one, keeps it set up, and shows the list', () async {
+      final stopped = <String>[];
+      final released = <String>[];
+      final connect = Completer<bool>();
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => _picked('NEW'),
+        connect: (_) => connect.future,
+        release: (device) async => released.add(device.id),
+        stop: (device) async => stopped.add(device.id),
+        devices: () async => [_device('ONE'), _device('TWO')],
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      unawaited(flow.connectChoice(_device('ONE')));
+      expect(flow.phase, AccessoryPairingPhase.connecting);
+      await flow.chooseDifferent();
+      expect(stopped, ['ONE']);
+      expect(released, isEmpty);
+      expect(flow.phase, AccessoryPairingPhase.idle);
+      expect(flow.choices, hasLength(2));
+      // The stopped attempt reporting success later changes nothing.
+      connect.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(flow.phase, AccessoryPairingPhase.idle);
+    });
+
     test('pairing a new device first gives back a fresh pick that failed', () async {
       final released = <String>[];
       var picks = 0;
