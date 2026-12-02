@@ -21,6 +21,7 @@ from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from routers.sync_finalization_reference import ReferenceRequest, _adapt
 from testing.finalization_replay import reference as reference_module
 from testing.finalization_replay import r7_held
+from testing.finalization_replay.r7_assignment import memo_rotation
 from testing.finalization_replay.corpus import FIXED_DATE, unpack
 from testing.finalization_replay.driver import _observe
 from testing.finalization_replay.firestore_proxy import FirestoreProxy
@@ -392,6 +393,8 @@ def run_cases(
                             target.held_delivery = r7_held.HeldDelivery(
                                 target, *r7_held.assign_and_enqueue(target, leaves)
                             )
+                            with suspend_meter():
+                                target.privacy_after_assignment = target.batch_privacy_snapshot()
                         status = _observe_sync(target, invoke, leaves, url)
                     except Exception as error:
                         if held_transport:
@@ -421,6 +424,11 @@ def run_cases(
                     if held_transport:
                         out[side]['held_assignment'] = getattr(state, 'held_assignment', None)
                         out[side]['replay_entrypoints'] = [r7_held.ENTRYPOINT] if not out['errors'] else []
+                        if privacy := out[side].get('batch_pipeline_privacy'):
+                            out[side]['privacy_memo_witness'] = {
+                                'assignment_phase': memo_rotation(privacy['seed'], state.privacy_after_assignment),
+                                'lifecycle_phase': memo_rotation(state.privacy_after_assignment, privacy['final']),
+                            }
                     else:
                         out[side]['replay_entrypoints'] = ['go_serving_sync_admission_from_seeded_pending']
                     if state.replay_erase:

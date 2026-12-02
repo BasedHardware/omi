@@ -71,11 +71,13 @@ def align_privacy_boundary(case):
                 else:
                     case[side]['before_erasure'] = adjusted
             checkpoints.setdefault(checkpoint, {})[side] = {'old': old, 'new': privacy_operations(operations)}
-        memo = observation['batch_pipeline_privacy']
-        checkpoints.setdefault('memo_witness', {})[side] = {
-            'assignment_phase': assignment['memo_rotations_observed'],
-            'lifecycle_phase': memo_rotation(memo['seed'], memo['final']),
-        }
+        if side == 'python' and (memo := observation.get('batch_pipeline_privacy')):
+            checkpoints.setdefault('memo_witness', {})[side] = {
+                'assignment_phase': assignment['memo_rotations_observed'],
+                'lifecycle_phase': memo_rotation(memo['seed'], memo['final']),
+            }
+        if side == 'go' and (witness := observation.get('privacy_memo_witness')):
+            checkpoints.setdefault('memo_witness', {})[side] = witness
     return checkpoints
 
 

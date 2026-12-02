@@ -87,6 +87,7 @@ def test_privacy_comparison_meters_assignment_and_lifecycle_once_per_lane():
                     'cost': cost(index + 6, 8, 10),
                     'before_erasure': {'cost': cost(index + 3, 5, 7)},
                     'batch_pipeline_privacy': {'seed': empty, 'final': fresh},
+                    'privacy_memo_witness': {'assignment_phase': 1, 'lifecycle_phase': 0},
                 },
             }
         )
@@ -107,7 +108,15 @@ def test_privacy_comparison_meters_assignment_and_lifecycle_once_per_lane():
             'deletes': 7,
         }
         assert privacy['memo_witness']['python'] == {'assignment_phase': 1, 'lifecycle_phase': 0}
-        assert privacy['memo_witness']['go'] == {'assignment_phase': 1, 'lifecycle_phase': 1}
+        assert privacy['memo_witness']['go'] == {'assignment_phase': 1, 'lifecycle_phase': 0}
+
+    failed = sides['go'][0]
+    failed['errors'] = {'go': 'RuntimeError'}
+    failed['go'].pop('batch_pipeline_privacy')
+    failed['go'].pop('privacy_memo_witness')
+    report = pair_cases(sides, assignment)[0]
+    assert report['errors'] == {'go': 'RuntimeError'}
+    assert 'go' not in report['privacy_document']['memo_witness']
 
 
 def test_stock_export_keeps_comparator_evidence_and_drops_frozen_diagnostics(tmp_path):

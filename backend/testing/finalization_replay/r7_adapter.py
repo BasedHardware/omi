@@ -167,6 +167,7 @@ def write_stock_observations(path, observations, commit, corpus_digest):
         'held_assignment',
         'firestore_read_sources',
         'batch_privacy_operation_sources',
+        'privacy_memo_witness',
         # The frozen Python runner retains these historical episode-attach diagnostics.
         'episode_attach_memo_expected',
         'episode_attach_memo_failure_reason',
