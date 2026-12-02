@@ -158,6 +158,22 @@ void main() {
     await buffer.close();
   });
 
+  test('overlapping batch re-scans apply only the newest listing', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
+      ..writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (_) async {});
+    final now = DateTime.now();
+    await buffer.initialize();
+
+    final older = buffer.initialize();
+    retained.deleteSync();
+    final newer = buffer.initialize();
+    await Future.wait([older, newer]);
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isTrue,
+        reason: 'the newest scan saw the deletion; an older listing finishing last must not restore it');
+    await buffer.close();
+  });
+
   test('a failed inline re-read refuses instead of throwing out of append', () async {
     File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin').writeAsBytesSync(List.filled(10, 1));
     final buffer = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (_) async {});

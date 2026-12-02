@@ -145,9 +145,12 @@ class MobileBatchBuffer {
         return;
       }
       final version = _usageVersion;
+      // Overlapping re-scans: only the newest listing may land, or an older one that
+      // finishes last would restore counts the uploader has since freed.
+      final scan = ++_rescanGeneration;
       final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
           size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
-      if (_usageVersion == version) {
+      if (_usageVersion == version && scan == _rescanGeneration) {
         _files = usage.files;
         _bytes = usage.bytes;
       }
@@ -158,6 +161,7 @@ class MobileBatchBuffer {
 
   bool _scanned = false;
   int _pendingRescans = 0;
+  int _rescanGeneration = 0;
   bool _inlineRefreshed = false;
   // Bumped by every count change other than a worker result.
   int _usageVersion = 0;
