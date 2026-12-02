@@ -45,6 +45,7 @@ from utils.batch_pipeline.held_terminal import retained_digest_changed_held
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_pipeline_legacy_period import legacy_period, stamped_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
 
 QUANTUM_SECONDS = 30.0
@@ -1196,6 +1197,9 @@ class Scheduler:
         if not idle and job.pop('idle_backlog', None):
             job['priority'] = job['admitted_priority']
         allowance_hold.restore_retry(job, now)
+        if not idle and job['priority'] < Priority.DEEP and (stamped_period(job) or legacy_period(job)):
+            job.setdefault('admitted_priority', job['priority'])
+            job['priority'] = int(Priority.DEEP)
         job.update(state='ready', compute_decision={'outcome': 'unattempted'})
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         _append(tx, control, job)

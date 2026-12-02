@@ -132,8 +132,11 @@ def test_cli_read_failure_is_unknown():
 
 def test_lock_workflow_list_matches_the_concurrency_policy():
     policy = (Path(__file__).resolve().parents[3] / '.github/scripts/check-deployment-concurrency.py').read_text()
+    # Every prod writer holds the ramp: the shared prod-train writers and the per-surface ones (2026-12-02).
+    audited = policy.split('PROD_TRAIN_WRITERS = {', 1)[1].split('\n}', 1)[0]
+    audited += policy.split('SURFACE_WRITERS = {', 1)[1].split('\n}', 1)[0]
     for path in lock.PROD_TRAIN_WORKFLOWS:
-        assert f'"{path.rsplit("/", 1)[-1]}":' in policy.split('PROD_TRAIN_WRITERS = {', 1)[1].split('}', 1)[0]
+        assert f'"{path.rsplit("/", 1)[-1]}":' in audited
 
 
 def test_an_old_prod_train_behind_a_full_page_still_holds_it():
@@ -160,3 +163,46 @@ def test_a_prod_train_workflow_github_does_not_list_has_no_runs():
     api = FakeApi([], registered=['.github/workflows/gcp_backend.yml'])
     assert lock.read_status(api).held is False
     assert not any('/workflows/' in path and path.endswith('/runs') and 'config_train' in path for path, _ in api.calls)
+
+
+SOURCE = 'a' * 40
+
+
+def _titled(run_id, title, *, branch='main'):
+    run = _run(run_id, 'gcp_backend.yml')
+    run.update({'display_title': title, 'head_branch': branch})
+    return run
+
+
+def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
+    """David 2026-12-01: build-only writes no prod surface, so it never holds prod-train."""
+
+    for source in (SOURCE, 'abc1234', ''):
+        title = f'Deploy Backend (prod build-only service=all source={source} lock=build images=default eligibility=proof) by omi-deployer'
+        api = FakeApi([_titled(11, title)], {'prod': [(110, '2026-10-19T06:01:00Z', 11)]})
+        assert lock.read_status(api).held is False, source
+
+
+@pytest.mark.parametrize(
+    'title,branch',
+    [
+        # a build-only run started before the change took prod-train and still holds it
+        (
+            f'Deploy Backend (prod build-only service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # a deploy keeps prod-train
+        (
+            f'Deploy Backend (prod deploy service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # a branch copy of the workflow could title a deploying run build-only
+        (
+            f'Deploy Backend (prod build-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
+            'feature',
+        ),
+    ],
+)
+def test_other_backend_runs_still_hold_the_lock(title, branch):
+    api = FakeApi([_titled(12, title, branch=branch)], {'prod': [(120, '2026-10-19T06:01:00Z', 12)]})
+    assert lock.read_status(api).held is True

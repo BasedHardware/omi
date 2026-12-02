@@ -11,8 +11,5 @@ def observe_billing(accounting, now):
 
     if not accounting or accounting.get('source_deleted'):
         return
-    previous = accounting.get('previous_idle') or {}
-    for period, total in (accounting.get('idle_seconds') or {}).items():
-        delta = int(total) - int(previous.get(period, 0))
-        if delta > 0:
-            BILLED.labels('current' if period == capture_period(now) else 'closed').inc(delta)
+    for period, delta in (accounting.get('idle_billed') or {}).items():
+        BILLED.labels('current' if period == capture_period(now) else 'closed').inc(delta)

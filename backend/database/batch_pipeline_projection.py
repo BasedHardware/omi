@@ -65,7 +65,14 @@ from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.processing_hold import MAX_HOLD_SECONDS
 from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
-from database.batch_pipeline_projection_usage import charge_chain, commit_usage, extend_chain, usage_stamp
+from database.batch_pipeline_projection_usage import (
+    charge_chain,
+    commit_usage,
+    extend_chain,
+    usage_stamp,
+    billing_parts,
+)
+from database.batch_pipeline_legacy_period import stamped_period, legacy_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -727,6 +734,8 @@ class ProjectionStore:
         source = 'sync_backfill'
         source_deleted = False
         sibling_jobs = []
+        nonidle_seconds: dict[str, float] = {}
+        idle_execution_seconds = 0.0
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -753,11 +762,18 @@ class ProjectionStore:
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
             marker = job.get('idle_backlog')
+            period = stamped_period(job)
             if marker:
+                idle_execution_seconds += value
+            if marker and period is None:
                 period = marker['period']
                 if usage_stamp(datetime.fromtimestamp(now, timezone.utc), period).timestamp() >= now:
                     raise ProjectionBlocked('idle billing requires a closed capture month')
                 idle_seconds[period] = idle_seconds.get(period, 0.0) + value
+            else:
+                # Older unmarked admissions may predate legacy stamps. The empty key uses intake attribution.
+                period = period or legacy_period(job) or 'intake'
+                nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
@@ -804,37 +820,38 @@ class ProjectionStore:
         previous_idle = (
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
-        ordinary = max(0.0, seconds - sum(idle_seconds.values()))
-        previous_ordinary = charged - sum(previous_idle.values())
-        # Round each capture month's cumulative seconds once. Replays and partials
-        # cannot move a fractional second between billing periods.
-        deltas: dict[str | None, int] = {
-            period: int(value) - int(previous_idle.get(period, 0)) for period, value in idle_seconds.items()
-        }
-        ordinary_period = intake.get('usage_period')
-        deltas[ordinary_period] = deltas.get(ordinary_period, 0) + int(ordinary) - int(previous_ordinary)
+        previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
+        deltas = billing_parts(
+            stamp,
+            intake.get('usage_period'),
+            idle_seconds,
+            nonidle_seconds,
+            previous_idle,
+            previous_nonidle,
+            seconds,
+            charged,
+        )
         by_hour = {}
         billing_delta = 0
-        if ledger.get('status') != 'completed' and any(deltas.values()):
+        idle_billed = {}
+        if ledger.get('status') != 'completed' and deltas:
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
 
             plan = resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
-            for period, delta in deltas.items():
-                if delta < 0:
-                    raise ProjectionBlocked('projection billing period regressed')
-                if delta:
-                    hour = usage_stamp(stamp, period)
-                    key = hour.strftime('%Y-%m-%d-%H')
-                    updates = prepare_hourly_usage_updates(
-                        hour,
-                        {'transcription_seconds': delta, 'speech_seconds': delta},
-                        plan,
-                        usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
-                    )
-                    if updates:
-                        by_hour[key] = updates
-                        billing_delta += delta
+            for hour, (delta, idle_delta) in deltas.items():
+                key = hour.strftime('%Y-%m-%d-%H')
+                updates = prepare_hourly_usage_updates(
+                    hour,
+                    {'transcription_seconds': delta, 'speech_seconds': delta},
+                    plan,
+                    usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
+                )
+                if updates:
+                    by_hour[key] = updates
+                    billing_delta += delta
+                    if idle_delta:
+                        idle_billed[key[:7]] = idle_delta
         hour_key = next(iter(by_hour), stamp.strftime('%Y-%m-%d-%H'))
         return {
             'seconds': seconds,
@@ -844,9 +861,12 @@ class ProjectionStore:
             'hour': hour_key,
             'billing_hours': by_hour,
             'billing_delta': billing_delta,
+            'idle_billed': idle_billed,
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,
-            'fair_use_seconds': ordinary,
+            'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
+            **({'nonidle_periods': nonidle_seconds} if held else {}),
+            'fair_use_seconds': seconds - idle_execution_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,

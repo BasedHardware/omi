@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:omi/pages/on_device/on_device_components.dart';
+import 'package:omi/pages/on_device/on_device_model_choice_page.dart';
 import 'package:omi/pages/on_device/on_device_schedule_page.dart';
+import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -71,9 +74,11 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
-          listenable: _controller,
+          listenable: Listenable.merge([_controller, _controller.model]),
           builder: (context, _) {
             final settings = _controller.settings;
+            final model = _controller.model;
+            final sherpa = model is SherpaOnDeviceModel && model.status.isSupported ? model : null;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -97,6 +102,15 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
                       if (!_controller.model.isOsManaged)
                         OmiSettingsGroup(
                           children: [
+                            if (sherpa != null)
+                              OmiSettingsRow(
+                                key: const Key('on_device_setup_model_choice'),
+                                leading: const Icon(Icons.translate),
+                                title: l10n.onDeviceModelChoice,
+                                value: asrModelChoiceLabel(l10n, picked: settings.asrModel, choice: sherpa.choice),
+                                onTap: () => unawaited(openOnDeviceModelChoice(context, controller: widget.controller)),
+                                showChevron: true,
+                              ),
                             OmiSettingsRow.toggle(
                               leading: const Icon(Icons.wifi),
                               title: l10n.onDeviceWifiOnly,
@@ -104,8 +118,21 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
                               onChanged: (value) =>
                                   _controller.updateSettings(settings.copyWith(wifiOnlyDownload: value)),
                             ),
+                            if (sherpa != null)
+                              OmiSettingsRow.toggle(
+                                key: const Key('on_device_setup_charging_only'),
+                                leading: const Icon(Icons.battery_charging_full),
+                                title: l10n.onDeviceChargingOnly,
+                                value: settings.chargingOnlyDownload,
+                                onChanged: (value) =>
+                                    _controller.updateSettings(settings.copyWith(chargingOnlyDownload: value)),
+                              ),
                           ],
                         ),
+                      if (sherpa != null && sherpa.choice?.reason == AsrChoiceReason.lowMemory) ...[
+                        const SizedBox(height: OmiSpacing.sm),
+                        OnDeviceFactRow(icon: Icons.memory, text: l10n.onDeviceModelLowMemory),
+                      ],
                     ],
                   ),
                 ),

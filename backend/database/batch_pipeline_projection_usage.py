@@ -45,6 +45,37 @@ def extend_chain(steps, times, seconds: float, now: float) -> tuple[list[float],
     return list(steps), list(times)
 
 
+def billing_parts(stamp, intake_period, idle, nonidle, previous_idle, previous_nonidle, seconds, charged):
+    """Apportion only the new whole seconds, coalescing equivalent billing hours before rounding."""
+    from database.batch_pipeline_legacy_period import split_charge
+    from database.batch_pipeline_projection_protocol import ProjectionBlocked
+
+    # Earlier releases retained idle attribution but only a total for all other units.
+    # For those partials use the legacy proportional split of the outstanding non-idle speech.
+    if previous_nonidle is None:
+        prior = charged - sum(previous_idle.values())
+        total = sum(nonidle.values())
+        previous_nonidle = {period: prior * value / total for period, value in nonidle.items()} if total else {}
+    weights: dict[datetime, float] = {}
+    idle_weights: dict[datetime, float] = {}
+    for current, previous in ((idle, previous_idle), (nonidle, previous_nonidle)):
+        for period in sorted(current.keys() | previous.keys()):
+            delta = current.get(period, 0.0) - previous.get(period, 0.0)
+            if delta < -1e-8:
+                raise ProjectionBlocked('projection billing period regressed')
+            if delta > 0:
+                hour = usage_stamp(stamp, intake_period if period == 'intake' else period)
+                weights[hour] = weights.get(hour, 0.0) + delta
+                if current is idle:
+                    idle_weights[hour] = delta
+    result = {}
+    for hour, part in split_charge(weights, int(seconds) - int(charged)).items():
+        idle_weight = idle_weights.get(hour, 0.0)
+        sources = {'idle': idle_weight, 'other': weights[hour] - idle_weight}
+        result[hour] = (part, split_charge(sources, part).get('idle', 0))
+    return result
+
+
 def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment) -> None:
     """Charge projected speech once; a partial's later completion charges only the rest."""
     from database.sync_ledger import BATCH_PARTIAL_STATUS
@@ -84,6 +115,11 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
             'usage_committed_at': datetime.fromtimestamp(now, timezone.utc),
             'usage_committed_seconds': seconds,
             **({'usage_committed_seconds_idle': accounting['idle_seconds']} if accounting.get('idle_seconds') else {}),
+            **(
+                {'usage_committed_nonidle_periods': accounting['nonidle_periods']}
+                if 'nonidle_periods' in accounting
+                else {}
+            ),
             'usage_steps': steps,
             'usage_step_times': times,
             'allowance_billed_seconds': billed,

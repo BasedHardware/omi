@@ -122,6 +122,7 @@ def test_partial_mixed_binding_charges_only_new_units_by_month(monkeypatch, omit
     assert set(followup['billing_hours']) == expected_hours
     assert followup['billing_delta'] == (15 if omit_november_updates else 35)
     assert followup['fair_use_seconds'] == 15
+    assert followup['idle_billed'] == ({} if omit_november_updates else {'2026-11': 20})
 
 
 @pytest.mark.parametrize('backlog', [False, True])
