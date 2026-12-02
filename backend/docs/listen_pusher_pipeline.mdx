@@ -9346,6 +9346,11 @@ The [retention contract](batch-voice-evidence-retention.md) defines the 24h
 capture deadline, completion +1h shortening, privacy fences and physical erasure.
 Expired evidence stays anonymous; manual speaker receipts keep their authority.
 
+The default-on `BATCH_FINAL_PASS_V3_SOURCES_ENABLED` also allows sync-off v3 rows
+to use source recording receipts when the recording's current claim covers the
+whole unit and the privacy and retention fences pass. Setting it to false
+restores direct-receipt eligibility for sync-off centroids.
+
 Vendor-route units (provider STT, `recovery_version: 1`) carry the vendor's own
 unit-local speaker turns in `diarization.turns`; the vendor's labelled utterances
 already name the words. With turns present, projection gives the unit the same
