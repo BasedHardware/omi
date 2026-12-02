@@ -24,7 +24,6 @@ import json
 import logging
 import os
 import socket
-import sys
 import threading
 import time
 from collections import Counter
@@ -162,23 +161,21 @@ def _make_handler(processor: EventProcessor) -> type[BaseHTTPRequestHandler]:
 
 
 def _report_loop(processor: EventProcessor, every_s: float = 60.0) -> None:
-    """One NOTICE line per minute (above the INFO log sampling), with cumulative counts."""
+    """One line per minute with cumulative counts (the change log holds every event)."""
     while True:
         time.sleep(every_s)
         with processor._stats_lock:
             snapshot = dict(processor.stats)
-        print(
+        logger.info(
+            'fs-migrate-cdc stats %s',
             json.dumps(
                 {
-                    'severity': 'NOTICE',
-                    'message': 'fs-migrate-cdc stats',
                     'source_db': processor.source.name,
                     'target_db': processor.target.name,
                     'instance': socket.gethostname(),
                     **snapshot,
                 }
             ),
-            flush=True,
         )
 
 
@@ -215,16 +212,12 @@ def build_from_env(env: Mapping[str, str] = os.environ) -> tuple[EventProcessor,
     return EventProcessor(copier, group.append), group
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format='%(levelname)s %(name)s %(message)s')
+def main() -> int:
+    """Serve until killed. ``cdc.main`` configures the shared logging first."""
     processor, _group = build_from_env()
     port = int(os.environ.get('PORT', '8080'))
     server = Server(('0.0.0.0', port), _make_handler(processor))
     threading.Thread(target=_report_loop, args=(processor,), daemon=True).start()
-    logger.warning('fs-migrate-cdc %s -> %s listening on :%d', processor.source, processor.target, port)
+    logger.info('fs-migrate-cdc %s -> %s listening on :%d', processor.source, processor.target, port)
     server.serve_forever()
     return 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

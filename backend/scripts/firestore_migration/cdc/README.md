@@ -103,7 +103,8 @@ Prereqs: `omi-uc1` exists with indexes, TTL policies and rules. The Firestore co
    `roles/datastore.user` (both databases; condition on database if wanted), `roles/eventarc.eventReceiver`,
    `roles/run.invoker` on the service, and dataset-level `WRITER` on `based-hardware:fs_migrate_cdc`.
 2. **Log table:** `cli.py ensure-log --log-project based-hardware` (dataset `fs_migrate_cdc`, US).
-3. **Image:** build `backend/scripts/firestore_migration/cdc/Dockerfile` (context: that directory) and push it to the prod
+3. **Image:** build `backend/scripts/firestore_migration/cdc/Dockerfile` (context: the repository root; it ships `backend/omi_logging.py`
+   and starts `cdc.main`) and push it to the prod
    Artifact Registry through the usual GitHub Actions image path. Record the digest.
 4. **Worker** (deploy it before the trigger, so no event lands on a missing service):
    ```bash
