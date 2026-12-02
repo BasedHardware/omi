@@ -90,6 +90,7 @@
   {"key": "SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST", "owner": "backlog-refactor", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "SYNC_SAFETY_WAL_DEDUPE_ENABLED", "owner": "lead2", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "X-Omi-Memory-Canonical-Lifecycle-Exposed", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
+  {"key": "client_telemetry_transport_shadow", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "clients_refactor", "owner": "auditfix", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "desktop-contextual-upsells", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "desktop-plan-storefront", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
