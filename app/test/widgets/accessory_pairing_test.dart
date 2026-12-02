@@ -198,6 +198,48 @@ void main() {
       expect(connected, isTrue);
     });
 
+    testWidgets('lists the set-up devices, nearby first, and connects the one tapped without the sheet',
+        (tester) async {
+      BtDevice device(String id) =>
+          BtDevice(name: 'Omi', id: id, type: DeviceType.omi, rssi: 0, locator: DeviceLocator.bluetooth(deviceId: id));
+      final connected = <String>[];
+      var picks = 0;
+      await tester.pumpWidget(_host(AccessoryConnectPanel(
+        onConnected: () {},
+        pick: (_) async {
+          picks++;
+          return _picked('NEW-0009');
+        },
+        connect: (picked) async {
+          connected.add(picked.id);
+          return true;
+        },
+        devices: () async => [device('AAAA-0001'), device('BBBB-0002')],
+        nearby: (_) async => {'BBBB-0002': -60},
+      )));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(picks, 0, reason: 'set-up devices are listed, never handed back unseen');
+      final near = find.text('Omi · 0002');
+      final far = find.text('Omi · 0001');
+      expect(near, findsOneWidget);
+      expect(far, findsOneWidget);
+      expect(tester.getTopLeft(near).dy, lessThan(tester.getTopLeft(far).dy), reason: 'nearby first');
+      expect(find.text(_l10n.pairingDeviceNearby), findsOneWidget);
+      expect(find.text(_l10n.pairingDeviceNotNearby), findsOneWidget);
+      expect(find.byKey(const Key('accessory_device_image_BBBB-0002')), findsOneWidget);
+      expect(find.byKey(const Key('connect_accessory_add_device')), findsOneWidget, reason: 'Pair a New Device');
+
+      await tester.tap(far);
+      await tester.pump();
+      await tester.pump();
+      expect(connected, ['AAAA-0001']);
+      expect(picks, 0);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('a failed connect turns the button into Try Again', (tester) async {
       await tester.pumpWidget(_host(AccessoryConnectPanel(
         onConnected: () {},

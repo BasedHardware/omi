@@ -16,7 +16,8 @@ const _sampleAmounts = StorageAmounts(
   uploadedCount: 2,
   phonePendingSeconds: 2 * 3600,
   devicePendingSeconds: 3600,
-  pendingCount: 3,
+  phonePendingCount: 2,
+  devicePendingCount: 1,
   allCount: 5,
   allSeconds: 5 * 3600,
 );
@@ -57,7 +58,8 @@ class _ContrastCaptureState extends State<_ContrastCapture> {
                       builder: (_) => OfflineSyncStorageSheet(
                         amounts: _hasRecordings ? _sampleAmounts : StorageAmounts.of(const []),
                         onFreeUpSpace: () {},
-                        onDeletePending: () {},
+                        onDeletePendingOnPhone: () {},
+                        onDeletePendingOnOmi: () {},
                         onDeleteAll: () {},
                       ),
                     ),

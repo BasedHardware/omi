@@ -516,6 +516,8 @@ class DrillWorld:
         self._push_abs(self.clock.now + latency, 'finish', (segment_id, claim, plan, response, latency))
 
     def _on_finish(self, segment_id, claim, plan, response, latency):
+        # Match the delivery drivers: the slot stays occupied until the vendor call ends.
+        self.stage._release_call_slot(plan)
         outcome = self.stage._guarded(segment_id, self.stage._finish, plan, response, latency)
         self._settled(segment_id, claim, outcome)
 

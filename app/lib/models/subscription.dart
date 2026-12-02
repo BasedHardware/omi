@@ -387,6 +387,41 @@ class HeldAudioSummary {
   }
 }
 
+/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3, v4). It is processed on
+/// idle server capacity (usually within a few days, billed to its capture month) and never deleted;
+/// "Process now" (§4) skips the wait with this month's minutes. Omitted by the server when nothing
+/// is held.
+///
+/// Parsed from the raw subscription JSON (not the generated wire) so the app reads the field the
+/// moment the server sends it.
+class CloudHeldAudio {
+  final int count;
+  final int seconds;
+
+  /// A manual process run is in flight.
+  final bool processing;
+
+  const CloudHeldAudio({required this.count, required this.seconds, this.processing = false});
+
+  bool get isEmpty => count <= 0 && seconds <= 0;
+
+  static CloudHeldAudio? tryParse(Object? json) {
+    if (json is! Map) return null;
+    int readInt(Object? value) => value is num ? value.toInt() : 0;
+    final held = CloudHeldAudio(
+      count: readInt(json['count']),
+      seconds: readInt(json['seconds']),
+      processing: json['processing'] == true,
+    );
+    return held.isEmpty ? null : held;
+  }
+
+  CloudHeldAudio copyWith({bool? processing}) =>
+      CloudHeldAudio(count: count, seconds: seconds, processing: processing ?? this.processing);
+
+  Map<String, dynamic> toJson() => {'count': count, 'seconds': seconds, 'processing': processing};
+}
+
 /// Server-owned processing estimate and choice. Never infer a reset/upgrade
 /// decision from the legacy held_audio recovery state or a client clock.
 class ProcessingBacklog {
@@ -600,6 +635,9 @@ class UserSubscriptionResponse {
   final ProcessingBacklog? processingBacklog;
   final PaymentIssue? paymentIssue;
 
+  /// Allowance-held cloud audio (contract §3); null when the server sent none.
+  final CloudHeldAudio? cloudHeldAudio;
+
   /// Present only when this Android build must start new purchases through Google Play.
   final PlayBillingConfig? playBilling;
 
@@ -629,6 +667,7 @@ class UserSubscriptionResponse {
     this.paymentIssue,
     this.playBilling,
     this.prepaidCodeRedeem = false,
+    this.cloudHeldAudio,
   });
 
   /// The same response with [trialEligible] replaced (Play decides trial eligibility per Google account).
@@ -655,10 +694,39 @@ class UserSubscriptionResponse {
         paymentIssue: paymentIssue,
         playBilling: playBilling,
         prepaidCodeRedeem: prepaidCodeRedeem,
+        cloudHeldAudio: cloudHeldAudio,
+      );
+
+  /// The same response with [cloudHeldAudio] replaced (null clears it).
+  UserSubscriptionResponse withCloudHeldAudio(CloudHeldAudio? value) => UserSubscriptionResponse(
+        subscription: subscription,
+        transcriptionSecondsUsed: transcriptionSecondsUsed,
+        transcriptionSecondsLimit: transcriptionSecondsLimit,
+        wordsTranscribedUsed: wordsTranscribedUsed,
+        wordsTranscribedLimit: wordsTranscribedLimit,
+        insightsGainedUsed: insightsGainedUsed,
+        insightsGainedLimit: insightsGainedLimit,
+        availablePlans: availablePlans,
+        showSubscriptionUi: showSubscriptionUi,
+        trialEligible: trialEligible,
+        chatQuotaUsed: chatQuotaUsed,
+        chatQuotaUnit: chatQuotaUnit,
+        chatQuotaPercent: chatQuotaPercent,
+        chatQuotaAllowed: chatQuotaAllowed,
+        chatQuotaResetAt: chatQuotaResetAt,
+        phoneCallQuota: phoneCallQuota,
+        transcriptionAllowance: transcriptionAllowance,
+        heldAudio: heldAudio,
+        processingBacklog: processingBacklog,
+        paymentIssue: paymentIssue,
+        playBilling: playBilling,
+        prepaidCodeRedeem: prepaidCodeRedeem,
+        cloudHeldAudio: value,
       );
 
   factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) =>
-      UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json));
+      UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json))
+          .withCloudHeldAudio(CloudHeldAudio.tryParse(json['cloud_held_audio']));
 
   factory UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse generated) {
     return UserSubscriptionResponse(
@@ -733,5 +801,6 @@ class UserSubscriptionResponse {
   Map<String, dynamic> toJson() => {
         ...toGenerated().toJson(),
         if (processingBacklog != null) 'processing_backlog': processingBacklog!.toJson(),
+        if (cloudHeldAudio != null) 'cloud_held_audio': cloudHeldAudio!.toJson(),
       };
 }

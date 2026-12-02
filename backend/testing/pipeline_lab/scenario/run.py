@@ -167,6 +167,30 @@ def seed_history(firestore: Any, uid: str, scenario: Scenario) -> dict[str, Any]
     }
 
 
+def run_profile_refresh_at_trigger(stack: ExitStack) -> None:
+    """Run the AI profile refresh where the product schedules it, on the calling thread.
+
+    In production ``utils.ai_profile_refresh.schedule_refresh`` hands the refresh to a postprocess thread. Left
+    detached here it races the rest of its event, and the race reaches the results the lab compares:
+
+    - how many titled conversations it reads and validates (``users/<uid>/conversations`` and
+      ``deleted_conversations`` reads differ between repeats: ``home_background_inside_long_stretch``,
+      ``stage_queues_user_end_during_backlog``);
+    - whether its fenced profile write lands. The outline context includes the profile text, so a landed
+      write makes the next pass ask for the outline again (``outline_kept_across_passes``: 46 model calls with
+      the write, 45 without).
+
+    Running it at its trigger is one of the orders production can take, and the same one on every run. Budgets
+    are measured with it; do not remove this without replacing it by another fixed order.
+    """
+    from utils import ai_profile_refresh
+
+    def refresh_at_trigger(executor, refresh, *args, **kwargs):
+        refresh(*args, **kwargs)
+
+    stack.enter_context(patch.object(ai_profile_refresh, 'submit_with_context', refresh_at_trigger))
+
+
 async def run_scenario(
     scenario: Scenario,
     out_dir: Path,
@@ -224,6 +248,7 @@ async def run_scenario(
         ).install(stack)
         barrier = ExecutorBarrier()
         barrier.instrument_product(stack)
+        run_profile_refresh_at_trigger(stack)
         _record_processing_failures(stack, out_dir / 'processing_errors.log')
         tasks = LoopbackTasks(
             clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row), **queue_models(scenario)

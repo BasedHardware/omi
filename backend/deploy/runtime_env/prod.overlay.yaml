@@ -236,9 +236,6 @@ overlay:
         SPEAKER_GROUPING_SHADOW_PERCENT:
           value: '0'
           category: rollout
-        SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
@@ -664,6 +661,7 @@ overlay:
           # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
+          OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -1195,6 +1193,17 @@ overlay:
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
           BATCH_VENDOR_OVERFLOW_PRIORITIES: {value: 'fresh,recent', category: config}
+          # Vendor overflow, step 1 (2026-12-01). A stamped unit moves to a vendor after 10 min of GPU wait
+          # (default 20), and the vendors' fleet-wide in-flight slots rise from the code defaults 16/6 to 64
+          # Modulate and 20 Soniox: the slots sat at their limit for 30 h while ~1.5M ready units waited for
+          # the GPU. Admission here stamps each unit's overflow due time from the enter seconds. The same
+          # seconds are the backlog age at which this service's FRESH-lane upload gate (the priorities line
+          # above) and the legacy capacity fallback read a class saturated; they stop below half. Slots bind
+          # where vendor calls run (backend-integration); here the JSON keeps the health gauges on one limit.
+          # Pinned by tests/unit/test_batch_vendor_route_table_prod.py. Rollback: remove both lines on the
+          # three services (1200 s, 16/6). Kill switch: BATCH_VENDOR_OVERFLOW_ENABLED=false.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -1678,6 +1687,10 @@ overlay:
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
+          # Vendor overflow, step 1 (2026-12-01; see backend-sync). Admission here stamps each unit's overflow
+          # due time from the enter seconds; the JSON keeps the health gauges on the serving slot limit.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -2034,7 +2047,7 @@ overlay:
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
-          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
+          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
@@ -2121,6 +2134,10 @@ overlay:
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
+          # Vendor overflow, step 1 (2026-12-01; see backend-sync). The overflow pump and every vendor call run
+          # here: the pump moves units past the enter seconds, and these are the slot limits that bind.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;
@@ -2389,6 +2406,7 @@ overlay:
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
         env:
           # Keep the pump's existing pins when Integration preserves its serving settings.
+          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}

@@ -1089,6 +1089,10 @@ class Ownership:
         # holding at End. The reach stops at the next row's start. Without the field (the baseline) every
         # row's reach is its own window.
         self._reach: dict[str, Any] = {}
+        # Experiment end_open_conversation: a row written from its End's live words alone
+        # (policy.END_RECORD, v3/end_record.py) has no stored line yet, so its reach starts at its own
+        # start instead of after a last line. Every other row keeps the rule above.
+        self._reach_from: dict[str, Any] = {}
         ended = [row for row in self.rows if isinstance(row.get(CUT_FIELD), datetime)]
         starts = sorted(r['started_at'] for r in self.rows) if ended else []
         for row in ended:
@@ -1097,6 +1101,7 @@ class Ownership:
                 continue
             later = next((s for s in starts if s > row['started_at'] and s >= row['finished_at']), None)
             self._reach[row['id']] = cut if later is None else min(cut, later)
+            self._reach_from[row['id']] = row['started_at'] if row.get(policy.END_RECORD) else row['finished_at']
 
     def owner_of(self, line):
         cached = self._seen.get(id(line))
@@ -1132,7 +1137,7 @@ class Ownership:
                 (
                     r
                     for r in self.rows
-                    if r['id'] in self._reach and r['finished_at'] <= line['start'] < self._reach[r['id']]
+                    if r['id'] in self._reach and self._reach_from[r['id']] <= line['start'] < self._reach[r['id']]
                 ),
                 None,
             )
