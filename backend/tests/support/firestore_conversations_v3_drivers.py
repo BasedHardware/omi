@@ -217,6 +217,7 @@ def entries():
                 'margin': timedelta(minutes=20),
                 'skip_terminal': False,
             },
+            neutrals={'by_window': (False, 'picks which held seeds get this same sibling query; adds no query shape')},
             patchers=(_decode,),
         ),
         DriverEntry(
