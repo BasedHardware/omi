@@ -286,7 +286,8 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         byId.putIfAbsent(row.id, () => OnDeviceProvenance.fromConversation(row));
       }
       _cachedProvenance = byId;
-      _cachedProvenanceRevision = revision;
+      // A read can migrate legacy rows, which is a write: key the cache by the revision after it.
+      _cachedProvenanceRevision = prefs.cachedConversationsRevision;
     }
     return _cachedProvenance![conversationId];
   }
