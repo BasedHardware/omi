@@ -320,7 +320,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final String url;
     if (deviceName == 'Omi DevKit 2') {
       url = 'https://www.omi.me/pages/charging-devkit2';
-    } else if (deviceName == 'Omi') {
+    } else if (DeviceUtils.isDefaultOmiName(deviceName)) {
       url = 'https://www.omi.me/pages/charging-omi';
     } else {
       url = 'https://www.omi.me/pages/charging';
