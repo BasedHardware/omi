@@ -258,8 +258,14 @@ page waits for it up to `policy.TRANSCRIPT_WAIT` (15 minutes) past its deadline,
 can stay pending more than 20 minutes after its first landing. The decision reads one clock the
 pass takes before it reads its recordings, so a file landing while the pass runs is not
 released on the deadline it just moved. On a full pending page the loader's off-page sibling
-query (16 documents a query, 32 documents and 10 seconds a pass, unchanged) is issued for a
-late-landed file through that same wait, so it can run in more passes than under the lock delay.
+query (16 documents a query) is issued for a late-landed file through that same wait, so it can
+run in more passes than under the lock delay. The lookups for stored waits and fresh landings
+keep the pass's 32 documents, 10 seconds and failure flag to themselves, through every bounded
+load attempt and a batch-cap retry. The lookup for a file only the window still holds runs after
+the page's closure checks, in a scope of its own (`SiblingReads.widened`: 16 documents and 3
+seconds a pass, never more documents than the 32 have left); when it fails or runs out the file
+is planned as before, logged `event=v3_settle_siblings outcome=window_unread` and counted as a
+`record_fallback`.
 The loader judges each file by its own capture end and the plan judges the whole stretch, so a
 sibling found only through that wider wait (no stored deadline, past the lock delay after the
 file's landing) defers a stretch only when the whole stretch waits the window; a stretch too

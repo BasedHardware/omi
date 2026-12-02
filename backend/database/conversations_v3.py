@@ -97,7 +97,6 @@ from utils.conversations.v3.outline import (
 )
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import (
-    SIBLING_SECONDS,
     Conflict,
     SiblingReads,
     UnlockedPage,
@@ -908,6 +907,7 @@ def _hold_for_pending_siblings(
     lock_delay,
     margin,
     skip_terminal,
+    by_window=False,
 ):
     """Keep a held device-sync file waiting while a pending sibling of its talk sits off the page.
 
@@ -922,19 +922,24 @@ def _hold_for_pending_siblings(
     parse) marks nothing, so the stretch keeps main's plan; a failure also ends the lookup for the rest of the pass,
     every later load attempt included (``budget.failed``). It only reads capture metadata: it never decodes a
     sibling or adds it to the pass, and it never fails the pass.
+
+    ``by_window`` picks the seeds: main's (False, before the closure, on the pass's allowance, as on main) or the
+    ones only the sync window still holds (True: after the page's closure checks, on ``SiblingReads.widened``, where
+    a lookup that fails or cannot finish is also counted as a fallback).
     """
     if budget.failed:
         return
-    if budget.deadline is None:
-        budget.deadline = time.monotonic() + SIBLING_SECONDS
     try:
-        for by_window, device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+        clusters = [c for c in _held_sync_clusters(recordings, now, silence_gap, lock_delay) if c[0] is by_window]
+        if budget.deadline is None and (clusters or not by_window):
+            budget.deadline = time.monotonic() + budget.seconds
+        for _, device, c_start, c_end, members in clusters:
             left, right = shifted(c_start, -margin), shifted(c_end, margin)
             if left is None or right is None:
                 continue  # a window it cannot place: no lookup, main's plan
-            if (
-                budget.left > 0
-                and _pending_sibling(
+            found = None
+            if budget.left > 0:
+                found = _pending_sibling(
                     coll,
                     recordings,
                     unreadable,
@@ -948,13 +953,15 @@ def _hold_for_pending_siblings(
                     lock_delay=lock_delay,
                     skip_terminal=skip_terminal,
                 )
-                is True
-            ):
+            if found is True:
                 for row in members:
                     row[UNLOADED_PENDING_SIBLING] = SIBLING_BY_WINDOW if by_window else True
+            elif by_window and found is not False:
+                raise TimeoutError('the sync-window sibling allowance is spent')  # counted, then main's plan
     except Exception as error:  # an optional lookup: the pass goes on with main's plan
         budget.failed, budget.left = True, 0
-        logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
+        outcome = 'window_unread' if by_window else 'unread'
+        logger.warning('event=v3_settle_siblings outcome=%s exception_type=%s', outcome, type(error).__name__)
         record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
 
 
@@ -1114,7 +1121,7 @@ def load(
         else:
             pending = list(_oldest_pending(coll, pending_limit + len(quarantined)).stream()) if pending_limit else []
         pending = [doc for doc in pending if doc.id not in quarantined][:pending_limit]
-    recordings, unreadable = {}, {}
+    recordings, unreadable, hold_siblings = {}, {}, None
     for doc in pending:
         row = recording_input(uid, doc, skip_terminal=skip_terminal)
         if row and row.get('_v3_unreadable'):
@@ -1129,18 +1136,20 @@ def load(
         # Only for an owner the builder settles older stretches for (service.reconcile's switches).
         and settle_older_enabled(uid)
     ):
-        _hold_for_pending_siblings(
+        sibling_reads = sibling_reads or SiblingReads()
+        hold_siblings = functools.partial(
+            _hold_for_pending_siblings,
             coll,
-            recordings,
+            dict(recordings),  # the page: the closure's sources are no seeds
             unreadable,
             quarantined=quarantined,
-            budget=sibling_reads or SiblingReads(),
             now=settle_now or datetime.now(timezone.utc),  # the pass's pre-read settlement clock, when it gives one
             silence_gap=silence_gap,
             lock_delay=lock_delay,
             margin=margin,
             skip_terminal=skip_terminal,
         )
+        hold_siblings(budget=sibling_reads)  # main's seeds, on main's allowance
     if recordings and not conversation_id:
         # Pending obligation order is not capture order (late sync can be older).
         latest = max(recordings.values(), key=lambda r: r['started_at'])
@@ -1366,6 +1375,13 @@ def load(
     _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
     attach_finish_predecessors(coll, recordings, existing)
     attach_home_owners(client, coll, existing)
+    if hold_siblings and sibling_reads and not sibling_reads.failed:
+        # Only a page that passed its closure checks looks up the seeds the sync window alone holds, in a scope of its
+        # own: main's lookups keep their reads, their failure flag and their seconds for every later load attempt.
+        started = time.monotonic()
+        hold_siblings(budget=sibling_reads.widened(), by_window=True)
+        if sibling_reads.deadline is not None:
+            sibling_reads.deadline += time.monotonic() - started
     if unlocked_page is not None:
         unlocked_page.remaining = frozenset(
             set(state.get('unlocked_ids') or ()) - existing.keys() - set(ordered_unlocked)

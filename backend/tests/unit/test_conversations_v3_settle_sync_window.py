@@ -33,6 +33,7 @@ from tests.unit.test_conversations_v3_settle_older import (
     cards,
     configure_loader,
     put,
+    recording,
     sibling_query,
     synced,
     talk,
@@ -397,6 +398,148 @@ async def test_a_full_page_keeps_mains_wait_for_a_sibling_of_a_stored_hold(stric
     await full_page_pass(strict, monkeypatch, [*files, newer, sibling], 900)
     assert not cards(strict, 'f1')
     assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == at(800)
+
+
+def retry_rows():
+    """Review round 3: F2 (+121-181 s, landed +7000 s, a stored +7300 s hold) leads pending order, then a claimed
+    source whose claims overflow the closure, then F1 of F2's talk (+0-60 s, landed +7450 s) and a third device's
+    file (+5000-5060 s, landed +7250 s: at +7660 s a seed only under the window), with 39 pending captures of
+    another device inside that file's lookup range."""
+    f2 = recording(
+        'f2', 121, 7000, client_device_id='a', sync_content_revision=1, v3_settle_until=at(7300),
+        v3_pending_since=at(7300),
+    )  # fmt: skip
+    f2['transcript_segments'][0]['text'] *= 3
+    claims = [
+        {'conversation_id': f'previous-{n}', 'start': at(2000), 'end': at(2050)} for n in range(store.DERIVED_LIMIT + 1)
+    ]
+    claimed = recording('claimed', 2000, 7350, client_device_id='b', claims=claims)
+    f1 = recording('f1', 0, 7450, client_device_id='a', sync_content_revision=1)
+    third = recording('third', 5000, 7250, client_device_id='c', sync_content_revision=1, v3_pending_since=at(7500))
+    others = [recording(f'other-{n:02d}', 3900 + n * 60, 7600 + n, client_device_id='b') for n in range(39)]
+    return [f2, claimed, f1, third, *others]
+
+
+def window_lookup(query):
+    """The sibling query of the third device's file: its capture range starts 20 minutes before +5000 s."""
+    return sibling_query(query) and ('started_at', '>=', at(3800)) in query.filters
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('window_query', ['answers', 'fails'])
+async def test_the_window_lookup_leaves_mains_sibling_check_its_allowance_down_the_ladder(
+    strict, monkeypatch, window_query
+):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # The 32- and 8-row loads overflow the claim closure; only F2 is on the 1-row page. On 1a3384cb27 the first
+    # load's window lookup read 30 documents of the pass's 32 (or failed, which ended every lookup of the pass), the
+    # 1-row load could not look for F1, and an F2-only card was published. Main finds F1 there and keeps the hold.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    rows = retry_rows()
+    for row in rows:
+        put(strict, row)
+    stream = MemoryQuery.stream
+    attempts, window_calls = [], []
+
+    def watched(self, **options):
+        if window_lookup(self):
+            window_calls.append(self.cap)
+            if window_query == 'fails':
+                raise ServiceUnavailable('synthetic optional RunQuery interruption')
+        return stream(self, **options)
+
+    def loader(uid, **kwargs):
+        page, reads = kwargs.get('pending_limit', 32), kwargs['sibling_reads']
+        try:
+            result = store.load(uid, **{**kwargs, 'firestore_client': MemoryQuery(as_documents(rows))})
+        except service.Conflict as error:
+            attempts.append((page, str(error), reads.left, reads.failed))
+            raise
+        attempts.append((page, result[0]['f2'].get(outline.UNLOADED_PENDING_SIBLING), reads.left, reads.failed))
+        return result
+
+    monkeypatch.setattr(MemoryQuery, 'stream', watched)
+    assert await reconcile_at(strict, monkeypatch, at(7660), loader=loader) == 'committed'
+    # Main's allowance after each attempt, as on main: 30 / 28 / 12. The widened lookup waits for a page that passed
+    # its closure checks, and the third device's file is not on that one.
+    assert attempts == [(32, 'v3_derived_budget', 30, False), (8, 'v3_derived_budget', 28, False), (1, True, 12, False)]
+    assert window_calls == []
+    assert not [row for row in derived(strict) if 'f2' in row.get('v3_recording_ids', [])]
+    assert strict.rows[path('f2')]['v3_pending'] and policy.SETTLE_UNTIL_FIELD in strict.rows[path('f2')]
+
+
+@pytest.mark.parametrize('fault', ['fails', 'runs_out'])
+def test_a_window_lookup_that_fails_or_runs_out_costs_mains_lookups_nothing(monkeypatch, fault):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+    from utils.conversations.v3 import SIBLING_READS, SIBLING_WINDOW_READS, SiblingReads
+
+    # No closure overflow here, so the 32-row load reaches the window lookup: its query fails, or the 40 captures
+    # in its range outrun its 16 documents. A later attempt of the same pass (a batch-cap retry's 1-row page) must
+    # find main's lookups as main leaves them: reads, failure flag and seconds. F1 is past both pages.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    rows = [row for row in retry_rows() if row['id'] != 'claimed']
+    next(row for row in rows if row['id'] == 'f1')['v3_pending_since'] = at(9000)
+    stream = MemoryQuery.stream
+    clock, window_calls, charged, counted = [1000.0], [], [], []
+
+    def watched(self, **options):
+        if sibling_query(self):
+            charged.append(self.cap)  # a query's whole limit is charged before it is sent
+        if window_lookup(self):
+            window_calls.append(self.cap)
+            clock[0] += 2.0  # the window lookup's seconds are its own
+            if fault == 'fails':
+                raise ServiceUnavailable('synthetic optional RunQuery interruption')
+        return stream(self, **options)
+
+    monkeypatch.setattr(MemoryQuery, 'stream', watched)
+    monkeypatch.setattr(store, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(store, 'record_fallback', lambda **fields: counted.append(fields))
+
+    def ladder(window):
+        monkeypatch.setattr(policy, 'SETTLE_OLDER_SYNC_WINDOW', window)
+        reads, seen = SiblingReads(), []
+        for page in (32, 1):
+            loaded, _, _ = store.load(
+                UID, pending_limit=page, firestore_client=MemoryQuery(as_documents(rows)), sibling_reads=reads,
+                settle_now=at(7660),
+            )  # fmt: skip
+            assert not loaded.get('third', {}).get(outline.UNLOADED_PENDING_SIBLING)
+            seen.append((loaded['f2'].get(outline.UNLOADED_PENDING_SIBLING), reads.left, reads.failed))
+            seen.append(reads.deadline - clock[0])
+            assert sum(charged) <= SIBLING_READS + (0 if page == 32 else SIBLING_WINDOW_READS)
+        charged.clear()
+        return reads, seen
+
+    _, mains = ladder(LOCK)  # the 5-minute wait: the third device's file is no seed, so no window lookup
+    assert mains == [(True, 16, False), 10.0, (True, 0, False), 10.0] and not window_calls
+    reads, seen = ladder(policy.settle_older_wait(timedelta(minutes=10)))
+    assert seen == mains
+    # One lookup, in its own scope and of its own 16 documents: with main's 16, the first load stayed within 32.
+    assert window_calls == [SIBLING_WINDOW_READS]
+    assert reads.window.failed and reads.window.left == 0
+    assert counted == [
+        {'component': 'other', 'from_mode': 'load', 'to_mode': 'none', 'reason': 'other', 'outcome': 'degraded'}
+    ]
+
+
+def test_the_window_lookup_never_reads_past_what_mains_allowance_has_left():
+    from utils.conversations.v3 import SIBLING_READS, SIBLING_WINDOW_READS, SiblingReads
+
+    # A load ladder reads at most the pass's 32 documents in all: the window lookup's own 16, or main's remainder.
+    reads = SiblingReads()
+    assert reads.widened().left == SIBLING_WINDOW_READS == 16 and reads.left == SIBLING_READS == 32
+    reads.left = 5
+    assert reads.widened().left == 5 and reads.left == 5 and not reads.failed
+    reads.widened().left, reads.left = 0, 30
+    assert reads.widened().left == 0
 
 
 @pytest.mark.asyncio
