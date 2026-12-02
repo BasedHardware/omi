@@ -4,28 +4,35 @@
     {
       "file": "001-mobile-ios-free-minutes-row-before-after.png",
       "platform": "mobile-ios",
-      "description": "Home for a free owner at 40%, 50%, 70% of the month's free minutes and at the cap (launch sheet, then Home). Top: main. Bottom: this change. The row shows only at 50% and 70%; the cap behaviour is the same.",
+      "description": "Home for a never-subscribed free owner at 40%, 50%, 70% of the month's free minutes and at the cap (launch sheet, then Home). Top: main. Bottom: this change. The ambient row shows only at 50% and 70%, with the reset day from the server month; the cap behaviour is the same.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "002-mobile-ios-free-minutes-row-dark-xxxl-before-after.png",
       "platform": "mobile-ios",
-      "description": "70% of the free minutes in dark and at the largest text size, main then this change. At the largest size Upgrade sits under the copy and the X stays top right.",
+      "description": "70% of the free minutes in dark and at the largest text size, main then this change. At the largest size Upgrade sits under the copy and the X stays at the top end.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "003-mobile-ios-free-minutes-row-locales.png",
       "platform": "mobile-ios",
-      "description": "This change at 70% in German, Japanese and Arabic.",
+      "description": "This change at 70% in German, Russian, Japanese and Arabic. Upgrade moves under the copy when the sentence would not fit beside it, so no word breaks; Arabic mirrors the row.",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "004-mobile-ios-free-minutes-row-path-paywalls.png",
       "platform": "mobile-ios",
-      "description": "This change: row at 50%, gone after the X, back at 70%, Upgrade opens the existing trial page with the existing prices, Home without the row afterwards, and the existing plans sheet for a past subscriber.",
+      "description": "This change: row at 50%, gone after the X, back at 70%, Upgrade opens the existing trial page, Home without the row afterwards, and no row at 70% for a past subscriber (trial_eligible false).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-free-minutes-row-checkout-return.png",
+      "platform": "mobile-ios",
+      "description": "This change, checkout opened from the row: leaving the checkout page with Back returns to Home with no row and no monthly offer; a checkout that cannot start (stub answers 402) says so and returns to Home with no row.",
       "captured_by": "agent",
       "source": "screencapture"
     }
