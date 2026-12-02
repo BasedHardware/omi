@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.cloud import firestore
 
 from database.batch_pipeline_allowance_migration import RowRateLimiter
+from config.batch_legacy_operator import OPERATOR_FIELD as LEGACY_SWITCH_FIELD
 from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE
 from database.batch_pipeline_store import FirestoreStore
 from scripts.batch_pipeline_allowance_migration import error_report
@@ -143,7 +144,8 @@ def main():
         parser.error('wrong identity for production operation')
     logging.disable(logging.CRITICAL)
     os.environ['OMI_ENV_STAGE'] = args.stage
-    require_enabled()
+    legacy_switch = require_enabled()
+    print(json.dumps({LEGACY_SWITCH_FIELD: legacy_switch, 'mode': 'apply' if args.apply else 'dry_run'}), flush=True)
     store = FirestoreStore(f'batch_pipeline_{args.stage}')
     releaser = Releaser(
         store,

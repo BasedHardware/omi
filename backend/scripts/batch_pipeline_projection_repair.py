@@ -17,6 +17,7 @@ from google.cloud import firestore
 
 from database._client import get_firestore_client
 from database.batch_pipeline_store import FirestoreStore
+from config.batch_legacy_operator import OPERATOR_FIELD as LEGACY_SWITCH_FIELD, operator_switch
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.projection import Projector
 from utils.batch_pipeline.projection_repair import plan_owner, apply_owner
@@ -55,6 +56,10 @@ def main():
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--approve-plan-sha256')
     args = parser.parse_args()
+    # SCA-6157: no runtime manifest here, so the legacy-month switch must be explicit.
+    legacy_switch = operator_switch()
+    if legacy_switch is None:
+        parser.error('BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED must be set explicitly to on or off')
     # Suppress library logs containing identifiers or content; own output is counts only.
     logging.disable(logging.CRITICAL)
     if args.stage == 'prod' or args.enable_silence_read_skip:
@@ -81,6 +86,7 @@ def main():
     plan = plan_owner(store, owner, max_units=args.max_units, lookback_units=args.lookback_units)
     report = {key: value for key, value in plan.items() if key != 'units'}
     report.update(apply=args.apply, planned_units=len(plan['units']))
+    report[LEGACY_SWITCH_FIELD] = legacy_switch
     if args.apply:
         if args.approve_plan_sha256 != plan['plan_sha256']:
             parser.error('fresh dry-run plan approval required')

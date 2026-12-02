@@ -30,6 +30,7 @@ from google.cloud import firestore, storage
 from google.cloud.firestore_v1.base_query import FieldFilter
 from database.batch_pipeline_policy import UnpinnedPolicyRefused
 from database.batch_pipeline_store import FirestoreStore
+from config.batch_legacy_operator import OPERATOR_FIELD as LEGACY_SWITCH_FIELD, operator_switch
 from database.batch_pipeline_terminal_empty import TerminalEmptyStore, intent_snapshot, spent_canary, exhausted, idle
 from config.batch_language_recovery import guarded_exhausted, language_guarded
 from utils.batch_pipeline.artifact_policy import create_artifact_store
@@ -197,6 +198,9 @@ def main():
         '--server-flags-file', help='Serving role env JSON for units with no stored policy; absent refuses them'
     )
     args = parser.parse_args()
+    # SCA-6157: no runtime manifest here, so the legacy-month switch must be explicit.
+    legacy_switch = operator_switch()
+    require(legacy_switch is not None, 'legacy_period_switch_required')
     logging.disable(logging.CRITICAL)
     require(not os.getenv('FIRESTORE_EMULATOR_HOST'), 'cloud_only')
     require(
@@ -256,6 +260,7 @@ def main():
                     'firestore_writes': 0,
                     'paid_stt_calls': 0,
                     'executable_plan': False,
+                    LEGACY_SWITCH_FIELD: legacy_switch,
                 },
                 sort_keys=True,
             )
@@ -312,6 +317,7 @@ def main():
     require(counts['canary_recovery'] <= 1, 'canary_paid_budget')
     digest = plan_digest(uid, cutoff, units, args.attest_pre_provenance_exhaustion, args.canary_paid_epoch)
     output = {
+        LEGACY_SWITCH_FIELD: legacy_switch,
         'operation': OPERATION,
         'mode': 'apply' if args.apply else 'dry_run',
         'owner_count': 1,

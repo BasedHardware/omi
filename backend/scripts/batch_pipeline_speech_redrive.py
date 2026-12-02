@@ -47,6 +47,7 @@ from config.batch_language_recovery import (
     words_repair_eligible,
 )
 from database.batch_pipeline_store import FirestoreStore
+from config.batch_legacy_operator import OPERATOR_FIELD as LEGACY_SWITCH_FIELD, operator_switch
 from database.sync_ledger import batch_ledger_owes_held_units
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.artifacts import ProtectionContext
@@ -384,7 +385,7 @@ def inspect_unit(
     return 'speech' if spans else 'silent'
 
 
-def attestation_dry_run(args, uid, after, cutoff, ids, scope_spec):
+def attestation_dry_run(args, uid, after, cutoff, ids, scope_spec, *, legacy_switch=None):
     """Plan only: no secrets, audio, paid dispatch, or database writes."""
     require(not args.apply, 'attestation_apply_not_supported')
     require(bool(args.zero_vendor_files_proof) and ids is not None, 'recorded_zero_files_proof_required')
@@ -430,6 +431,7 @@ def attestation_dry_run(args, uid, after, cutoff, ids, scope_spec):
         json.dumps(
             {
                 'mode': 'dry_run',
+                LEGACY_SWITCH_FIELD: legacy_switch,
                 'operation': 'attest-refused-before-call-plan-v1',
                 'apply_supported': False,
                 'units': len(units),
@@ -504,6 +506,9 @@ def main():
         '--server-flags-file', help='Serving role env JSON for units with no stored policy; absent refuses them'
     )
     args = parser.parse_args()
+    # SCA-6157: no runtime manifest here, so the legacy-month switch must be explicit.
+    legacy_switch = operator_switch()
+    require(legacy_switch is not None, 'legacy_period_switch_required')
     repair = args.language_guard_repair
     prepared = args.prepared_independent
     ordinary_empty = args.ordinary_empty_independent
@@ -562,7 +567,7 @@ def main():
     ids = scope.unit_ids(args.unit_ids_file)
     scope_spec = scope.scope_body(uid, 'batch_pipeline_prod', after, cutoff, args.silent, ids)
     if args.attest_refused_before_call:
-        attestation_dry_run(args, uid, after, cutoff, ids, scope_spec)
+        attestation_dry_run(args, uid, after, cutoff, ids, scope_spec, legacy_switch=legacy_switch)
         return
     require(not args.apply or bool(args.source_census_sha256), 'source_census_required')
     require(not args.apply or Path(args.cohort_file).is_file(), 'cohort_file_required')
@@ -723,6 +728,7 @@ def main():
         scope.write(cohort_path, manifest)
     output = {
         'mode': 'apply' if args.apply else 'dry_run',
+        LEGACY_SWITCH_FIELD: legacy_switch,
         'operation': (
             ORDINARY_EMPTY_OPERATION
             if ordinary_empty

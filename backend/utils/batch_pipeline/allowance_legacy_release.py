@@ -27,7 +27,8 @@ import threading
 
 from database.batch_pipeline_allowance_hold import OWNERS, STATE, enabled as parking_enabled
 from database.batch_pipeline_allowance_migration import RateLimitStopped, RowRateLimiter
-from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE, capture_period, enabled as legacy_enabled
+from config.batch_legacy_operator import operator_switch
+from database.batch_pipeline_legacy_period import LEGACY_ENQUEUED_BEFORE, capture_period
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.scheduler import Scheduler
 
@@ -145,11 +146,16 @@ class Releaser:
         return report
 
 
-def require_enabled() -> None:
+def require_enabled() -> str:
+    """The resolved legacy switch, which an operator must set explicitly to ``on`` (SCA-6157)."""
+    switch = operator_switch()
+    if switch is None:
+        raise ValueError('legacy period switch must be set explicitly to on or off')
     if not parking_enabled():
         raise ValueError('parking switch is off')
-    if not legacy_enabled():
+    if switch != 'on':
         raise ValueError('legacy period switch is off')
+    return switch
 
 
 # Projection fields the walk needs to pre-filter rows. The transaction rereads the row.
