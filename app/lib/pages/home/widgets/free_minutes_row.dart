@@ -71,7 +71,11 @@ class FreeMinutesWarning {
     final subscription = response.subscription;
     if (subscription.plan != PlanType.basic || subscription.prepaid || response.paymentIssue != null) return null;
     if (!response.trialEligible) return null;
-    if ((response.heldAudio?.count ?? 0) > 0 || (response.processingBacklog?.heldAudioCount ?? 0) > 0) return null;
+    if ((response.heldAudio?.count ?? 0) > 0 ||
+        (response.processingBacklog?.heldAudioCount ?? 0) > 0 ||
+        response.cloudHeldAudio != null) {
+      return null;
+    }
     final allowance = response.transcriptionAllowance;
     final limit = response.transcriptionSecondsLimit;
     final remaining = allowance?.remainingSeconds;

@@ -341,6 +341,10 @@ void main() {
     test('nothing once a recording is held', () {
       const held = HeldAudioSummary(seconds: 600, resetAt: 0, retainLive: false, count: 1);
       expect(_warning(_response(percent: 70, held: held)), isNull);
+      // Recordings waiting in the cloud have their own offer in Activity.
+      const waiting = CloudHeldAudio(count: 2, seconds: 900);
+      expect(_warning(_response(percent: 70).withCloudHeldAudio(waiting)), isNull);
+      expect(_warning(_response(percent: 70).withCloudHeldAudio(null)), isNotNull);
     });
   });
 
