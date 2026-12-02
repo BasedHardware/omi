@@ -433,7 +433,8 @@ own client-side filtering is not modelled.
 
 **CI.** The advisory job "Pipeline Lab Scenarios" (`.github/workflows/backend-hermetic-e2e.yml`) runs every
 committed scenario with `--jobs 4 --repeat 2 --stt replay` on merge-queue, nightly reusable, scheduled and
-manual runs; it skips pull requests because it is not part of the merge gate,
+manual runs; PR #27100 separately removes the current main-push trigger. It skips pull requests because it is not
+part of the merge gate,
 writes the summary to the job page and uploads the run directory (artifact `pipeline-lab-scenarios`):
 download it and run `view` on it. It fails closed: it skips the scenarios only when the hermetic scope job
 succeeded and answered exactly "no backend change" (the job then says "not run", with a notice); a failed or
