@@ -517,6 +517,11 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     final wasConnecting = connectingToDeviceId == device.id;
     isClicked = false;
     connectingToDeviceId = null;
+    // Stopped in its final settle: the link is about to drop, so the page must not stay "connected".
+    if (isConnected && deviceId == device.id) {
+      isConnected = false;
+      deviceProvider?.setIsConnected(false);
+    }
     if (!_isDisposed) notifyListeners();
     _logConnectStep(device.id, 'stopped', error: wasConnecting ? null : 'not_connecting');
     await ServiceManager.instance().device.disconnectDevice(device.id);

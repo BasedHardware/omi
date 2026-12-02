@@ -138,6 +138,9 @@ class AccessoryPairingFlow extends ChangeNotifier {
   /// forever (seen 2026-12-02: the pendant's light went blue, the row never left "Connecting…").
   final Duration connectTimeout;
 
+  /// How long a connect past [connectTimeout] waits for its stop before the row says it failed.
+  static const stopWait = Duration(seconds: 3);
+
   AccessoryPairingPhase _phase = AccessoryPairingPhase.idle;
   AccessoryPairingFailure? _failure;
   BtDevice? _device;
@@ -367,8 +370,8 @@ class AccessoryPairingFlow extends ChangeNotifier {
     try {
       // A fresh Future<bool>: a connect typed narrower at runtime (Future<Never> from a throwing
       // closure) would make onTimeout's `false` a type error.
-      Future<bool> attempt() async => await _connect(device);
-      connected = await attempt().timeout(connectTimeout, onTimeout: () {
+      Future<bool> connecting() async => await _connect(device);
+      connected = await connecting().timeout(connectTimeout, onTimeout: () {
         timedOut = true;
         return false;
       });
@@ -382,8 +385,9 @@ class AccessoryPairingFlow extends ChangeNotifier {
       // Stop the attempt still running underneath, so it cannot connect this device later or keep
       // the next one waiting. A device set up before keeps its setup; a fresh pick is given back
       // below ([_forget] via the skip list and [pairNew]/[dispose]).
+      // Bounded too: the row must not outlast its own deadline waiting on a native teardown.
       try {
-        await _stop?.call(device);
+        await _stop?.call(device).timeout(stopWait, onTimeout: () {});
       } catch (_) {
         // Best effort: the attempt's result is already ignored.
       }
