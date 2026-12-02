@@ -53,6 +53,7 @@ class FakeApi:
         self.records = records or {}
         self.raw_records = raw_records or {}  # id -> the record as GitHub returned it, unpatched
         self.unfiltered_total = unfiltered_total or {}
+        self.after_page = None  # called with the listing params after each run-listing page is cut
         self.calls = []
 
     def __call__(self, path, params):
@@ -83,7 +84,10 @@ class FakeApi:
                 matched = [r for r in self.runs if r['path'] == workflow]
                 total = self.unfiltered_total.get(workflow.rsplit('/', 1)[-1], len(matched))
             size, page = params['per_page'], params['page']
-            return {'total_count': total, 'workflow_runs': matched[(page - 1) * size : page * size]}
+            response = {'total_count': total, 'workflow_runs': matched[(page - 1) * size : page * size]}
+            if self.after_page is not None:
+                self.after_page(params)
+            return response
         if path.endswith('/pending_deployments'):
             return [{'environment': {'name': env}} for env in self.pending.get(int(path.split('/')[-2]), [])]
         if path.startswith('/repos/BasedHardware/omi/actions/runs/'):
@@ -346,4 +350,57 @@ def test_a_history_longer_than_the_page_cap_is_unknown():
     runs = [_run(i, 'gcp_backend.yml', event='push', status='completed') for i in range(3)]
     api = FakeApi(runs, unfiltered_total={'gcp_backend.yml': lock.RUN_PAGE_SIZE * (lock.MAX_HISTORY_PAGES + 1)})
     with pytest.raises(lock.LockReadError, match='gcp_backend.yml history'):
+        lock.read_status(api)
+
+
+# SCA-6331 FIX-FIRST at 3184466c: the listing is page-number paginated, so a run created during the
+# read shifts every later page by one row.
+def _two_pages(workflow, status, event):
+    return [_run(1000 + i, workflow, status=status, event=event) for i in range(199)]
+
+
+def test_a_run_created_during_the_history_read_is_unknown():
+    """Page 2 repeats page 1's last row and the oldest active run falls off the last page, while the
+    row count still matches page 1's total."""
+    old = _run(7, 'gcp_backend_listen_helm.yml', status='waiting', created='2026-11-19T06:00:00Z')
+    api = FakeApi(_two_pages('gcp_backend_listen_helm.yml', 'completed', 'push') + [old], unlisted={7})
+    api.pending = {7: ['prod']}
+
+    def arrive(params):
+        if 'status' not in params and params['page'] == 1:
+            api.runs.insert(0, _run(5000, 'gcp_backend_listen_helm.yml', status='completed', event='push'))
+
+    api.after_page = arrive
+    with pytest.raises(lock.LockReadError, match='gcp_backend_listen_helm.yml unfiltered: page totals changed'):
+        lock.read_status(api)
+
+
+def test_a_repeated_row_with_steady_totals_is_unknown():
+    """The same shift behind a total_count that does not move: no row may appear on two pages."""
+    old = _run(7, 'gcp_backend_listen_helm.yml', status='waiting', created='2026-11-19T06:00:00Z')
+    api = FakeApi(
+        _two_pages('gcp_backend_listen_helm.yml', 'completed', 'push') + [old],
+        unlisted={7},
+        unfiltered_total={'gcp_backend_listen_helm.yml': 200},
+    )
+    api.pending = {7: ['prod']}
+
+    def arrive(params):
+        if 'status' not in params and params['page'] == 1:
+            api.runs.insert(0, _run(5000, 'gcp_backend_listen_helm.yml', status='completed', event='push'))
+
+    api.after_page = arrive
+    with pytest.raises(lock.LockReadError, match='gcp_backend_listen_helm.yml unfiltered: a run appears on two pages'):
+        lock.read_status(api)
+
+
+def test_a_run_created_during_a_status_listing_read_is_unknown():
+    api = FakeApi(_two_pages('gcp_backend.yml', 'in_progress', 'push'))
+
+    def arrive(params):
+        if params.get('status') == 'in_progress' and params['page'] == 1:
+            api.runs.insert(0, _run(5000, 'gcp_backend.yml', status='in_progress', event='push'))
+
+    api.after_page = arrive
+    with pytest.raises(lock.LockReadError, match='gcp_backend.yml in_progress: page totals changed'):
         lock.read_status(api)

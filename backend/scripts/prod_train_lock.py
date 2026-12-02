@@ -159,18 +159,30 @@ def _registered_workflows(api: Api) -> dict[str, int]:
     return out
 
 
-def _pages(api: Api, path: str, params: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]], int]:
-    """Every record of one workflow-run listing, all pages, with the listing's own total_count."""
+def _pages(api: Api, path: str, workflow: str, params: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]], int]:
+    """Every record of one workflow-run listing, all pages, with the listing's own total_count.
+
+    The listing is numbered by page, so a run created or removed during the read shifts every later
+    page. A total_count that changes between pages fails the read (review SCA-6331, FIX-FIRST).
+    """
     out: list[Mapping[str, Any]] = []
-    total = 0
+    total: int | None = None
     for page in range(1, MAX_RUN_PAGES + 1):
         payload = api(path, {'per_page': RUN_PAGE_SIZE, 'page': page, **params}) or {}
         batch = payload.get('workflow_runs') or []
-        total = int(payload.get('total_count', len(out) + len(batch)))
+        seen = int(payload.get('total_count', len(out) + len(batch)))
+        if total is None:
+            total = seen
+        _steady(workflow, str(params.get('status', 'unfiltered')), total, seen)
         out.extend(batch)
         if len(batch) < RUN_PAGE_SIZE or len(out) >= total:
             break
-    return out, total
+    return out, total or 0
+
+
+def _steady(workflow: str, listing: str, first: int, seen: int) -> None:
+    if seen != first:
+        raise LockReadError(f'{workflow} {listing}: page totals changed during the read ({first}, then {seen})')
 
 
 def _page(api: Api, path: str, page: int) -> tuple[list[Mapping[str, Any]], int]:
@@ -186,6 +198,10 @@ def _all_runs(api: Api, path: str, workflow: str) -> list[Mapping[str, Any]]:
     status index drops such a run and its count, this listing is the only read that still has it
     (review SCA-6331 P1). A history that reaches the page cap before its own total_count fails the
     read. Pages after the first are read concurrently: the busiest workflow is about 1,500 runs.
+
+    The pages must describe one unchanged listing: the same total_count on every page, and no run on
+    two pages. A run created during the read would shift the later pages, repeat a row and push the
+    oldest run off the last page while the row count still matches (review SCA-6331, FIX-FIRST).
     """
     out, total = _page(api, path, 1)
     if len(out) >= total:
@@ -194,9 +210,12 @@ def _all_runs(api: Api, path: str, workflow: str) -> list[Mapping[str, Any]]:
     if last > MAX_HISTORY_PAGES:
         raise LockReadError(f'{workflow} history: {total} runs exceed {MAX_HISTORY_PAGES} pages')
     with ThreadPoolExecutor(max_workers=HISTORY_READERS) as readers:
-        pages = readers.map(lambda page: _page(api, path, page)[0], range(2, last + 1))
-        for batch in pages:
+        for batch, seen in readers.map(lambda page: _page(api, path, page), range(2, last + 1)):
+            _steady(workflow, 'unfiltered', total, seen)
             out.extend(batch)
+    ids = [int(run['id']) for run in out]
+    if len(set(ids)) != len(ids):
+        raise LockReadError(f'{workflow} unfiltered: a run appears on two pages')
     if len(out) < total:
         raise LockReadError(f'{workflow} unfiltered: read {len(out)} of {total} runs')
     return out
@@ -222,7 +241,7 @@ def _active_runs(api: Api, workflow_id: int, workflow: str) -> list[Mapping[str,
     short: tuple[str, int, int] | None = None  # first state whose listing ended short of its count
     counted = 0
     for state in ACTIVE_RUN_STATES:
-        runs, total = _pages(api, path, {'status': state})
+        runs, total = _pages(api, path, workflow, {'status': state})
         listed.update({int(run['id']): run for run in runs})
         counted += total
         if len(runs) < total and short is None:
