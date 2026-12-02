@@ -1252,12 +1252,10 @@ def _reprocess_conversation_after_update(
     silent_redrive = is_silent_redrive(conversation_data)
     was_discarded = conversation.discarded
     prior_decision = conversation_data.get('relevance_decision')
-    # process_conversation persists relevance_decision.trigger == 'sync_update'.
-    # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
-    # this function; that stored trigger is the already-processed signal.
+    # A later WAL segment sees the persisted 'sync_update' and detects prior processing.
+    # Intake only writes 'sync_intake' or leaves the trigger unset.
     already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
-    # Visible rows must not accept again. A prior discard is not a visible
-    # finalization, so discarded -> visible still accepts once.
+    # A visible row already accepted, but a discarded row can still accept when it becomes visible.
     already_visible_finalized = already_sync_processed and not was_discarded
     started = time.monotonic()
     try:
@@ -1271,8 +1269,7 @@ def _reprocess_conversation_after_update(
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
-                # Deserialize drops relevance_decision. The raw row still has it:
-                # sync_update means a previous enrichment, sync_intake or absence does not.
+                # Only the raw row retains the relevance decision needed to distinguish sync_update from intake.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
             )
     except (NotesHandbackUnavailable, ConversationEffectFenced, FinalizationOwnedElsewhere) as error:
