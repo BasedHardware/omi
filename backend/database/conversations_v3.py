@@ -972,7 +972,7 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         stored = instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None
         if stored or (late and due is not None and now < due):
             # ``by_window``: no stored wait and past main's lock delay after its landing, so a seed by the window alone.
-            by_window = not stored and now >= due - policy.settle_older_wait(lock_delay) + lock_delay
+            by_window = bool(not stored and due and now >= due - policy.settle_older_wait(lock_delay) + lock_delay)
             seeds.append((by_window, device, start, end, row))
     clusters = []
     for by_window, device, start, end, row in sorted(seeds, key=lambda seed: (*seed[:3], seed[4]['id'])):
