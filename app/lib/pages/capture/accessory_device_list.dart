@@ -20,9 +20,10 @@ String accessoryDeviceLabel(BtDevice device) => '${device.name} · ${accessorySh
 /// The rows of [AccessoryPairingFlow.choices]. A row says whether its device is near the phone, marks
 /// the app's current device, and shows the connect in progress, a slow connect or its failure on the
 /// device it is about; it is the screen's only progress indicator for a listed device. Several
-/// identical "Omi" rows are told apart by the end of their identifier. Devices not near the phone are
-/// folded under one "Not nearby" row so the ones in reach (and Pair a New Device under the list) stay
-/// in view. The trailing menu removes a device (an old pendant) from the app.
+/// identical "Omi" rows are told apart by the end of their identifier. Each row is a separate card.
+/// Devices not near the phone are folded under one "Not nearby" row so the ones in reach (and Pair a
+/// New Device under the list) stay in view. The trailing menu removes a device (an old pendant) from
+/// the app.
 class AccessoryDeviceList extends StatefulWidget {
   const AccessoryDeviceList({super.key, required this.flow});
 
@@ -45,11 +46,21 @@ class _AccessoryDeviceListState extends State<AccessoryDeviceList> {
     final away = flow.choices.where(far).toList();
     // Nothing in reach: fold nothing, or the list would be one closed row.
     final fold = near.isNotEmpty && away.isNotEmpty;
-    return OmiSettingsGroup(
-      header: l10n.pairingYourDevices,
-      headerSubtitle: l10n.pairingYourDevicesHint,
+    // Each device is its own card with space between, as the Bluetooth-era scan list drew them, so
+    // the list reads as devices to pick from rather than a settings table.
+    Widget card(AccessoryChoice choice) => Padding(
+          padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+          child: ClipRRect(
+            borderRadius: OmiRadius.lgAll,
+            child: Material(color: OmiColors.surface1, child: _AccessoryDeviceRow(flow: flow, choice: choice)),
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        for (final choice in fold ? near : flow.choices) _AccessoryDeviceRow(flow: flow, choice: choice),
+        OmiSectionHeader(l10n.pairingYourDevices, subtitle: l10n.pairingYourDevicesHint),
+        for (final choice in fold ? near : flow.choices) card(choice),
         if (fold)
           OmiSettingsRow(
             key: const Key('accessory_device_not_nearby_toggle'),
@@ -58,7 +69,7 @@ class _AccessoryDeviceListState extends State<AccessoryDeviceList> {
             onTap: () => setState(() => _showFar = !_showFar),
           ),
         if (fold && _showFar)
-          for (final choice in away) _AccessoryDeviceRow(flow: flow, choice: choice),
+          for (final choice in away) card(choice),
       ],
     );
   }
