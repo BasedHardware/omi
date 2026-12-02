@@ -1,8 +1,10 @@
 """Omi flag store: evaluation, snapshot refresh/fallback, /v1/flags, proactivity_v2 source switch, CLI rules."""
 
+import hashlib
 import json
 import subprocess
 import sys
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -249,17 +251,75 @@ def test_client_flags_endpoint_filters_by_surface(store):
         pytest.param(('android',), False, id='android'),
     ],
 )
-def test_client_flags_endpoint_requires_one_exact_platform(store, platform_headers, enabled):
-    store.docs = {'ios-only': {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile'], 'platforms': ['ios']}}
+def test_client_flags_endpoint_requires_one_exact_platform(store, monkeypatch, platform_headers, enabled):
+    monkeypatch.setenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD', '1665')
+    ios_rule = {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile'], 'platforms': ['ios']}
+    store.docs = {'ios-only': ios_rule, 'mobile-batch-upload-hold': ios_rule}
     app = FastAPI()
     app.include_router(flags_router.router)
     app.dependency_overrides[get_current_user_uid] = lambda: 'u'
     headers = [('X-App-Platform', value) for value in platform_headers]
+    headers.append(('X-App-Build', '1665'))
     response = TestClient(app).get('/v1/flags', params={'surface': 'mobile'}, headers=headers)
     assert response.status_code == 200
     assert response.json() == {
         'version': 1,
-        'flags': [{'key': 'ios-only', 'enabled': enabled, 'variant': None, 'payload_json': None}],
+        'flags': [
+            {'key': 'ios-only', 'enabled': enabled, 'variant': None, 'payload_json': None},
+            {'key': 'mobile-batch-upload-hold', 'enabled': enabled, 'variant': None, 'payload_json': None},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    'uid,build_headers,floor,enabled',
+    [
+        pytest.param('uid-43', ('1664',), '1665', False, id='in-bucket-below-floor'),
+        pytest.param('uid-43', ('1665',), '1665', True, id='same-uid-at-floor'),
+        pytest.param('uid-43', ('1666',), '1665', True, id='same-uid-above-floor'),
+        pytest.param('uid-0', ('1665',), '1665', False, id='out-of-bucket-at-floor'),
+        pytest.param('uid-1', ('1664',), '1665', False, id='allowlisted-below-floor'),
+        pytest.param('uid-1', ('1665',), '1665', True, id='allowlisted-at-floor'),
+        pytest.param('uid-43', (), '1665', False, id='missing-header'),
+        pytest.param('uid-43', ('1665', '1665'), '1665', False, id='duplicate-header'),
+        pytest.param('uid-43', ('1665,1665',), '1665', False, id='coalesced-duplicate-header'),
+        pytest.param('uid-43', ('1665.0',), '1665', False, id='malformed-header'),
+        pytest.param('uid-43', ('1665',), '0', False, id='production-placeholder'),
+        pytest.param('uid-43', ('1665',), None, False, id='unset-floor'),
+        pytest.param('uid-43', ('1665',), 'invalid', False, id='invalid-floor'),
+    ],
+)
+def test_client_flags_endpoint_gates_ios_batch_hold_builds(store, monkeypatch, uid, build_headers, floor, enabled):
+    if floor is None:
+        monkeypatch.delenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD', raising=False)
+    else:
+        monkeypatch.setenv('MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD', floor)
+    key = 'mobile-batch-upload-hold'
+    store.docs = {
+        key: {
+            'active': True,
+            'rollout_percentage': 5,
+            'surfaces': ['mobile'],
+            'platforms': ['ios'],
+            'allow_uids': ['uid-1'],
+        },
+        'unrelated': {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile'], 'platforms': ['ios']},
+    }
+    # Fixed accounts on each side of the existing 5% PostHog bucket.
+    assert posthog_hash(key, 'uid-43') < 0.05 <= posthog_hash(key, 'uid-0')
+    assert posthog_hash(key, 'uid-1') >= 0.05
+    app = FastAPI()
+    app.include_router(flags_router.router)
+    app.dependency_overrides[get_current_user_uid] = lambda: uid
+    headers = [('X-App-Platform', 'ios'), *(('X-App-Build', value) for value in build_headers)]
+    response = TestClient(app).get('/v1/flags', params={'surface': 'mobile'}, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        'version': 1,
+        'flags': [
+            {'key': key, 'enabled': enabled, 'variant': None, 'payload_json': None},
+            {'key': 'unrelated', 'enabled': True, 'variant': None, 'payload_json': None},
+        ],
     }
 
 
@@ -863,3 +923,163 @@ def test_cli_write_on_a_stale_snapshot_aborts_without_writing(monkeypatch, capsy
     assert cli.main([*command, '--reason', 'r', '--yes']) != 0
     assert seen['expected'] is rule
     assert 'rule changed since it was read; nothing written' in capsys.readouterr().err
+
+
+@pytest.fixture
+def dry_run_store(monkeypatch):
+    key = 'mobile-batch-upload-hold'
+    before = {
+        'key': key,
+        'active': True,
+        'rollout_percentage': 5.0,
+        'variant': None,
+        'payload': None,
+        'allow_uids': [],
+        'deny_uids': [],
+        'surfaces': ['mobile'],
+        'platforms': ['ios'],
+        'version': 6,
+        'updated_at': datetime(2026, 11, 29, 12, tzinfo=timezone.utc),
+        'updated_by': 'release',
+    }
+    now = datetime(2026, 11, 29, 13, tzinfo=timezone.utc)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+    monkeypatch.setattr(cli.store, 'datetime', clock)
+    monkeypatch.setenv('OMI_FLAGS_ACTOR', 'operator')
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_PROJECT', '')
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_DATABASE', '')
+    monkeypatch.setattr(cli, 'load_registry', lambda: {key: {**MOBILE_ENTRY, 'key': key}})
+
+    def deny(*_args, **_kwargs):
+        pytest.fail('dry-run reached a prompt or write')
+
+    monkeypatch.setattr('builtins.input', deny)
+    monkeypatch.setattr(cli.store, 'write_rule', deny)
+    monkeypatch.setattr(cli.store, 'publish_redis_version', deny)
+    monkeypatch.setattr(cli, '_posthog_request', deny)
+    client = Mock()
+    client.transaction.side_effect = deny
+    client.batch.side_effect = deny
+    refs = {
+        path: Mock(path=path, set=Mock(side_effect=deny), delete=Mock(side_effect=deny))
+        for path in (f'omi_flags/{key}', 'omi_flags_meta/state', 'omi_flags_audit/generated-audit-id')
+    }
+    flag_ref = refs[f'omi_flags/{key}']
+    flag_ref.get.return_value = _Doc(id=key, exists=True, data=before)
+    meta_ref = refs['omi_flags_meta/state']
+    meta_ref.get.return_value = _Doc(exists=True, data={'version': 9})
+    flags = SimpleNamespace(
+        stream=Mock(return_value=[flag_ref.get.return_value]), document=lambda name: refs[f'omi_flags/{name}']
+    )
+    collections = {
+        'omi_flags': flags,
+        'omi_flags_meta': SimpleNamespace(document=lambda name: refs[f'omi_flags_meta/{name}']),
+        'omi_flags_audit': SimpleNamespace(document=lambda: refs['omi_flags_audit/generated-audit-id']),
+    }
+    client.collection.side_effect = collections.__getitem__
+    client_for = Mock(return_value=client)
+    monkeypatch.setattr(cli.store, '_client_for', client_for)
+    return SimpleNamespace(
+        key=key,
+        before=before,
+        now=now,
+        client=client,
+        client_for=client_for,
+        meta_ref=meta_ref,
+        flag_ref=flag_ref,
+        args=[
+            '--project',
+            'based-hardware',
+            '--database',
+            'omi-flags',
+            'set',
+            key,
+            '--reason',
+            'rollback',
+            '--dry-run',
+        ],
+    )
+
+
+@pytest.mark.parametrize('yes', [[], ['--yes']])
+def test_set_dry_run_receipt_for_ios_rollback(dry_run_store, monkeypatch, capsys, yes):
+    fake = dry_run_store
+    preflight = Mock(side_effect=AssertionError('rollback must not read live preflight evidence'))
+    monkeypatch.setattr(cli.live_preflight, 'require', preflight)
+    assert cli.main([*fake.args, '--rollout', '0', *yes]) == 0
+    captured = capsys.readouterr()
+    prefix = 'projects/based-hardware/databases/omi-flags/documents'
+    flag_path = f'{prefix}/omi_flags/{fake.key}'
+    before = {**fake.before, 'updated_at': str(fake.before['updated_at'])}
+    after = {**before, 'rollout_percentage': 0.0, 'version': 10, 'updated_at': str(fake.now), 'updated_by': 'operator'}
+    writes = [
+        {'operation': 'set', 'document_path': flag_path, 'fields': after},
+        {
+            'operation': 'set',
+            'document_path': f'{prefix}/omi_flags_meta/state',
+            'fields': {'version': 10, 'updated_at': str(fake.now)},
+        },
+        {
+            'operation': 'set',
+            'document_path': f'{prefix}/omi_flags_audit/generated-audit-id',
+            'fields': {
+                'key': fake.key,
+                'version': 10,
+                'actor': 'operator',
+                'reason': 'rollback',
+                'at': str(fake.now),
+                'before': before,
+                'after': after,
+            },
+        },
+    ]
+    assert json.loads(captured.out) == {
+        'dry_run': True,
+        'project': 'based-hardware',
+        'database': 'omi-flags',
+        'document_path': flag_path,
+        'before': before,
+        'after': after,
+        'previous_version': 9,
+        'version': 10,
+        'writes': writes,
+        'writes_sha256': hashlib.sha256(json.dumps(writes, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
+    }
+    assert captured.err == ''
+    preflight.assert_not_called()
+    fake.client_for.assert_called_once_with('based-hardware', 'omi-flags')
+    fake.client.transaction.assert_not_called()
+    fake.flag_ref.get.assert_called_once_with(timeout=cli.store.READ_TIMEOUT_SECONDS)
+
+
+def test_set_dry_run_refuses_inconsistent_version_reads(dry_run_store, capsys):
+    fake = dry_run_store
+    fake.meta_ref.get.side_effect = [_Doc(exists=True, data={'version': v}) for v in (9, 9, 10)]
+    assert cli.main([*fake.args, '--rollout', '0']) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ''
+    assert 'flag state changed while planning' in captured.err
+    fake.client.transaction.assert_not_called()
+
+
+def test_set_dry_run_widening_and_mirror_keep_stdout_json(dry_run_store, monkeypatch, capsys):
+    fake = dry_run_store
+    fake.before['platforms'] = []
+    preflight = Mock(side_effect=lambda *_: print('RAMP_PREFLIGHT PASS'))
+    monkeypatch.setattr(cli.live_preflight, 'require', preflight)
+    rows = Mock(return_value={fake.key: {'id': 42, 'filters': {'groups': [{'rollout_percentage': 5}]}}})
+    monkeypatch.setattr(cli, 'posthog_rows', rows)
+    assert cli.main([*fake.args, '--rollout', '10', '--mirror-posthog']) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)['posthog_patch'] == {
+        'path': 'feature_flags/42/',
+        'body': {
+            'active': True,
+            'filters': {'groups': [{'properties': [], 'rollout_percentage': 10.0}], 'payloads': {}},
+        },
+    }
+    assert captured.err == 'RAMP_PREFLIGHT PASS\n'
+    preflight.assert_called_once_with(fake.key, 10.0, None)
+    rows.assert_called_once_with()
+    fake.client.transaction.assert_not_called()

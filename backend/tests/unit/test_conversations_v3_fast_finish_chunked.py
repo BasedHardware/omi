@@ -24,7 +24,7 @@ from database import conversations_v3
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline import live
 from utils.conversations.v3 import fast_finish
-from utils.executors import get_fast_finish_chunk_executor
+from utils.executors import FAST_FINISH_CHUNK_WORKERS, MonitoredThreadPoolExecutor, get_fast_finish_chunk_executor
 from utils.stt import language_gate, pre_recorded, prerecorded_deadline
 
 UID = 'owner-uid-0000000000000000000'
@@ -229,9 +229,9 @@ def test_twenty_minutes_is_five_chunks_and_still_a_short_pass():
     assert len(fast_finish.chunk_plan(1200 * RATE)) == 5
     unit, _ = recording(1194)
     assert fast_finish.pass_class([unit]) == 'short' and fast_finish.screen(UID, [unit]) is None
-    # The deadline cap: nine chunks reach about 44.6 minutes.
-    assert len(fast_finish.chunk_plan(2676 * RATE)) == 9
-    assert len(fast_finish.chunk_plan(2680 * RATE)) == 10
+    # The deadline cap: 36 chunks reach about 2 h 58 min.
+    assert len(fast_finish.chunk_plan(10695 * RATE)) == fast_finish.LONG_MAX_CHUNKS == 36
+    assert len(fast_finish.chunk_plan(10700 * RATE)) == 37
 
 
 def test_a_silence_near_the_even_length_is_the_preferred_cut():
@@ -369,6 +369,29 @@ def test_a_thirty_minute_finish_that_was_too_long_is_written_whole_once_and_in_o
     assert all(segment['speaker_id'] is None for segment in segments)
 
 
+def test_a_two_hour_finish_is_written_whole_once_and_in_order(monkeypatch):
+    # 25 chunks: refused as too long while a long pass was capped at nine. Production's daily cap
+    # is far above one recording; the code default (7200 s) is exactly this one.
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS', '20000')
+    unit, read = recording(7200)
+    provider = Provider(sleep=0.01)
+    order = []
+    outcome, segments = run([unit], read, provider, cut=lambda: order.append('cut'))
+    assert outcome == 'written' and order == ['cut']
+    assert heard(segments) == list(range(1, 7201))
+    assert provider.calls == 25 and provider.peak <= fast_finish.LONG_PASS_WINDOW
+
+
+def test_an_eighty_four_minute_finish_in_two_units_is_written_whole():
+    # A recording split at the hour: 60 and 24 minutes, 13 and 5 chunks.
+    first, read_first = recording(3600)
+    second, read_second = recording(1440, offset=3600)
+    provider = Provider(sleep=0.01)
+    outcome, segments = run([first, second], merged_reader(read_first, read_second), provider)
+    assert outcome == 'written' and heard(segments) == list(range(1, 5041))
+    assert provider.calls == 18 and provider.peak <= fast_finish.LONG_PASS_WINDOW
+
+
 def test_a_long_finish_cut_at_its_silences_is_written_whole_once_and_in_order():
     gaps = [(230, 233), (470, 474), (700, 702), (950, 955), (1190, 1192)]
     unit, read = recording(1400, gaps=gaps)
@@ -383,7 +406,7 @@ def test_a_long_finish_cut_at_its_silences_is_written_whole_once_and_in_order():
 
 
 def test_more_chunks_than_fit_the_deadline_are_refused_before_any_spend():
-    unit, _ = recording(2700)  # ten chunks
+    unit, _ = recording(10800)  # 37 chunks
     never = lambda *args: pytest.fail('must not read audio, fund or transcribe')
     assert run([unit], never, never, write=never, authorize=never)[0] == 'too_long'
     many = [(START.timestamp(), 1.0, [])] * (fast_finish.MAX_UNITS + 1)
@@ -475,18 +498,18 @@ def test_a_short_pass_sends_its_whole_window_at_once():
 
 
 def test_a_long_pass_keeps_at_most_its_smaller_window_in_flight():
-    unit, read = recording(1800)
+    unit, read = recording(4000)  # 14 chunks: more than one long window
     release = threading.Event()
     provider = Provider(hold=_gate(fast_finish.LONG_PASS_WINDOW + 1, release), sleep=0.01)
     outcome, segments = run([unit], read, provider)
-    assert outcome == 'written' and heard(segments) == list(range(1, 1801))
+    assert outcome == 'written' and heard(segments) == list(range(1, 4001))
     assert provider.peak == fast_finish.LONG_PASS_WINDOW and fast_finish.pass_class([unit]) == 'long'
     # The pool keeps workers free for short Finishes beside a long pass.
-    assert get_fast_finish_chunk_executor()._max_workers - fast_finish.LONG_PASS_WINDOW >= 3
+    assert get_fast_finish_chunk_executor()._max_workers - fast_finish.LONG_PASS_WINDOW >= fast_finish.PASS_CHUNK_WINDOW
 
 
 def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
-    long_unit, long_read = recording(2600, offset=0)
+    long_unit, long_read = recording(4000, offset=0)
     short_unit, short_read = recording(200, offset=5000)
     blocked, release = threading.Event(), threading.Event()
 
@@ -511,16 +534,32 @@ def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
     assert results == {'long': 'written'}
 
 
+def test_split_pool_preserves_a_full_short_window_and_limits_long_rounds(monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('OMI_BACKEND_SYNC_WORKERS', '2')
+    monkeypatch.setenv('OMI_SYNC_WORKER_DIRECTORY', '/tmp/worker')
+    with MonitoredThreadPoolExecutor('test_fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS) as pool:
+        monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: pool)
+        long_unit, read = recording(2400)
+        release = threading.Event()
+        provider = Provider(hold=_gate(4, release))
+        assert run([long_unit], read, provider)[0] == 'written'
+        assert provider.peak == 4
+        assert pool._max_workers - provider.peak == fast_finish.PASS_CHUNK_WINDOW
+        oversized, _ = recording(4000)
+        assert fast_finish.screen(UID, [oversized]) == 'too_long'
+
+
 def test_two_long_passes_share_the_process_chunk_pool(monkeypatch):
-    # Room under the daily cap for both reservations (2 x 3666 s).
-    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS', '8000')
+    # Room under the daily cap for both reservations.
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS', '20000')
     workers = get_fast_finish_chunk_executor()._max_workers
     release = threading.Event()
     provider = Provider(hold=_gate(workers, release), sleep=0.01)
     results = []
 
     def one(offset):
-        unit, read = recording(1800, offset=offset)
+        unit, read = recording(4000, offset=offset)
         results.append(run([unit], read, provider)[0])
 
     threads = [threading.Thread(target=one, args=(offset,)) for offset in (0, 5000)]
@@ -529,8 +568,127 @@ def test_two_long_passes_share_the_process_chunk_pool(monkeypatch):
     for thread in threads:
         thread.join(30)
     assert results == ['written', 'written']
-    # Two long windows of three fill the six workers and no more.
+    # Two long windows of twelve fill the sixteen workers and no more.
     assert provider.peak == workers
+
+
+# --- Soniox first ---------------------------------------------------------------------------------
+
+
+from utils.conversations.v3 import fast_finish_soniox  # noqa: E402
+
+MODULATE_ROUTE = (('modulate', 'en', 'velma-2'), 'en')
+
+
+def _soniox_setup(monkeypatch, soniox, *, route=MODULATE_ROUTE, percent='100'):
+    """A pass whose chunks may go to Soniox first; returns the default provider's calls."""
+    from utils.stt import soniox_batch
+
+    default = []
+
+    def modulate(pcm, **kwargs):
+        default.append(len(pcm))
+        return [{'text': 'default', 'timestamp': [0.0, 1.0], 'speaker': 'SPEAKER_00'}]
+
+    if percent is None:
+        monkeypatch.delenv(fast_finish_soniox.PERCENT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(fast_finish_soniox.PERCENT_ENV, percent)
+    monkeypatch.setattr(pre_recorded, 'prerecorded_bytes_route', lambda pcm, language, **kwargs: route)
+    monkeypatch.setattr(pre_recorded, 'prerecorded_from_bytes', modulate)
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    return default
+
+
+def _soniox_run(unit, read, **changes):
+    written = {}
+    outcome = fast_finish.run(
+        UID,
+        'cid',
+        row(**changes),
+        [unit],
+        read,
+        write=lambda uid, cid, segments: written.update(segments=segments) or True,
+        privacy=lambda: True,
+    )
+    return outcome, written.get('segments')
+
+
+def test_an_admitted_owner_sends_every_chunk_to_soniox_inside_the_pass_deadline(monkeypatch):
+    unit, read = recording(1100)  # four chunks
+    calls = []
+
+    def soniox(wav, duration, **kwargs):
+        calls.append((wav[:4], duration, kwargs))
+        return [{'text': 'soniox', 'timestamp': [0.0, 1.0], 'speaker': 'SPEAKER_00'}], 'en'
+
+    default = _soniox_setup(monkeypatch, soniox)
+    before = time.monotonic()
+    outcome, segments = _soniox_run(unit, read)
+    assert outcome == 'written' and default == [] and len(calls) == 4
+    assert segments and all('soniox' in segment['text'].lower() for segment in segments)
+    for header, duration, kwargs in calls:
+        assert header == b'RIFF' and 0 < duration <= fast_finish.CHUNK_SECONDS
+        assert kwargs['failover'] is True and kwargs['retry_rate_limits'] is False and kwargs['language'] == 'en'
+        assert kwargs['poll_seconds'] == fast_finish_soniox.POLL_SECONDS
+        assert before < kwargs['until'] <= time.monotonic() + fast_finish.PASS_DEADLINE_SECONDS
+
+
+def test_the_soniox_switch_is_off_by_default_and_by_uid_bucket(monkeypatch):
+    unit, read = recording(600)
+    never = lambda *args, **kwargs: pytest.fail('must not send to Soniox')
+    for percent in (None, '0', 'many'):
+        default = _soniox_setup(monkeypatch, never, percent=percent)
+        assert _soniox_run(unit, read)[0] == 'written' and len(default) == 3
+        assert fast_finish_soniox.first(UID) is False
+    monkeypatch.setenv(fast_finish_soniox.PERCENT_ENV, '100')
+    assert fast_finish_soniox.first(UID) is True and fast_finish_soniox.first('') is False
+
+
+def test_a_soniox_failure_moves_the_rest_of_the_pass_to_the_default_provider(monkeypatch):
+    from utils.stt import soniox_batch
+
+    unit, read = recording(250)  # one chunk
+    calls = []
+
+    def soniox(wav, duration, **kwargs):
+        calls.append(duration)
+        raise soniox_batch.SonioxBatchError('rate_limited', status_code=429)
+
+    default = _soniox_setup(monkeypatch, soniox)
+    failed = fast_finish_soniox.REQUESTS.labels('soniox', 'rate_limited')._value.get()
+    outcome, segments = _soniox_run(unit, read)
+    # The chunk's one retry went to the default provider; Soniox was asked once.
+    assert outcome == 'written' and len(calls) == 1 and len(default) == 1
+    assert fast_finish_soniox.REQUESTS.labels('soniox', 'rate_limited')._value.get() == failed + 1
+
+
+def test_a_soniox_refusal_sends_nothing_and_the_same_request_uses_the_default_provider(monkeypatch):
+    from utils.stt import soniox_batch
+
+    unit, read = recording(250)
+    calls = []
+
+    def soniox(wav, duration, **kwargs):
+        calls.append(duration)
+        raise soniox_batch.SonioxBatchError('refused')
+
+    default = _soniox_setup(monkeypatch, soniox)
+    retries = []
+    monkeypatch.setattr(fast_finish._Sent, 'retry', lambda self, seconds: retries.append(seconds) or True)
+    assert _soniox_run(unit, read)[0] == 'written'
+    assert len(calls) == 1 and len(default) == 1 and retries == []
+
+
+@pytest.mark.parametrize(
+    'route,language',
+    [((('parakeet', 'en', 'parakeet'), 'en'), 'en'), (MODULATE_ROUTE, 'xx')],
+)
+def test_soniox_is_not_asked_for_another_route_or_a_language_it_takes_no_hint_for(monkeypatch, route, language):
+    unit, read = recording(250)
+    never = lambda *args, **kwargs: pytest.fail('must not send to Soniox')
+    default = _soniox_setup(monkeypatch, never, route=route)
+    assert _soniox_run(unit, read, language=language)[0] == 'written' and len(default) == 1
 
 
 # --- pass slots at admission ----------------------------------------------------------------------
@@ -551,15 +709,15 @@ class _Store:
         return None  # the batch privacy fence allows
 
 
-def _admit(monkeypatch, units, *, hold=None):
+def _admit(monkeypatch, units, *, on_start=None):
     """Admission's hook with a fake pass; returns the started conversation ids, in order."""
     live._FAST_FINISH_STARTED.clear()
     started = []
 
     def fake_run(uid, cid, *args, **kwargs):
         started.append(cid)
-        if hold is not None:
-            hold.wait(5)
+        if on_start is not None:
+            on_start(cid)
         return 'written'
 
     monkeypatch.setattr(fast_finish, 'run', fake_run)
@@ -571,15 +729,13 @@ def _admit(monkeypatch, units, *, hold=None):
     return started
 
 
-def _admit_all(cids_units, release=None, before=None):
+def _admit_all(cids_units, before=None):
     async def admit():
         for cid, units in cids_units:
             await live._manual_finish_admitted(_Store(), UID, cid, row(), units, object(), b'k')
         if before is not None:
             await asyncio.sleep(0.05)
             before()
-        if release is not None:
-            release.set()
         await asyncio.gather(*list(live._FAST_FINISH_TASKS))
         await asyncio.sleep(0)
 
@@ -638,16 +794,34 @@ def test_a_refused_long_finish_is_counted_before_any_slot(monkeypatch, percent, 
     assert fast_finish.OUTCOMES.labels('busy')._value.get() == before['busy']
 
 
-def test_a_long_pass_never_takes_a_short_finish_slot(monkeypatch):
+async def test_a_long_pass_never_takes_a_short_finish_slot(monkeypatch):
     long_unit, _ = recording(1800)
     short_unit, _ = recording(200)
+    long_started = asyncio.Event()
     release = threading.Event()
-    started = _admit(monkeypatch, [long_unit], hold=release)
-    before = fast_finish.OUTCOMES.labels('busy')._value.get()
-    _admit_all([('long-1', [long_unit]), ('long-2', [long_unit]), ('short-1', [short_unit])], release)
-    # One long pass at a time; the other is busy; the short Finish ran beside the first.
-    assert sorted(started)[1:] == ['short-1'] and sorted(started)[0] in {'long-1', 'long-2'}
-    assert fast_finish.OUTCOMES.labels('busy')._value.get() == before + 1
+    loop = asyncio.get_running_loop()
+
+    def hold_first(cid):
+        if cid == 'long-1':
+            loop.call_soon_threadsafe(long_started.set)
+            assert release.wait(10), 'first long pass was never released'
+
+    started = _admit(monkeypatch, [long_unit], on_start=hold_first)
+    busy = fast_finish.OUTCOMES.labels('busy')
+    before = busy._value.get()
+    await live._manual_finish_admitted(_Store(), UID, 'long-1', row(), [long_unit], object(), b'k')
+    (first,) = live._FAST_FINISH_TASKS
+    try:
+        # The first pass now owns the long slot. Keep it occupied until both contenders finish.
+        await asyncio.wait_for(long_started.wait(), timeout=5)
+        await live._manual_finish_admitted(_Store(), UID, 'long-2', row(), [long_unit], object(), b'k')
+        await live._manual_finish_admitted(_Store(), UID, 'short-1', row(), [short_unit], object(), b'k')
+        await asyncio.gather(*(live._FAST_FINISH_TASKS - {first}))
+        assert started == ['long-1', 'short-1']
+        assert busy._value.get() == before + 1
+    finally:
+        release.set()
+        await first
 
 
 def test_a_short_finish_waits_briefly_for_a_slot_instead_of_answering_busy(monkeypatch):
@@ -730,7 +904,7 @@ def test_a_pass_past_its_deadline_yields_to_batch_without_a_write(monkeypatch):
     # exercises cancellation of what was sent.
     monkeypatch.setattr(fast_finish, 'RESERVE_MIN_SECONDS', 0.0)
     monkeypatch.setattr(fast_finish, 'CHUNK_SEND_MIN_SECONDS', 0.0)
-    unit, read = recording(1800)
+    unit, read = recording(4000)  # 14 chunks: more than one long window
     provider = Provider(sleep=0.4)
     never = lambda *args: pytest.fail('must not write or cut')
     started = time.monotonic()
@@ -1380,7 +1554,7 @@ def test_consent_that_changes_while_a_chunk_is_queued_stops_that_chunk():
     unit, read = recording(1100)  # four chunks, one round
     pool = get_fast_finish_chunk_executor()
     gate = threading.Event()
-    # Five of six workers busy: one chunk runs, three wait in the queue.
+    # All but one worker busy: one chunk runs, three wait in the queue.
     blockers = [pool.submit(gate.wait, 5) for _ in range(pool._max_workers - 1)]
     granted = [True]
     provider = Provider()
@@ -1927,7 +2101,7 @@ def test_an_abandoned_chunk_that_reaches_its_send_after_the_settle_sends_and_cha
 
     monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: Recording())
     monkeypatch.setattr(fast_finish, '_privacy_denied', hold_before_send)
-    unit, read = recording(1800)
+    unit, read = recording(4000)  # 14 chunks: more than one long window
     provider = Provider()
     audio = fast_finish.AUDIO_SECONDS.labels('long')._value.get()
     try:

@@ -47,6 +47,7 @@ from database.batch_pipeline_privacy import (
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
+    AGED_READY_SCAN_LIMIT,
     OLDEST_POLICY_HOLD_SCAN_LIMIT,
     PROJECTION_DISCOVERY_STATES,
     PROJECTION_OBLIGATION_STATES,
@@ -346,6 +347,17 @@ class SimStore:
             if is_admissible_ready(row, now):
                 return enqueued_at
         return None
+
+    def aged_ready(self, now: float, limit: int) -> list[dict]:
+        """Mirrors database.batch_pipeline_store.aged_ready."""
+        rows = sorted(
+            (row['overflow_due_at'], segment_id, row)
+            for segment_id in self._by_state.get('ready', ())
+            if isinstance((row := self.rows[('jobs', segment_id)]).get('overflow_due_at'), (int, float))
+            and (row.get('compute_decision') or {}).get('outcome') == 'unattempted'
+            and row['overflow_due_at'] <= now
+        )
+        return [dict(row) for _, _, row in rows[: max(1, min(limit, AGED_READY_SCAN_LIMIT))]]
 
     def oldest_retry(self, priority: int) -> float | None:
         rows = sorted(

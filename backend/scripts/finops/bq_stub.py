@@ -61,6 +61,8 @@ def cmd_query(flags: dict) -> None:
         job_config.dry_run = True
     if flags.get("maximum_bytes_billed"):
         job_config.maximum_bytes_billed = int(flags["maximum_bytes_billed"])
+    if flags.get("job_timeout_ms"):
+        job_config.job_timeout_ms = int(flags["job_timeout_ms"])
     job = c.query(sql, job_config=job_config, job_id_prefix="finops_stub_")
     if flags.get("dry_run"):
         print(json.dumps({"dryRun": True, "totalBytesProcessed": job.total_bytes_processed}))

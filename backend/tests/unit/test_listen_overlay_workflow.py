@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import pytest
 import yaml
@@ -97,6 +98,7 @@ EVIDENCE = {
 
 def qualify(doc):
     job = doc['jobs']['helm-upgrade']
+    assert job['if'] == "${{ inputs.mode != 'canary-permissions' }}"
     assert [s['name'] for s in job['steps']] == EXPECTED
     guard = job['steps'][2]
     assert guard['if'] == "${{ inputs.control_sha != '' }}"
@@ -125,7 +127,12 @@ def qualify(doc):
         else:
             assert expr.startswith("${{ inputs.mode != 'evidence' &&") or expr == "${{ inputs.mode != 'evidence' }}"
     for name, other in doc['jobs'].items():
-        if name not in {'helm-upgrade', 'runtime-reconstruction'}:
+        if name == 'canary-permission-readback':
+            assert other.get('if') == (
+                "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
+            )
+            assert 'needs' not in other and 'outputs' not in other
+        elif name not in {'helm-upgrade', 'runtime-reconstruction'}:
             assert "inputs.mode == 'deploy'" in other.get('if', '')
     assert job['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
     assert doc['concurrency']['cancel-in-progress'] is False
@@ -149,6 +156,34 @@ def test_all_steps_and_downstream_jobs_refuse_evidence_writers():
     assert clean['run'].startswith('rm -rf -- "$RUNNER_TEMP/listen-overlay-evidence"')
 
 
+def test_canary_permission_readback_rejects_development_before_credentials():
+    doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    readback = doc['jobs']['canary-permission-readback']
+    assert readback['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
+    first = readback['steps'][0]
+    assert first['name'] == 'Require a pinned main dispatch'
+    assert first['env']['DISPATCH_ENVIRONMENT'] == '${{ inputs.environment }}'
+    env = {
+        **os.environ,
+        'EXPECTED_SHA': 'a' * 40,
+        'GITHUB_SHA': 'a' * 40,
+        'GITHUB_REF': 'refs/heads/main',
+        'GITHUB_RUN_ATTEMPT': '1',
+        'DISPATCH_BRANCH': 'main',
+        'BREAK_GLASS': 'false',
+    }
+    result = subprocess.run(
+        ['bash', '-c', first['run']],
+        env={**env, 'DISPATCH_ENVIRONMENT': 'development'},
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1
+    assert 'Listen canary permission readback requires environment=prod' in result.stdout
+    subprocess.run(['bash', '-c', first['run']], env={**env, 'DISPATCH_ENVIRONMENT': 'prod'}, check=True, timeout=5)
+
+
 def test_new_unclassified_step_fails_closed_even_if_name_sounds_safe():
     doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     doc['jobs']['helm-upgrade']['steps'].append({'name': 'Read-only preview', 'run': 'kubectl apply -f x'})
@@ -160,6 +195,25 @@ def test_evidence_uses_control_sha_and_exact_candidate_not_deploy_for_evidence()
     doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     steps = {s['name']: s for s in doc['jobs']['helm-upgrade']['steps']}
     assert steps['Checkout trusted overlay evidence controls']['with']['ref'] == '${{ github.workflow_sha }}'
+    control = steps['Checkout trusted overlay evidence controls']['with']
+    assert control['sparse-checkout-cone-mode'] is False
+    listen_scripts = [
+        line.strip().lstrip('/')
+        for line in control['sparse-checkout'].splitlines()
+        if line.strip().startswith('/.github/scripts/')
+    ]
+    # The control checkout carries exactly the scripts evidence mode runs or hashes, and the producer's own
+    # control-diff list names the same set, so the two cannot drift apart.
+    producer = (ROOT / '.github/scripts/listen_overlay_evidence.py').read_text()
+    assert sorted(listen_scripts) == sorted(set(re.findall(r"'(\.github/scripts/[^']+)'", producer)))
+    tree = subprocess.check_output(['git', 'ls-tree', 'HEAD', '--', *listen_scripts], cwd=ROOT, text=True)
+    pin = subprocess.check_output(['git', 'hash-object', '--stdin'], input=tree, text=True).strip()
+    guard_step = steps['Verify staged evidence scripts before Python']
+    # Every evidence request, not only image-only ones, runs the pin before any staged Python.
+    assert guard_step['if'] == "${{ inputs.mode == 'evidence' }}"
+    guard = guard_step['run']
+    assert f'reviewed_listen_scripts={pin}' in guard.splitlines()
+    assert f"listen_scripts='{' '.join(listen_scripts)}'" in guard.splitlines()
     assert "inputs.expected_sha" in steps['Checkout']['with']['ref']
     assert 'LISTEN_PRIVATE_VALUES_YAML' not in steps['Reconstruct evidence runtime before credentials'].get('env', {})
     receipt = steps['Produce private-overlay effect receipt without mutation']
@@ -267,3 +321,127 @@ def test_dispatch_validation_is_early_and_literal(tmp_path, updates, typed, ref,
     assert (result.returncode == 0) == accepted
     assert not (tmp_path / 'injected').exists()
     assert result.stdout == result.stderr == b''
+
+
+IMAGE_REFERENCE = 'gcr.io/based-hardware/backend@sha256:' + 'a' * 64
+OTHER_REFERENCE = 'gcr.io/based-hardware/backend@sha256:' + 'b' * 64
+
+
+@pytest.mark.parametrize(
+    'mode,updates,accepted',
+    [
+        ('deploy', {}, True),
+        ('deploy', {'image_reference': IMAGE_REFERENCE}, True),
+        ('deploy', {'image_reference': IMAGE_REFERENCE, 'image_tag': 'abc1234'}, False),
+        ('deploy', {'image_reference': 'gcr.io/based-hardware/backend:abc1234'}, False),
+        ('deploy', {'image_reference': 'sha256:' + 'a' * 64}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE.replace('backend', 'pusher')}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE[:-1]}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE + '\n'}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE + ' $(touch injected)'}, False),
+        ('rollback', {}, True),
+        ('rollback', {'image_reference': IMAGE_REFERENCE}, False),
+        ('private-env-migrate', {'image_reference': IMAGE_REFERENCE}, False),
+        (
+            'image-only',
+            {'image_reference': IMAGE_REFERENCE, 'evidence_request': json.dumps({'image': IMAGE_REFERENCE})},
+            True,
+        ),
+        (
+            'image-only',
+            {'image_reference': OTHER_REFERENCE, 'evidence_request': json.dumps({'image': IMAGE_REFERENCE})},
+            False,
+        ),
+        ('image-only', {'image_reference': IMAGE_REFERENCE}, False),
+    ],
+)
+def test_image_reference_is_validated_before_checkout(tmp_path, mode, updates, accepted):
+    _assert_image_reference_dispatch(tmp_path, mode, 'prod', updates, accepted)
+
+
+@pytest.mark.parametrize('mode', ['deploy', 'rollback'])
+def test_development_refuses_image_reference_and_keeps_its_other_dispatches(tmp_path, mode):
+    # Only prod keeps a serving digest on a later chart-only run.
+    _assert_image_reference_dispatch(tmp_path / 'plain', mode, 'development', {}, True)
+    _assert_image_reference_dispatch(tmp_path / 'tag', mode, 'development', {'image_tag': 'abc1234'}, True)
+    _assert_image_reference_dispatch(
+        tmp_path / 'digest', mode, 'development', {'image_reference': IMAGE_REFERENCE}, False
+    )
+
+
+def _assert_image_reference_dispatch(tmp_path, mode, environment, updates, accepted):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    first = workflow['jobs']['helm-upgrade']['steps'][0]
+    assert first['env']['DISPATCH_IMAGE_REFERENCE'] == '${{ inputs.image_reference }}'
+    inputs = dict(mode=mode, environment=environment, image_tag='', image_reference='', evidence_request='')
+    inputs.update(updates)
+    event = tmp_path / 'event.json'
+    event.write_text(json.dumps({'inputs': inputs}))
+    result = subprocess.run(
+        ['bash', '-c', first['run']],
+        cwd=tmp_path,
+        capture_output=True,
+        env={
+            **os.environ,
+            'DISPATCH_MODE': mode,
+            'DISPATCH_ENVIRONMENT': environment,
+            'DISPATCH_IMAGE_REFERENCE': inputs['image_reference'],
+            'GITHUB_EVENT_PATH': str(event),
+            'GITHUB_REF': 'refs/heads/main',
+            'GITHUB_RUN_ATTEMPT': '1',
+        },
+        timeout=5,
+    )
+    assert (result.returncode == 0) == accepted
+    assert not (tmp_path / 'injected').exists()
+    assert result.stdout == result.stderr == b''
+
+
+def test_evidence_takes_only_the_image_its_request_names(tmp_path):
+    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    first = workflow['jobs']['helm-upgrade']['steps'][0]
+    request = {'image_only': {}, 'overlay_state': 'references', 'image': IMAGE_REFERENCE}
+    for reference, accepted in (('', True), (IMAGE_REFERENCE, True), (OTHER_REFERENCE, False)):
+        inputs = dict(
+            mode='evidence',
+            environment='prod',
+            branch='main',
+            expected_sha='a' * 40,
+            evidence_request_id='a' * 32,
+            control_sha='',
+            helm_revision='',
+            listen_edge_image_digest='',
+            break_glass_lock='false',
+            image_tag='',
+            image_reference=reference,
+            evidence_request=json.dumps(request),
+        )
+        event = tmp_path / 'event.json'
+        event.write_text(json.dumps({'inputs': inputs}))
+        result = subprocess.run(
+            ['bash', '-c', first['run']],
+            cwd=tmp_path,
+            capture_output=True,
+            env={
+                **os.environ,
+                'DISPATCH_MODE': 'evidence',
+                'DISPATCH_ENVIRONMENT': 'prod',
+                'DISPATCH_IMAGE_REFERENCE': reference,
+                'GITHUB_EVENT_PATH': str(event),
+                'GITHUB_REF': 'refs/heads/main',
+                'GITHUB_RUN_ATTEMPT': '1',
+            },
+            timeout=5,
+        )
+        assert (result.returncode == 0) == accepted, reference
+
+
+def test_image_only_admission_binds_the_reference_to_its_proof():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    steps = {s['name']: s for s in workflow['jobs']['helm-upgrade']['steps']}
+    admission = steps['Validate image-only Listen admission']['run']
+    assert '.image_tag == ""' in admission
+    assert (
+        '(.image_reference // "") as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref)' in admission
+    )

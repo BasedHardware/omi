@@ -1474,7 +1474,6 @@ tests/unit/test_parakeet_endpoints.py	6.7
 tests/unit/test_parakeet_failover_exhausted.py	11.7
 tests/unit/test_parakeet_gpu_worker.py	4.7
 tests/unit/test_parakeet_helm_contract.py	2.7
-tests/unit/test_parakeet_ja_window.py	4.7
 tests/unit/test_parakeet_language_gate.py	2.7
 tests/unit/test_parakeet_nim.py	2.7
 tests/unit/test_parakeet_offline_diarization.py	6.7

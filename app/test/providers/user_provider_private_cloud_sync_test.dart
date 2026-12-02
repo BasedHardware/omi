@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/providers/user_provider.dart';
@@ -70,6 +72,20 @@ void main() {
       addTearDown(provider.dispose);
 
       await expectLater(provider.setPrivateCloudSync(true), throwsException);
+      expect(provider.privateCloudSyncEnabled, isFalse);
+    });
+
+    test('a write that lands after sign-out leaves the next account unknown', () async {
+      final write = Completer<bool>();
+      final provider = UserProvider(privateCloudSyncSetter: (_) => write.future);
+      addTearDown(provider.dispose);
+
+      final pending = provider.setPrivateCloudSync(true);
+      provider.clearUserData();
+      write.complete(true);
+      await pending;
+
+      expect(provider.privateCloudSyncKnown, isFalse);
       expect(provider.privateCloudSyncEnabled, isFalse);
     });
 

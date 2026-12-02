@@ -38,6 +38,8 @@ def stt_routing_metrics(run_dir: Path) -> dict[str, Any]:
         'parakeet_recordings': 0,
         'mixed_recordings': 0,
         'lid_probes': 0,
+        'gpu_refused_recordings': 0,
+        'vendor_at_admission_recordings': 0,
         'self_lid_windows': 0,
         'parakeet_audio_s': 0.0,
         'multi_audio_s': 0.0,
@@ -55,6 +57,10 @@ def stt_routing_metrics(run_dir: Path) -> dict[str, Any]:
             totals['parakeet_recordings'] += int(route.get('route') == 'parakeet')
             totals['mixed_recordings'] += int(route.get('route') == 'mixed')
             totals['lid_probes'] += int(route.get('lid_probes') or 0)
+            # Owners without legacy sync: refused by a GPU worker (a vendor only after recovery), or sent to the
+            # vendor when the upload was admitted.
+            totals['gpu_refused_recordings'] += int(route.get('gpu_refused') is True)
+            totals['vendor_at_admission_recordings'] += int(str(route.get('reason') or '').startswith('vendor:'))
             totals['self_lid_windows'] += int(route.get('self_lid_windows') or 0)
             totals['parakeet_audio_s'] += parakeet_s
             totals['multi_audio_s'] += max(0.0, seconds - parakeet_s)

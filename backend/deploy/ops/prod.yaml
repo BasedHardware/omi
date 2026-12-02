@@ -73,14 +73,19 @@ cloud_run:
     # 2026-10-24 costcut (live 22:48Z): cap 80 -> 50; warm floor 1 -> 5 so the sync
     # pump keeps conversation-finalization headroom (min 5 x concurrency 20, the
     # shape deploy-backend-stack sizes its queue against).
-    # SCA-3552: retain the live cap of 50 to preserve fresh-sync headroom.
+    # SCA-3552 retained 50 for fresh-sync headroom; superseded by SCA-6050 below (live 60).
     # 2026-11-02 margin G1 dropped (cap 30 never applied): after #24264 removed the
     # short deferred re-polls, sync runs long jobs at concurrency p95 18-20 of 20 on
     # ~33 instances, so a lower cap would queue work rather than trim idle capacity.
     # 2026-11-04 legacy-dark (David e53a35, rev 56 17:55Z): warm floor 5 -> 0. The long
     # in-request legacy pipeline is gone and uploads arrive continuously, so the floor
     # only bit when idle. Live service-level min applied 19:13Z by cl2-deploy. Rollback: 5.
-    max_instances: 50
+    # 2026-12-01 SCA-6050: live maxScale is 60 (ro-prod read 04:31Z, containerConcurrency 20,
+    # minScale 0); declare it so a config train does not silently restore 50. Declaration only,
+    # no change to the serving cap; do not restore 50. Rollback of this PR only changes the
+    # declaration (the deploy resolves the live cap). Sync is queue-slot-bound, not instance-bound (11-30 16-22Z:
+    # 41-45 of 60 instances, mean CPU 0.30 of 2 vCPU).
+    max_instances: 60
     min_instances: 0
   backend-sync-backfill:
     env:
@@ -138,7 +143,10 @@ cloud_run:
 cloud_tasks:
   batch-quarantine-recovery:
     # 10-19 01:27Z: 4/4 left recovery p95 just over five minutes at the 5% ramp.
-    max_concurrent_dispatches: 16
+    # 2026-11-30: 16 slots (task mean 10-15 s, request logs 09:00 and 17:00Z) carried about 60-70%
+    # of the worker refusal rate of 00-13Z. 64 covers that with room to drain the held stock; the
+    # rate cap below already allows 480 a minute. Rollback 16.
+    max_concurrent_dispatches: 64
     max_dispatches_per_second: 8
     max_attempts: 5
     min_backoff: 5s
@@ -146,12 +154,50 @@ cloud_tasks:
   conversations-v3:
     # Isolate outline/summary latency from capture STT and finalization dispatch.
     # 2026-11-18 incident: 8 slots held ~60 s each (outline + notes inline) let depth reach ~9.5k at beta.
+    # SCA-6050, David GO 2026-12-01T17:52Z (speed-up 18:04Z): Release raised 64/20 -> 128 (17:55Z)
+    # -> 192 (18:07Z) -> 256 at 40/s (18:24:44Z) to drain the ~50k backlog; at 192 dispatch sat at
+    # the 20/s rate cap. Rollback 64 / 20.
+    max_concurrent_dispatches: 256
+    max_dispatches_per_second: 40
+    max_attempts: 10
+    min_backoff: 30s
+    max_backoff: 300s
+    log_sampling_ratio: 0.1
+  conversations-v3-summary:
+    # Stage queues for the builder (utils/conversations/v3/handoff.py, rollout switch stage_queues).
+    # Created 2026-12-01T17:57Z by Release (SCA-6050, David GO 17:52Z); `enabled: true` keeps the config-train
+    # in step. If they are missing every hand-off to them fails and the stage runs in the task that tried.
+    # One conversation's summary and its derived effects per task; sized like the builder queue it relieves.
+    enabled: true
     max_concurrent_dispatches: 64
     max_dispatches_per_second: 20
     max_attempts: 10
     min_backoff: 30s
     max_backoff: 300s
     log_sampling_ratio: 0.1
+  conversations-v3-memory:
+    # The lowest priority: work nobody waits for. One conversation's memory extraction per task, and the
+    # rewrite of an automatic conversation's summary (late speech joined a conversation that already
+    # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
+    # conversation, or the conversation is held) is retried by the queue.
+    enabled: true
+    max_concurrent_dispatches: 24
+    max_dispatches_per_second: 10
+    max_attempts: 10
+    min_backoff: 30s
+    max_backoff: 300s
+    log_sampling_ratio: 0.1
+  conversations-v3-user:
+    # Builder wakes that carry a user's End: grouping and that conversation's summary in one task, kept
+    # off the queue automatic work waits in. The short first backoff matters: a 503 here means another
+    # pass holds the owner for a moment, and the user is waiting.
+    enabled: true
+    max_concurrent_dispatches: 32
+    max_dispatches_per_second: 20
+    max_attempts: 10
+    min_backoff: 2s
+    max_backoff: 60s
+    log_sampling_ratio: 1.0
   conversations-v3-backfill:
     # Operator-planned per-owner v3 backfill/repair steps (utils/conversations/v3/backfill.py). One
     # dispatch at a time keeps historical outline/notes work off the live conversations-v3 queue

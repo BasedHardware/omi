@@ -97,20 +97,26 @@ extension BtDevice {
     peripheral: CBPeripheral,
     advertisementData: [String: Any]
   ) -> Bool {
-    return detectDeviceType(peripheral: peripheral, advertisementData: advertisementData) != nil
+    return detectDeviceType(peripheralName: peripheral.name, advertisementData: advertisementData) != nil
   }
 
   /// Detect the device type from a discovered peripheral
   /// - Parameters:
-  ///   - peripheral: The CoreBluetooth peripheral
+  ///   - peripheralName: The cached CoreBluetooth name
   ///   - advertisementData: Advertisement data from discovery
   /// - Returns: The detected device type, or nil if not supported
   static func detectDeviceType(
-    peripheral: CBPeripheral,
+    peripheralName: String?,
     advertisementData: [String: Any]
   ) -> DeviceType? {
-    let name = peripheral.name?.lowercased() ?? ""
+    let name = peripheralName?.lowercased() ?? ""
     let serviceUUIDs = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+
+    // An Omi hardware suffix such as BEEF can match a third-party name.
+    // OpenGlass is identified separately after characteristic discovery.
+    if serviceUUIDs.contains(DeviceUUIDs.Omi.mainService) {
+      return .omi
+    }
 
     // Check Bee (by name or service UUID)
     if name.contains("bee") || serviceUUIDs.contains(DeviceUUIDs.Bee.service) {
@@ -135,13 +141,6 @@ extension BtDevice {
     // Check Limitless
     if name.contains("limitless") || name.contains("pendant") || serviceUUIDs.contains(DeviceUUIDs.Limitless.service) {
       return .limitless
-    }
-
-    // Check Omi (main service UUID)
-    if serviceUUIDs.contains(DeviceUUIDs.Omi.mainService) {
-      // Note: OpenGlass detection requires service discovery after connection
-      // to check for image streaming characteristic
-      return .omi
     }
 
     // Check Frame
@@ -180,6 +179,13 @@ extension BtDevice {
     return false
   }
 
+  static func discoveredName(advertised: String?, cached: String?, type: DeviceType) -> String {
+    if type == .omi, let advertised, !advertised.isEmpty {
+      return advertised
+    }
+    return cached ?? type.displayName
+  }
+
   /// Create a BtDevice from a CoreBluetooth discovery result
   static func from(
     peripheral: CBPeripheral,
@@ -188,16 +194,17 @@ extension BtDevice {
   ) -> BtDevice? {
     guard
       let deviceType = detectDeviceType(
-        peripheral: peripheral,
+        peripheralName: peripheral.name,
         advertisementData: advertisementData
       )
     else {
       return nil
     }
 
+    let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
     return BtDevice(
       id: peripheral.identifier.uuidString,
-      name: peripheral.name ?? deviceType.displayName,
+      name: discoveredName(advertised: advertisedName, cached: peripheral.name, type: deviceType),
       type: deviceType,
       rssi: rssi.intValue
     )

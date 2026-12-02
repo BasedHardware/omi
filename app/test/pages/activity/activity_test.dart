@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoAlertDialog, CupertinoDialogAction;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,11 +14,13 @@ import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/activity/activity_bell_button.dart';
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 
 import '../../helpers/home_fixture_env.dart';
@@ -48,6 +51,31 @@ Widget _app(Widget home) => MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: home,
+    );
+
+UserSubscriptionResponse _backlogSubscription(
+  String state, {
+  double hours = 0.25,
+}) =>
+    UserSubscriptionResponse(
+      subscription: Subscription(
+        plan: PlanType.unlimitedV2,
+        status: SubscriptionStatus.active,
+      ),
+      transcriptionSecondsUsed: 0,
+      transcriptionSecondsLimit: 0,
+      wordsTranscribedUsed: 0,
+      wordsTranscribedLimit: 0,
+      insightsGainedUsed: 0,
+      insightsGainedLimit: 0,
+      processingBacklog: ProcessingBacklog(
+        state: state,
+        heldAudioCount: 2,
+        heldAudioSeconds: 900,
+        estimatedHours: hours,
+        estimatedPercent: 5,
+        exceedsRemaining: true,
+      ),
     );
 
 void main() {
@@ -134,10 +162,166 @@ void main() {
       expect(find.byKey(const ValueKey('home_activity_dot')), findsOneWidget);
       expect(find.bySemanticsLabel('Activity, new items'), findsOneWidget);
     });
+
+    testWidgets(
+      'signals a server backlog only while there is a processing choice',
+      (tester) async {
+        final (seen, _) = _seen(0);
+        final store = _noWork();
+        final usage = UsageProvider()..debugSetSubscription(_backlogSubscription('capped'));
+        addTearDown(store.dispose);
+        addTearDown(usage.dispose);
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: usage,
+            child: _app(
+              Scaffold(
+                body: ActivityBellButton(pendingWork: store, seen: seen),
+              ),
+            ),
+          ),
+        );
+        final dot = find.byKey(const ValueKey('home_activity_attention_dot'));
+        expect(dot, findsNothing);
+        usage.debugSetSubscription(_backlogSubscription('waiting_choice'));
+        await tester.pump();
+        expect(dot, findsOneWidget);
+        usage.debugSetSubscription(_backlogSubscription('processing'));
+        await tester.pump();
+        expect(dot, findsNothing);
+      },
+    );
   });
 
   group('ActivityPage', () {
     setUpAll(() => Env.init(HomeFixtureEnv()));
+
+    testWidgets(
+      'Activity lets the current owner confirm and retry their waiting recordings',
+      (tester) async {
+        final (seen, _) = _seen(0);
+        final store = _noWork();
+        final attempts = <String>[];
+        final usage = UsageProvider(
+          processBacklogRequest: ({required idempotencyKey}) async {
+            attempts.add(idempotencyKey);
+            if (attempts.length == 1) return null;
+            return const ProcessingBacklog(
+              state: 'processing',
+              heldAudioCount: 2,
+              heldAudioSeconds: 900,
+            );
+          },
+        )..debugSetSubscription(_backlogSubscription('capped'));
+        addTearDown(store.dispose);
+        addTearDown(usage.dispose);
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: usage,
+            child: _app(
+              ActivityPage(
+                pendingWork: store,
+                seen: seen,
+                probeDreamReport: () async => false,
+                loadRecaps: () async => (items: <DailySummary>[], ok: true),
+                loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final process = find.byKey(const Key('processing_backlog_process'));
+        final confirm = find.descendant(
+          of: find.byWidgetPredicate((widget) => widget is AlertDialog || widget is CupertinoAlertDialog),
+          matching: find.ancestor(
+            of: find.text('Process waiting recordings'),
+            matching: find.byWidgetPredicate((widget) => widget is TextButton || widget is CupertinoDialogAction),
+          ),
+        );
+        expect(process, findsNothing);
+        usage.debugSetSubscription(_backlogSubscription('waiting_choice'));
+        await tester.pumpAndSettle();
+        expect(
+          process,
+          findsOneWidget,
+          reason: 'the action is reachable when Activity has no feed rows',
+        );
+        expect(attempts, isEmpty);
+
+        await tester.tap(process);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining("We'll process the newest recordings first"),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Not now'));
+        await tester.pumpAndSettle();
+        expect(attempts, isEmpty);
+        expect(process, findsOneWidget);
+
+        await tester.tap(process);
+        await tester.pumpAndSettle();
+        usage.clearUserData();
+        usage.debugSetSubscription(_backlogSubscription('waiting_choice'));
+        await tester.pump();
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(
+          attempts,
+          isEmpty,
+          reason: 'a confirmation belongs to the account that opened it',
+        );
+
+        await tester.tap(process);
+        await tester.pumpAndSettle();
+        usage.debugSetSubscription(
+          _backlogSubscription('waiting_choice', hours: 0.5),
+        );
+        await tester.pump();
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(
+          attempts,
+          isEmpty,
+          reason: 'a changed estimate requires another confirmation',
+        );
+        expect(confirm, findsOneWidget);
+        expect(find.textContaining('0.5'), findsOneWidget);
+
+        usage.debugSetSubscription(
+          _backlogSubscription('waiting_choice', hours: 0.501),
+        );
+        await tester.pump();
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(
+          attempts,
+          hasLength(1),
+          reason: 'a refresh with the same displayed estimate keeps the confirmation',
+        );
+        expect(process, findsOneWidget);
+
+        await tester.tap(find.text('Try Again'));
+        await tester.pumpAndSettle();
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(
+            attempts,
+            [
+              attempts.first,
+              attempts.first,
+            ],
+            reason: 'retry reuses the failed request identity');
+        expect(process, findsNothing);
+        expect(
+          find.text('Processing your waiting recordings…'),
+          findsOneWidget,
+        );
+        usage.clearUserData();
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
 
     testWidgets('lists failed summaries from v3 and legacy conversation results', (tester) async {
       final (seen, _) = _seen(0);

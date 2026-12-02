@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
+import 'package:omi/pages/on_device/on_device_model_choice_page.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/on_device/on_device_schedule_page.dart';
 import 'package:omi/pages/on_device/on_device_setup_page.dart';
@@ -16,6 +17,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/plan_storefront_gate.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -126,6 +128,7 @@ class OnDeviceSettingsView extends StatelessWidget {
           final modelKnown = controller.model.engineResolved;
           final detectionFailed = controller.model.detectionFailed;
           final showModelRows = modelKnown && !detectionFailed && !controller.model.isOsManaged;
+          final sherpa = controller.model is SherpaOnDeviceModel ? controller.model as SherpaOnDeviceModel : null;
           final showSpeechProgress =
               modelKnown && controller.model.isOsManaged && status.phase == OnDeviceModelPhase.downloading;
           return ListView(
@@ -249,6 +252,15 @@ class OnDeviceSettingsView extends StatelessWidget {
                       onTap: status.isSupported && !status.isInstalled
                           ? () => unawaited(openOnDeviceSetup(context, controller: this.controller))
                           : null,
+                    ),
+                  if (showModelRows && sherpa != null && status.isSupported)
+                    OmiSettingsRow(
+                      key: const Key('on_device_settings_model_choice'),
+                      leading: const Icon(Icons.translate),
+                      title: l10n.onDeviceModelChoice,
+                      value: asrModelChoiceLabel(l10n, picked: settings.asrModel, choice: sherpa.choice),
+                      onTap: () => unawaited(openOnDeviceModelChoice(context, controller: this.controller)),
+                      showChevron: true,
                     ),
                   OmiSettingsRow(
                     leading: const Icon(Icons.schedule),

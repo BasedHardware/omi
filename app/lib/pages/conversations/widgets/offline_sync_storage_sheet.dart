@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
-import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -23,10 +22,15 @@ Future<void> showOfflineSyncStorageSheet({required BuildContext context, require
 /// Manage Storage: how much audio the phone and the pendant hold, by whether it
 /// can be removed safely. Amounts are hours of audio, never file counts: each
 /// file is about a minute, so a count of 26,589 read as conversations.
+///
+/// Audio not uploaded yet is deleted per place: the phone copy and the
+/// pendant's copy are different recordings, and a user may want to drop one
+/// and keep the other.
 class OfflineSyncStorageSheet extends StatelessWidget {
   final StorageAmounts amounts;
   final VoidCallback onFreeUpSpace;
-  final VoidCallback onDeletePending;
+  final VoidCallback onDeletePendingOnPhone;
+  final VoidCallback onDeletePendingOnOmi;
   final VoidCallback onDeleteAll;
 
   /// An extra row for the uploaded-audio group (Auto-Remove), drawn under its
@@ -37,7 +41,8 @@ class OfflineSyncStorageSheet extends StatelessWidget {
     super.key,
     required this.amounts,
     required this.onFreeUpSpace,
-    required this.onDeletePending,
+    required this.onDeletePendingOnPhone,
+    required this.onDeletePendingOnOmi,
     required this.onDeleteAll,
     this.footer,
   });
@@ -72,15 +77,24 @@ class OfflineSyncStorageSheet extends StatelessWidget {
             OmiSettingsRow(
               leading: FaIcon(FontAwesomeIcons.clockRotateLeft, color: OmiColors.warning),
               title: l.storageNotUploadedTitle,
-              subtitle: hasPending ? storageWhereLine(amounts, l) : null,
+              subtitle: hasPending ? l.storageNotUploadedWarning : null,
               trailing: _Hours(OmiDuration.compact(amounts.pendingSeconds, l)),
             ),
-            if (hasPending)
+            if (amounts.phonePendingCount > 0)
               OmiSettingsRow(
-                leading: const Icon(Icons.delete_outline),
-                title: l.delete,
-                subtitle: l.storageNotUploadedWarning,
-                onTap: onDeletePending,
+                leading: const Icon(Icons.phone_iphone),
+                title: l.storageDeleteFromPhone,
+                trailing: _Hours(OmiDuration.compact(amounts.phonePendingSeconds, l)),
+                onTap: onDeletePendingOnPhone,
+                showChevron: false,
+                isDestructive: true,
+              ),
+            if (amounts.devicePendingCount > 0)
+              OmiSettingsRow(
+                leading: const Icon(Icons.sensors),
+                title: l.storageDeleteFromOmi,
+                trailing: _Hours(OmiDuration.compact(amounts.devicePendingSeconds, l)),
+                onTap: onDeletePendingOnOmi,
                 showChevron: false,
                 isDestructive: true,
               ),
@@ -101,16 +115,6 @@ class OfflineSyncStorageSheet extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Where audio that has not been uploaded is waiting.
-String storageWhereLine(StorageAmounts amounts, AppLocalizations l) {
-  if (amounts.devicePendingSeconds <= 0) return l.storageOnThisPhone;
-  if (amounts.phonePendingSeconds <= 0) return l.storageOnYourOmi;
-  return l.storageOnPhoneAndOmi(
-    OmiDuration.compact(amounts.phonePendingSeconds, l),
-    OmiDuration.compact(amounts.devicePendingSeconds, l),
-  );
 }
 
 /// The amount a group holds. It is the answer the sheet exists to give, so it

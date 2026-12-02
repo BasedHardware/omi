@@ -87,7 +87,7 @@ LABEL org.opencontainers.image.revision=${OMI_RELEASE_SHA}
 
 FROM app AS workers
 ENV OMI_ROLE=workers
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", "uvloop", "--timeout-graceful-shutdown", "60"]
+CMD ["python", "-m", "backend_server"]
 ARG OMI_RELEASE_SHA=unknown
 ENV OMI_RELEASE_SHA=${OMI_RELEASE_SHA}
 LABEL org.opencontainers.image.revision=${OMI_RELEASE_SHA}

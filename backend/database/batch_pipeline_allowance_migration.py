@@ -24,6 +24,10 @@ class _Stopped(Exception):
     """Another worker failed; leave this page uncheckpointed."""
 
 
+# Public name for other operator tools that share RowRateLimiter (SCA-6157 legacy release).
+RateLimitStopped = _Stopped
+
+
 class RowRateLimiter:
     """One shared monotonic token bucket, including transaction retries.
 

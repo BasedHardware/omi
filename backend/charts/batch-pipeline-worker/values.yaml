@@ -87,6 +87,8 @@ worker:
   # Control-loop defaults; rollback independently with 64 / false / 2 / {}.
   controlCandidateFanout: 16
   admissionParallelCalls: true
+  # Opt in a worker canary to overlap fresh dispatch checks.
+  dispatchOverlapEnabled: false
   idlePollMaxSeconds: 10
   firestoreReadLevers: '{}'
   uidAllowlist:
@@ -131,6 +133,11 @@ worker:
   # Shared artifact IO pool, including first decode before the GPU lock.
   # 1 disables preparation and restores serial artifact IO.
   ioConcurrency: 5
+  # Per-client MPS device memory cap (BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT),
+  # e.g. 7G; empty means none. Required with processes: 3 (the chart and the
+  # worker refuse three MPS clients without it) so allocator caches cannot
+  # outgrow the L4 (dev bench: 4.73 GiB allocated per process).
+  mpsClientMemoryLimit: ""
   # A waiting lane prepares every leading unit of its flight that fits the
   # shared 1800-audio-second decode budget, not only the first, so the GPU
   # section does not wait on artifact fetches. false restores first-only.
@@ -200,9 +207,23 @@ resources:
 # the render. Each process repeats the one-process host peak (models, CUDA
 # context, decoded audio), so the sizing is the single-process rule times the
 # count, held inside g2-standard-8 allocatable (~28Gi, ~7.9 vCPU) minus daemons.
-# Three processes (~29Gi of host peak) do not fit this machine shape.
+# Three processes need NVIDIA MPS (the supervisor starts it; +32% over two
+# time-sliced on the dev L4, SCA-5987) and the per-client device cap
+# worker.mpsClientMemoryLimit. They share the two-process pod envelope: the
+# long-unit dev bench (units to 3600 s) peaked at 24.0 GiB host for three, with
+# the bench's own in-memory corpus copies, and prod two-process pods run
+# 8.7-13 GiB. The request stays inside 27.6Gi allocatable minus ~1.1Gi daemons.
 processResources:
   "2":
+    requests:
+      cpu: "6"
+      memory: 24Gi
+      nvidia.com/gpu: "1"
+    limits:
+      cpu: "8"
+      memory: 26Gi
+      nvidia.com/gpu: "1"
+  "3":
     requests:
       cpu: "6"
       memory: 24Gi
@@ -220,7 +241,7 @@ autoscaling:
   # The original deployment name stays on OD; a -spot deployment shares its
   # queue metric scope but has a distinct pod selector and PodMonitoring.
   # Superseded as the cutover shape 10-28 (lead f05065): the qualified path is
-  # a single OD-pinned HPA (prod 6/16); balanced stays machinery-only.
+  # a single OD-pinned HPA (prod floor 12, ceiling target 24); balanced stays machinery-only.
   balancedPools:
     enabled: false
     onDemandNodePool: batch-pipeline-pool
@@ -233,8 +254,8 @@ autoscaling:
   # not double-count time waiting for that slot. Keep stage profiling enabled.
   # Frontier: 41 is the largest integer ready target passing the unchanged
   # sustained-step wait bound; 42 fails. 0.56 preserves zero starvation in the
-  # older 24h replay; 0.561 already starves. The 3h replay at prod 6/16
-  # has mean/max 6.0/6 and zero hot minutes. The historical 4/16 synthetic
+  # older 24h replay; 0.561 already starves. The 3h replay at the earlier
+  # prod 6/16 has mean/max 6.0/6 and zero hot minutes (12.0/12 at prod 12/12 and 12/24). The historical 4/16 synthetic
   # 3.7x replay has mean/max 11.46/16 and six hot minutes.
   # See docs/batch-pipeline-hpa-frontier.md; the reverted 40/0.6 starved 35 min.
   targetQueuedUnitsPerWorker: 41

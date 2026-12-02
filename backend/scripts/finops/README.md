@@ -839,6 +839,7 @@ projection version; readers must not mix versions within a day.
 | `pinecone` | mercury / estimate (invoice ÷ days) | yes | yes | variable (i) |
 | `saas_product_runtime`, `saas_engineering_tooling`, `saas_unknown`, `saas_posthog` | mercury / run rate × class share (PostHog bank rate) | yes | no | fixed |
 | `infra_non_gcp` | mercury / measured run rate | yes | no | fixed |
+| `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, transferred from engineering tooling | no | no | memo |
 | `saas_company_overhead`, `saas_one_time` | mercury / run rate × class share; listed one-time charges | no | no | memo (ruling 18) |
 | `stripe_fees_other` | stripe_api / measured | no | no | memo (g) |
 | `saas_anthropic_seats`, `xai`, `replicate` | mercury / measured cash | no | no | memo (b, c) |
