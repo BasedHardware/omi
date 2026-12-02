@@ -26,9 +26,8 @@ jobs:
   plan-and-tag:
     runs-on: ubuntu-latest
     # The changelog approval wait is bounded at 25 minutes (see the wait step).
-    # Worst case is ~5 minutes of planning/checkout plus the wait plus ~5 minutes
-    # of merge/tag/dispatch, so 45 minutes keeps the job above the wait budget
-    # while staying inside the 60-minute Omi Bot App token lifetime.
+    # Queue admission and merge wait are bounded at another 10 minutes, leaving
+    # time for planning, tag publication and dispatch within the App token life.
     timeout-minutes: 45
     concurrency:
       group: desktop-release-planner-main
@@ -104,8 +103,10 @@ jobs:
           echo "New version: $VERSION"
           echo "New tag    : $RELEASE_TAG"
 
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$VERSION"
+            echo "release_tag=$RELEASE_TAG"
+          } >> "$GITHUB_OUTPUT"
 
           # Consolidate unreleased changelog fragments into a versioned release
           TODAY=$(date -u +%Y-%m-%d)
@@ -202,9 +203,11 @@ jobs:
           git add desktop/macos/CHANGELOG.json desktop/macos/changelog
           if git diff --cached --quiet; then
             # Nothing to PR. Direct tag path admits later non-desktop main commits.
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "already_on_main=false" >> "$GITHUB_OUTPUT"
-            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+            {
+              echo "changed=false"
+              echo "already_on_main=false"
+              echo "branch=$BRANCH"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -286,16 +289,22 @@ jobs:
           PR_URL=$(gh pr view "$PR_NUMBER" --json url --jq '.url')
 
           # A concurrent merge may have landed this changelog between the
-          # resolver and now. Verify the normal merge commit ancestry instead of
-          # merging again; the tag still binds to the changelog commit, which
-          # must be reachable from main.
+          # resolver and now, possibly as part of a queued batch. Verify the
+          # exact changelog head is in the merge commit and that it is reachable
+          # from main; do not assume it is that commit's second parent.
           PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq '.state')
           if [ "$PR_STATE" = "MERGED" ]; then
             MERGED_MAIN_SHA=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid')
             test -n "$MERGED_MAIN_SHA"
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-            test "$(git rev-parse "${MERGED_MAIN_SHA}^2")" = "$CHANGELOG_COMMIT"
-            test "$(git merge-base --is-ancestor "$CHANGELOG_COMMIT" origin/main && echo ok)" = "ok"
+            if ! git merge-base --is-ancestor "$CHANGELOG_COMMIT" "$MERGED_MAIN_SHA"; then
+              echo "CHANGELOG_MERGE_COMMIT_MISSING_APPROVED_HEAD merge=$MERGED_MAIN_SHA pr=$PR_NUMBER head=$CHANGELOG_COMMIT" >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$MERGED_MAIN_SHA" origin/main; then
+              echo "CHANGELOG_MERGE_COMMIT_NOT_ON_MAIN merge=$MERGED_MAIN_SHA pr=$PR_NUMBER" >&2
+              exit 1
+            fi
             {
               echo "number=$PR_NUMBER"
               echo "url=$PR_URL"
@@ -339,28 +348,22 @@ jobs:
       - name: Merge the approved changelog PR at the exact head
         if: steps.plan.outputs.should_release == 'true' && steps.changelog.outputs.changed == 'true' && steps.changelog-pr.outputs.needs_merge == 'true'
         id: changelog-merge
+        timeout-minutes: 15
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
           PR_NUMBER="${{ steps.changelog-pr.outputs.number }}"
           CHANGELOG_COMMIT="${{ steps.changelog.outputs.commit }}"
-          # The authoritative base recorded when the approval wait succeeded.
-          # Never use the PR's baseRefOid: GitHub reported 0a0abbffc54c while
-          # refs/heads/main was 8e9537e2e2bd.
-          BASE_SHA="${{ steps.approval.outputs.base_sha }}"
-          test -n "$BASE_SHA"
+          test -n "$CHANGELOG_COMMIT"
 
-          # The approval wait above is the gate. This loop only absorbs
-          # transient merge API errors; every attempt revalidates the PR
-          # snapshot and the live base ref, and is bound to the same head.
-          # Do not fall back to a non-admin merge: a transient --admin failure
-          # (e.g. HTTP 502) would otherwise retry without override and fail on
-          # branch policy (see run 30581710658 / PR #10910).
-          merge_ok=0
+          # On a queue-required branch this command enqueues the approved head,
+          # or enables auto-merge until its required checks pass. Never bypass
+          # the queue: the composite merge-group checks verify it against the
+          # current main and every earlier queued change.
+          enqueued=0
           for attempt in 1 2 3; do
-            # One atomic PR snapshot: state, base name and head must all still
-            # match, so a base change after the final poll cannot slip through.
+            # Bind every attempt to the approved changelog head and main base.
             PR_SNAPSHOT=$(gh pr view "$PR_NUMBER" \
               --json state,baseRefName,headRefOid \
               --jq '.state + " " + .baseRefName + " " + .headRefOid')
@@ -368,47 +371,60 @@ jobs:
               echo "CHANGELOG_MERGE_PRECONDITION_CHANGED pr=$PR_NUMBER head=$CHANGELOG_COMMIT expected='OPEN main $CHANGELOG_COMMIT' actual='$PR_SNAPSHOT'" >&2
               exit 1
             fi
-            # A fresh branch-ref read immediately before each attempt. A newer
-            # main commit would make the consolidation stale for the release
-            # notes, so stop before merging instead of landing it.
-            CURRENT_BASE=$(git ls-remote origin refs/heads/main | awk '{print $1}')
-            if [ "$CURRENT_BASE" != "$BASE_SHA" ]; then
-              echo "CHANGELOG_MERGE_BASE_MOVED pr=$PR_NUMBER head=$CHANGELOG_COMMIT expected_base=$BASE_SHA current_base=$CURRENT_BASE" >&2
-              exit 1
-            fi
-            if gh pr merge "$PR_NUMBER" --admin --merge --match-head-commit "$CHANGELOG_COMMIT"; then
-              merge_ok=1
+            if gh pr merge "$PR_NUMBER" --match-head-commit "$CHANGELOG_COMMIT"; then
+              enqueued=1
               break
             fi
             if [ "$attempt" -lt 3 ]; then
-              echo "Admin merge attempt ${attempt}/3 failed; retrying in 5s..."
+              echo "Queue request attempt ${attempt}/3 failed; retrying in 5s..."
               sleep 5
             fi
           done
-          test "$merge_ok" = "1"
+          test "$enqueued" = "1"
 
-          PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq '.state')
-          test "$PR_STATE" = "MERGED"
+          # gh pr merge returns when the PR is enqueued, not when its merge
+          # commit exists. Wait for the actual merged state, and fail safely if
+          # the queue takes longer than this release run's bounded window.
+          deadline=$((SECONDS + 600))
+          while true; do
+            PR_SNAPSHOT=$(gh pr view "$PR_NUMBER" \
+              --json state,headRefOid \
+              --jq '.state + " " + .headRefOid')
+            PR_STATE="${PR_SNAPSHOT%% *}"
+            PR_HEAD="${PR_SNAPSHOT#* }"
+            if [ "$PR_HEAD" != "$CHANGELOG_COMMIT" ]; then
+              echo "CHANGELOG_QUEUE_HEAD_CHANGED pr=$PR_NUMBER expected=$CHANGELOG_COMMIT actual=$PR_HEAD" >&2
+              exit 1
+            fi
+            if [ "$PR_STATE" = "MERGED" ]; then
+              break
+            fi
+            if [ "$PR_STATE" != "OPEN" ] || [ "$SECONDS" -ge "$deadline" ]; then
+              echo "CHANGELOG_QUEUE_WAIT_EXPIRED pr=$PR_NUMBER state=$PR_STATE head=$PR_HEAD" >&2
+              exit 1
+            fi
+            sleep 15
+          done
+
           MERGED_MAIN_SHA=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid')
           PR_URL=$(gh pr view "$PR_NUMBER" --json url --jq '.url')
           test -n "$MERGED_MAIN_SHA"
 
-          # Normal merge commit ancestry: the merge commit's first parent is the
-          # base captured at approval, and its second parent is the exact
-          # approved head. The merge API pins the head, so the first-parent
-          # check covers branch movement between the final read and the merge.
+          # The queue may merge this PR with earlier queued PRs in one batch.
+          # Verify the exact approved head is contained in the resulting merge
+          # commit and that the commit is now reachable from main.
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          MERGE_BASE_PARENT=$(git rev-parse "${MERGED_MAIN_SHA}^1")
-          if [ "$MERGE_BASE_PARENT" != "$BASE_SHA" ]; then
-            echo "CHANGELOG_MERGE_BASE_MISMATCH merge=$MERGED_MAIN_SHA pr=$PR_NUMBER head=$CHANGELOG_COMMIT expected_base=$BASE_SHA actual_base=$MERGE_BASE_PARENT action=reviewed-revert" >&2
+          if ! git merge-base --is-ancestor "$CHANGELOG_COMMIT" "$MERGED_MAIN_SHA"; then
+            echo "CHANGELOG_MERGE_COMMIT_MISSING_APPROVED_HEAD merge=$MERGED_MAIN_SHA pr=$PR_NUMBER head=$CHANGELOG_COMMIT" >&2
             exit 1
           fi
-          test "$(git rev-parse "${MERGED_MAIN_SHA}^2")" = "$CHANGELOG_COMMIT"
-          test "$(git merge-base --is-ancestor "$CHANGELOG_COMMIT" origin/main && echo ok)" = "ok"
+          if ! git merge-base --is-ancestor "$MERGED_MAIN_SHA" origin/main; then
+            echo "CHANGELOG_MERGE_COMMIT_NOT_ON_MAIN merge=$MERGED_MAIN_SHA pr=$PR_NUMBER" >&2
+            exit 1
+          fi
 
           {
             echo "merged_main_sha=$MERGED_MAIN_SHA"
-            echo "base_sha=$BASE_SHA"
             echo "url=$PR_URL"
           } >> "$GITHUB_OUTPUT"
 

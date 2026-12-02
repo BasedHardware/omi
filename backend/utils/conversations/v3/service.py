@@ -19,7 +19,6 @@ from database import conversations_v3_rederive as rederive_store
 
 import asyncio
 from collections.abc import Collection
-import hashlib
 import logging
 import re
 import time
@@ -75,8 +74,8 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import finish_landing, handoff, pass_budget, triggers
-from utils.conversations.v3 import live_tail, locked_append, size_check
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
+from utils.conversations.v3 import end_record, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
@@ -138,8 +137,7 @@ BLOCKED = frozenset(
 NO_DRAIN = frozenset({'account_deletion'})
 
 
-def owner_tag(uid):
-    return hashlib.sha256(str(uid).encode()).hexdigest()[:12]
+owner_tag = metrics.owner_tag
 
 
 def redacted_cause(error):
@@ -1096,6 +1094,13 @@ async def _plan_projection(
             # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
             # it. Off, or with no such credit on the conversation, the count is unchanged.
             unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
+            # Experiment end_open_conversation: a conversation written from its End's live words alone
+            # (end_record) gets its first stored speech. Its notes read no stored text, so every landed
+            # word is new to them, and the pass this owes is not the row's one late rewrite.
+            tail_only = end_record.first_stored_words(prior, before, new_words)
+            if tail_only:
+                unseen_words = new_words
+                row[policy.END_RECORD] = False
             if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
                 row[live_tail.CREDIT_FIELD] = tail_credit
                 # A summary pass still running read these words as tail: mark the landing, so its
@@ -1168,13 +1173,16 @@ async def _plan_projection(
             rewrite = tail_rewrite or bool(
                 prior is not None
                 and was_ended
-                and not custom_timing
-                and planner.late_rewrite(
-                    previous_words=before,
-                    new_words=unseen_words,
-                    ended_at=prior['finished_at'],
-                    now=now,
-                    rewrites=prior.get('v3_rewrites', 0),
+                and (
+                    tail_only
+                    or not custom_timing
+                    and planner.late_rewrite(
+                        previous_words=before,
+                        new_words=unseen_words,
+                        ended_at=prior['finished_at'],
+                        now=now,
+                        rewrites=prior.get('v3_rewrites', 0),
+                    )
                 )
             )
             if rewrite:
@@ -1235,7 +1243,7 @@ async def _plan_projection(
                         )
                 else:
                     row.pop('v3_process_retry_after', None)
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite)
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not tail_only)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')
@@ -1314,6 +1322,7 @@ async def _plan_projection(
 
 
 @_measure_reconcile_writes
+@pass_timing.measured
 async def reconcile(
     uid,
     *,
@@ -1404,6 +1413,7 @@ async def reconcile(
     promote = {'promote_llm': True} if on_open and promote_llm and flex_enabled and not derive else {}
     if not lean:
         token = await run_blocking(db_executor, leases.acquire, uid, key, **promote)
+    pass_timing.mark('lease')
     if token is None:
         metrics.RECONCILES.labels('busy').inc()
         return 'busy'
@@ -1464,6 +1474,7 @@ async def reconcile(
                 **reuse,
                 lease_token=token,
             )
+        pass_timing.mark('load')
         # The legacy backfill delete set must never depend on native Finish planning.
         if (
             derive
@@ -1553,6 +1564,7 @@ async def reconcile(
                 return 'stored'
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
             await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
+        pass_timing.mark('stretch')
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
@@ -1571,7 +1583,7 @@ async def reconcile(
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             **({'clock': clock} if lean else {}),
         )
-
+        pass_timing.mark('outline')
         refine_locked = (
             custom_timing
             and not (derive or on_open)
@@ -1623,6 +1635,15 @@ async def reconcile(
             logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
             existing.update(adopted)
             rows = await plan()
+        if not (derive or on_open):
+            # Experiment end_open_conversation: an End with live words and no stored speech gets its
+            # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
+            ends = await run_blocking(db_executor, end_record.load, uid, now)
+            for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap) if ends else ():
+                # The id may be held outside what this pass loaded, by a row the user has since deleted
+                # included: writing over it would park the owner (target_exists, target_deleted).
+                if await run_blocking(db_executor, store.id_free, uid, record['id']):
+                    rows.append(record)
         planned = {row['id'] for row in rows}
         unclaimed = _exclude_unclaimed_backfill_donors(recordings, rows, rederive=rederive) if derive else []
         # The commit removes unplanned prior copies only if they have no task or memory links.
@@ -1662,6 +1683,7 @@ async def reconcile(
             report.update(outcome)
             commit_existing = {cid: existing[cid] for cid in touched if cid in existing}
             commit_recordings = {rid: recordings[rid] for rid in sources}
+        pass_timing.mark('plan')
         try:
             if live:
                 # The undo ledger is durable before the commit that changes its rows.
@@ -1695,6 +1717,7 @@ async def reconcile(
                 # again. If this cleanup fails too, the partition stays unfinished until resume or undo.
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
+        pass_timing.mark('commit')
         if not derive and continuity:
             applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
             if applied_cuts:
@@ -1735,6 +1758,7 @@ async def reconcile(
             lock_delay=lock_delay,
             now=now,
         )
+        pass_timing.mark('after')
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('committed').inc())
         deferred = preview_wakes(rows, recordings)
     except Conflict as error:
@@ -1803,6 +1827,7 @@ async def reconcile(
         raise
     finally:
         await _release_reconcile_lease(uid, key, token, primary_failed=primary_failed)
+    pass_timing.mark('tail')
     if smaller_seeds is not None:
         # Nothing was written and pending is still owed; the lease is released, so the retry can take it.
         return await reconcile(
@@ -1831,6 +1856,7 @@ async def reconcile(
         return 'committed'
     with suspend_committed_write_count():
         await drain_processing(uid, **({'lane': lane} if lane != handoff.BACKGROUND else {}))
+    pass_timing.mark('summaries')
     if moved:
         return 'committed'
     # Size-quarantined recordings stay pending for repair; they must not keep the owner's pass chain hot.
@@ -1842,6 +1868,7 @@ async def reconcile(
     )
     # A held row whose settlement wake could not be created keeps the chain going until a pass creates it.
     pending = pending or settlement_unscheduled
+    pass_timing.mark('tail')
     if pending and _pass < 2:
         return await reconcile(uid, background=background, lane=lane, _pass=_pass + 1)
     if pending:

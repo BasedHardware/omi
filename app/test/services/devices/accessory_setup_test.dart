@@ -230,4 +230,64 @@ void main() {
     expect(device.locator?.kind, TransportKind.bluetooth);
     expect(device.locator?.bluetoothId, device.id);
   });
+
+  group('set-up devices for the Connect list', () {
+    test('authorizedDevices lists authorized, known device types once each', () async {
+      final setup = AccessorySetup(
+        isIOS: true,
+        invoke: (method, [args]) async => switch (method) {
+          'isSupported' => true,
+          'status' => {
+              'accessories': [
+                {
+                  'bluetoothId': 'aaaa-1',
+                  'name': 'Omi',
+                  'state': 'authorized',
+                  'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214'
+                },
+                {
+                  'bluetoothId': 'AAAA-1',
+                  'name': 'Omi',
+                  'state': 'authorized',
+                  'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214'
+                },
+                {
+                  'bluetoothId': 'bbbb-2',
+                  'name': 'Omi',
+                  'state': 'awaitingAuthorization',
+                  'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214'
+                },
+                {'bluetoothId': 'cccc-3', 'name': 'Thing', 'state': 'authorized', 'serviceUuid': '180F'},
+              ],
+            },
+          _ => null,
+        },
+      );
+      final devices = await setup.authorizedDevices();
+      expect(devices.map((d) => d.id.toUpperCase()), ['AAAA-1']);
+      expect(devices.single.type, DeviceType.omi);
+    });
+
+    test('nearby passes the ids and window through and upper-cases the answer', () async {
+      Object? sent;
+      final setup = AccessorySetup(
+        isIOS: true,
+        invoke: (method, [args]) async {
+          if (method == 'isSupported') return true;
+          if (method == 'nearby') {
+            sent = args;
+            return {'aaaa-1': -61, 'bbbb-2': 0, 'junk': 'x'};
+          }
+          return null;
+        },
+      );
+      final seen = await setup.nearby(['AAAA-1', 'BBBB-2'], seconds: 2);
+      expect(sent, {
+        'ids': ['AAAA-1', 'BBBB-2'],
+        'seconds': 2
+      });
+      expect(seen, {'AAAA-1': -61, 'BBBB-2': 0});
+      expect(await setup.nearby(const []), isEmpty);
+    });
+  });
 }

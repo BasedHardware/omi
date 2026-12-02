@@ -13,7 +13,9 @@ ladder, the failover drills and the guard interlocks. Numbers marked
 | Setting | Where | Owner | Rollback |
 | --- | --- | --- | --- |
 | GPU floor (HPA min and baseline) | `charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml` `replicaCount` + `autoscaling.minReplicas` | Release, live HPA patch plus the next worker Helm roll | Tuning rollbacks keep 12. To roll back the floor itself, restore `replicaCount` and `autoscaling.minReplicas` to 6 (values-only) |
+| GPU ceiling (HPA max) | same file, `autoscaling.maxReplicas` | Release, live HPA patch or the next worker Helm roll, only after the pool's total maximum is at least as high | 12 (a tuning rollback: the floor stays 12) |
 | L4 node pool minimum | GKE `batch-pipeline-pool` total minimum (operator-managed, not in this repo) | Release / op1 | Not part of a values-only rollback: it stays where it is until a separate operator step lowers it to the floor (until then the pool keeps its nodes) |
+| L4 node pool maximum | GKE `batch-pipeline-pool` total maximum (operator-managed, not in this repo) | Release / op1 | Lower the HPA maximum first, then the pool maximum; the HPA maximum is never above it |
 | Worker roll strategy | `templates/deployment.yaml` (RollingUpdate, `maxSurge: 0`) + `rollout.maxUnavailable` | Release, live Deployment patch plus the next worker Helm roll | `rollout.maxUnavailable: 100%`; Recreate only by reverting the chart change |
 | GPU floor share of routed units | route table `gpu_floor_percent`, cohort `batch-vendor-gpu-floor` | lead, runtime config (slice B) | 0 |
 | `provider-stt` queue size | `deploy/ops/prod.yaml` `cloud_tasks.provider-stt` | lead, config-train | previous size |
@@ -30,7 +32,10 @@ explicit rollback of #25842’s capacity policy approved by the Pipeline owner.
 That rollback removes the six-node stockout protection.
 
 **Target bounds (2026-12-01, superseding the floor 6 of 2026-11-20):
-baseline/min 12, max 12 (David, 2026-12-01), and a `batch-pipeline-pool` node minimum of 12.**
+baseline/min 12, max 24, and a `batch-pipeline-pool` total minimum of 12 and total maximum of 24.**
+The maximum of 24 is a target until applied. Do not apply it until the pool's
+total maximum is 24 (read 2026-12-01: total minimum 6, total maximum 12); until
+then the HPA maximum to hold is 12 (David, 2026-12-01).
 Merging the chart applies nothing: they are live only once the HPA bounds are
 patched (or a worker Helm roll applies the chart) and the operator has raised
 the pool minimum. Until then the live bounds are min 6 / max 16 and a pool
@@ -48,11 +53,29 @@ stockout insurance:
 - **So the capacity has to be standing before the ramp.** An L4 stockout fails
   scale-up but does not take back running on-demand nodes, so whatever is
   standing when it starts is what batch has until it ends.
-- **Why 12 and not more.** 12 is the pool's total maximum today. A floor above
-  the pool maximum leaves the extra workers Pending for good, so raise the pool
-  maximum first, then the HPA maximum with it. The HPA maximum is 12 to match
-  the pool (David, 2026-12-01): the earlier ceiling of 16 left four workers
+- **Why a floor of 12 and not more.** 12 was the pool's total maximum when the
+  floor was set (read 2026-12-01). A floor or a ceiling above the pool maximum
+  leaves the extra workers Pending for good, so raise the pool maximum first,
+  then the HPA maximum with it, never ahead of it. David set the HPA maximum to
+  12 on 2026-12-01 for that reason: the earlier ceiling of 16 left four workers
   Pending for good and blocked any rollout that waits for every desired replica.
+- **Why a ceiling of 24 (target until applied).** On 2026-12-01 all 12 workers
+  were saturated all day while about 1.5 million ready units waited in the
+  recent class (median wait about 5 hours). With the ceiling equal to the floor
+  the fleet cannot grow into a backlog like that. The ceiling of 24 lets the HPA
+  add up to 12 more workers once the pool's total maximum is 24. Regional L4
+  quota in us-central1 is 160 with 12 in use (read 2026-12-01), so quota does
+  not block 24. What it does not do: at about one new node an hour or slower
+  (above), it drains a backlog that lasts hours and does not help the first
+  hour of a peak. The floor stays the answer for the weekday ramp.
+- **Ceiling cost and scale-in.** A ceiling costs nothing until the HPA uses it;
+  each extra L4 node is $0.8536 an hour at list price while it runs. Scale-in
+  is unchanged: one worker per 10 minutes after the 30-minute window, so a fleet
+  at 24 is back on 12 about two to two and a half hours after the backlog clears.
+- **Pending workers and rolls.** Between the standing node count and the
+  ceiling, a worker the HPA asks for is Pending until GCE delivers its node.
+  A rollout that waits for every desired replica cannot finish while one is
+  Pending, so roll the worker when none is (checklist below).
 - **Cost and effect.** About 27% more worker node-hours than ran over 16-30 Nov.
   In a replay of those weekdays the mean wait for a lease in the peak window
   about halves against what really ran. It does not reach zero: the three
@@ -61,7 +84,14 @@ stockout insurance:
   worker.
 - **Applying it.** Raise the HPA minimum while 12 nodes are already standing
   (a weekday evening), then the pool minimum. Raised at the nightly low, the
-  extra nodes must be bought from GCE at the rates above.
+  extra nodes must be bought from GCE at the rates above. For the ceiling the
+  order is the reverse: the operator raises the pool's total maximum to 24 (and
+  its total minimum to 12) first, and only then is the HPA maximum of 24 applied,
+  by a live HPA patch or by the manual worker workflow in Helm mode.
+- **Ceiling rollback.** HPA maximum 12, by a live HPA patch and the values file.
+  This is a tuning rollback and keeps the floor of 12. An HPA maximum lowered
+  below the live count removes the extra workers at once, not one per 10
+  minutes; they drain and their leases retry. The pool maximum may stay at 24.
 
 The floor of 6 (2026-11-20, David, superseding D4's floor 4 of 2026-11-06) was
 stockout insurance only: over the three days before that change the HPA never
@@ -89,17 +119,24 @@ These approved bounds are not full-volume capacity qualification. The historical
 3.7x replay's 4/16 hot-minute and catch-up witnesses retain their original
 bounds. Even with the former 6/12, the synthetic 12 chain-second/second step
 does not catch up within the model's 90-minute window (12 workers at its 0.93 per-worker ceiling
-provide 11.16 chain-seconds/second). Assess actual demand, scheduling and
+provide 11.16 chain-seconds/second). At the target 12/24 the same model catches
+up in 12 minutes, but it assumes a new worker serves five minutes after the HPA
+asks; with L4 nodes arriving at about one an hour that is what the ceiling
+permits, not a prediction. Assess actual demand, scheduling and
 throughput before expansion; do not change the live bounds to clear a replay.
 
 Current operator checklist:
 
-1. Once the target bounds are applied: before a worker roll, confirm HPA min 12 / max 12, the pool's total minimum 12,
+1. Once the target bounds are applied: before a worker roll, confirm HPA min 12, an HPA maximum
+   no higher than the pool's total maximum (24 once the pool maximum is 24; 12 until then),
+   the pool's total minimum 12,
    the Deployment strategy RollingUpdate with `maxSurge: 0`, and at least 12 Ready
    on-demand L4 nodes. If workers are Pending on an L4 stockout, a roll still keeps
-   its nodes, but prefer to wait: a hung drain holds that slot for up to 1500 s.
+   its nodes, but prefer to wait: a hung drain holds that slot for up to 1500 s, and
+   a rollout that waits for every desired replica does not finish while a worker is Pending.
 2. Keep chart `replicaCount` and `autoscaling.minReplicas` at 12 together, with
-   `maxReplicas` 12 (the pool maximum), and keep the node minimum equal to the floor. Let Helm
+   `maxReplicas` no higher than the pool's total maximum (target 24; 12 until the pool
+   maximum is raised), and keep the node minimum equal to the floor. Let Helm
    preserve the live replica count; never force it to the baseline during an outage.
 3. Use the current chart's scale-in policy. The older sizing, prices,
    recommendations and scale-in procedures below are dated evidence only.
@@ -329,11 +366,30 @@ vendor, oldest first, whatever its priority, but only into a free vendor
 in-flight slot. The GPU keeps serving in priority order; the vendors take
 whatever has waited longest. A unit that does not fit stays in the GPU ring
 and waits for the GPU or the next free slot; it is never held or failed for
-lack of a slot. This replaced admission-time overflow
-(`BATCH_VENDOR_OVERFLOW_PRIORITIES`, retired), which started the newest
-units of saturated priorities on a vendor with no bound on volume and tripped
-the 2026-11-30 ramp (Modulate slowed under about 4x our usual concurrency,
-then Soniox answered 429s).
+lack of a slot. This replaced admission-time overflow, which started the
+newest units of saturated priorities on a vendor with no bound on volume and
+tripped the 2026-11-30 ramp (Modulate slowed under about 4x our usual
+concurrency, then Soniox answered 429s).
+
+**Production values (target until applied; 2026-12-01).** The prod overlay
+sets `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS=600` and
+`BATCH_VENDOR_HEALTH_THRESHOLDS={"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}`
+on backend-sync, backend-sync-backfill and backend-integration
+(backend-projection-pump inherits). Until that train serves, production runs
+the code defaults: 1200 s, 16 Modulate and 6 Soniox slots. Why, limits and
+rollback:
+[change note](../listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
+Before the train: check Modulate's prepaid balance and auto top-up (credits
+ran out on 1 Dec, about 15:00 to 17:10 UTC).
+
+**Upload gate on backend-sync (SCA-5315, restored 2026-11-30).** A FRESH-lane
+upload admitted on backend-sync is not stamped. Instead, while its priority
+class reads saturated (the sampler below; priorities from
+`BATCH_VENDOR_OVERFLOW_PRIORITIES`, `fresh,recent` on backend-sync), a new
+English unit starts on a vendor at admission and waits in `provider_pending`
+for a slot. Every other admission (the backfill lane, backend-sync-backfill)
+is stamped for the pump. The gate reads the same enter seconds: at 600 a class
+reads saturated from a 10-minute backlog and stops below 5 minutes.
 
 - **Who may move.** Admission stamps `overflow_language` on a unit it starts
   on GPU by row order or price inside the vendor-routing cohort, with legacy
@@ -359,7 +415,10 @@ then Soniox answered 429s).
   for all vendor traffic (overflow and unsupported languages) and gives it
   back at settle, hold or terminal. Defaults: Modulate 16, Soniox 6 (11-30
   measurement: Modulate's breaker opened near 35-45 in flight, Soniox 429s
-  near 7). Tune per vendor with `max_in_flight` in
+  near 7). Production target: 64 and 20 (2026-12-01: the slots sat at their
+  limit for 30 hours at about 4.4 calls a minute per slot; the vendors'
+  own limits are 500 concurrent requests on Modulate and 50 concurrent
+  transcriptions on Soniox). Tune per vendor with `max_in_flight` in
   `BATCH_VENDOR_HEALTH_THRESHOLDS`. Without shared state a slot fails closed
   (the unit waits), as the caps do. Gauges `omi_batch_pipeline_vendor_in_flight`
   and `_in_flight_limit`; counters
@@ -371,8 +430,8 @@ then Soniox answered 429s).
   vendor.
 
 **Legacy capacity fallback** (owners whose legacy sync is still `on`; lead
-ruling ec4a93) keeps its own FRESH saturation sampler
-(`utils/batch_pipeline/gpu_overflow.py`): while the oldest admissible FRESH unit
+ruling ec4a93) reads the FRESH saturation sampler
+(`utils/batch_pipeline/gpu_overflow.py`, shared with the upload gate above): while the oldest admissible FRESH unit
 is at least `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` old with at least
 `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting (it stops below half of
 each), a new fresh upload stays on legacy sync, through the same intake exit
@@ -409,12 +468,24 @@ one oldest-first rule).
   `price_usd_per_audio_hour` 0.06 (list) makes $ table-driven.
 - Alert: overflow spend above $50/day (David 49b7e4 episode bound) pages. The
   kill is manual: cohort percent 0 or `BATCH_VENDOR_OVERFLOW_ENABLED=false`.
+  It is `omi-batch-vendor-overflow-spend` in
+  `backend/charts/monitoring/alerts/backend-sync.json`: Modulate audio billed
+  to units that chose a vendor over a capable GPU, over 24 hours, at $0.06 an
+  audio-hour, so it fires above 833 audio-hours. With 64 Modulate slots full
+  (about 285 calls a minute) that is any day whose mean unit is longer than
+  7.3 s. Soniox overflow is not in this alert.
 - `gpu_floor_percent` 0. Overflow throughput is capped by the vendors' in-flight slots.
-- Triggers (defaults): saturated when the oldest admissible fresh unit is
-  `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (1200 s) old with at least
-  `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting; released below half of
-  each. Only fresh units overflow, at admission. The existing recent/deep
-  backlog is never routed to a vendor.
+- Triggers. Two paths reach a vendor, and they are not the same rule:
+  - Stamped overflow (the pump): any stamped unit, whatever its priority, that
+    has waited `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves into a free vendor
+    slot. Recent and deep units admitted with the stamp do reach a vendor this
+    way. Units admitted before the stamp existed (2026-11-30) never move.
+  - The backend-sync upload gate (FRESH-lane uploads only): a priority class
+    reads saturated when its oldest admissible unit is
+    `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` old with at least
+    `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting, and is released below
+    half of each. While it reads saturated, a new upload of that class starts
+    on a vendor at admission.
 
 **Served durably** from the prod runtime overlay as `BATCH_VENDOR_ROUTE_TABLE`
 on backend-sync, backend-sync-backfill and backend-integration, so every
