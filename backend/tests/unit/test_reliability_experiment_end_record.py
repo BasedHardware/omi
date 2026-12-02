@@ -301,6 +301,21 @@ def test_it_never_reaches_before_the_previous_end_or_into_an_earlier_conversatio
     assert owners.owner_of(line(2.5, 0.3)) is None
 
 
+def test_the_end_of_a_loaded_earlier_conversation_bounds_it_when_the_pass_read_no_such_end():
+    # The pass reads the Ends from its earliest recording on, so an earlier End may not be among them. The
+    # conversation that End closed carries it: speech between that row's last line and its End is that
+    # row's, never the next conversation's, in either row order.
+    row = record_row()
+    earlier_end = NOW + timedelta(seconds=2)
+    earlier = conversation(
+        'earlier', start=NOW - timedelta(seconds=30), seconds=30, manual_end=True, **{planner.CUT_FIELD: earlier_end}
+    )
+    for existing in ({'earlier': earlier, row['id']: row}, {row['id']: row, 'earlier': earlier}):
+        owners = planner.Ownership(existing, {'rec': {}})
+        assert owners.owner_of(line(1, 0.5, sid='held'))['id'] == 'earlier', 'held audio of the earlier End'
+        assert owners.owner_of(line(2.2, 0.5, sid='next'))['id'] == row['id'], 'after that End: this one\'s'
+
+
 def test_its_own_claim_never_keeps_it_from_a_line_and_another_conversations_does():
     row = landed_row()
     # A later piece re-timed a turn across the edge of the audio the row already claims.

@@ -1121,6 +1121,9 @@ class Ownership:
         cut, start = row[CUT_FIELD], row['started_at']
         bounds = [start - silence_gap]
         bounds.extend(other for other in cuts if other < cut)
+        # The Ends the pass read may not go back that far (they start at its earliest recording): a loaded
+        # conversation an earlier End closed carries that End itself.
+        bounds.extend(r[CUT_FIELD] for r in self.rows if r is not row and ended_by_owner(r) and r[CUT_FIELD] < cut)
         bounds.extend(r['finished_at'] for r in self.rows if r is not row and r['started_at'] < start)
         return min(start, max(bounds))
 
