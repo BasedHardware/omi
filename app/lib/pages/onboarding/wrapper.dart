@@ -247,7 +247,10 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return false;
     final uid = SharedPreferencesUtil().uid;
     final after = await SignupOffers.offeredAfterConnect(uid, () => OnboardingTrialPaywallPlacement.afterConnect(uid));
-    OnboardingTrialPaywallPlacement.recordExposure(after ? SignupOffers.afterConnect : SignupOffers.atSignup);
+    // A run no rule assigned (no rule, no answer) is not an exposure.
+    if (SignupOffers.assignedPlacement(uid) case final placement?) {
+      OnboardingTrialPaywallPlacement.recordExposure(placement);
+    }
     return after;
   }
 

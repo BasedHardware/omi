@@ -37,7 +37,25 @@ void main() {
     test('a reader who already left the sign-up paywall stays in the sign-up order', () async {
       await SignupOffers.paywall('u1', () async => false);
       expect(await SignupOffers.offeredAfterConnect('u1', () async => fail('asked')), isFalse);
-      expect(SharedPreferencesUtil().getString(SignupOffers.placementKey('u1')), SignupOffers.atSignup);
+      expect(SignupOffers.assignedPlacement('u1'), isNull);
+      await _relaunch();
+      expect(await SignupOffers.offeredAfterConnect('u1', () async => fail('asked again')), isFalse);
+    });
+
+    test('no answer keeps the sign-up order for the run without counting as assigned', () async {
+      expect(await SignupOffers.offeredAfterConnect('u1', () async => null), isFalse);
+      expect(SignupOffers.assignedPlacement('u1'), isNull);
+      await _relaunch();
+      expect(await SignupOffers.offeredAfterConnect('u1', () async => fail('asked again')), isFalse);
+      expect(SignupOffers.assignedPlacement('u1'), isNull);
+    });
+
+    test('a rule that answers is the assigned order, on or off', () async {
+      await SignupOffers.offeredAfterConnect('u1', () async => true);
+      await SignupOffers.offeredAfterConnect('u2', () async => false);
+      expect(SignupOffers.assignedPlacement('u1'), SignupOffers.afterConnect);
+      expect(SignupOffers.assignedPlacement('u2'), SignupOffers.atSignup);
+      expect(SignupOffers.assignedPlacement(''), isNull);
     });
 
     test('each account has its own order, and completing onboarding clears it', () async {
@@ -50,17 +68,17 @@ void main() {
   });
 
   group('the flag read', () {
-    test('default off: no rule, no answer, an error or a slow read keeps the sign-up order', () async {
+    test('default off: a rule that says off is false; no rule, an error or a slow read is no answer', () async {
       expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => false), isFalse);
-      expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => null), isFalse);
+      expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => null), isNull);
       expect(
         await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => throw StateError('x')),
-        isFalse,
+        isNull,
       );
       expect(
         await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) => Completer<bool?>().future)
             .timeout(const Duration(seconds: 3)),
-        isFalse,
+        isNull,
       );
     });
 
@@ -96,7 +114,7 @@ void main() {
       expect(await OnboardingTrialPaywallPlacement.afterConnect('u2', readFlag: (_) async => false), isFalse);
     });
 
-    test('a warm read with no answer or an error reads again; one still running keeps the sign-up order', () async {
+    test('a warm read with no answer or an error reads again; one still running is no answer', () async {
       OnboardingTrialPaywallPlacement.warm('u1', readFlag: (_) async => null);
       expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => true), isTrue);
 
@@ -107,7 +125,7 @@ void main() {
       expect(
         await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => fail('read again'))
             .timeout(const Duration(seconds: 3)),
-        isFalse,
+        isNull,
       );
     });
 

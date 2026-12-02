@@ -17,19 +17,32 @@ abstract final class SignupOffers {
   /// The two orders, as stored and as sent to analytics.
   static const atSignup = 'signup';
   static const afterConnect = 'after_connect';
+  static const _unassigned = 'unassigned';
 
   /// Whether this onboarding run offers the paywall after the Connect step instead of at sign-up.
-  /// [decide] is asked once per run; a relaunch gets the stored answer. A reader who already left
-  /// the sign-up paywall stays in the sign-up order.
-  static Future<bool> offeredAfterConnect(String uid, Future<bool> Function() decide) async {
+  /// [decide] is asked once per run and answers null when no rule assigned the account (no rule, a
+  /// failed or slow read): the run then keeps the sign-up order without counting as assigned. A
+  /// relaunch gets the stored answer. A reader who already left the sign-up paywall stays in the
+  /// sign-up order, unassigned.
+  static Future<bool> offeredAfterConnect(String uid, Future<bool?> Function() decide) async {
     final prefs = SharedPreferencesUtil();
-    if (uid.isEmpty) return decide();
+    if (uid.isEmpty) return await decide() ?? false;
     final stored = prefs.getString(placementKey(uid));
     if (stored == afterConnect) return true;
-    if (stored == atSignup) return false;
-    final after = prefs.getString(paywallKey(uid)).isEmpty && await decide();
-    await prefs.saveString(placementKey(uid), after ? afterConnect : atSignup);
-    return after;
+    if (stored == atSignup || stored == _unassigned) return false;
+    final answer = prefs.getString(paywallKey(uid)).isEmpty ? await decide() : null;
+    await prefs.saveString(
+      placementKey(uid),
+      switch (answer) { true => afterConnect, false => atSignup, null => _unassigned },
+    );
+    return answer ?? false;
+  }
+
+  /// The order a rule assigned this run ([atSignup] or [afterConnect]), or null when the run kept
+  /// the sign-up order by default. Only an assigned run is an experiment exposure.
+  static String? assignedPlacement(String uid) {
+    final stored = uid.isEmpty ? '' : SharedPreferencesUtil().getString(placementKey(uid));
+    return stored == afterConnect || stored == atSignup ? stored : null;
   }
 
   /// Shows the sign-up paywall through [open] unless this account already left it. [open] returns

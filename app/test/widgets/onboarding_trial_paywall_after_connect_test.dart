@@ -224,7 +224,8 @@ void main() {
       await _launch(tester, step: _pairingStep);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       expect(find.byType(PocketOnboardingFlow), findsNothing);
-      expect(SharedPreferencesUtil().getString(_placementKey), anyOf(isEmpty, 'signup'));
+      // No rule answered: the run keeps the sign-up order and is not counted as assigned.
+      expect(SharedPreferencesUtil().getString(_placementKey), anyOf(isEmpty, 'unassigned'));
     });
 
     testWidgets('leaving pairing shows no paywall', (tester) async {

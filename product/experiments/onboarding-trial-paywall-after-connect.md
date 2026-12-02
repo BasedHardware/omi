@@ -14,11 +14,15 @@ Fieldy both offer their plan after pairing.
   the same 30-day downsell when the reader leaves Connect, paired or not. Same page, same prices,
   same `onboarding` source. The first Home tap sheet keeps its rules.
 
-**Unit.** A signed-in reader who reaches the steps after consent. The order is decided once per
-onboarding run and stored on the phone, so a relaunch or a rule change mid-run never moves a
-reader. A reader who already left the sign-up paywall stays in `signup`. Exposure =
-`$feature_flag_called` with `$feature_flag = onboarding-trial-paywall-after-connect` and the order
-as the response; the reader's later events carry `$feature/onboarding-trial-paywall-after-connect`.
+**Unit.** A signed-in reader who reaches the steps after consent and whose account the rule
+answered (on or off). The order is decided once per onboarding run and stored on the phone, so a
+relaunch or a rule change mid-run never moves a reader. A reader the rule did not answer (no rule,
+a failed or slow read, analytics off) keeps the sign-up order and is not an exposure, so slow
+networks do not pile into one arm. A reader who already left the sign-up paywall stays in the
+sign-up order, also not an exposure. Exposure = `$feature_flag_called` with
+`$feature_flag = onboarding-trial-paywall-after-connect` and the order (`signup` or
+`after_connect`) as the response; the reader's later events carry
+`$feature/onboarding-trial-paywall-after-connect`.
 
 **Primary metrics.** `Subscription Cancel Confirmed` within 48 hours of `Upgrade Succeeded` per
 onboarding trial start, and `Upgrade Succeeded` per exposed reader (7-day window).
@@ -31,11 +35,16 @@ per exposed reader; `Product Error` per reader.
 left the Connect step within 48 hours (1,185 connected, 1,078 skipped) and 682 never did. 797
 started a trial within 30 minutes of the paywall: 524 connected, 238 skipped, 35 never left Connect.
 
-**Decision rule.** Ship `after_connect` when its 48-hour cancel rate is lower and paid conversions
-per exposed reader are not lower than `signup` by more than 5% relative. Switch it off when
-`Upgrade Succeeded` per exposed reader is lower by more than 15% relative after 1,000 exposed
-readers per arm, or when `Onboarding Completed` is lower by more than 5% relative. Run until each
-arm has 2,000 exposed readers or 14 days, whichever is later.
+**Decision rule.** Ship `after_connect` when its 48-hour cancel rate (`Subscription Cancel
+Confirmed` within 48 hours per onboarding trial start) is lower and paid conversion at trial end
+per exposed reader (Stripe) is not lower than `signup` by more than 5% relative. Read it once each
+arm has 2,000 exposed readers. The registry review date (2026-12-16) is a checkpoint: if an arm is
+short of 2,000 by then, renew the date and keep running.
+
+**Safety stop (not a ship decision).** Switch the arm off when, after 1,000 exposed readers per
+arm, `Upgrade Succeeded` per exposed reader is lower by more than 15% relative, or `Onboarding
+Completed` per exposed reader is lower by more than 5% relative. This check only stops the arm. It
+never ships it.
 
 **Kill switch.** Deactivate the rule. New runs use the sign-up order at once; a run already in
 `after_connect` finishes in it.
