@@ -111,14 +111,16 @@ Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass bud
 
 The builder keeps a recording pending while it retries unreadable or unplaced content. After
 three unsuccessful committed passes it writes `v3_source_disposition` and stops automatic
-retries for that recording. The source and its audio remain available. Once the read or plan
+retries for that recording. A verified empty projection or intentionally deleted speech receives
+an immediate terminal disposition. Deleted speech can still arm the audio purge. Once the read or plan
 is repaired, `mark_pending` reopens the recording and resets the retry count. Verify both a
 source claim and the matching card's `v3_recording_ids` after a test recovery.
 
 Compare `omi_conversations_v3_sources_landed_total` on the writer with
 `omi_conversations_v3_sources_placed_total` on the builder by source and protection level.
 `omi_conversations_v3_source_orphans` is the builder sweep's hourly indexed metadata census of
-content-bearing recordings with explicit empty claims and pending false, older than 30 minutes.
+content-bearing recordings finished in the last 48 hours and older than 30 minutes. Absent pending
+markers and absent claims count as false and empty. The scan reads pages of 500 with a 60-second deadline.
 It excludes terminal rows and publishes only after the query completes. An unavailable query
 leaves the last observation in place. Deploy the Firestore composite index before enabling
 this view in production. `omi_conversations_v3_first_speech_to_visible_seconds` measures the

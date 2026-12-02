@@ -5049,7 +5049,6 @@ def update_conversation_segments(
     v3_recording = [False]
     tail_language: list[str | None] = [None]
     first_landing = [None]
-    from utils.conversations.v3 import metrics as v3_metrics
 
     @firestore.transactional
     def _write_segments(transaction):
@@ -5937,7 +5936,6 @@ def assign_sync_conversation(
                 discover_live_candidates,
             )
         conversation = result[0]
-        from utils.conversations.v3 import metrics as v3_metrics
 
         for landing in conversation.pop('_sync_v3_first_landings', []):
             v3_metrics.safe_metric(lambda landing=landing: v3_metrics.source_landed(uid, landing))

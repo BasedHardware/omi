@@ -2261,15 +2261,20 @@ def _sweep_summary_task(uid, cid, row):
 def _measure_source_orphans(client, now):
     cutoff = now - timedelta(minutes=30)
     counts = dict.fromkeys(metrics.PROTECTION_LEVELS, 0)
-    rows = (
+    # Scan recent candidates with a projection so absent v3 markers are available to classify in Python.
+    query = (
         client.collection_group('conversations')
         .where(filter=FieldFilter('recording', '==', True))
         .where(filter=FieldFilter('has_content', '==', True))
-        .where(filter=FieldFilter('v3_pending', '==', False))
-        .where(filter=FieldFilter('claims', '==', []))
+        .where(filter=FieldFilter('finished_at', '>=', now - timedelta(hours=48)))
         .where(filter=FieldFilter('finished_at', '<=', cutoff))
+        .order_by('finished_at')
+        .order_by('__name__')
         .select(
             [
+                'finished_at',
+                'v3_pending',
+                'claims',
                 'data_protection_level',
                 'discarded',
                 'deleted',
@@ -2281,13 +2286,26 @@ def _measure_source_orphans(client, now):
                 'finalization_status',
             ]
         )
-        .stream(retry=FIRESTORE_NO_RETRY, timeout=10.0)
+        .limit(500)
     )
-    for doc in rows:
-        row = doc.to_dict() or {}
-        landed = row.get(SPEECH_LANDED_FIELD)
-        if not metrics.source_terminal(row) and (not isinstance(landed, datetime) or landed <= cutoff):
-            counts[metrics.protection_level(row)] += 1
+    cursor = None
+    deadline = time.monotonic() + 60
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('v3 source orphan census deadline')
+        page = query.start_after(cursor) if cursor is not None else query
+        rows = list(page.stream(retry=FIRESTORE_NO_RETRY, timeout=min(10.0, remaining)))
+        for doc in rows:
+            row = doc.to_dict() or {}
+            landed = outline.instant(row.get(SPEECH_LANDED_FIELD))
+            if not (row.get('v3_pending') or row.get('claims') or metrics.source_terminal(row)) and (
+                landed is None or landed <= cutoff
+            ):
+                counts[metrics.protection_level(row)] += 1
+        if len(rows) < 500:
+            break
+        cursor = rows[-1]
     for level, count in counts.items():
         metrics.SOURCE_ORPHANS.labels(level).set(count)
 

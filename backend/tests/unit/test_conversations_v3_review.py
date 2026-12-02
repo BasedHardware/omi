@@ -4,6 +4,7 @@ from database import conversations_v3_leases as leases
 
 from datetime import datetime, timedelta, timezone
 from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -425,6 +426,39 @@ def test_backlog_over_128_advances_pages_and_extends_prior_window(monkeypatch):
         processed.update(pending)
     assert len(processed) == 129
     assert len(rows['/users/u/conversations/' + existing_id]['transcript_segments']) == 129
+
+
+def test_orphan_census_pages_through_legacy_markers_and_excludes_owned_sources(monkeypatch):
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    candidate = {
+        'recording': True,
+        'status': 'completed',
+        'has_content': True,
+        'finished_at': now - timedelta(hours=1),
+        'data_protection_level': 'enhanced',
+    }
+    root = '/users/test/conversations/'
+    rows = {root + f'{i:03}': {**candidate, 'v3_pending': True} for i in range(499)}
+    rows[root + '499'] = dict(candidate)  # Neither marker has been backfilled.
+    rows[root + '500'] = {**candidate, 'v3_pending': False}
+    rows[root + '501'] = {**candidate, 'data_protection_level': 'standard', 'claims': []}
+    rows[root + '502'] = {**candidate, 'claims': [{'conversation_id': 'card'}]}
+    rows[root + '503'] = {**candidate, 'discarded': True}
+    rows[root + '504'] = {**candidate, 'v3_speech_landed_at': now - timedelta(minutes=10)}
+    rows[root + '505'] = {**candidate, 'finished_at': now - timedelta(hours=49)}
+    client = MemoryQuery(rows)
+    observed = {}
+    monkeypatch.setattr(
+        service.metrics.SOURCE_ORPHANS,
+        'labels',
+        lambda level: SimpleNamespace(set=lambda count: observed.update({level: count})),
+    )
+
+    service._measure_source_orphans(client, now)
+
+    assert observed == {'standard': 1, 'enhanced': 2, 'private': 0, 'other': 0}
+    assert [call[1] for call in client.calls] == [500, 500]
+    assert client.calls[1][2].endswith('/499')
 
 
 @pytest.mark.asyncio

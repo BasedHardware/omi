@@ -38,31 +38,42 @@ def main():
         series('sources_landed_total', '0x15 100x15', source='omi', protection_level='enhanced'),
         series('sources_placed_total', '0x15 100x15', source='desktop', protection_level='enhanced'),
     ]
+
+    def missing(expr):
+        return {'expr': expr, 'eval_time': '30m', 'exp_samples': []}
+
     tests = [
-        case('no activity does not page', [], values(ack, 0), values(share, 0), values(canary, 0)),
+        case('missing exporter data stays missing', [], missing(ack), missing(share), missing(canary)),
         case(
             'acknowledgement without placement pages',
             [series('sources_acknowledged_unplaced_total', '0x22 1x8', protection_level='enhanced', reason='no_claim')],
-            {
-                'expr': f'({ack}) > bool 0',
-                'eval_time': '30m',
-                'exp_samples': [
-                    {'labels': '{}', 'value': 0},
-                    {'labels': '{protection_level="enhanced",reason="no_claim"}', 'value': 1},
-                ],
-            },
+            values(f'({ack}) > bool 0', 1, labels='{protection_level="enhanced",reason="no_claim"}'),
         ),
         case('canary has zero card samples', [landed], values(canary, 1)),
+        case(
+            'one card sample is insufficient to measure an increase',
+            [landed, series('pendant_canary_total', '_x29 1', event='card')],
+            missing(canary),
+        ),
         case(
             'canary has a new card',
             [landed, series('pendant_canary_total', '0x15 1x15', event='card')],
             values(canary, 0),
         ),
+        case('desktop claims do not substitute for a missing pendant series', user_traffic, missing(share)),
         case(
-            'desktop claims do not hide missing pendant claims',
-            user_traffic,
+            'pendant claim counter is present but flat',
+            [*user_traffic, series('sources_placed_total', '0x30', source='omi', protection_level='enhanced')],
             values(share, 1),
-            values(baseline, -1),
+            missing(baseline),
+        ),
+        case(
+            'one or two landings do not alert',
+            [
+                series('sources_landed_total', '0x15 2x15', source='omi', protection_level='enhanced'),
+                series('sources_placed_total', '0x30', source='omi', protection_level='enhanced'),
+            ],
+            values(share, 0),
         ),
         case(
             'healthy pendant share',
@@ -71,6 +82,7 @@ def main():
             values(baseline, 0.9, minute=10080 + 30),
         ),
     ]
+    assert all(rule['noDataState'] == 'NoData' for rule in rules)
     config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     keep = next(r['regex'] for r in config['spec']['endpoints'][0]['metricRelabeling'] if r['action'] == 'keep')
     for metric in (

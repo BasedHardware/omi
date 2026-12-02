@@ -83,14 +83,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'conversations_v3_source_orphan_census',
         'conversations',
         'COLLECTION_GROUP',
-        (
-            _asc('claims'),
-            _asc('has_content'),
-            _asc('recording'),
-            _asc('v3_pending'),
-            _asc('finished_at'),
-            _asc('__name__'),
-        ),
+        (_asc('has_content'), _asc('recording'), _asc('finished_at'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
         'conversations_v3_active_legacy_meter',

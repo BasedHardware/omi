@@ -2127,7 +2127,7 @@ async def test_mixed_builder_pass_preserves_unreadable_source_and_bounds_retries
         'transcript_segments': 'broken encrypted payload',
         'transcript_segments_compressed': True,
     }
-    observed = metrics.SOURCE_UNREADABLE.labels('TranscriptSegmentsDecodeError', 'enhanced', 'compressed')
+    observed = metrics.SOURCE_UNREADABLE.labels('TranscriptSegmentsDecryptionError', 'enhanced', 'compressed')
     placed = metrics.SOURCES_PLACED.labels('omi', 'standard')
     unreadable_before = observed._value.get()
     placed_before = placed._value.get()

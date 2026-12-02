@@ -121,19 +121,11 @@
       "queryScope": "COLLECTION_GROUP",
       "fields": [
         {
-          "fieldPath": "claims",
-          "order": "ASCENDING"
-        },
-        {
           "fieldPath": "has_content",
           "order": "ASCENDING"
         },
         {
           "fieldPath": "recording",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "v3_pending",
           "order": "ASCENDING"
         },
         {

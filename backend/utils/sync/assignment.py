@@ -1119,7 +1119,12 @@ def assign_in_transaction(
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
-                v3_metrics.stamp_first_landing(current or {}, result, has_speech=True, had_speech=bool(existing))
+                v3_metrics.stamp_first_landing(
+                    current or {},
+                    result,
+                    has_speech=bool(survivors or any(report.kept for _, report in transfers)),
+                    had_speech=bool(live_row and live_row.get('transcript_segments')),
+                )
         donor_updates = {cid: _donor_redirect_patch(raw, canonical) for cid, raw in matched.items() if cid != canonical}
         custody_donors = {
             row['id']: row

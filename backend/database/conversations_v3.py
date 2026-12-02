@@ -85,6 +85,7 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    all_speech_deleted,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
     UNLOADED_PENDING_SIBLING,
@@ -2307,14 +2308,13 @@ def commit_projection(
                     and not recording.get('transcript_segments')
                     and recording.get('record_projection_revision')
                 )
-                if (
-                    before.get('v3_pending')
-                    and content
-                    and not terminal
-                    and not (claims or wake_at)
-                    and empty_projection
-                ):
-                    update.update({SOURCE_RETRY_FIELD: 0, SOURCE_DISPOSITION_FIELD: 'empty_transcript'})
+                if before.get('v3_pending') and content and not terminal and not (claims or wake_at) and not unreadable:
+                    if update['v3_audio_purge_pending'] and all_speech_deleted(recording):
+                        update[SOURCE_DISPOSITION_FIELD] = 'deleted_speech'
+                    elif empty_projection:
+                        update[SOURCE_DISPOSITION_FIELD] = 'empty_transcript'
+                if update.get(SOURCE_DISPOSITION_FIELD):
+                    update[SOURCE_RETRY_FIELD] = 0
                 elif before.get('v3_pending') and content and not terminal and (unreadable or not (claims or wake_at)):
                     attempts = min(
                         SOURCE_RETRY_LIMIT,
