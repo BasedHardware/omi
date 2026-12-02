@@ -84,11 +84,8 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     // The saved device is listed and marked; it also reconnects on its own.
     skipKnown: _savedDeviceIds(),
     current: _currentDeviceId(),
-    onPick: (pick) => PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: {
-      'outcome': pick.outcome.name,
-      if (pick.device != null) 'device_type': pick.device!.type.name,
-      'known': pick.known,
-    }),
+    onPick: (pick) =>
+        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: pick.analyticsProperties),
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;

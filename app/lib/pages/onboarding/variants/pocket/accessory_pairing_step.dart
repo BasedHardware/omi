@@ -78,11 +78,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     // Tests that inject [connect] inject [release] too, or nothing is released.
     release: (device) =>
         widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
-    onPick: (pick) => PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {
-      'outcome': pick.outcome.name,
-      if (pick.device != null) 'device_type': pick.device!.type.name,
-      'known': pick.known,
-    }),
+    onPick: (pick) =>
+        PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: pick.analyticsProperties),
   )..addListener(_onFlow);
   bool _left = false;
 

@@ -220,10 +220,15 @@ final class OmiAccessorySession: NSObject {
     fileprivate func allowCentral(reason: String) {
         guard !centralAllowed else { return }
         centralAllowed = true
+        Self.trace("central_allowed reason=\(reason)")
         NSLog("[OmiAccessorySetup] central allowed: \(reason)")
         let waiters = centralWaiters
         centralWaiters.removeAll()
         waiters.forEach { $0() }
+    }
+
+    fileprivate static func trace(_ message: String) {
+        OmiBluetoothLaunchDiagnostics.appendToSharedLog(type: "accessory_setup", message: message)
     }
 
     fileprivate func emit(_ event: [String: Any]) {
@@ -244,11 +249,18 @@ final class OmiAccessorySession: NSObject {
     func pick(preferKnownExcluding exclude: [String]?, completion: @escaping ([String: Any]) -> Void) {
         #if canImport(AccessorySetupKit)
         if #available(iOS 18.0, *), let core = core as? OmiAccessorySessionCore {
-            core.pick(preferKnownExcluding: exclude, completion: completion)
+            core.pick(preferKnownExcluding: exclude) { result in
+                // Only native-owned outcome/reason codes. The result can also contain a peripheral ID and name.
+                let outcome = result["outcome"] as? String ?? "unknown"
+                let reason = result["error"] as? String ?? "none"
+                Self.trace("pick_result outcome=\(outcome) error=\(reason)")
+                completion(result)
+            }
             return
         }
         #endif
-        completion(["outcome": "unavailable"])
+        Self.trace("pick_result outcome=unavailable error=unsupported")
+        completion(["outcome": "unavailable", "error": "unsupported"])
     }
 
     func remove(bluetoothId: String, completion: @escaping ([String: Any]) -> Void) {
@@ -301,6 +313,7 @@ private final class OmiAccessorySessionCore {
         let known = OmiAccessoryMigrationStore.known
         let candidates = saved.filter { !known.contains($0.id) }
         pendingMigration = candidates
+        OmiAccessorySession.trace("activation_requested saved=\(saved.count) migration_candidates=\(candidates.count)")
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, !self.active else { return }
             NSLog("[OmiAccessorySetup] activation timed out; creating the central without migration")
@@ -326,11 +339,13 @@ private final class OmiAccessorySessionCore {
         Self.log.notice("event \(event.eventType.rawValue, privacy: .public) operation=\(state, privacy: .public) accessory=\(accessoryType, privacy: .public)")
         switch event.eventType {
         case .activated:
+            OmiAccessorySession.trace("session_activated")
             active = true
             activationTimeout?.cancel()
             rememberKnown()
             startMigrationIfNeeded()
         case .invalidated:
+            OmiAccessorySession.trace("session_invalidated")
             active = false
             invalidated = true
             NSLog("[OmiAccessorySetup] session invalidated: \(String(describing: event.error))")
@@ -369,8 +384,10 @@ private final class OmiAccessorySessionCore {
                 discovered(found)
             }
         case .pickerDidPresent:
+            OmiAccessorySession.trace("picker_presented operation=\(state)")
             NSLog("[OmiAccessorySetup] picker presented")
         case .pickerDidDismiss:
+            OmiAccessorySession.trace("picker_dismissed operation=\(state)")
             NSLog("[OmiAccessorySetup] picker dismissed: picked=\(pickedAccessory?.bluetoothIdentifier != nil) setupError=\(pickerError != nil)")
             switch operation {
             case .migrating: finishMigration(reason: "picker_dismissed")
@@ -461,6 +478,7 @@ private final class OmiAccessorySessionCore {
             owner?.allowCentral(reason: "no_migration_items")
             return
         }
+        OmiAccessorySession.trace("migration_started count=\(items.count) attempt=\(OmiAccessoryMigrationStore.attempts + 1)")
         operation = .migrating(devices)
         if #available(iOS 26.0, *) { session.pickerDisplaySettings = nil }
         OmiAccessoryMigrationStore.setAttempts(OmiAccessoryMigrationStore.attempts + 1)
@@ -469,6 +487,7 @@ private final class OmiAccessorySessionCore {
             guard let self else { return }
             if let error {
                 NSLog("[OmiAccessorySetup] migration picker failed: \(error.localizedDescription)")
+                OmiAccessorySession.trace("migration_picker_error reason=\(Self.errorCode(error as NSError))")
                 self.finishMigration(reason: "migration_error")
                 return
             }
@@ -492,6 +511,7 @@ private final class OmiAccessorySessionCore {
         if remaining.isEmpty { OmiAccessoryMigrationStore.setAttempts(0) }
         pendingMigration = []
         NSLog("[OmiAccessorySetup] migration finished (\(reason)): migrated=\(migrated.count) remaining=\(remaining.count)")
+        OmiAccessorySession.trace("migration_finished reason=\(reason) migrated=\(migrated.count) remaining=\(remaining.count)")
         owner?.allowCentral(reason: "migration_\(reason)")
         owner?.emit(["event": "migrationFinished", "reason": reason, "migrated": migrated, "remaining": remaining])
     }
@@ -508,6 +528,7 @@ private final class OmiAccessorySessionCore {
     }
 
     func pick(preferKnownExcluding exclude: [String]?, completion: @escaping ([String: Any]) -> Void) {
+        OmiAccessorySession.trace("pick_requested active=\(active) invalidated=\(invalidated)")
         guard active, !invalidated else {
             completion(["outcome": "unavailable", "error": "session_inactive"])
             return
@@ -582,11 +603,16 @@ private final class OmiAccessorySessionCore {
             settings.discoveryTimeout = .long
             session.pickerDisplaySettings = settings
         }
+        OmiAccessorySession.trace("show_picker")
         session.showPicker(for: items) { [weak self] error in
             guard let self, let error else { return }
             NSLog("[OmiAccessorySetup] showPicker failed: \(error.localizedDescription)")
             self.finishOperation(error: error)
         }
+    }
+
+    private static func errorCode(_ error: NSError) -> String {
+        error.domain == ASErrorDomain ? "ASErrorDomain:\(error.code)" : "native_error"
     }
 
     /// Ends a pick. The picker reports the chosen accessory before it dismisses.
@@ -609,11 +635,11 @@ private final class OmiAccessorySessionCore {
             let failure = error ?? setupError
             if let failure = failure as NSError? {
                 if failure.domain == ASErrorDomain, failure.code == ASError.Code.userCancelled.rawValue {
-                    completion(["outcome": "cancelled"])
+                    completion(["outcome": "cancelled", "error": Self.errorCode(failure)])
                 } else {
                     completion([
                         "outcome": setupError != nil ? "failed" : "unavailable",
-                        "error": "\(failure.domain):\(failure.code)",
+                        "error": Self.errorCode(failure),
                     ])
                 }
                 return
@@ -676,6 +702,7 @@ private final class OmiAccessorySessionCore {
     /// (when iOS provides one before setup), closest first.
     @available(iOS 26.1, *)
     private func discovered(_ accessory: ASDiscoveredAccessory) {
+        if discoveredForPick.isEmpty { OmiAccessorySession.trace("first_discovery") }
         let entry = OmiAccessoryCatalog.entry(matching: accessory.descriptor)
             ?? OmiAccessoryCatalog.entry(advertisement: accessory.bluetoothAdvertisementData)
         let rssi = (accessory.value(forKey: "bluetoothRSSI") as? NSNumber)?.intValue ?? -127

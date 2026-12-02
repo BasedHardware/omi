@@ -1522,6 +1522,11 @@ enum OmiBluetoothLaunchDiagnostics {
 
   private static func log(_ message: String) {
     NSLog("[OmiLifecycle] %@", message)
+    appendToSharedLog(type: "ios_lifecycle", message: message)
+  }
+
+  // Also available before Flutter has registered its method channel.
+  static func appendToSharedLog(type: String, message: String) {
     guard UserDefaults.standard.bool(forKey: "flutter.devLogsToFileEnabled") else { return }
     let timestamp = ISO8601DateFormatter().string(from: Date())
     let day = timestamp.prefix(10).replacingOccurrences(of: "-", with: "")
@@ -1529,7 +1534,7 @@ enum OmiBluetoothLaunchDiagnostics {
       .appendingPathComponent("omi_debug_\(day)_ios_lifecycle.log")
     let previous = (try? Data(contentsOf: url)) ?? Data()
     guard var line = try? SafeJSON.data(withJSONObject: [
-      "timestamp": timestamp, "level": "EVENT", "type": "ios_lifecycle", "message": message,
+      "timestamp": timestamp, "level": "EVENT", "type": type, "message": message,
     ]) else { return }
     line.append(0x0A)
     // This stream has one native writer and its own rotation boundary.
