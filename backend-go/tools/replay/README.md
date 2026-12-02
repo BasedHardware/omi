@@ -189,11 +189,11 @@ from CI replay until the worker exposes the needed seams.
 
 The optional owner-corpus hook accepts 15–25 conversations (about 20) supplied by the lead,
 re-encrypted under a replay test key for unique synthetic `replay-*` UIDs. Keep
-`corpus.json` and the mode-0600 `-test-key-file` outside Git. The hook is enabled only on
-`m5-mbp`, rejects CI, and writes reports without observations. Example after the lead supplies
-both files:
+`corpus.json` and the mode-0600 `-test-key-file` outside Git. The hook requires the exact
+first label `davids-macbook-pro-2026` in Tailscale's self DNS name, rejects CI, and
+writes reports without observations. Example after the lead supplies both files:
 
-The m5 hostname and CI checks are operational guards against accidental use, not a security
+The M5 Tailscale and CI checks are operational guards against accidental use, not a security
 boundary. A process with access to the host and files can bypass them; the hook validates each
 enhanced transcript envelope with the external replay test key before opening the oracle.
 
@@ -246,7 +246,7 @@ note generation.
 
 ### External paired observation import
 
-On `m5-mbp` outside CI, run the stock comparator against a paired serving
+On M5 outside CI, run the stock comparator against a paired serving
 capture using the external corpus and its external replay test key:
 
 ```sh

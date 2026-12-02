@@ -30,7 +30,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	flags.Usage = func() { flags.PrintDefaults() }
 	corpus := flags.String("corpus", "", "JSON corpus file")
-	ownerCorpus := flags.String("owner-corpus-dir", "", "private owner corpus directory containing corpus.json (m5-mbp only; never CI)")
+	ownerCorpus := flags.String("owner-corpus-dir", "", "private owner corpus directory containing corpus.json (M5 Tailscale identity required, disabled in CI)")
 	output := flags.String("output", "", "new JSON report file (created with mode 0600)")
 	backend := flags.String("backend", "", "Python backend directory (detected from the working directory or corpus if omitted)")
 	python := flags.String("python", "", "backend Python interpreter (defaults to the backend virtualenv)")
