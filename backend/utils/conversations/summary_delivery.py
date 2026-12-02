@@ -207,7 +207,7 @@ FIRST_WEEK_RECEIPT_FIELDS = (
 )
 
 
-def summary_deadline_seconds(row: Row) -> float:
+def summary_deadline_seconds(row: Mapping[str, Any]) -> float:
     """Keep the existing dispatch and repair deadline, independent of first-week eligibility."""
     policy = row.get('first_summary_policy')
     if policy is not None:

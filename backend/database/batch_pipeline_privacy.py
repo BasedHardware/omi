@@ -833,7 +833,7 @@ def _assert_batch_write_allowed_live(
         deletion_snapshot = live_read(client.collection('account_deletions').document(uid))
     _assert_active_account(deletion_snapshot)
     user = client.collection('users').document(uid)
-    snapshot = read(user)
+    snapshot = live_read(user)
     data = snapshot.to_dict() or {}
     subscription = data.get('subscription')
     metrics.observe_batch_plan(subscription.get('plan') if isinstance(subscription, dict) else None)

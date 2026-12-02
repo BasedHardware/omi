@@ -2352,7 +2352,7 @@ def get_conversation(
     firestore_client: Any = None,
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_transcript_decode_status: bool = False,
-    source_snapshot: firestore.DocumentSnapshot | None = None,
+    source_snapshot: 'firestore.DocumentSnapshot | None' = None,
 ):
     snapshot = source_snapshot
     if snapshot is None:

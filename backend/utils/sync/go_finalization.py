@@ -155,14 +155,19 @@ def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
 
 
 def stage_ready_hold(
-    transaction, obligation: dict, source, *, now: float, user_snapshot: firestore.DocumentSnapshot | None
+    transaction: firestore.Transaction,
+    obligation: dict,
+    source: firestore.DocumentSnapshot,
+    *,
+    now: float,
+    user_snapshot: firestore.DocumentSnapshot | None,
 ) -> dict | Literal[False] | None:
     """Stage a fresh pin under the claim's live fences, then POST after commit."""
     from config.firestore_read_levers import lever_enabled
     from database import conversations
 
     uid, conversation_id = obligation['uid'], obligation['conversation_id']
-    raw = source.to_dict()
+    raw = source.to_dict() or {}
     revision = raw.get('sync_content_revision')
     if (
         not processing_hold.enabled_for(obligation)
