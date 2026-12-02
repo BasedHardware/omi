@@ -75,7 +75,7 @@ from utils.conversations.v3 import (
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
-from utils.conversations.v3 import live_tail, locked_append, size_check
+from utils.conversations.v3 import end_record, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
@@ -1094,6 +1094,13 @@ async def _plan_projection(
             # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
             # it. Off, or with no such credit on the conversation, the count is unchanged.
             unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
+            # Experiment end_open_conversation: a conversation written from its End's live words alone
+            # (end_record) gets its first stored speech. Its notes read no stored text, so every landed
+            # word is new to them, and the pass this owes is not the row's one late rewrite.
+            tail_only = end_record.first_stored_words(prior, before, new_words)
+            if tail_only:
+                unseen_words = new_words
+                row[policy.END_RECORD] = False
             if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
                 row[live_tail.CREDIT_FIELD] = tail_credit
                 # A summary pass still running read these words as tail: mark the landing, so its
@@ -1166,13 +1173,16 @@ async def _plan_projection(
             rewrite = tail_rewrite or bool(
                 prior is not None
                 and was_ended
-                and not custom_timing
-                and planner.late_rewrite(
-                    previous_words=before,
-                    new_words=unseen_words,
-                    ended_at=prior['finished_at'],
-                    now=now,
-                    rewrites=prior.get('v3_rewrites', 0),
+                and (
+                    tail_only
+                    or not custom_timing
+                    and planner.late_rewrite(
+                        previous_words=before,
+                        new_words=unseen_words,
+                        ended_at=prior['finished_at'],
+                        now=now,
+                        rewrites=prior.get('v3_rewrites', 0),
+                    )
                 )
             )
             if rewrite:
@@ -1233,7 +1243,7 @@ async def _plan_projection(
                         )
                 else:
                     row.pop('v3_process_retry_after', None)
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite)
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not tail_only)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')
@@ -1625,6 +1635,15 @@ async def reconcile(
             logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
             existing.update(adopted)
             rows = await plan()
+        if not (derive or on_open):
+            # Experiment end_open_conversation: an End with live words and no stored speech gets its
+            # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
+            ends = await run_blocking(db_executor, end_record.load, uid, now)
+            for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap) if ends else ():
+                # The id may be held outside what this pass loaded, by a row the user has since deleted
+                # included: writing over it would park the owner (target_exists, target_deleted).
+                if await run_blocking(db_executor, store.id_free, uid, record['id']):
+                    rows.append(record)
         planned = {row['id'] for row in rows}
         unclaimed = _exclude_unclaimed_backfill_donors(recordings, rows, rederive=rederive) if derive else []
         # The commit removes unplanned prior copies only if they have no task or memory links.
