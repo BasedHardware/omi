@@ -16319,52 +16319,53 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get onDeviceChargingOnly => 'Download only while charging';
+  String get onDeviceChargingOnly => 'Baixa només mentre es carrega';
 
   @override
   String get onDeviceModelChoice => 'Model';
 
   @override
-  String get onDeviceModelChoiceBody => 'Each model covers different languages. Only the one you use is downloaded.';
+  String get onDeviceModelChoiceBody => 'Cada model admet idiomes diferents. Només es baixa el que fas servir.';
 
   @override
-  String get onDeviceModelAuto => 'Auto';
+  String get onDeviceModelAuto => 'Automàtic';
 
   @override
   String onDeviceModelAutoValue(String model) {
-    return 'Auto ($model)';
+    return 'Automàtic ($model)';
   }
 
   @override
   String onDeviceModelAutoBody(String model) {
-    return 'Picks the model for your transcription language. Yours uses $model.';
+    return 'Tria el model per a l\'idioma de transcripció. En el teu cas, fa servir $model.';
   }
 
   @override
   String get onDeviceModelParakeetBody =>
-      '25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.';
+      '25 idiomes europeus, com ara l\'anglès, el castellà, el francès, l\'alemany, l\'italià, el portuguès, el polonès, el neerlandès, el rus i l\'ucraïnès.';
 
   @override
-  String get onDeviceModelSenseVoiceBody => 'Chinese, Cantonese, Japanese, Korean and English.';
+  String get onDeviceModelSenseVoiceBody => 'Xinès, cantonès, japonès, coreà i anglès.';
 
   @override
-  String get onDeviceModelWhisperSmallBody => 'Almost 100 languages. Use it when the others don\'t cover yours.';
+  String get onDeviceModelWhisperSmallBody =>
+      'Prop de 100 idiomes. Fes-lo servir si els altres models no admeten el teu idioma.';
 
   @override
-  String get onDeviceModelWhisperBaseBody => 'Almost 100 languages. Smaller and faster, but less accurate.';
+  String get onDeviceModelWhisperBaseBody => 'Prop de 100 idiomes. Més petit i ràpid, però menys precís.';
 
   @override
   String get onDeviceModelLowMemory =>
-      'This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.';
+      'Aquest telèfon té menys de 6 GB de memòria, per això fa servir Whisper base en lloc dels models més grans.';
 
   @override
-  String get onDeviceModelSwitchTitle => 'Switch speech model?';
+  String get onDeviceModelSwitchTitle => 'Vols canviar el model de reconeixement de veu?';
 
   @override
   String onDeviceModelSwitchMessage(String model, String size) {
-    return 'The current model will be deleted from this phone, and $model ($size) will download.';
+    return 'S\'eliminarà el model actual d\'aquest telèfon i es baixarà $model ($size).';
   }
 
   @override
-  String get onDeviceModelSwitch => 'Switch';
+  String get onDeviceModelSwitch => 'Canvia';
 }

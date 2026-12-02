@@ -16238,52 +16238,54 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get onDeviceChargingOnly => 'Download only while charging';
+  String get onDeviceChargingOnly => 'Chỉ tải xuống khi đang sạc';
 
   @override
-  String get onDeviceModelChoice => 'Model';
+  String get onDeviceModelChoice => 'Mô hình';
 
   @override
-  String get onDeviceModelChoiceBody => 'Each model covers different languages. Only the one you use is downloaded.';
+  String get onDeviceModelChoiceBody =>
+      'Mỗi mô hình hỗ trợ những ngôn ngữ khác nhau. Chỉ mô hình bạn dùng mới được tải xuống.';
 
   @override
-  String get onDeviceModelAuto => 'Auto';
+  String get onDeviceModelAuto => 'Tự động';
 
   @override
   String onDeviceModelAutoValue(String model) {
-    return 'Auto ($model)';
+    return 'Tự động ($model)';
   }
 
   @override
   String onDeviceModelAutoBody(String model) {
-    return 'Picks the model for your transcription language. Yours uses $model.';
+    return 'Chọn mô hình phù hợp với ngôn ngữ phiên âm của bạn. Bạn đang dùng $model.';
   }
 
   @override
   String get onDeviceModelParakeetBody =>
-      '25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.';
+      '25 ngôn ngữ châu Âu, gồm tiếng Anh, Tây Ban Nha, Pháp, Đức, Ý, Bồ Đào Nha, Ba Lan, Hà Lan, Nga và Ukraina.';
 
   @override
-  String get onDeviceModelSenseVoiceBody => 'Chinese, Cantonese, Japanese, Korean and English.';
+  String get onDeviceModelSenseVoiceBody => 'Tiếng Trung, tiếng Quảng Đông, tiếng Nhật, tiếng Hàn và tiếng Anh.';
 
   @override
-  String get onDeviceModelWhisperSmallBody => 'Almost 100 languages. Use it when the others don\'t cover yours.';
+  String get onDeviceModelWhisperSmallBody =>
+      'Gần 100 ngôn ngữ. Dùng mô hình này khi các mô hình khác không hỗ trợ ngôn ngữ của bạn.';
 
   @override
-  String get onDeviceModelWhisperBaseBody => 'Almost 100 languages. Smaller and faster, but less accurate.';
+  String get onDeviceModelWhisperBaseBody => 'Gần 100 ngôn ngữ. Nhỏ hơn và nhanh hơn nhưng kém chính xác hơn.';
 
   @override
   String get onDeviceModelLowMemory =>
-      'This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.';
+      'Điện thoại này có dưới 6 GB bộ nhớ nên dùng Whisper base thay cho các mô hình lớn hơn.';
 
   @override
-  String get onDeviceModelSwitchTitle => 'Switch speech model?';
+  String get onDeviceModelSwitchTitle => 'Chuyển mô hình nhận dạng giọng nói?';
 
   @override
   String onDeviceModelSwitchMessage(String model, String size) {
-    return 'The current model will be deleted from this phone, and $model ($size) will download.';
+    return 'Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và $model ($size) sẽ được tải xuống.';
   }
 
   @override
-  String get onDeviceModelSwitch => 'Switch';
+  String get onDeviceModelSwitch => 'Chuyển';
 }

@@ -16278,52 +16278,54 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get onDeviceChargingOnly => 'Download only while charging';
+  String get onDeviceChargingOnly => 'Alleen downloaden tijdens het opladen';
 
   @override
   String get onDeviceModelChoice => 'Model';
 
   @override
-  String get onDeviceModelChoiceBody => 'Each model covers different languages. Only the one you use is downloaded.';
+  String get onDeviceModelChoiceBody =>
+      'Elk model ondersteunt andere talen. Alleen het model dat je gebruikt, wordt gedownload.';
 
   @override
-  String get onDeviceModelAuto => 'Auto';
+  String get onDeviceModelAuto => 'Automatisch';
 
   @override
   String onDeviceModelAutoValue(String model) {
-    return 'Auto ($model)';
+    return 'Automatisch ($model)';
   }
 
   @override
   String onDeviceModelAutoBody(String model) {
-    return 'Picks the model for your transcription language. Yours uses $model.';
+    return 'Kiest het model voor de taal van je transcriptie. Je gebruikt $model.';
   }
 
   @override
   String get onDeviceModelParakeetBody =>
-      '25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.';
+      '25 Europese talen, waaronder Engels, Spaans, Frans, Duits, Italiaans, Portugees, Pools, Nederlands, Russisch en Oekraïens.';
 
   @override
-  String get onDeviceModelSenseVoiceBody => 'Chinese, Cantonese, Japanese, Korean and English.';
+  String get onDeviceModelSenseVoiceBody => 'Chinees, Kantonees, Japans, Koreaans en Engels.';
 
   @override
-  String get onDeviceModelWhisperSmallBody => 'Almost 100 languages. Use it when the others don\'t cover yours.';
+  String get onDeviceModelWhisperSmallBody =>
+      'Bijna 100 talen. Gebruik dit model als de andere modellen jouw taal niet ondersteunen.';
 
   @override
-  String get onDeviceModelWhisperBaseBody => 'Almost 100 languages. Smaller and faster, but less accurate.';
+  String get onDeviceModelWhisperBaseBody => 'Bijna 100 talen. Kleiner en sneller, maar minder nauwkeurig.';
 
   @override
   String get onDeviceModelLowMemory =>
-      'This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.';
+      'Deze telefoon heeft minder dan 6 GB geheugen en gebruikt daarom Whisper base in plaats van de grotere modellen.';
 
   @override
-  String get onDeviceModelSwitchTitle => 'Switch speech model?';
+  String get onDeviceModelSwitchTitle => 'Spraakmodel wijzigen?';
 
   @override
   String onDeviceModelSwitchMessage(String model, String size) {
-    return 'The current model will be deleted from this phone, and $model ($size) will download.';
+    return 'Het huidige model wordt van deze telefoon verwijderd en $model ($size) wordt gedownload.';
   }
 
   @override
-  String get onDeviceModelSwitch => 'Switch';
+  String get onDeviceModelSwitch => 'Wijzigen';
 }

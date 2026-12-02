@@ -15988,52 +15988,50 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get onDeviceChargingOnly => 'Download only while charging';
+  String get onDeviceChargingOnly => '充電中のみダウンロード';
 
   @override
-  String get onDeviceModelChoice => 'Model';
+  String get onDeviceModelChoice => 'モデル';
 
   @override
-  String get onDeviceModelChoiceBody => 'Each model covers different languages. Only the one you use is downloaded.';
+  String get onDeviceModelChoiceBody => 'モデルごとに対応言語が異なります。ダウンロードされるのは使用するモデルだけです。';
 
   @override
-  String get onDeviceModelAuto => 'Auto';
+  String get onDeviceModelAuto => '自動';
 
   @override
   String onDeviceModelAutoValue(String model) {
-    return 'Auto ($model)';
+    return '自動（$model）';
   }
 
   @override
   String onDeviceModelAutoBody(String model) {
-    return 'Picks the model for your transcription language. Yours uses $model.';
+    return '文字起こしの言語に合わせてモデルを選びます。現在は$modelを使用します。';
   }
 
   @override
-  String get onDeviceModelParakeetBody =>
-      '25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.';
+  String get onDeviceModelParakeetBody => 'ヨーロッパの25言語に対応。英語、スペイン語、フランス語、ドイツ語、イタリア語、ポルトガル語、ポーランド語、オランダ語、ロシア語、ウクライナ語など。';
 
   @override
-  String get onDeviceModelSenseVoiceBody => 'Chinese, Cantonese, Japanese, Korean and English.';
+  String get onDeviceModelSenseVoiceBody => '中国語、広東語、日本語、韓国語、英語。';
 
   @override
-  String get onDeviceModelWhisperSmallBody => 'Almost 100 languages. Use it when the others don\'t cover yours.';
+  String get onDeviceModelWhisperSmallBody => '約100言語に対応。他のモデルで使いたい言語に対応していない場合に使用します。';
 
   @override
-  String get onDeviceModelWhisperBaseBody => 'Almost 100 languages. Smaller and faster, but less accurate.';
+  String get onDeviceModelWhisperBaseBody => '約100言語に対応。より小さく高速ですが、精度は低めです。';
 
   @override
-  String get onDeviceModelLowMemory =>
-      'This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.';
+  String get onDeviceModelLowMemory => 'このスマートフォンのメモリは6 GB未満のため、大きなモデルの代わりにWhisper baseを使用します。';
 
   @override
-  String get onDeviceModelSwitchTitle => 'Switch speech model?';
+  String get onDeviceModelSwitchTitle => '音声モデルを切り替えますか？';
 
   @override
   String onDeviceModelSwitchMessage(String model, String size) {
-    return 'The current model will be deleted from this phone, and $model ($size) will download.';
+    return '現在のモデルはこのスマートフォンから削除され、$model（$size）がダウンロードされます。';
   }
 
   @override
-  String get onDeviceModelSwitch => 'Switch';
+  String get onDeviceModelSwitch => '切り替える';
 }
