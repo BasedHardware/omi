@@ -4901,5 +4901,19 @@
     "recapNotifyBody": "Omi merumuskan hari anda: sorotan, keputusan dan tugasan. Hidupkan pemberitahuan untuk menerima setiap ringkasan sebaik sahaja ia sedia.",
     "recapNotifyAllow": "Hidupkan Pemberitahuan",
     "livePreviewLiveTextReason": "Lihat perkataan anda muncul semasa anda bercakap.",
-    "paywallTrialFirstChargeOn": "Jika mula hari ini, caj pertama sekitar {date}"
+    "paywallTrialFirstChargeOn": "Jika mula hari ini, caj pertama sekitar {date}",
+    "onDeviceChargingOnly": "Download only while charging",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Each model covers different languages. Only the one you use is downloaded.",
+    "onDeviceModelAuto": "Auto",
+    "onDeviceModelAutoValue": "Auto ({model})",
+    "onDeviceModelAutoBody": "Picks the model for your transcription language. Yours uses {model}.",
+    "onDeviceModelParakeetBody": "25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.",
+    "onDeviceModelSenseVoiceBody": "Chinese, Cantonese, Japanese, Korean and English.",
+    "onDeviceModelWhisperSmallBody": "Almost 100 languages. Use it when the others don't cover yours.",
+    "onDeviceModelWhisperBaseBody": "Almost 100 languages. Smaller and faster, but less accurate.",
+    "onDeviceModelLowMemory": "This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.",
+    "onDeviceModelSwitchTitle": "Switch speech model?",
+    "onDeviceModelSwitchMessage": "The current model will be deleted from this phone, and {model} ({size}) will download.",
+    "onDeviceModelSwitch": "Switch"
 }

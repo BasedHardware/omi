@@ -4901,5 +4901,19 @@
     "recapNotifyBody": "Omiが1日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、まとめができ次第届きます。",
     "recapNotifyAllow": "通知をオンにする",
     "livePreviewLiveTextReason": "話すと、あなたの言葉がリアルタイムで表示されます。",
-    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求は{date}頃"
+    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求は{date}頃",
+    "onDeviceChargingOnly": "Download only while charging",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Each model covers different languages. Only the one you use is downloaded.",
+    "onDeviceModelAuto": "Auto",
+    "onDeviceModelAutoValue": "Auto ({model})",
+    "onDeviceModelAutoBody": "Picks the model for your transcription language. Yours uses {model}.",
+    "onDeviceModelParakeetBody": "25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.",
+    "onDeviceModelSenseVoiceBody": "Chinese, Cantonese, Japanese, Korean and English.",
+    "onDeviceModelWhisperSmallBody": "Almost 100 languages. Use it when the others don't cover yours.",
+    "onDeviceModelWhisperBaseBody": "Almost 100 languages. Smaller and faster, but less accurate.",
+    "onDeviceModelLowMemory": "This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.",
+    "onDeviceModelSwitchTitle": "Switch speech model?",
+    "onDeviceModelSwitchMessage": "The current model will be deleted from this phone, and {model} ({size}) will download.",
+    "onDeviceModelSwitch": "Switch"
 }
