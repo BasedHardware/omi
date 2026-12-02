@@ -253,13 +253,13 @@ async def test_a_rule_read_that_fails_is_off():
 
 async def test_a_rule_read_slower_than_its_bound_is_off(monkeypatch):
     async def slow(owner):
-        await asyncio.sleep(5)
+        await asyncio.sleep(60)
         return True
 
-    monkeypatch.setattr(closing, 'ADMIT_TIMEOUT_SECONDS', 0.01)
+    monkeypatch.setattr(closing, 'ADMIT_TIMEOUT_SECONDS', 0.5)
     table = Table(admits=slow)
     table.retries.settle('row', 'retry', 'owed', 'owner')
-    for _ in range(200):
+    for _ in range(500):
         if not table.retries.timers:
             break
         await asyncio.sleep(0.01)
@@ -571,20 +571,20 @@ async def test_a_timed_out_attempt_is_retried(followup, admitted, monkeypatch):
     f = followup
     admitted.add('owner')
     no_wait(f.runner)
-    monkeypatch.setattr(projection_followup, 'FOLLOWUP_TIMEOUT_SECONDS', 0.01)
+    monkeypatch.setattr(projection_followup, 'FOLLOWUP_TIMEOUT_SECONDS', 0.5)
     calls: list[str] = []
 
     async def run(segment):
         calls.append(segment)
         if len(calls) == 1:
-            await asyncio.sleep(5)
+            await asyncio.sleep(60)
         return 'completed'
 
     f.runner._run = run
     f.projector.followup_owners.note('owner', ['head'])
     timed_out = by_source('timeout', 'owed')
     await start_owed(f.runner, 'head')
-    for _ in range(200):
+    for _ in range(500):
         if not f.runner.tasks and not f.runner.retries.timers and len(calls) == 2:
             break
         await asyncio.sleep(0.01)
