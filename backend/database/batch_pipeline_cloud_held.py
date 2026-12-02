@@ -1,7 +1,8 @@
 """Owner-scoped reads of cloud-held (``allowance_held``) batch units (SCA-6157 C). No IO at import.
 
 Every read is bounded and keyed by one owner. The summary is one COUNT+SUM
-aggregation; the manual process route pages the owner's newest held units, or
+aggregation; the manual process route pages the owner's newest held units, reads
+the owner's units already queued in the idle BACKLOG lane (SCA-6157 D), or reads
 one conversation's units.
 """
 
@@ -9,12 +10,15 @@ from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter, Query
 
+from config.batch_pipeline import Priority
 from database.batch_pipeline_allowance_hold import STATE
 from database.firestore_retry import FIRESTORE_NO_RETRY
 
 PAGE_SIZE = 100
 CONVERSATION_LIMIT = 256
-ROW_FIELDS = ('segment_id', 'capture_at', 'duration_seconds', 'conversation_id', 'state')
+BACKLOG_LIMIT = 256
+BACKLOG_PRIORITY = int(Priority.BACKLOG)
+ROW_FIELDS = ('segment_id', 'capture_at', 'duration_seconds', 'conversation_id', 'state', 'priority')
 
 
 def seconds_of(value: Any) -> float:
@@ -51,6 +55,23 @@ def newest_held_page(store: Any, owner_key: str, after: list | None, limit: int,
     docs = (
         query.select(list(ROW_FIELDS))
         .limit(max(1, min(limit, PAGE_SIZE)))
+        .stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)
+    )
+    return [doc.to_dict() or {} for doc in docs]
+
+
+def backlog_rows(store: Any, owner_key: str, *, timeout: float) -> list[dict]:
+    """The owner's units waiting in the idle BACKLOG lane, unordered, at most ``BACKLOG_LIMIT``.
+
+    Same owner/priority equality shape as ``batch_idle_backlog.owner_processing``.
+    """
+    docs = (
+        store.client.collection(f'{store.namespace}_jobs')
+        .where(filter=FieldFilter('owner_key', '==', owner_key))
+        .where(filter=FieldFilter('priority', '==', BACKLOG_PRIORITY))
+        .where(filter=FieldFilter('state', '==', 'ready'))
+        .select(list(ROW_FIELDS))
+        .limit(BACKLOG_LIMIT)
         .stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)
     )
     return [doc.to_dict() or {} for doc in docs]

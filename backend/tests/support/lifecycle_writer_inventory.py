@@ -3074,6 +3074,30 @@ FIELD_SITES = {
             ('captured_samples', 'input_uri_sha256', 'sample_rate_hz', 'speech_samples', 'state', 'version'),
         )
     ],
+    # SCA-6157 C: a phone-first free upload over the allowance keeps its audio on
+    # the phone; the intake receipt answers this terminal-for-now status.
+    'utils/batch_pipeline/keep_on_device.py': [
+        (
+            'kept_on_device_status',
+            'status',
+            'KEPT_ON_DEVICE_STATUS',
+            (
+                'errors',
+                'failed_segments',
+                'job_id',
+                'lane',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'retry_after',
+                'status',
+                'successful_segments',
+                'total_files',
+                'total_segments',
+            ),
+        ),
+    ],
     'utils/batch_pipeline/intake.py': [
         (
             '_deleted_conversation_status',

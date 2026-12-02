@@ -9,6 +9,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from config.batch_pipeline import Priority
+from database import batch_idle_backlog
 from database import batch_pipeline_cloud_held as held_reads
 from database.batch_pipeline_allowance_hold import OWNERS, STATE, IntakeRefusal
 from database.batch_pipeline_intake import keep_on_device
@@ -191,11 +193,28 @@ def parked(monkeypatch):
             if table == 'jobs' and v['owner_id'] == uid and v.get('conversation_id') == conversation_id
         ]
 
+    def in_backlog(key, states):
+        return [
+            dict(v)
+            for (table, _), v in store.rows.items()
+            if table == 'jobs' and v['owner_key'] == key and v['priority'] == Priority.BACKLOG and v['state'] in states
+        ]
+
     monkeypatch.setattr(held_reads, 'held_totals', totals)
     monkeypatch.setattr(held_reads, 'newest_held_page', newest)
     monkeypatch.setattr(held_reads, 'conversation_rows', conversation)
+    monkeypatch.setattr(held_reads, 'backlog_rows', lambda _store, key, *, timeout: in_backlog(key, {'ready'}))
+    monkeypatch.setattr(
+        batch_idle_backlog, 'owner_processing', lambda _store, key: bool(in_backlog(key, {'ready', 'leased'}))
+    )
     monkeypatch.delenv('BATCH_ALLOWANCE_CLOUD_HELD_ENABLED', raising=False)
     return store
+
+
+def to_backlog(store, segment):
+    """D's idle release: a closed-month held unit moves to the BACKLOG lane (captures here are 1970)."""
+    assert store.run(lambda tx: Scheduler.release_backlog_in_transaction(tx, tx.get('jobs', segment), NOW))
+    assert store.rows['jobs', segment]['priority'] == Priority.BACKLOG
 
 
 def run(store, key='request-0001', *, budget=60.0, conversation_id=None, clock=NOW, **kwargs):
@@ -285,6 +304,49 @@ def test_process_on_open_releases_only_that_conversation(parked):
     result = run(parked, conversation_id='conversation-b', budget=600.0)
     assert result['released_count'] == 2 and result['left_count'] == 0
     assert state(parked, 'held-3') == STATE
+
+
+def test_process_now_pulls_back_backlog_queued_units_in_newest_first_order(parked):
+    to_backlog(parked, 'held-2')
+    admitted = parked.rows['jobs', 'held-2']['admitted_priority']
+    result = run(parked, budget=120.0)
+    # Newest first across both: 5, 4, 3 (held) then 2 (queued in BACKLOG); 1 stays held.
+    assert result['released_count'] == 4 and result['left_count'] == 1 and result['remaining_seconds'] == 0
+    job = parked.rows['jobs', 'held-2']
+    assert job['state'] == 'ready' and job['priority'] == admitted and 'idle_backlog' not in job
+    assert job['allowance_manual_release_at'] == NOW
+    assert state(parked, 'held-1') == STATE
+    assert parked.rows['allowance_holds', KEY]['held_count'] == 1  # D already decremented for held-2.
+
+
+def test_a_unit_a_worker_already_leased_from_backlog_is_never_pulled_back(parked, monkeypatch):
+    to_backlog(parked, 'held-5')
+    stale = dict(parked.rows['jobs', 'held-5'])  # The run read it while still queued...
+    parked.rows['jobs', 'held-5'].update(state='leased', token='worker')  # ...then a worker leased it.
+    monkeypatch.setattr(held_reads, 'backlog_rows', lambda *a, **kw: [stale])
+    result = run(parked, budget=600.0)
+    assert result['released_count'] == 4  # held-4..held-1; held-5 runs once, in BACKLOG.
+    job = parked.rows['jobs', 'held-5']
+    assert job['state'] == 'leased' and job['priority'] == Priority.BACKLOG and job['idle_backlog']
+    assert 'allowance_manual_release_at' not in job
+
+
+def test_summary_reports_processing_while_d_holds_units_in_backlog_even_with_none_held(parked):
+    for index in range(1, 6):
+        to_backlog(parked, f'held-{index}')
+    assert parked.rows['allowance_holds', KEY]['held_count'] == 0
+    assert cloud_held.summary(UID, store=parked, now=NOW) == {'count': 0, 'seconds': 0, 'processing': True}
+    parked.rows['jobs', 'held-5']['state'] = 'leased'
+    assert cloud_held.summary(UID, store=parked, now=NOW)['processing'] is True
+    for index in range(1, 6):
+        parked.rows['jobs', f'held-{index}']['state'] = 'done'
+    assert cloud_held.summary(UID, store=parked, now=NOW) is None
+
+
+def test_summary_skips_the_backlog_lookup_while_a_manual_run_is_pending(parked, monkeypatch):
+    run(parked, budget=30.0)
+    monkeypatch.setattr(batch_idle_backlog, 'owner_processing', lambda *a: pytest.fail('looked up backlog'))
+    assert cloud_held.summary(UID, store=parked, now=NOW)['processing'] is True
 
 
 def test_allowance_unavailable_is_503_and_frees_the_lease(parked):

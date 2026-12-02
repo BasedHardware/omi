@@ -118,6 +118,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
     ),
+    'database.batch_pipeline_cloud_held.backlog_rows': _legacy(
+        "SCA-6157 C owner-requested process: one owner's units D queued in BACKLOG, pulled back before a worker leases them",
+        256,
+        'per owner tap of Process (lease-guarded, <=200 units/request)',
+        'Replace when held audio gets a per-owner due inbox',
+        '45b1fb499d6ba3fb5a096674b984a54ca8b3e96839736988209a987405b7cb4d',
+        owner='omi-pipeline',
+    ),
     'database.batch_pipeline_cloud_held.newest_held_page': _legacy(
         'SCA-6157 C owner-requested process: one owner, newest held first, stops when the allowance is spent',
         100,
