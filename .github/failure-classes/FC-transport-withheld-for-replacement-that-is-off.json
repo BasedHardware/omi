@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "FC-transport-withheld-for-replacement-that-is-off",
+  "family": "flag-binding",
+  "status": "open",
+  "violated_contract": "A rollout that takes capture audio off one transport because another carries it must check, per packet, that the replacing transport is running for this account on this device. A user setting or mode that stops the replacement (Auto-Sync off, a custom transcription service) is a prerequisite of the rollout: without it the audio reaches no transport, the socket stays open and healthy, and the account records nothing.",
+  "canonical_prevention": "Bind the withholding decision to the same condition that enables the replacing transport (the upload's own auto-upload predicate), next to the flag check, and test that a batch-only connection still receives every packet when that condition is false.",
+  "canonical_prevention_artifact": [
+    "app/test/services/capture/one_capture_transport_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": ["app/lib/services/capture/**"]
+}
