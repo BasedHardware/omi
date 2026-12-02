@@ -340,9 +340,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     provider.markDisconnectIntentional(deviceId);
     try {
       await ServiceManager.instance().device.disconnectDevice(deviceId, userInitiated: true);
-    } catch (e) {
-      Logger.debug('DeviceSettings: disconnect of $deviceId failed: $e');
-    }
+    } catch (_) {} // omi-ux-allow: silent-catch -- reconnect is already disarmed; the page shows Disconnected
     provider.setIsConnected(false);
     provider.updateConnectingStatus(false);
     if (!mounted) return;
