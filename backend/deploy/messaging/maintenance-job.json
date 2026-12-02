@@ -32,6 +32,10 @@
               "value": "based-hardware"
             },
             {
+              "name": "OMI_CUSTOMER_DATA_PROJECT",
+              "value": "based-hardware"
+            },
+            {
               "name": "OMI_MESSAGING_RETENTION_DAYS",
               "value": "30"
             },
