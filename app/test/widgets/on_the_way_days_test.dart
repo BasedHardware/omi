@@ -166,6 +166,18 @@ void main() {
     expect(_dayTexts(tester, 'undated'), ['No date', '1 recording · 3m', 'Next']);
   });
 
+  testWidgets('future recordings join No date with duration while legitimate days remain', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2050, 3, 5, 8), 180, WalStatus.miss),
+      _wal(DateTime(2029, 11, 6, 11), 120, WalStatus.miss),
+      _wal(_now.subtract(const Duration(hours: 1)), 240, WalStatus.uploaded),
+    ]);
+    expect(_day('2050-03-05'), findsNothing);
+    expect(_day('2029-11-06'), findsNothing);
+    expect(_dayTexts(tester, 'undated'), ['No date', '2 recordings · 5m', 'Next']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
+  });
+
   testWidgets('a wearable source outlives its exhausted phone copy and is still counted', (tester) async {
     // A device drain copies audio to the phone piece by piece; copy and source share the
     // recording id. The phone copy exhausted its retries while the audio still sits on the
