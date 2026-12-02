@@ -138,6 +138,18 @@ android {
         checkReleaseBuilds false
     }
 
+    packaging {
+        jniLibs {
+            // sherpa_onnx_android 1.12.36 and onnxruntime-android 1.23.2 (onnxruntime_v2, batch VAD)
+            // both ship libonnxruntime.so; the copies are byte-identical for every ABI (ORT 1.23.2).
+            // See app/packages/sherpa_onnx_stubs/README.md before bumping either.
+            pickFirsts += ['lib/*/libonnxruntime.so']
+            // On-device speech runs on arm64 only (asr_model_catalog.dart); drop sherpa-onnx elsewhere.
+            excludes += ['lib/armeabi-v7a/libsherpa-onnx-*.so', 'lib/x86/libsherpa-onnx-*.so',
+                         'lib/x86_64/libsherpa-onnx-*.so']
+        }
+    }
+
     defaultConfig {
         buildConfigField "String", "POSTHOG_FLUTTER_VERSION", "\"${posthogFlutterVersion}\""
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).

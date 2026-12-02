@@ -69,6 +69,7 @@ from utils.batch_pipeline.recovery_disposition import (
     log_result_held,
 )
 from utils.batch_pipeline.scheduler import owner_key
+from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueue
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
@@ -280,9 +281,14 @@ class ProviderSttStore:
         table_version: str = 'builtin',
         measured_vad_speech_seconds: float | None = None,
         vendor_skipped: bool = False,
+        legacy_usage_period: str | None = None,
     ):
         """CAS pending -> running, minting attempt N. Returns the job if running (ours or a prior
-        intent), else None. Raises ``AttemptRefused`` when the paid-once bounds forbid the mint."""
+        intent), else None. Raises ``AttemptRefused`` when the paid-once bounds forbid the mint.
+
+        ``legacy_usage_period`` records a legacy funding decision (SCA-6157) with the intent, so
+        projection bills the unit to that month. A recorded decision is never cleared: a later
+        mint without one (a failover after the switch went off) keeps the earlier stamp."""
         if service not in _CALLABLE_SERVICES:
             raise ValueError('callable provider service required')
 
@@ -351,6 +357,8 @@ class ProviderSttStore:
                 # Strict VAD found no speech spans: the stage answers silence locally and never
                 # calls the vendor. Reconciliation settles an abandoned intent as that silence.
                 job['provider_intent']['vendor_skipped'] = True
+            if legacy_usage_period is not None:
+                job[LEGACY_PERIOD_FIELD] = legacy_usage_period
             tx.put('jobs', segment_id, job)
             return job
 
@@ -1063,9 +1071,13 @@ class ProviderSttStage:
             job = self.protocol.read(segment_id)
             if job.get('state') != PENDING:
                 return UnitOutcome('done', 'superseded')
+        # Pre-rollover stock bills its capture month, never this month's allowance (SCA-6157).
+        legacy = legacy_period(job)
         # A BYOK unit was funded at admission; the keyless re-check would hold it forever.
         if route.provider_reason == 'byok':
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.BYOK)
+        elif legacy is not None:
+            record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.LEGACY_PERIOD)
         else:
             funding_now = self.clock()
             wait = funding_retry_seconds(
@@ -1100,7 +1112,7 @@ class ProviderSttStage:
             failure = {'stage': error.stage, 'reason': error.reason}
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
-        if route.provider_reason != 'byok':
+        if route.provider_reason != 'byok' and legacy is None:
             funding_now = self.clock()
             wait = funding_retry_seconds(
                 self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
@@ -1146,6 +1158,7 @@ class ProviderSttStage:
                 measured_vad_speech_seconds=_speech_seconds(inspected) if failure is None else None,
                 # Same condition _call_sync uses to answer silence without a vendor call.
                 vendor_skipped=skip_vendor,
+                legacy_usage_period=legacy,
             )
         except AttemptRefused:
             # Read-to-mint race on the attempt list; never mint past the bounds. Re-evaluate later.
@@ -1173,7 +1186,7 @@ class ProviderSttStage:
             failure,
             tuple(candidates),
             slots.get(service),
-            allowance_period=intake.get('usage_period'),
+            allowance_period=legacy or stamped_period(started) or intake.get('usage_period'),
             skip_vendor=skip_vendor,
         )
 
