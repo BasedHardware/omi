@@ -16369,22 +16369,15 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done sa $total hakbang ang tapos na';
+    return '$done/$total tapos na';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Naka-on ang pagkilala sa boses';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Nakikilala ni Omi ang boses ng $count sa $total tao',
-      one: 'Nakikilala ni Omi ang boses ng $count sa 1 tao',
-      zero: 'Banggitin ang pangalan ng isang tao sa usapan para matutuhan ni Omi ang boses niya',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Mga boses na nakikilala ni Omi: $count/$total';
   }
 
   @override
@@ -16434,14 +16427,6 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Walang naka-save na audio na mapag-aaralan';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Lagyan ng label si $name sa mas bagong pag-uusap para matutuhan ni Omi ang boses niya.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Kailangan munang matutuhan ni Omi ang boses mo';
 
   @override
@@ -16480,18 +16465,12 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Mga $seconds segundo pang malinaw na pagsasalita ni $name ang kailangan.',
-      one: 'Mga 1 segundo pang malinaw na pagsasalita ni $name ang kailangan.',
-    );
-    return '$_temp0';
+    return 'Mga $seconds s pang malinaw na pagsasalita mula kay $name ang kailangan.';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return 'Kailangan din ni Omi ng sample ng boses ni $name. Tapusin muna ang voice setup sa People.';
+    return 'Kailangan din ni Omi ng sample ng boses ni $name. Tapusin muna ang voice setup sa Mga Tao.';
   }
 
   @override
@@ -16500,19 +16479,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Tinatanggal ang $count tao…',
-      one: 'Tinatanggal ang 1 tao…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Natanggal ang $deleted sa $total tao. Subukan ulit para sa iba.';
+    return 'Hindi natanggal ang lahat: $deleted/$total ang natanggal. Subukan ulit para sa natitira.';
   }
 
   @override
@@ -16524,4 +16492,8 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Hindi natapos ang pag-uusap. Subukan ulit.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Banggitin ang pangalan ng isang tao sa pag-uusap at matututunan ni Omi ang boses nila';
 }

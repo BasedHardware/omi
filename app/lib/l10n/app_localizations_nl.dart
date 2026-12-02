@@ -16276,22 +16276,15 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done van $total stappen voltooid';
+    return '$done/$total voltooid';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Stemherkenning staat aan';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi herkent de stem van $count van $total mensen',
-      one: 'Omi herkent de stem van $count van 1 persoon',
-      zero: 'Geef iemand in een gesprek een naam en Omi leert diens stem kennen',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Stemmen die Omi herkent: $count/$total';
   }
 
   @override
@@ -16341,14 +16334,6 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Geen opgeslagen audio om van te leren';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Label $name in een nieuwer gesprek en Omi leert diens stem.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi moet eerst je stem leren kennen';
 
   @override
@@ -16387,18 +16372,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Nog ongeveer $seconds seconden duidelijke spraak van $name is genoeg.',
-      one: 'Nog ongeveer 1 seconde duidelijke spraak van $name is genoeg.',
-    );
-    return '$_temp0';
+    return 'Nog ongeveer $seconds s duidelijke spraak van $name is genoeg.';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return 'Omi heeft ook een stemfragment van $name nodig. Rond eerst de steminstellingen bij People af.';
+    return 'Omi heeft ook een stemfragment van $name nodig. Rond eerst de steminstellingen bij Mensen af.';
   }
 
   @override
@@ -16407,19 +16386,8 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count mensen verwijderen…',
-      one: '1 persoon verwijderen…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return '$deleted van $total mensen verwijderd. Probeer de rest opnieuw te verwijderen.';
+    return 'Niet iedereen kon worden verwijderd: $deleted/$total verwijderd. Probeer het opnieuw voor de rest.';
   }
 
   @override
@@ -16431,4 +16399,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Het gesprek kon niet worden beëindigd. Probeer het opnieuw.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Noem iemand in een gesprek, dan leert Omi de stem van die persoon herkennen';
 }

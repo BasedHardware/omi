@@ -4,14 +4,14 @@
     {
       "file": "001-mobile-android-people-voice-setup.png",
       "platform": "mobile-android",
-      "description": "People: the voice setup card with cloud audio off; 2 of 3 steps done and Turn On for the open step.",
+      "description": "People: the voice setup card with cloud audio off; 2/3 done and Turn On for the open step.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "002-mobile-android-people-voice-ready.png",
       "platform": "mobile-android",
-      "description": "People after the last step is turned on: the card folds to one line counting voices Omi recognizes.",
+      "description": "People once setup is done: the card folds to one line, Voices Omi recognizes: 4/11.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -32,7 +32,7 @@
     {
       "file": "005-mobile-android-tag-outcome-no-audio.png",
       "platform": "mobile-android",
-      "description": "After tagging with every setting on but no saved audio for that conversation: says so, offers no switch.",
+      "description": "After tagging, every setting on now but the label gave no voice sample: Voice not learned yet, label them again; no switch to blame.",
       "captured_by": "agent",
       "source": "visual-audit"
     },

@@ -16227,22 +16227,15 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done مورد از $total مرحله انجام شده';
+    return '$done/$total انجام‌شده';
   }
 
   @override
   String get voiceSetupReadyTitle => 'تشخیص صدا روشن است';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi صدای $count نفر از $total نفر را می‌شناسد',
-      one: 'Omi صدای $count نفر از ۱ نفر را می‌شناسد',
-      zero: 'در یک گفتگو نام کسی را بگویید تا Omi صدایش را یاد بگیرد',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'صداهایی که Omi می‌شناسد: $count/$total';
   }
 
   @override
@@ -16292,14 +16285,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'صدای ذخیره‌شده‌ای برای یادگیری نیست';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'در گفتگوی جدیدتری به $name برچسب بزنید تا Omi صدایش را یاد بگیرد.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi اول باید صدای شما را بشناسد';
 
   @override
@@ -16338,13 +16323,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'حدود $seconds ثانیه دیگر صحبت واضح از $name کافی است.',
-      one: 'حدود ۱ ثانیه دیگر صحبت واضح از $name کافی است.',
-    );
-    return '$_temp0';
+    return 'حدود $seconds s گفتار واضح دیگر از $name کافی است.';
   }
 
   @override
@@ -16358,19 +16337,8 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'در حال حذف $count نفر…',
-      one: 'در حال حذف ۱ نفر…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return '$deleted نفر از $total نفر حذف شدند. برای بقیه دوباره تلاش کنید.';
+    return 'حذف همه ممکن نشد: $deleted/$total حذف شدند. برای بقیه دوباره تلاش کنید.';
   }
 
   @override
@@ -16382,4 +16350,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'گفتگو تمام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'در یک گفتگو نام کسی را بگویید تا Omi یاد بگیرد صدای او را تشخیص دهد';
 }

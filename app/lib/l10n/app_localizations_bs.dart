@@ -16256,22 +16256,15 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Završeno koraka: $done od $total';
+    return 'Završeno: $done/$total';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Prepoznavanje glasa je uključeno';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi prepoznaje glasove $count od $total osoba',
-      one: 'Omi prepoznaje glas $count od 1 osobe',
-      zero: 'Imenujte nekoga u razgovoru i Omi će naučiti njegov glas',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Glasovi koje Omi prepoznaje: $count/$total';
   }
 
   @override
@@ -16321,14 +16314,6 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Nema sačuvanog audija za učenje';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Označite $name u novijem razgovoru i Omi će naučiti njegov glas.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi prvo treba naučiti vaš glas';
 
   @override
@@ -16367,13 +16352,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Još otprilike $seconds sekunde jasnog govora osobe $name bit će dovoljne.',
-      one: 'Još otprilike jedna sekunda jasnog govora osobe $name bit će dovoljna.',
-    );
-    return '$_temp0';
+    return 'Još oko $seconds s jasnog govora od $name trebalo bi biti dovoljno.';
   }
 
   @override
@@ -16387,19 +16366,8 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Brisanje $count osoba…',
-      one: 'Brisanje 1 osobe…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Izbrisano je $deleted od $total osoba. Pokušajte ponovo za ostale.';
+    return 'Nije moguće izbrisati sve: izbrisano $deleted/$total. Pokušajte ponovo za ostale.';
   }
 
   @override
@@ -16411,4 +16379,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Nije moguće završiti razgovor. Pokušajte ponovo.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Izgovorite nečije ime tokom razgovora i Omi će naučiti glas te osobe';
 }

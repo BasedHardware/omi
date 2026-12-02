@@ -16259,22 +16259,15 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Atlikta $done iš $total žingsnių';
+    return '$done/$total atlikta';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Balso atpažinimas įjungtas';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi pagal balsą atpažįsta $count žmones iš $total',
-      one: 'Omi pagal balsą atpažįsta $count žmogų iš 1',
-      zero: 'Pokalbio metu įvardykite žmogų ir Omi išmoks atpažinti jo balsą',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi atpažįsta balsus: $count/$total';
   }
 
   @override
@@ -16324,14 +16317,6 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Nėra išsaugoto garso, iš kurio būtų galima mokytis';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Pažymėkite $name naujesniame pokalbyje ir Omi išmoks jo balsą.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Pirmiausia Omi turi išmokti jūsų balsą';
 
   @override
@@ -16370,13 +16355,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Pakaks dar maždaug $seconds sekundžių aiškios $name kalbos.',
-      one: 'Pakaks dar maždaug 1 sekundės aiškios $name kalbos.',
-    );
-    return '$_temp0';
+    return 'Dar apie $seconds s aiškios $name kalbos turėtų pakakti.';
   }
 
   @override
@@ -16390,19 +16369,8 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Šalinami $count žmonės…',
-      one: 'Šalinamas 1 žmogus…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Ištrinta $deleted iš $total žmonių. Bandykite dar kartą ištrinti likusius.';
+    return 'Nepavyko ištrinti visų: $deleted/$total ištrinta. Bandykite dar kartą, kad ištrintumėte likusius.';
   }
 
   @override
@@ -16414,4 +16382,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Nepavyko užbaigti pokalbio. Bandykite dar kartą.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Pokalbyje nurodykite žmogaus vardą, ir Omi išmoks atpažinti to žmogaus balsą';
 }

@@ -119,11 +119,12 @@ List<SingleChildWidget> defaultAuditProviders({UsageProvider Function()? usage})
 List<SingleChildWidget> auditVoiceSettings({bool ownVoice = true, bool cloudAudio = true, bool rememberVoices = true}) {
   var remember = rememberVoices;
   return [
-    ChangeNotifierProvider<UserProvider>.value(
-      value: UserProvider(privateCloudSyncFetcher: () async => cloudAudio, privateCloudSyncSetter: (_) async => true),
+    ChangeNotifierProvider<UserProvider>(
+      create: (_) =>
+          UserProvider(privateCloudSyncFetcher: () async => cloudAudio, privateCloudSyncSetter: (_) async => true),
     ),
-    ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(
-      value: SpeakerTagPromptsProvider(
+    ChangeNotifierProvider<SpeakerTagPromptsProvider>(
+      create: (_) => SpeakerTagPromptsProvider(
         fetchSettings: () async => ApiSuccess(GeneratedVoiceProfileSettings(saveOtherVoiceProfiles: remember)),
         updateSettings: ({saveOtherVoiceProfiles, speakerTagPromptsEnabled, required source}) async {
           remember = saveOtherVoiceProfiles ?? remember;
@@ -132,7 +133,7 @@ List<SingleChildWidget> auditVoiceSettings({bool ownVoice = true, bool cloudAudi
         emit: (_) {},
       ),
     ),
-    ChangeNotifierProvider<HomeProvider>.value(value: HomeProvider()..hasSpeakerProfile = ownVoice),
+    ChangeNotifierProvider<HomeProvider>(create: (_) => HomeProvider()..hasSpeakerProfile = ownVoice),
   ];
 }
 
@@ -368,14 +369,17 @@ class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsR
   @override
   ValueListenable<double> get voiceProgress => _voice;
   @override
-  Future<ActivationStart> start() async => startResult;
+  Future<ActivationStart> start() async => _ended ? ActivationStart.listening : startResult;
   @override
   Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async =>
       ActivationResult(transcript: _live.value);
   @override
   Future<void> cancel() async {}
+
+  /// Set by End Conversation and Teach: the next start listens.
+  bool _ended = false;
   @override
-  bool get canEndRecordingInProgress => startResult == ActivationStart.busy;
+  bool get canEndRecordingInProgress => startResult == ActivationStart.busy && !_ended;
   @override
-  Future<bool> endRecordingInProgress() async => false;
+  Future<bool> endRecordingInProgress() async => _ended = true;
 }

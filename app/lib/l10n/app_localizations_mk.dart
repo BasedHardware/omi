@@ -16301,22 +16301,15 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Завршени $done од $total чекори';
+    return '$done/$total завршени';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Препознавањето глас е вклучено';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi ги препознава гласовите на $count од $total лица',
-      one: 'Omi го препознава гласот на $count од 1 лице',
-      zero: 'Именувајте некого во разговор и Omi ќе го научи неговиот глас',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Гласови што Omi ги препознава: $count/$total';
   }
 
   @override
@@ -16366,14 +16359,6 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Нема зачувано аудио за учење';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Означете го $name во понов разговор и Omi ќе го научи неговиот глас.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'На Omi прво му треба вашиот глас';
 
   @override
@@ -16412,18 +16397,12 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Доволни се уште околу $seconds секунди јасен говор од $name.',
-      one: 'Доволна е уште околу 1 секунда јасен говор од $name.',
-    );
-    return '$_temp0';
+    return 'Ќе бидат доволни уште околу $seconds s јасен говор од $name.';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return 'На Omi му треба и примерок од гласот на $name. Прво завршете го поставувањето на гласот во People.';
+    return 'На Omi му треба и примерок од гласот на $name. Прво завршете го поставувањето на гласот во Луѓе.';
   }
 
   @override
@@ -16432,19 +16411,8 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Се бришат $count лица…',
-      one: 'Се брише 1 лице…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Избришани се $deleted од $total лица. Обидете се повторно да ги избришете останатите.';
+    return 'Не можеа да се избришат сите: избришани се $deleted/$total. Обидете се повторно за останатите.';
   }
 
   @override
@@ -16456,4 +16424,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Разговорот не можеше да се заврши. Обидете се повторно.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Наведете нечие име во разговор и Omi ќе го научи гласот на таа личност';
 }

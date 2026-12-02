@@ -16374,22 +16374,15 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done étapes sur $total terminées';
+    return '$done/$total terminé';
   }
 
   @override
   String get voiceSetupReadyTitle => 'La reconnaissance vocale est activée';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi reconnaît $count personnes sur $total à la voix',
-      one: 'Omi reconnaît $count personne sur 1 à la voix',
-      zero: 'Nommez quelqu’un dans une conversation et Omi apprendra sa voix',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Voix reconnues par Omi : $count/$total';
   }
 
   @override
@@ -16440,14 +16433,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Aucun audio sauvegardé pour apprendre';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Nommez $name dans une conversation plus récente et Omi apprendra sa voix.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi doit d’abord connaître votre voix';
 
   @override
@@ -16486,13 +16471,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Il faut encore environ $seconds secondes de parole claire de $name.',
-      one: 'Il faut encore environ 1 seconde de parole claire de $name.',
-    );
-    return '$_temp0';
+    return 'Encore environ $seconds s de parole claire de $name suffiront.';
   }
 
   @override
@@ -16506,19 +16485,8 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Suppression de $count personnes…',
-      one: 'Suppression de 1 personne…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return '$deleted personnes sur $total supprimées. Réessayez pour le reste.';
+    return 'Impossible de tout supprimer : $deleted/$total supprimés. Réessayez pour le reste.';
   }
 
   @override
@@ -16530,4 +16498,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Impossible de terminer la conversation. Réessayez.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nommez une personne dans une conversation et Omi apprendra à reconnaître sa voix';
 }

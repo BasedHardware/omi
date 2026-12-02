@@ -16355,22 +16355,15 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done/$total படிகள் முடிந்தன';
+    return '$done/$total முடிந்தது';
   }
 
   @override
   String get voiceSetupReadyTitle => 'குரல் அடையாளம் இயக்கத்தில் உள்ளது';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: '$count/$total பேரின் குரலை Omi அடையாளம் காண்கிறது',
-      one: '1 நபரில் $count பேரின் குரலை Omi அடையாளம் காண்கிறது',
-      zero: 'உரையாடலில் ஒருவரின் பெயரைச் சொல்லுங்கள்; Omi அவர்களின் குரலைக் கற்றுக்கொள்ளும்',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi அடையாளம் காணும் குரல்கள்: $count/$total';
   }
 
   @override
@@ -16422,14 +16415,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'கற்றுக்கொள்ள சேமிக்கப்பட்ட ஆடியோ இல்லை';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'புதிய உரையாடலில் $name-ஐக் குறியிடுங்கள்; Omi அவர்களின் குரலைக் கற்றுக்கொள்ளும்.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'முதலில் உங்கள் குரல் Omi-க்குத் தேவை';
 
   @override
@@ -16468,18 +16453,12 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'இன்னும் சுமார் $seconds நொடிகள் $name தெளிவாகப் பேசினால் போதும்.',
-      one: 'இன்னும் சுமார் 1 நொடி $name தெளிவாகப் பேசினால் போதும்.',
-    );
-    return '$_temp0';
+    return 'இன்னும் சுமார் $seconds s தெளிவான பேச்சு $name மூலம் கிடைத்தால் போதும்.';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return '$name-ன் குரல் மாதிரியும் Omi-க்குத் தேவை. முதலில் People-இல் குரல் அமைப்பை முடிக்கவும்.';
+    return '$name-ன் குரல் மாதிரியும் Omi-க்குத் தேவை. முதலில் மக்கள்-இல் குரல் அமைப்பை முடிக்கவும்.';
   }
 
   @override
@@ -16488,19 +16467,8 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count நபர்களை நீக்குகிறது…',
-      one: '1 நபரை நீக்குகிறது…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return '$deleted/$total பேர் நீக்கப்பட்டனர். மீதமுள்ளவர்களுக்கு மீண்டும் முயற்சிக்கவும்.';
+    return 'அனைவரையும் நீக்க முடியவில்லை: $deleted/$total நீக்கப்பட்டனர். மீதமுள்ளவர்களை நீக்க மீண்டும் முயற்சிக்கவும்.';
   }
 
   @override
@@ -16512,4 +16480,8 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'உரையாடலை முடிக்க முடியவில்லை. மீண்டும் முயலவும்.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'உரையாடலில் ஒருவரின் பெயரைக் குறிப்பிடுங்கள்; Omi அந்தக் குரலை அடையாளம் காணக் கற்றுக்கொள்ளும்';
 }

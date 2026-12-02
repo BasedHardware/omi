@@ -16290,22 +16290,15 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Завършени стъпки: $done от $total';
+    return 'Готово: $done/$total';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Разпознаването на глас е включено';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi разпознава гласовете на $count от $total души',
-      one: 'Omi разпознава гласа на $count от 1 човек',
-      zero: 'Назовете някого в разговор и Omi ще научи гласа му',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Гласове, разпознавани от Omi: $count/$total';
   }
 
   @override
@@ -16343,7 +16336,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String voiceBlockerRememberDetail(String name) {
-    return 'Включете го, за да разпознае Omi $name следващия път.';
+    return 'Включете го, за да може Omi да разпознае $name следващия път.';
   }
 
   @override
@@ -16352,14 +16345,6 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String voiceBlockerCloudDetail(String name) {
     return 'Omi научава гласове от запазени записи. Включете аудиото в облака, за да може да разпознае $name.';
-  }
-
-  @override
-  String get voiceBlockerNoAudioTitle => 'Няма запазено аудио за обучение';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Обозначете $name в по-нов разговор и Omi ще научи гласа му.';
   }
 
   @override
@@ -16396,18 +16381,12 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String personVoiceNoSampleDetail(String name) {
-    return 'Обозначете $name в разговор и Omi ще запази кратка мостра на гласа му.';
+    return 'Обозначете $name в разговор и Omi ще запази кратка мостра от гласа на $name.';
   }
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Ще стигнат още около $seconds секунди ясен говор от $name.',
-      one: 'Ще стигне още около една секунда ясен говор от $name.',
-    );
-    return '$_temp0';
+    return 'Още около $seconds s ясна реч от $name ще са достатъчни.';
   }
 
   @override
@@ -16421,19 +16400,8 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Изтриване на $count души…',
-      one: 'Изтриване на 1 човек…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Изтрити са $deleted от общо $total души. Опитайте отново за останалите.';
+    return 'Неуспешно изтриване на всички: изтрити са $deleted/$total. Опитайте отново за останалите.';
   }
 
   @override
@@ -16445,4 +16413,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Разговорът не можа да бъде приключен. Опитайте отново.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Назовете човек в разговор и Omi ще научи гласа';
 }

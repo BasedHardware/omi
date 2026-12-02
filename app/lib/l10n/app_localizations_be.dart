@@ -16271,22 +16271,15 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Выканана крокаў: $done з $total';
+    return 'Выканана: $done/$total';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Распазнаванне голасу ўключана';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi распазнае галасы $count з $total чалавек',
-      one: 'Omi распазнае голас $count з 1 чалавека',
-      zero: 'Назавіце кагосьці ў размове, і Omi вывучыць ягоны голас',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Галасы, якія распазнае Omi: $count/$total';
   }
 
   @override
@@ -16336,14 +16329,6 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Няма захаванага аўдыя для навучання';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Пазначце $name у пазнейшай размове, і Omi вывучыць ягоны голас.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Спачатку Omi трэба вывучыць ваш голас';
 
   @override
@@ -16382,13 +16367,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Яшчэ прыкладна $seconds секунды выразнай гаворкі $name — і гатова.',
-      one: 'Яшчэ прыкладна адна секунда выразнай гаворкі $name — і гатова.',
-    );
-    return '$_temp0';
+    return 'Яшчэ каля $seconds s выразнай гаворкі ад $name — і Omi вывучыць голас.';
   }
 
   @override
@@ -16402,19 +16381,8 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Выдаляюцца людзі: $count…',
-      one: 'Выдаляецца 1 чалавек…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Выдалена $deleted з $total чалавек. Паспрабуйце яшчэ раз выдаліць астатніх.';
+    return 'Не ўдалося выдаліць усіх: выдалена $deleted/$total. Паспрабуйце яшчэ раз выдаліць астатніх.';
   }
 
   @override
@@ -16426,4 +16394,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Назавіце кагосьці ў размове, і Omi вывучыць голас';
 }

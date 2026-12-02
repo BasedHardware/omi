@@ -16230,22 +16230,15 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Hotové kroky: $done z $total';
+    return 'Hotovo: $done/$total';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Rozpoznávání hlasu je zapnuté';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi rozpozná hlasy $count z $total lidí',
-      one: 'Omi rozpozná hlas $count z 1 osoby',
-      zero: 'Pojmenujte někoho v konverzaci a Omi se naučí jeho hlas',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Hlasy, které Omi rozpozná: $count/$total';
   }
 
   @override
@@ -16295,14 +16288,6 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Žádný uložený zvuk k učení';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Označte $name v novější konverzaci a Omi se naučí jeho hlas.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi se nejdřív musí naučit váš hlas';
 
   @override
@@ -16341,13 +16326,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Stačí ještě asi $seconds sekundy zřetelné řeči osoby $name.',
-      one: 'Stačí ještě asi jedna sekunda zřetelné řeči osoby $name.',
-    );
-    return '$_temp0';
+    return 'Ještě asi $seconds s čisté řeči od $name a bude to stačit.';
   }
 
   @override
@@ -16361,19 +16340,8 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Mazání $count lidí…',
-      one: 'Mazání 1 osoby…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Smazáno $deleted z $total lidí. Zkuste znovu smazat ostatní.';
+    return 'Nepodařilo se smazat všechny: smazáno $deleted/$total. Zkuste znovu smazat zbytek.';
   }
 
   @override
@@ -16385,4 +16353,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Konverzaci se nepodařilo ukončit. Zkuste to znovu.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Během konverzace vyslovte něčí jméno a Omi se naučí daný hlas';
 }

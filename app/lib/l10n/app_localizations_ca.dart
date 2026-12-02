@@ -16317,22 +16317,15 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Passos completats: $done de $total';
+    return 'Completat: $done/$total';
   }
 
   @override
   String get voiceSetupReadyTitle => 'El reconeixement de veu està activat';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi reconeix les veus de $count de $total persones',
-      one: 'Omi reconeix la veu de $count d’1 persona',
-      zero: 'Digues el nom d’algú en una conversa i Omi n’aprendrà la veu',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Veus que Omi reconeix: $count/$total';
   }
 
   @override
@@ -16382,14 +16375,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'No hi ha àudio desat per aprendre’n';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Etiqueta $name en una conversa més recent i Omi n’aprendrà la veu.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi primer necessita aprendre la teva veu';
 
   @override
@@ -16428,13 +16413,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'N’hi haurà prou amb aproximadament $seconds segons més de parla clara de $name.',
-      one: 'N’hi haurà prou amb aproximadament un segon més de parla clara de $name.',
-    );
-    return '$_temp0';
+    return 'Amb uns $seconds s més de parla clara de $name, n\'hi haurà prou.';
   }
 
   @override
@@ -16448,19 +16427,8 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'S’estan suprimint $count persones…',
-      one: 'S’està suprimint 1 persona…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'S’han suprimit $deleted de $total persones. Torna-ho a provar amb la resta.';
+    return 'No s\'ha pogut eliminar tothom: se n\'han eliminat $deleted/$total. Torna-ho a provar amb la resta.';
   }
 
   @override
@@ -16472,4 +16440,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'No s’ha pogut acabar la conversa. Torna-ho a provar.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Digues el nom d\'algú en una conversa i Omi n\'aprendrà la veu';
 }

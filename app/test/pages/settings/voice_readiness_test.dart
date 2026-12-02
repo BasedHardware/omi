@@ -15,6 +15,7 @@ import 'package:omi/pages/settings/widgets/voice_setup_card.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/ui/ui.dart';
 
 Person _person(String name, {String readiness = 'unknown', String state = 'unknown', double? needed}) => Person(
       id: 'p-$name',
@@ -100,8 +101,8 @@ void main() {
       expect(bothOff.blockerFor('disabled'), VoiceBlocker.rememberVoicesOff);
     });
 
-    test('disabled with every setting on means that conversation had no saved audio', () {
-      expect(all.blockerFor('disabled'), VoiceBlocker.noSavedAudio);
+    test('disabled with every setting on asks to label the person again', () {
+      expect(all.blockerFor('disabled'), VoiceBlocker.labelAgain);
     });
 
     test('a missing own voice explains a voice that never settled', () {
@@ -127,7 +128,7 @@ void main() {
       await _pump(tester, settings, VoiceSetupCard(people: [_person('Peter')]));
 
       expect(find.byKey(const Key('voice_setup_card')), findsOneWidget);
-      expect(find.text('2 of 3 steps done'), findsOneWidget);
+      expect(find.text('2/3 done'), findsOneWidget);
       expect(find.byKey(const Key('voice_setup_fix_cloudAudio')), findsOneWidget);
       expect(find.byKey(const Key('voice_setup_fix_ownVoice')), findsNothing);
       expect(find.byKey(const Key('voice_setup_fix_rememberVoices')), findsNothing);
@@ -140,7 +141,7 @@ void main() {
 
       expect(settings.cloudWrites, 1);
       expect(find.byKey(const Key('voice_setup_ready')), findsOneWidget);
-      expect(find.text('Omi recognizes 0 of 1 person by voice'), findsOneWidget);
+      expect(find.text('Voices Omi recognizes: 0/1'), findsOneWidget);
     });
 
     testWidgets('folds to one line that counts recognized voices once setup is done', (tester) async {
@@ -150,7 +151,7 @@ void main() {
         VoiceSetupCard(people: [_person('Maya', readiness: 'ready'), _person('Jordan'), _person('Sam')]),
       );
       expect(find.byKey(const Key('voice_setup_ready')), findsOneWidget);
-      expect(find.text('Omi recognizes 1 of 3 people by voice'), findsOneWidget);
+      expect(find.text('Voices Omi recognizes: 1/3'), findsOneWidget);
       expect(find.byKey(const Key('voice_setup_step_cloudAudio')), findsNothing);
     });
 
@@ -177,9 +178,10 @@ void main() {
       expect(find.text('Voice saving is off'), findsNothing);
     });
 
-    testWidgets('a disabled voice with every setting on blames the missing audio and offers no switch', (tester) async {
+    testWidgets('a disabled voice with every setting on asks to label again and offers no switch', (tester) async {
       await _pump(tester, _Settings(), SpeakerTagOutcomeCard(outcome: settled('disabled'), onClose: () {}));
-      expect(find.byKey(const Key('voice_blocker_noSavedAudio')), findsOneWidget);
+      expect(find.byKey(const Key('voice_blocker_labelAgain')), findsOneWidget);
+      expect(find.text('Voice not learned yet'), findsOneWidget);
       expect(find.text('Voice saving is off'), findsNothing);
       expect(find.textContaining('Turn On'), findsNothing);
     });
@@ -234,7 +236,15 @@ void main() {
         _Settings(),
         PersonVoiceStatus(person: _person('Sam', state: 'needs_more_speech', needed: 6.2)),
       );
-      expect(find.text('About 7 more seconds of clear speech from Sam will do it.'), findsOneWidget);
+      expect(find.text('About 7 s more of clear speech from Sam will do it.'), findsOneWidget);
+    });
+
+    testWidgets('a disabled voice whose settings cannot be read says so without a spinner', (tester) async {
+      await _pump(tester, _Settings(loaded: false), PersonVoiceStatus(person: _person('Peter', state: 'disabled')));
+      expect(find.byKey(const Key('person_voice_checking')), findsOneWidget);
+      expect(find.byType(OmiSpinner), findsNothing, reason: 'a failed read must not spin forever');
+      expect(find.byKey(const Key('voice_readiness_retry')), findsOneWidget);
+      expect(find.text('Voice saving is off'), findsNothing, reason: 'no guessed cause');
     });
 
     testWidgets('a person never labeled with everything on is invited to label them', (tester) async {

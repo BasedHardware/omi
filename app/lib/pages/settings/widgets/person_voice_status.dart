@@ -17,12 +17,20 @@ class PersonVoiceStatus extends StatefulWidget {
 }
 
 class _PersonVoiceStatusState extends State<PersonVoiceStatus> {
+  /// The settings read failed: the unread line offers Try Again.
+  bool _readFailed = false;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) loadVoiceReadiness(context);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _read());
+  }
+
+  Future<void> _read() async {
+    if (!mounted) return;
+    if (_readFailed) setState(() => _readFailed = false);
+    final known = await loadVoiceReadiness(context);
+    if (mounted && !known) setState(() => _readFailed = true);
   }
 
   @override
@@ -61,12 +69,8 @@ class _PersonVoiceStatusState extends State<PersonVoiceStatus> {
       );
     }
     if (state == 'disabled') {
-      // The server said no; the settings that say why are still being read.
-      return VoiceStatusLine(
-        key: const Key('person_voice_checking'),
-        leading: const OmiSpinner(size: OmiSpinnerSize.small),
-        title: l10n.voiceNotSaved,
-      );
+      // The server said no and the settings that say why are not read (yet, or the read failed).
+      return unreadVoiceLine(context, key: const Key('person_voice_checking'), failed: _readFailed, onRetry: _read);
     }
     return VoiceStatusLine(
       key: const Key('person_voice_no_sample'),

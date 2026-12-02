@@ -28593,10 +28593,10 @@ abstract class AppLocalizations {
   /// **'Teach Omi to recognize voices'**
   String get voiceSetupTitle;
 
-  /// People page, top card 'Teach Omi to recognize voices': subtitle under the title; done/total are small counts of setup steps
+  /// People page, top card 'Teach Omi to recognize voices': subtitle under the title, e.g. '2/3 done' = two of the three setup steps are done. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{done}/{total}' exactly, done first.
   ///
   /// In en, this message translates to:
-  /// **'{done} of {total} steps done'**
+  /// **'{done}/{total} done'**
   String voiceSetupProgress(int done, int total);
 
   /// People page, top card 'Teach Omi to recognize voices': title once every setup step is done
@@ -28605,11 +28605,11 @@ abstract class AppLocalizations {
   /// **'Voice recognition is on'**
   String get voiceSetupReadyTitle;
 
-  /// People page, top card 'Teach Omi to recognize voices': subtitle once setup is done; count = people whose voice Omi knows, total = all people
+  /// People page, top card once voice setup is done: count = people whose voice Omi knows, total = all people, e.g. 'Voices Omi recognizes: 1/3'. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{count}/{total}' exactly, count first.
   ///
   /// In en, this message translates to:
-  /// **'{total, plural, =0{Name someone in a conversation and Omi will learn their voice} =1{Omi recognizes {count} of 1 person by voice} other{Omi recognizes {count} of {total} people by voice}}'**
-  String voiceSetupReadyCount(int total, int count);
+  /// **'Voices Omi recognizes: {count}/{total}'**
+  String voiceSetupReadyCount(int count, int total);
 
   /// People page, top card 'Teach Omi to recognize voices': setup step: Omi knows the user's own voice
   ///
@@ -28695,18 +28695,6 @@ abstract class AppLocalizations {
   /// **'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize {name}.'**
   String voiceBlockerCloudDetail(String name);
 
-  /// After tagging a person: settings are fine, but that conversation's audio was not saved
-  ///
-  /// In en, this message translates to:
-  /// **'No saved audio to learn from'**
-  String get voiceBlockerNoAudioTitle;
-
-  /// Under 'No saved audio to learn from'; name is the tagged person
-  ///
-  /// In en, this message translates to:
-  /// **'Label {name} in a newer conversation and Omi will learn their voice.'**
-  String voiceBlockerNoAudioDetail(String name);
-
   /// After tagging a person: the voice was not learned because Omi does not know the user's own voice yet
   ///
   /// In en, this message translates to:
@@ -28761,10 +28749,10 @@ abstract class AppLocalizations {
   /// **'Label {name} in a conversation and Omi will keep a short voice sample.'**
   String personVoiceNoSampleDetail(String name);
 
-  /// Person page, Voice section: how much more clear speech Omi needs to learn the voice
+  /// Person page, Voice section: how much more clear speech Omi needs to learn the voice of {name} (a person's name). {seconds} is a number of seconds written with the unit symbol 's' so no noun is inflected; keep 's' (or the locale's standard seconds symbol) right after the number.
   ///
   /// In en, this message translates to:
-  /// **'{seconds, plural, =1{About 1 more second of clear speech from {name} will do it.} other{About {seconds} more seconds of clear speech from {name} will do it.}}'**
+  /// **'About {seconds} s more of clear speech from {name} will do it.'**
   String personVoiceNeedsSeconds(int seconds, String name);
 
   /// Confidence sheet, how to reach Confirmed: voice setup (People page) is incomplete
@@ -28779,16 +28767,10 @@ abstract class AppLocalizations {
   /// **'Omi also needs a voice sample of {name}. Label them in a conversation.'**
   String confidenceNextVoiceLabel(String name);
 
-  /// People page: progress toast shown right after the user confirms deleting several selected people, until the result replaces it
+  /// People page: error toast when a bulk delete removed only some of the selected people; '{deleted}/{total}' is a bare count pair, deleted first, e.g. '2/3'.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{Deleting 1 person…} other{Deleting {count} people…}}'**
-  String deletingPeople(int count);
-
-  /// People page: error toast when a bulk delete removed only some of the selected people; deleted < total
-  ///
-  /// In en, this message translates to:
-  /// **'Deleted {deleted} of {total} people. Try again for the rest.'**
+  /// **'Couldn\'t delete everyone: {deleted}/{total} deleted. Try again for the rest.'**
   String peopleDeletePartial(int deleted, int total);
 
   /// Teach Omi your voice page: notice shown when an Omi conversation is still being recorded; the button below ends and saves it, then starts listening
@@ -28808,6 +28790,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t end the conversation. Try again.'**
   String get voiceProfileCouldNotEnd;
+
+  /// People page, top card once voice setup is done but the user has no people yet. Gender-neutral 'their'.
+  ///
+  /// In en, this message translates to:
+  /// **'Name someone in a conversation and Omi will learn their voice'**
+  String get voiceSetupReadyEmpty;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

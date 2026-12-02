@@ -16261,22 +16261,15 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Opravljenih korakov: $done od $total';
+    return '$done/$total končano';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Prepoznavanje glasu je vklopljeno';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi prepozna glas $count od $total oseb',
-      one: 'Omi prepozna glas $count od 1 osebe',
-      zero: 'Označite nekoga v pogovoru in Omi se bo naučila njegov glas',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Glasovi, ki jih Omi prepozna: $count/$total';
   }
 
   @override
@@ -16286,7 +16279,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get voiceSetupOwnVoiceDone => 'Omi prepozna vaš glas';
 
   @override
-  String get voiceSetupOwnVoiceTodo => 'Tako vas Omi nikoli ne bo zamenjala za koga drugega';
+  String get voiceSetupOwnVoiceTodo => 'Tako vas Omi nikoli ne bo zamenjal za koga drugega';
 
   @override
   String get voiceSetupCloudAudio => 'Zvok v oblaku';
@@ -16314,7 +16307,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String voiceBlockerRememberDetail(String name) {
-    return 'Vklopite shranjevanje glasov, da bo Omi naslednjič prepoznala osebo $name.';
+    return 'Vklopite shranjevanje glasov, da bo Omi naslednjič prepoznal osebo $name.';
   }
 
   @override
@@ -16322,15 +16315,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String voiceBlockerCloudDetail(String name) {
-    return 'Omi se glasove uči iz shranjenih posnetkov. Vklopite zvok v oblaku, da bo Omi prepoznala osebo $name.';
-  }
-
-  @override
-  String get voiceBlockerNoAudioTitle => 'Ni shranjenega zvoka za učenje';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Označite osebo $name v novejšem pogovoru in Omi se bo naučila njenega glasu.';
+    return 'Omi se glasove uči iz shranjenih posnetkov. Vklopite zvok v oblaku, da bo Omi prepoznal osebo $name.';
   }
 
   @override
@@ -16338,12 +16323,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Naučite Omi svojega glasu, da vas nikoli ne bo zamenjala za osebo $name.';
+    return 'Naučite Omi svojega glasu, da vas nikoli ne bo zamenjal za osebo $name.';
   }
 
   @override
   String voiceBlockerFixed(String name) {
-    return 'Končano. Omi se bo glasu osebe $name naučila, ko se naslednjič pogovarjate.';
+    return 'Končano. Omi se bo glasu osebe $name naučil, ko se naslednjič pogovarjate.';
   }
 
   @override
@@ -16367,18 +16352,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String personVoiceNoSampleDetail(String name) {
-    return 'Označite osebo $name v pogovoru in Omi bo shranila kratek vzorec njenega glasu.';
+    return 'Označite osebo $name v pogovoru in Omi bo shranil kratek vzorec njenega glasu.';
   }
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Dovolj je še približno $seconds sekund razločnega govora osebe $name.',
-      one: 'Dovolj je še približno sekunda razločnega govora osebe $name.',
-    );
-    return '$_temp0';
+    return 'Še približno $seconds s razločnega govora od $name bo dovolj.';
   }
 
   @override
@@ -16392,28 +16371,20 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Brisanje $count oseb…',
-      one: 'Brisanje 1 osebe…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Izbrisanih oseb: $deleted od $total. Preostale poskusite izbrisati znova.';
+    return 'Vseh ni bilo mogoče izbrisati: izbrisanih $deleted/$total. Poskusite znova izbrisati preostale.';
   }
 
   @override
   String get voiceProfileEndToTeach =>
-      'Omi trenutno snema pogovor. Končajte ga in Omi ga bo kot običajno shranila, nato pa prisluhnila vašemu glasu.';
+      'Omi trenutno snema pogovor. Končajte ga in Omi ga bo kot običajno shranil, nato pa prisluhnil vašemu glasu.';
 
   @override
   String get voiceProfileEndAndTeach => 'Končajte pogovor in naučite Omi';
 
   @override
   String get voiceProfileCouldNotEnd => 'Pogovora ni bilo mogoče končati. Poskusite znova.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'V pogovoru izgovorite ime nekoga in Omi se bo naučil prepoznati glas te osebe';
 }

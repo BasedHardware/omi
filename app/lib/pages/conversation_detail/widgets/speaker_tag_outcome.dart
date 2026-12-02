@@ -160,9 +160,17 @@ class _SpeakerTagOutcomeCardState extends State<SpeakerTagOutcomeCard> {
   void initState() {
     super.initState();
     // Read the settings now, so a voice that was not learned can be explained when the tag settles.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) loadVoiceReadiness(context);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _read());
+  }
+
+  /// The settings read failed: the unread line offers Try Again.
+  bool _readFailed = false;
+
+  Future<void> _read() async {
+    if (!mounted) return;
+    if (_readFailed) setState(() => _readFailed = false);
+    final known = await loadVoiceReadiness(context);
+    if (mounted && !known) setState(() => _readFailed = true);
   }
 
   Widget _voiceLine(BuildContext context, String state) {
@@ -173,15 +181,23 @@ class _SpeakerTagOutcomeCardState extends State<SpeakerTagOutcomeCard> {
     if (blocker != null) {
       return KeyedSubtree(
         key: Key('speaker_tag_outcome_voice_$state'),
-        child: VoiceBlockerLine(blocker: blocker, name: outcome.personName, dense: true),
+        // Per person, so "Done" from fixing one tag never carries over to the next.
+        child: VoiceBlockerLine(
+          key: ValueKey('voice_blocker_${outcome.personId}'),
+          blocker: blocker,
+          name: outcome.personName,
+          dense: true,
+        ),
       );
     }
     if (state == 'disabled') {
-      // The server said no; the settings that say why are still being read.
-      return _OutcomeRow(
+      // The server said no and the settings that say why are not read (yet, or the read failed).
+      return unreadVoiceLine(
+        context,
         key: Key('speaker_tag_outcome_voice_$state'),
-        leading: const OmiSpinner(size: OmiSpinnerSize.small),
-        title: l10n.voiceNotSaved,
+        failed: _readFailed,
+        onRetry: _read,
+        dense: true,
       );
     }
     return _OutcomeRow(

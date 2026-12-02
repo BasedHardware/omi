@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -16,6 +17,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/capture/capture_coordinator.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
@@ -121,6 +123,30 @@ class _Capture extends CaptureProvider {
   /// End clears the conversation the way the real close does once the audio is handed over.
   bool endClears = false;
 
+  /// The server's answer to Finish; defaults to a saved conversation.
+  InProgressProcessOutcome Function() finishAnswer = () => InProgressProcessOutcome(
+        response: CreateConversationResponse(
+          messages: const [],
+          conversation: ServerConversation(
+            id: 'ended',
+            createdAt: DateTime(2026, 12, 1),
+            structured: Structured('Ended', ''),
+            status: ConversationStatus.completed,
+          ),
+        ),
+      );
+
+  @override
+  Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
+    calls.add('finish');
+    final answer = finishAnswer();
+    if (endClears && answer.response?.conversation != null) {
+      segments = [];
+      conversationStartedAt = null;
+    }
+    return answer;
+  }
+
   @override
   Future<void> forceProcessingCurrentConversation(
       {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async {
@@ -182,9 +208,36 @@ void main() {
       expect(await page.start(), ActivationStart.busy);
       expect(page.canEndRecordingInProgress, isTrue);
       expect(await page.endRecordingInProgress(), isTrue);
-      expect(capture.calls, ['forceProcessing(manual)']);
+      expect(capture.calls, ['finish']);
       expect(await page.start(), ActivationStart.listening);
       await page.cancel();
+    });
+
+    test('a Finish with no answer keeps the page from listening', () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true)
+        ..endClears = true
+        ..finishAnswer = () => const InProgressProcessOutcome(absence: ProcessAbsence.transport);
+      final page = _page(capture, expectDevice: true);
+      expect(await page.endRecordingInProgress(), isFalse);
+      expect(await page.start(), ActivationStart.busy, reason: 'the conversation is still open');
+    });
+
+    test('a conversation the server left open is not treated as ended', () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true)
+        ..finishAnswer = () => InProgressProcessOutcome(
+              response: CreateConversationResponse(
+                messages: const [],
+                conversation: ServerConversation(
+                  id: 'open',
+                  createdAt: DateTime(2026, 12, 1),
+                  structured: Structured('', ''),
+                  status: ConversationStatus.in_progress,
+                  v3: const ConversationV3Fields(recording: true),
+                ),
+              ),
+            );
+      final page = _page(capture, expectDevice: true);
+      expect(await page.endRecordingInProgress(), isFalse);
     });
 
     test('gives up when the conversation does not let go', () async {

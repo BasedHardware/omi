@@ -27,6 +27,8 @@ class _VoiceSetupCardState extends State<VoiceSetupCard> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Unread settings keep the card hidden rather than guess a missing step; People reads them
+      // again the next time it opens.
       if (mounted) loadVoiceReadiness(context);
     });
   }
@@ -36,10 +38,14 @@ class _VoiceSetupCardState extends State<VoiceSetupCard> {
   Future<void> _complete(VoiceSetupStep step) async {
     if (_asking != null) return;
     _asking = step;
-    final done = await completeVoiceSetupStep(context, step, busy: (b) {
-      if (mounted) setState(() => _busy = b ? step : null);
-    });
-    _asking = null;
+    final bool done;
+    try {
+      done = await completeVoiceSetupStep(context, step, busy: (b) {
+        if (mounted) setState(() => _busy = b ? step : null);
+      });
+    } finally {
+      _asking = null;
+    }
     if (mounted && done) OmiHaptics.success();
   }
 
@@ -62,7 +68,9 @@ class _VoiceSetupCardState extends State<VoiceSetupCard> {
     final recognized = widget.people.where((p) => p.voiceReadiness == 'ready').length;
     final title = ready ? l10n.voiceSetupReadyTitle : l10n.voiceSetupTitle;
     final subtitle = ready
-        ? l10n.voiceSetupReadyCount(widget.people.length, recognized)
+        ? (widget.people.isEmpty
+            ? l10n.voiceSetupReadyEmpty
+            : l10n.voiceSetupReadyCount(recognized, widget.people.length))
         : l10n.voiceSetupProgress(readiness.doneCount, total);
     final firstOpen = VoiceSetupStep.values.where((s) => !readiness.isDone(s)).firstOrNull;
     return Padding(

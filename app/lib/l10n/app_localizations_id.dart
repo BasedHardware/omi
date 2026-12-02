@@ -16250,22 +16250,15 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done dari $total langkah selesai';
+    return '$done/$total selesai';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Pengenalan suara aktif';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi mengenali suara $count dari $total orang',
-      one: 'Omi mengenali suara $count dari 1 orang',
-      zero: 'Sebutkan nama seseorang dalam percakapan dan Omi akan mempelajari suaranya',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Suara yang dikenali Omi: $count/$total';
   }
 
   @override
@@ -16315,14 +16308,6 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Tidak ada audio tersimpan untuk dipelajari';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Tandai $name dalam percakapan yang lebih baru, dan Omi akan mempelajari suaranya.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi perlu mengenali suara Anda terlebih dahulu';
 
   @override
@@ -16361,13 +16346,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Sekitar $seconds detik lagi ucapan jelas dari $name sudah cukup.',
-      one: 'Sekitar 1 detik lagi ucapan jelas dari $name sudah cukup.',
-    );
-    return '$_temp0';
+    return 'Sekitar $seconds s lagi ucapan jelas dari $name sudah cukup.';
   }
 
   @override
@@ -16381,19 +16360,8 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Menghapus $count orang…',
-      one: 'Menghapus 1 orang…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return '$deleted dari $total orang dihapus. Coba lagi untuk sisanya.';
+    return 'Tidak dapat menghapus semua: $deleted/$total dihapus. Coba lagi untuk sisanya.';
   }
 
   @override
@@ -16405,4 +16373,8 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Percakapan tidak dapat diakhiri. Coba lagi.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya';
 }

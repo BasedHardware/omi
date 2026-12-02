@@ -16236,22 +16236,15 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Đã hoàn tất $done/$total bước';
+    return '$done/$total hoàn tất';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Đã bật nhận diện giọng nói';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi nhận diện được giọng nói của $count trong $total người',
-      one: 'Omi nhận diện được giọng nói của $count trong 1 người',
-      zero: 'Nhắc đến tên ai đó trong cuộc trò chuyện để Omi học giọng nói của họ',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Số giọng nói Omi nhận ra: $count/$total';
   }
 
   @override
@@ -16301,14 +16294,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Không có âm thanh đã lưu để học';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Gắn nhãn $name trong cuộc trò chuyện mới hơn để Omi học giọng nói của họ.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi cần học giọng nói của bạn trước';
 
   @override
@@ -16347,18 +16332,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Chỉ cần thêm khoảng $seconds giây lời nói rõ ràng từ $name là đủ.',
-      one: 'Chỉ cần thêm khoảng 1 giây lời nói rõ ràng từ $name là đủ.',
-    );
-    return '$_temp0';
+    return 'Thêm khoảng $seconds s lời nói rõ ràng từ $name là đủ.';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return 'Omi cũng cần mẫu giọng nói của $name. Trước tiên, hãy hoàn tất thiết lập giọng nói trong mục People.';
+    return 'Omi cũng cần mẫu giọng nói của $name. Trước tiên, hãy hoàn tất thiết lập giọng nói trong mục Mọi người.';
   }
 
   @override
@@ -16367,19 +16346,8 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Đang xóa $count người…',
-      one: 'Đang xóa 1 người…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Đã xóa $deleted/$total người. Hãy thử lại để xóa những người còn lại.';
+    return 'Không thể xóa tất cả: đã xóa $deleted/$total. Hãy thử lại với những người còn lại.';
   }
 
   @override
@@ -16391,4 +16359,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Hãy nêu tên ai đó trong cuộc trò chuyện để Omi học giọng nói của họ';
 }

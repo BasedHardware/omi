@@ -16241,22 +16241,15 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done av $total steg klara';
+    return '$done/$total klara';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Röstigenkänning är på';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi känner igen rösten hos $count av $total personer',
-      one: 'Omi känner igen rösten hos $count av 1 person',
-      zero: 'Namnge någon i ett samtal så lär sig Omi personens röst',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Röster som Omi känner igen: $count/$total';
   }
 
   @override
@@ -16306,14 +16299,6 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Inget sparat ljud att lära sig av';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Markera $name i ett nyare samtal så lär sig Omi personens röst.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi behöver din röst först';
 
   @override
@@ -16323,7 +16308,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String voiceBlockerFixed(String name) {
-    return 'Klart. Omi lär sig ${name}s röst nästa gång ni pratar.';
+    return 'Klart. Omi lär sig rösten hos $name nästa gång ni pratar.';
   }
 
   @override
@@ -16334,12 +16319,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String personVoiceRecognized(String name) {
-    return 'Omi känner igen ${name}s röst';
+    return 'Omi känner igen rösten hos $name';
   }
 
   @override
   String personVoiceLearning(String name) {
-    return 'Lär sig ${name}s röst…';
+    return 'Lär sig rösten hos $name…';
   }
 
   @override
@@ -16352,13 +16337,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Ungefär $seconds sekunder till med tydligt tal från $name räcker.',
-      one: 'Ungefär en sekund till med tydligt tal från $name räcker.',
-    );
-    return '$_temp0';
+    return 'Ytterligare cirka $seconds s tydligt tal från $name räcker.';
   }
 
   @override
@@ -16372,19 +16351,8 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Tar bort $count personer…',
-      one: 'Tar bort 1 person…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Tog bort $deleted av $total personer. Försök igen med resten.';
+    return 'Det gick inte att ta bort alla: $deleted/$total borttagna. Försök igen med resten.';
   }
 
   @override
@@ -16396,4 +16364,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Det gick inte att avsluta samtalet. Försök igen.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nämn någon i ett samtal så lär sig Omi känna igen rösten';
 }

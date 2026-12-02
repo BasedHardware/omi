@@ -16268,22 +16268,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'Pabeigti $done no $total soļiem';
+    return '$done/$total pabeigti';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Balss atpazīšana ir ieslēgta';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi pēc balss atpazīst $count no $total cilvēkiem',
-      one: 'Omi pēc balss atpazīst $count no 1 cilvēka',
-      zero: 'Sarunā nosauciet kādu vārdā, un Omi iemācīsies atpazīt viņa balsi',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi atpazīst balsis: $count/$total';
   }
 
   @override
@@ -16333,14 +16326,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Nav saglabāta audio, no kā mācīties';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Atzīmējiet $name jaunākā sarunā, un Omi iemācīsies viņa balsi.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Vispirms Omi jāiemācās jūsu balss';
 
   @override
@@ -16379,18 +16364,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Pietiks ar vēl apmēram $seconds sekundēm skaidras $name runas.',
-      one: 'Pietiks ar vēl apmēram 1 sekundi skaidras $name runas.',
-    );
-    return '$_temp0';
+    return 'Vajadzēs vēl aptuveni $seconds s skaidras runas no $name.';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return 'Omi ir vajadzīgs arī $name balss paraugs. Vispirms pabeidziet balss iestatīšanu sadaļā “People”.';
+    return 'Omi ir vajadzīgs arī $name balss paraugs. Vispirms pabeidziet balss iestatīšanu sadaļā “Cilvēki”.';
   }
 
   @override
@@ -16399,19 +16378,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Dzēš $count cilvēkus…',
-      one: 'Dzēš 1 cilvēku…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Izdzēsti $deleted no $total cilvēkiem. Mēģiniet vēlreiz izdzēst pārējos.';
+    return 'Neizdevās izdzēst visus: izdzēsti $deleted/$total. Mēģiniet vēlreiz, lai izdzēstu pārējos.';
   }
 
   @override
@@ -16423,4 +16391,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Neizdevās beigt sarunu. Mēģiniet vēlreiz.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi';
 }

@@ -17,6 +17,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
@@ -413,23 +414,32 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   @visibleForTesting
   static Duration endTimeout = const Duration(seconds: 10);
 
+  /// Only an Omi streaming through this phone: a server-side conversation with nothing streaming
+  /// may belong to another device, and a paused one stays the reader's to resume or end.
   @override
-  bool get canEndRecordingInProgress => switch (_capture.recordingState) {
-        RecordingState.deviceRecord || RecordingState.stop || RecordingState.initialising => true,
-        _ => false,
-      };
+  bool get canEndRecordingInProgress => _isDeviceRecording;
 
   @override
   Future<bool> endRecordingInProgress() async {
     if (!recordingInProgress(_capture)) return true;
     if (!canEndRecordingInProgress) return false;
+    final FinishOutcome outcome;
     try {
-      await _capture.forceProcessingCurrentConversation(manualFinish: true);
+      // The Finish path's typed answer: the page moves on only once the server has closed the
+      // conversation, never on a request that failed or left it open.
+      outcome = FinishOutcome.fromProcess(await _capture.finishCaptureWithOutcome(), heardSomething: true);
+    } on FinishMadeNoRequest {
+      return false;
     } catch (e) {
       Logger.debug('Activation capture could not end the running recording: $e');
       return false;
     }
-    // The close clears the conversation once the audio on disk is handed over (seconds).
+    final closed = switch (outcome) {
+      FinishOpened() || FinishProcessing() || FinishDiscarded() || FinishNothingNew() => true,
+      FinishAwaitingResult() || FinishNotReceived() || FinishSavedForLater() || FinishFailed() => false,
+    };
+    if (!closed) return false;
+    // The close clears the conversation from capture once the audio on disk is handed over.
     final deadline = DateTime.now().add(endTimeout);
     while (recordingInProgress(_capture)) {
       if (_cancelled || DateTime.now().isAfter(deadline)) return false;

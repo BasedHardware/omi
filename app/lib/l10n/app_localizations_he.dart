@@ -16110,22 +16110,15 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return 'הושלמו $done מתוך $total שלבים';
+    return '$done/$total הושלמו';
   }
 
   @override
   String get voiceSetupReadyTitle => 'זיהוי קולות מופעל';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi מזהה בקול $count מתוך $total אנשים',
-      one: 'Omi מזהה בקול $count מתוך אדם אחד',
-      zero: 'תנו שם למישהו בשיחה ו-Omi ילמד את קולו',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'קולות ש-Omi מזהה: $count/$total';
   }
 
   @override
@@ -16175,14 +16168,6 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'אין אודיו שמור שאפשר ללמוד ממנו';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'תנו שם ל-$name בשיחה חדשה יותר ו-Omi ילמד את קולו.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi צריך קודם להכיר את הקול שלך';
 
   @override
@@ -16221,13 +16206,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'עוד כ-$seconds שניות של דיבור ברור מ-$name יספיקו.',
-      one: 'עוד כשנייה אחת של דיבור ברור מ-$name תספיק.',
-    );
-    return '$_temp0';
+    return 'עוד כ-$seconds s של דיבור ברור מ-$name יספיקו.';
   }
 
   @override
@@ -16241,19 +16220,8 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'מוחקים $count אנשים…',
-      one: 'מוחקים אדם אחד…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'נמחקו $deleted מתוך $total אנשים. נסו שוב עבור השאר.';
+    return 'לא ניתן למחוק את כולם: $deleted/$total נמחקו. נסו שוב עבור השאר.';
   }
 
   @override
@@ -16264,4 +16232,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'לא ניתן לסיים את השיחה. נסו שוב.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול';
 }

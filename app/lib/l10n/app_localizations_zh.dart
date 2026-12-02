@@ -15961,22 +15961,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '已完成 $done/$total 个步骤';
+    return '$done/$total 已完成';
   }
 
   @override
   String get voiceSetupReadyTitle => '语音识别已开启';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi 已通过声音识别出 $count 人（共 $total 人）',
-      one: 'Omi 已通过声音识别出 $count 人（共 1 人）',
-      zero: '在对话中说出某人的名字，Omi 就会学习他们的声音',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi 能识别的声音：$count/$total';
   }
 
   @override
@@ -16026,14 +16019,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => '没有可供学习的已保存音频';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return '在较新的对话中标记 $name，Omi 就会学习对方的声音。';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi 需要先学习你的声音';
 
   @override
@@ -16072,13 +16057,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: '只需再录制约 $seconds 秒、由 $name 清晰说出的话即可。',
-      one: '只需再录到来自 $name 的清晰语音约 1 秒即可。',
-    );
-    return '$_temp0';
+    return '再有约 $seconds s 的清晰语音，且来自 $name，就够了。';
   }
 
   @override
@@ -16092,19 +16071,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '正在删除 $count 个人…',
-      one: '正在删除 1 个人…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return '已删除 $deleted/$total 人。请重试以删除其余人员。';
+    return '无法删除所有人：已删除 $deleted/$total。请重试以删除其余人员。';
   }
 
   @override
@@ -16115,4 +16083,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => '无法结束对话。请重试。';
+
+  @override
+  String get voiceSetupReadyEmpty => '在对话中说出某个人的名字，Omi 就会学习对方的声音';
 }

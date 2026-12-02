@@ -256,11 +256,11 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Delete')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Deleting 3 people…'), findsOneWidget);
+    expect(find.text('Deleting…'), findsOneWidget);
 
     gate.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Deleted 2 of 3 people. Try again for the rest.'), findsOneWidget);
+    expect(find.text("Couldn't delete everyone: 2/3 deleted. Try again for the rest."), findsOneWidget);
     expect(provider.people.map((p) => p.id), contains('p-cs'));
   });
 

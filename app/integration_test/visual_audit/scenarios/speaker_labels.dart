@@ -273,7 +273,7 @@ final speakerLabelScenarios = <AuditScenario>[
   ),
   AuditScenario(
     id: 'speaker-labels-tag-outcome-no-audio',
-    title: 'After tagging: voice not learned because the conversation has no saved audio',
+    title: 'After tagging: voice not learned although every setting is on now',
     page: _transcript,
     state: 'An unnamed speaker tagged as Maya; the server reports disabled; every setting is on now',
     run: (a) async {
@@ -284,8 +284,8 @@ final speakerLabelScenarios = <AuditScenario>[
       );
       await _pumpTranscript(a, _unnamedConversation('outcome-no-audio'), outcome: outcome, voice: const {});
       await _tagFirstSpeakerAsMaya(a);
-      expect(find.byKey(const Key('voice_blocker_noSavedAudio')), findsOneWidget);
-      await a.shot('Tag a speaker in a conversation with no saved audio: label them in a newer one');
+      expect(find.byKey(const Key('voice_blocker_labelAgain')), findsOneWidget);
+      await a.shot('Tag a speaker whose label gave no voice sample: label them again, no switch to blame');
       outcome.dismiss();
     },
   ),

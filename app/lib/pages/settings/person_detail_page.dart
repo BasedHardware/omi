@@ -198,8 +198,8 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
             OmiSectionHeader(l10n.personVoiceSection),
             _Card(
               children: [
-                // A legacy person with samples and no learning state: the samples say it all.
-                if (samples.isEmpty || person.voiceLearningState != 'unknown' || person.voiceReadiness == 'ready')
+                // A legacy person with samples and no learning or readiness state: the samples say it all.
+                if (samples.isEmpty || person.voiceLearningState != 'unknown' || person.voiceReadiness != 'unknown')
                   Padding(
                     padding: const EdgeInsets.all(OmiSpacing.md),
                     child: PersonVoiceStatus(person: person),

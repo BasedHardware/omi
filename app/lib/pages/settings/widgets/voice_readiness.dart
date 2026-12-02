@@ -26,8 +26,10 @@ enum VoiceBlocker {
   /// Recordings are not kept in the cloud, so there is no audio to learn from.
   cloudAudioOff,
 
-  /// Settings are fine now; the conversation the person was labeled in had no saved audio.
-  noSavedAudio,
+  /// Settings are fine now, but the label did not produce a voice sample (a setting was off then,
+  /// or that conversation had no saved audio). Turning a setting on later does not retry it; labeling
+  /// the person again does.
+  labelAgain,
 
   /// Omi does not know the user's own voice, so it cannot tell the user apart from the person.
   ownVoiceMissing,
@@ -78,14 +80,17 @@ class VoiceReadiness {
   bool get ready => known && doneCount == VoiceSetupStep.values.length;
 
   /// Why a voice in server [state] (`learned`, `pending`, `needs_more_speech`, `disabled`,
-  /// `unknown`) was not learned. Null when the voice is learned or learning, when the person only
-  /// needs more clear speech, or while the settings that would explain it are still unread.
+  /// `unknown`) was not learned. Null when the voice is learned or learning, when everything is in
+  /// place and the person only needs more clear speech, or when the settings that would explain a
+  /// `disabled` voice are still unread. A missing owner voice explains any unlearned voice: without
+  /// it the server cannot tell the user's speech apart from the person's, so more speech would not
+  /// help. The owner voice comes from Home, read at startup, so it does not wait on [known].
   VoiceBlocker? blockerFor(String state) {
     if (state == 'learned' || state == 'pending') return null;
     if (known && !rememberVoices) return VoiceBlocker.rememberVoicesOff;
     if (known && !cloudAudio) return VoiceBlocker.cloudAudioOff;
     if (!ownVoice) return VoiceBlocker.ownVoiceMissing;
-    if (state == 'disabled' && known) return VoiceBlocker.noSavedAudio;
+    if (state == 'disabled' && known) return VoiceBlocker.labelAgain;
     return null;
   }
 }
@@ -98,16 +103,49 @@ T? _maybeWatch<T>(BuildContext context) {
   }
 }
 
-/// Reads whatever [VoiceReadiness] still lacks. Cheap to call on every page open.
-void loadVoiceReadiness(BuildContext context) {
+/// Reads whatever [VoiceReadiness] still lacks. Cheap to call on every page open. True when both
+/// settings are known afterwards; false when a read failed (offer a retry) or the host has no
+/// settings providers.
+Future<bool> loadVoiceReadiness(BuildContext context) async {
   try {
     final tags = context.read<SpeakerTagPromptsProvider>();
-    if (!tags.settingsLoaded) tags.loadSettings();
     final user = context.read<UserProvider>();
-    if (!user.privateCloudSyncKnown) user.loadPrivateCloudSyncStatus();
+    await Future.wait([
+      if (!tags.settingsLoaded) tags.loadSettings(),
+      if (!user.privateCloudSyncKnown) user.loadPrivateCloudSyncStatus(),
+    ]);
+    return tags.settingsLoaded && user.privateCloudSyncKnown;
   } on ProviderNotFoundException {
     // An isolated host; readiness stays unknown.
+    return false;
   }
+}
+
+/// The line for a voice the server did not save while the settings that say why are unread: a plain
+/// statement, never a guessed cause and never a spinner that may not end. [failed] adds Try Again.
+Widget unreadVoiceLine(
+  BuildContext context, {
+  required Key key,
+  required bool failed,
+  required VoidCallback onRetry,
+  bool dense = false,
+}) {
+  final l10n = context.l10n;
+  return VoiceStatusLine(
+    key: key,
+    leading: Icon(Icons.info_outline, size: 18, color: OmiColors.textSecondary),
+    title: l10n.voiceNotSaved,
+    dense: dense,
+    action: failed
+        ? OmiButton.secondary(
+            key: const Key('voice_readiness_retry'),
+            label: l10n.tryAgain,
+            size: OmiButtonSize.compact,
+            pill: true,
+            onPressed: onRetry,
+          )
+        : null,
+  );
 }
 
 /// The setup step a blocker is fixed by, or null when there is nothing to switch on.
@@ -115,7 +153,7 @@ VoiceSetupStep? stepFor(VoiceBlocker blocker) => switch (blocker) {
       VoiceBlocker.rememberVoicesOff => VoiceSetupStep.rememberVoices,
       VoiceBlocker.cloudAudioOff => VoiceSetupStep.cloudAudio,
       VoiceBlocker.ownVoiceMissing => VoiceSetupStep.ownVoice,
-      VoiceBlocker.noSavedAudio => null,
+      VoiceBlocker.labelAgain => null,
     };
 
 /// The button label that completes [step].
@@ -179,7 +217,7 @@ Future<bool> completeVoiceSetupStep(BuildContext context, VoiceSetupStep step, {
   return switch (blocker) {
     VoiceBlocker.rememberVoicesOff => (l10n.speakerLabelVoiceStatus('disabled'), l10n.voiceBlockerRememberDetail(name)),
     VoiceBlocker.cloudAudioOff => (l10n.voiceBlockerCloudTitle, l10n.voiceBlockerCloudDetail(name)),
-    VoiceBlocker.noSavedAudio => (l10n.voiceBlockerNoAudioTitle, l10n.voiceBlockerNoAudioDetail(name)),
+    VoiceBlocker.labelAgain => (l10n.speakerLabelVoiceStatus('other'), l10n.personVoiceNoSampleDetail(name)),
     VoiceBlocker.ownVoiceMissing => (l10n.voiceBlockerOwnVoiceTitle, l10n.voiceBlockerOwnVoiceDetail(name)),
   };
 }
@@ -259,10 +297,14 @@ class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
   Future<void> _fix(VoiceBlocker blocker, VoiceSetupStep step) async {
     if (_asking) return;
     _asking = true;
-    final done = await completeVoiceSetupStep(context, step, busy: (b) {
-      if (mounted) setState(() => _busy = b);
-    });
-    _asking = false;
+    final bool done;
+    try {
+      done = await completeVoiceSetupStep(context, step, busy: (b) {
+        if (mounted) setState(() => _busy = b);
+      });
+    } finally {
+      _asking = false;
+    }
     if (!mounted || !done) return;
     OmiHaptics.success();
     setState(() => _fixed = blocker);

@@ -411,8 +411,11 @@ class UserProvider with ChangeNotifier {
   }
 
   Future<void> setPrivateCloudSync(bool value) async {
+    final generation = _sessionGeneration;
     try {
       final success = await _privateCloudSyncSetter(value);
+      // Signed out meanwhile: the result belongs to the previous account.
+      if (generation != _sessionGeneration) return;
       // A rejected write (no response / non-200 / status != ok) must surface as
       // an error, not be swallowed. Otherwise the caller shows a success message
       // while the toggle snaps back to its old state — the user believes cloud

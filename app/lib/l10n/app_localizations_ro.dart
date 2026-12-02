@@ -16300,26 +16300,19 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get voiceSetupTitle => 'Învaț-o pe Omi să recunoască vocile';
+  String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done din $total pași finalizați';
+    return '$done/$total gata';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Recunoașterea vocală este activată';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi recunoaște vocea a $count din $total persoane',
-      one: 'Omi recunoaște vocea a $count din 1 persoană',
-      zero: 'Etichetează pe cineva într-o conversație, iar Omi îi va învăța vocea',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Voci recunoscute de Omi: $count/$total';
   }
 
   @override
@@ -16353,7 +16346,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get voiceSetupTurnOn => 'Activează';
 
   @override
-  String get voiceSetupTeach => 'Învaț-o pe Omi';
+  String get voiceSetupTeach => 'Învață-o pe Omi';
 
   @override
   String voiceBlockerRememberDetail(String name) {
@@ -16369,19 +16362,11 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Nu există audio salvat pentru învățare';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Etichetează-l pe $name într-o conversație mai recentă, iar Omi îi va învăța vocea.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi are nevoie mai întâi de vocea ta';
 
   @override
   String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Învaț-o pe Omi vocea ta, ca să nu te confunde niciodată cu $name.';
+    return 'Învață-o pe Omi vocea ta, ca să nu te confunde niciodată cu $name.';
   }
 
   @override
@@ -16415,13 +16400,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Mai este nevoie de aproximativ $seconds secunde de vorbire clară de la $name.',
-      one: 'Mai este nevoie de aproximativ o secundă de vorbire clară de la $name.',
-    );
-    return '$_temp0';
+    return 'Încă aproximativ $seconds s de vorbire clară de la $name vor fi suficiente.';
   }
 
   @override
@@ -16435,19 +16414,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Se șterg $count persoane…',
-      one: 'Se șterge 1 persoană…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Au fost șterse $deleted din $total persoane. Încearcă din nou pentru restul.';
+    return 'Nu s-au putut șterge toate persoanele: $deleted/$total șterse. Încearcă din nou pentru restul.';
   }
 
   @override
@@ -16455,8 +16423,12 @@ class AppLocalizationsRo extends AppLocalizations {
       'Omi înregistrează o conversație chiar acum. Încheie-o, iar Omi o va salva ca de obicei, apoi îți va asculta vocea.';
 
   @override
-  String get voiceProfileEndAndTeach => 'Încheie conversația și învaț-o pe Omi';
+  String get voiceProfileEndAndTeach => 'Încheie conversația și învață-o pe Omi';
 
   @override
   String get voiceProfileCouldNotEnd => 'Conversația nu a putut fi încheiată. Încearcă din nou.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Spune numele cuiva în timpul unei conversații, iar Omi va învăța să-i recunoască vocea';
 }

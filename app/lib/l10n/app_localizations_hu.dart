@@ -16294,22 +16294,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done/$total lépés kész';
+    return '$done/$total kész';
   }
 
   @override
   String get voiceSetupReadyTitle => 'A hangfelismerés be van kapcsolva';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi hang alapján $count embert ismer fel $total közül',
-      one: 'Omi hang alapján $count embert ismer fel 1-ből',
-      zero: 'Nevezz meg valakit egy beszélgetésben, és Omi megtanulja a hangját',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Az Omi által felismert hangok: $count/$total';
   }
 
   @override
@@ -16359,14 +16352,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Nincs mentett hang, amiből tanulhatna';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Jelöld meg a $name nevű személyt egy újabb beszélgetésben, és Omi megtanulja a hangját.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Ominak előbb meg kell ismernie a hangodat';
 
   @override
@@ -16405,13 +16390,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Még körülbelül $seconds másodperc tiszta beszéd $name-től elég lesz.',
-      one: 'Még körülbelül 1 másodperc tiszta beszéd $name-től elég lesz.',
-    );
-    return '$_temp0';
+    return 'Még körülbelül $seconds s tiszta beszéd $name részéről elég lesz.';
   }
 
   @override
@@ -16425,19 +16404,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count személy törlése…',
-      one: '1 személy törlése…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Sikerült $deleted személyt törölni összesen $total személyből. Próbáld újra törölni a többieket.';
+    return 'Nem sikerült mindenkit törölni: $deleted/$total törölve. Próbáld újra a többivel.';
   }
 
   @override
@@ -16449,4 +16417,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Nem sikerült befejezni a beszélgetést. Próbáld újra.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját';
 }

@@ -16222,22 +16222,15 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done af $total trin er gennemført';
+    return 'Fuldført: $done/$total';
   }
 
   @override
   String get voiceSetupReadyTitle => 'Stemmegenkendelse er slået til';
 
   @override
-  String voiceSetupReadyCount(int total, int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      total,
-      locale: localeName,
-      other: 'Omi genkender stemmerne på $count af $total personer',
-      one: 'Omi genkender stemmen på $count af 1 person',
-      zero: 'Navngiv en person i en samtale, så lærer Omi personens stemme',
-    );
-    return '$_temp0';
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Stemmer, Omi genkender: $count/$total';
   }
 
   @override
@@ -16287,14 +16280,6 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'Ingen gemt lyd at lære fra';
-
-  @override
-  String voiceBlockerNoAudioDetail(String name) {
-    return 'Markér $name i en nyere samtale, så lærer Omi personens stemme.';
-  }
-
-  @override
   String get voiceBlockerOwnVoiceTitle => 'Omi skal først lære din stemme';
 
   @override
@@ -16333,13 +16318,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String personVoiceNeedsSeconds(int seconds, String name) {
-    String _temp0 = intl.Intl.pluralLogic(
-      seconds,
-      locale: localeName,
-      other: 'Omkring $seconds sekunder mere med tydelig tale fra $name er nok.',
-      one: 'Omkring ét sekund mere med tydelig tale fra $name er nok.',
-    );
-    return '$_temp0';
+    return 'Omkring $seconds s mere tydelig tale fra $name er nok.';
   }
 
   @override
@@ -16353,19 +16332,8 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String deletingPeople(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: 'Sletter $count personer…',
-      one: 'Sletter 1 person…',
-    );
-    return '$_temp0';
-  }
-
-  @override
   String peopleDeletePartial(int deleted, int total) {
-    return 'Slettede $deleted af $total personer. Prøv igen med resten.';
+    return 'Kunne ikke slette alle: $deleted/$total slettet. Prøv igen for resten.';
   }
 
   @override
@@ -16377,4 +16345,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get voiceProfileCouldNotEnd => 'Samtalen kunne ikke afsluttes. Prøv igen.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nævn en person i en samtale, så lærer Omi stemmen';
 }
