@@ -69,7 +69,10 @@ def test_terminal_receipt_after_fenced_commit_and_expired_transaction_retry(writ
 def test_summary_commit_preserves_record_lane_owner(writer, record_owner):
     writer.document['record_lane_owner'] = record_owner
     assert db.persist_processing_result_with_lifecycle('u', {**payload(), 'record_lane_owner': 'legacy_final_pass_v1'})
-    assert writer.commits[0]['record_lane_owner'] == record_owner
+    # The stored lane owner wins: an unchanged authority field is omitted from the
+    # masked update (SCA-3508 step a) or rewritten with the stored value (kill switch).
+    assert writer.commits[0].get('record_lane_owner', record_owner) == record_owner
+    assert writer.document['record_lane_owner'] == record_owner
     assert writer.commits[0]['summary_completed_at']
 
 
