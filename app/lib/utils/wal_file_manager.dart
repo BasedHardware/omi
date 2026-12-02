@@ -52,6 +52,7 @@ class WalFileManager {
 
   static void _invalidateIndex() {
     _custody = null;
+    _retirementBindings.clear();
     _indexRevision++;
   }
 
@@ -82,7 +83,8 @@ class WalFileManager {
     final primary = _walFile;
     final backup = _walBackupFile;
     if (primary == null || backup == null) return false;
-    return LiveWalReceipt.retireCommitted(primary, backup);
+    return LiveWalReceipt.retireCommitted(primary, backup,
+        loadBindings: _publishIndexProjections ? _retirementBindingsLocked : LiveWalReceipt.readIndexBindings);
   }
 
   static void _scheduleLiveWalReceiptRetirement() {
@@ -168,6 +170,18 @@ class WalFileManager {
   static List<Wal> _identity(List<Wal> rows) => rows;
   static Future<List<Wal>> _loadIndexedWals() => _readIndexed(_identity);
 
+  static const _publishIndexProjections = bool.fromEnvironment('OMI_WORKER_INDEX_PROJECTIONS', defaultValue: true);
+  static final _retirementBindings = <String, RetirementBindings>{};
+
+  static Future<RetirementBindings> _retirementBindingsLocked(File file) async {
+    final cached = _retirementBindings[file.path];
+    if (cached != null) return cached;
+    final revision = _indexRevision;
+    final bindings = await LiveWalReceipt.readIndexBindings(file);
+    if (_indexRevision == revision) _retirementBindings[file.path] = bindings;
+    return bindings;
+  }
+
   static ({int revision, CustodyIndex index})? _custody;
   @visibleForTesting
   static int custodyLoads = 0;
@@ -211,8 +225,12 @@ class WalFileManager {
         return (value: project(result.wals), repair: result.invalid ? result.wals : null);
       }, size: 1, threshold: 0, debugName: 'wal_index_decode');
 
+  @visibleForTesting
+  static int indexReadsForTesting = 0;
+
   static Future<T?> _loadIndex<T>(File file, T Function(List<Wal>) project) async {
     try {
+      indexReadsForTesting++;
       final result = await _readIndexFile(file.path, project);
       final loaded = result.repair;
       if (loaded != null) {
@@ -240,13 +258,23 @@ class WalFileManager {
   }) =>
       _saveLock.withResource(() async {
         if (_walFile == null) await _initLocked();
-        return WalIndexWorker.start(_walFile!.path,
+        final target = _walFile!.path;
+        return WalIndexWorker.start(target,
+            publishProjections: _publishIndexProjections,
             seedFromDisk: seedFromDisk,
             seedPath: seedPath,
             beforeWriteForTesting: beforeWriteForTesting, serialize: (write) async {
           await _saveLock.withResource(() async {
             _invalidateIndex();
-            await write();
+            final revision = _indexRevision;
+            final commit = await write();
+            if (commit != null && revision == _indexRevision && target == _walFile?.path) {
+              final custody = commit.custody;
+              if (custody != null) _custody = (revision: revision, index: custody);
+              _retirementBindings[target] = commit.main;
+              final backup = commit.backup;
+              if (backup != null) _retirementBindings[_walBackupFile!.path] = backup;
+            }
           });
           _scheduleLiveWalReceiptRetirement();
         });

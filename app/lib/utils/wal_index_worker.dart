@@ -6,6 +6,23 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/custody_index.dart';
+import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'wal_index_row.dart';
+
+typedef WorkerIndexCommit = ({CustodyIndex? custody, RetirementBindings main, RetirementBindings? backup});
+typedef _Projection = ({CustodyIndexRow? custody, RetirementCandidate? receipt});
+
+_Projection _projectEncodedRow(String encoded) {
+  final row = jsonDecode(encoded);
+  CustodyIndexRow? custody;
+  try {
+    custody = CustodyIndexRow.project(decodeWalIndexRow(row));
+  } catch (_) {
+    // The disk reader must perform its normal partial-index quarantine/repair.
+  }
+  return (custody: custody, receipt: LiveWalReceipt.retirementCandidate(row, readable: custody != null));
+}
 
 /// Owns serialized index state and all whole-index work off the UI isolate.
 /// Requests are serial; success is sent only after flush + atomic rename.
@@ -14,11 +31,11 @@ class WalIndexWorker {
     _events.listen((message) {
       if (message is SendPort) {
         if (!_ready.isCompleted) _ready.complete(message);
-      } else if (message is (int, String?)) {
-        final (id, error) = message;
+      } else if (message is (int, String?, WorkerIndexCommit?)) {
+        final (id, error, commit) = message;
         final pending = _pending.remove(id);
         if (error == null) {
-          pending?.complete();
+          pending?.complete(commit);
         } else {
           pending?.completeError(FileSystemException('WAL index worker: $error'));
         }
@@ -30,10 +47,10 @@ class WalIndexWorker {
     });
   }
 
-  final Future<void> Function(Future<void> Function())? _serialize;
+  final Future<void> Function(Future<WorkerIndexCommit?> Function())? _serialize;
   final _events = ReceivePort();
   final _ready = Completer<SendPort>();
-  final _pending = <int, Completer<void>>{};
+  final _pending = <int, Completer<WorkerIndexCommit?>>{};
   late final Isolate _isolate;
   late final SendPort _port;
   FileSystemException? _failure;
@@ -44,15 +61,22 @@ class WalIndexWorker {
   static Future<WalIndexWorker> start(
     String path, {
     bool seedFromDisk = false,
+    bool publishProjections = false,
     String? seedPath,
-    Future<void> Function(Future<void> Function())? serialize,
+    Future<void> Function(Future<WorkerIndexCommit?> Function())? serialize,
     SendPort? beforeWriteForTesting,
   }) async {
     final worker = WalIndexWorker._(serialize);
     try {
       worker._isolate = await Isolate.spawn(
         _runIndexWorker,
-        (path, seedPath ?? (seedFromDisk ? path : null), worker._events.sendPort, beforeWriteForTesting),
+        (
+          path,
+          seedPath ?? (seedFromDisk ? path : null),
+          worker._events.sendPort,
+          beforeWriteForTesting,
+          publishProjections
+        ),
         onExit: worker._events.sendPort,
         onError: worker._events.sendPort,
         errorsAreFatal: true,
@@ -82,26 +106,32 @@ class WalIndexWorker {
     _events.close();
   }
 
-  Future<void> apply(Map<int, Map<String, dynamic>> changed, List<int> removed) {
+  Future<void> apply(Map<int, Map<String, dynamic>> changed, List<int> removed) async {
     final serialize = _serialize;
-    return serialize == null ? _apply(changed, removed) : serialize(() => _apply(changed, removed));
+    if (serialize == null) {
+      await _apply(changed, removed);
+    } else {
+      await serialize(() => _apply(changed, removed));
+    }
   }
 
-  Future<void> _apply(Map<int, Map<String, dynamic>> changed, List<int> removed) async {
+  Future<WorkerIndexCommit?> _apply(Map<int, Map<String, dynamic>> changed, List<int> removed) async {
     if (_failure != null) throw _failure!;
     final id = _nextRequest++;
-    final reply = Completer<void>();
+    final reply = Completer<WorkerIndexCommit?>();
     _pending[id] = reply;
     _port.send((id, changed, removed));
-    await reply.future;
+    return reply.future;
   }
 
   /// Killing the isolate also fails outstanding replies via the exit listener.
   void close() => _isolate.kill(priority: Isolate.immediate);
 }
 
-void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
-  final (path, seedPath, events, beforeWrite) = args;
+void _runIndexWorker((String, String?, SendPort, SendPort?, bool) args) async {
+  final (path, seedPath, events, beforeWrite, publish) = args;
+  final projected = <int, _Projection>{};
+  RetirementBindings? previousMain;
   final requests = ReceivePort();
   final rows = <int, Map<String, dynamic>>{};
   // Each save rewrites the whole index; re-encode only rows that changed.
@@ -133,9 +163,11 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
     // tokens. No failed delta may silently vanish from a subsequent save.
     rows.addAll(changed);
     changed.keys.forEach(encodedRows.remove);
+    changed.keys.forEach(projected.remove);
     for (final token in removed) {
       rows.remove(token);
       encodedRows.remove(token);
+      projected.remove(token);
     }
     try {
       if (beforeWrite != null) {
@@ -146,13 +178,18 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       }
       // Best effort backup of the previous *durable* snapshot. Validation and
       // copying also stay on this isolate, including first save after restart.
+      RetirementBindings? copiedBindings;
       try {
         if (await file.exists()) {
+          // Validate the very bytes that become the backup. Never expose a
+          // foreign or unreadable source through the census-visible tmp path.
           final current = await file.readAsBytes();
-          if (written == null || sha256.convert(current) != written) jsonDecode(utf8.decode(current));
+          final ours = written != null && sha256.convert(current) == written;
+          if (!ours) jsonDecode(utf8.decode(current));
           final tmp = File('${backup.path}.tmp');
-          await file.copy(tmp.path);
+          await tmp.writeAsBytes(current);
           await tmp.rename(backup.path);
+          if (ours) copiedBindings = previousMain;
         }
       } on FileSystemException catch (_) {
         // A backup failure must not prevent a durable main index write.
@@ -172,9 +209,22 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(path);
       written = sha256.convert(bytes);
-      events.send((id, null));
+      WorkerIndexCommit? commit;
+      previousMain = null;
+      if (publish) {
+        final ordered = [
+          for (final token in orderedTokens) projected[token] ??= _projectEncodedRow(encodedRows[token]!)
+        ];
+        final main = LiveWalReceipt.retirementBindings(ordered.map((row) => row.receipt));
+        final custody = ordered.any((row) => row.custody == null)
+            ? null
+            : CustodyIndex.fromRows(ordered.map((row) => row.custody!));
+        commit = (custody: custody, main: main, backup: copiedBindings);
+        previousMain = main;
+      }
+      events.send((id, null, commit));
     } catch (error) {
-      events.send((id, error.toString()));
+      events.send((id, error.toString(), null));
     }
   }
 }

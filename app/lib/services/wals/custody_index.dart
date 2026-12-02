@@ -1,6 +1,7 @@
 import 'wal.dart';
 
 abstract interface class CustodyIndexRow {
+  factory CustodyIndexRow.project(Wal wal) = _ProjectedRow;
   WalStatus get status;
   String? get ownerUid;
   String? get fileSha256;
@@ -87,9 +88,10 @@ final class CustodyIndex {
   CustodyIndexRow? first(String name) => _firstDuplicate[name] ?? _last[name];
   CustodyIndexRow? last(String name) => _last[name];
 
-  CustodyIndex(List<Wal> source) {
-    for (final wal in source) {
-      final row = _ProjectedRow(wal);
+  CustodyIndex(List<Wal> source) : this.fromRows(source.map(CustodyIndexRow.project));
+
+  CustodyIndex.fromRows(Iterable<CustodyIndexRow> rows) {
+    for (final row in rows) {
       final path = row.custodyPath;
       final slash = path.lastIndexOf('/');
       final name = slash < 0 ? path : path.substring(slash + 1);
