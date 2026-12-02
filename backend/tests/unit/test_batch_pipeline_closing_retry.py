@@ -41,12 +41,15 @@ def by_source(outcome, source):
     return int(projection_followup.OUTCOMES_BY_SOURCE.labels(outcome, source)._value.get())
 
 
-async def settled(condition, *, turns=400):
-    for _ in range(turns):
-        if condition():
-            return
-        await asyncio.sleep(0)
-    raise AssertionError('the scheduler did not settle')
+async def settled(condition, *, seconds=20.0):
+    """Wait for ``condition``. By the clock, not by loop turns: an attempt's steps hop through worker
+    threads, and on a loaded runner one hop can outlast any fixed number of turns."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not condition():
+        if loop.time() >= deadline:
+            raise AssertionError('the scheduler did not settle')
+        await asyncio.sleep(0.001)
 
 
 # --- the retry table alone ---------------------------------------------------------------------
@@ -94,7 +97,7 @@ class Table:
         if not self.retries.settle(segment, outcome, source, owner):
             return False
         timer = self.retries.timers.get(segment)
-        await settled(lambda: len(self.slept) > asleep or timer is None or timer.done(), turns=2000)
+        await settled(lambda: len(self.slept) > asleep or timer is None or timer.done())
         return segment in self.retries.rows
 
 
@@ -259,10 +262,7 @@ async def test_a_rule_read_slower_than_its_bound_is_off(monkeypatch):
     monkeypatch.setattr(closing, 'ADMIT_TIMEOUT_SECONDS', 0.5)
     table = Table(admits=slow)
     table.retries.settle('row', 'retry', 'owed', 'owner')
-    for _ in range(500):
-        if not table.retries.timers:
-            break
-        await asyncio.sleep(0.01)
+    await settled(lambda: not table.retries.timers)
     assert not table.retries.timers and not table.retries.rows and table.slept == []
 
 
@@ -584,10 +584,7 @@ async def test_a_timed_out_attempt_is_retried(followup, admitted, monkeypatch):
     f.projector.followup_owners.note('owner', ['head'])
     timed_out = by_source('timeout', 'owed')
     await start_owed(f.runner, 'head')
-    for _ in range(500):
-        if not f.runner.tasks and not f.runner.retries.timers and len(calls) == 2:
-            break
-        await asyncio.sleep(0.01)
+    await settled(lambda: not f.runner.tasks and not f.runner.retries.timers and len(calls) == 2)
     assert calls == ['head', 'head'] and by_source('timeout', 'owed') == timed_out + 1
 
 
