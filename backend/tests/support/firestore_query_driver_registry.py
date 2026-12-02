@@ -2743,7 +2743,7 @@ _add(
     )
 )
 _add(DriverEntry('database.notifications.get_newest_conversation_at', base={'uid': UID}))
-_add(DriverEntry('database.notifications.get_paid_plan_users'))
+_add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
 _add(DriverEntry('database.notifications.has_omi_device_conversation', base={'uid': UID}))
 _add(
     DriverEntry(

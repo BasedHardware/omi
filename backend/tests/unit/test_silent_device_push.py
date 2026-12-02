@@ -47,6 +47,7 @@ class World:
         self.tokens: Dict[str, List[str]] = {UID: ['token-1']}
         self.deleting: set[str] = set()
         self.claims: Dict[str, datetime] = {}
+        self.day_counts: Dict[str, int] = {}
         self.sent: List[Any] = []
         self.delivered = 1
         self.reads: List[str] = []
@@ -54,9 +55,9 @@ class World:
         async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
             return fn(*args)
 
-        def paid_plan_users() -> list:
+        def paid_plan_users(limit: int) -> list:
             self.reads.append('users')
-            return list(self.users.items())
+            return list(self.users.items())[:limit]
 
         def newest_at(uid: str) -> Optional[datetime]:
             self.reads.append(f'newest:{uid}')
@@ -71,6 +72,10 @@ class World:
             self.claims[uid] = self.now + timedelta(seconds=gap_seconds)
             return True
 
+        def reserve_daily_slot(day: str, cap: int) -> bool:
+            self.day_counts[day] = self.day_counts.get(day, 0) + 1
+            return self.day_counts[day] <= cap
+
         def dispatch(intent: Any) -> NotificationDispatchOutcome:
             self.sent.append(intent)
             return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=self.delivered)
@@ -81,10 +86,18 @@ class World:
         monkeypatch.setattr(push.notification_db, 'has_omi_device_conversation', lambda uid: uid in self.paired)
         monkeypatch.setattr(push.notification_db, 'get_all_tokens', lambda uid, **_k: list(self.tokens.get(uid, [])))
         monkeypatch.setattr(push, 'account_deletion_blocks_user_work', lambda uid: uid in self.deleting)
-        monkeypatch.setattr(push.redis_db, 'silent_device_push_claimed', claimed)
-        monkeypatch.setattr(push.redis_db, 'claim_silent_device_push', claim)
+        monkeypatch.setattr(push.claims, 'account_claimed', claimed)
+        monkeypatch.setattr(push.claims, 'claim_account', claim)
+        monkeypatch.setattr(push.claims, 'reserve_daily_slot', reserve_daily_slot)
+        monkeypatch.setattr(push.claims, 'daily_count', lambda day: self.day_counts.get(day, 0))
         monkeypatch.setattr(push, 'dispatch_notification', dispatch)
         monkeypatch.setenv(push.MODE_ENV, 'on')
+
+    def add_silent_owner(self, uid: str, silent_for: timedelta = timedelta(hours=60)) -> None:
+        self.users[uid] = _user()
+        self.newest[uid] = self.now - silent_for
+        self.paired.add(uid)
+        self.tokens[uid] = [f'token-{uid}']
 
     def run(self, at: Optional[datetime] = None) -> Any:
         if at is not None:
@@ -115,7 +128,7 @@ def test_switch_is_off_unless_it_names_a_mode(monkeypatch: pytest.MonkeyPatch, v
 def test_off_reads_nothing_and_sends_nothing(world: World, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv(push.MODE_ENV)
     assert world.run() is None
-    assert world.reads == [] and world.sent == [] and world.claims == {}
+    assert world.reads == [] and world.sent == [] and world.claims == {} and world.day_counts == {}
 
 
 def test_dry_run_logs_who_would_get_it_and_sends_nothing(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
@@ -123,7 +136,7 @@ def test_dry_run_logs_who_would_get_it_and_sends_nothing(world: World, monkeypat
     with caplog.at_level(logging.INFO):
         outcomes = world.run()
     assert outcomes[push.WOULD_SEND] == 1
-    assert world.sent == [] and world.claims == {}
+    assert world.sent == [] and world.claims == {} and world.day_counts == {}
     assert f'silent_device_push dry_run would_send uid={UID} silent_hours=50' in caplog.text
 
 
@@ -149,9 +162,9 @@ def test_on_sends_one_push_that_opens_the_device_page(world: World):
 
 
 def test_copy_counts_the_days_and_has_no_long_dashes(world: World):
-    world.newest[UID] = NOW - timedelta(days=5, hours=3)
+    world.newest[UID] = NOW - timedelta(days=3, hours=3)
     world.run()
-    assert world.sent[0].title == "Omi hasn't heard anything for 5 days"
+    assert world.sent[0].title == "Omi hasn't heard anything for 3 days"
     for text in (world.sent[0].title, push.PUSH_BODY):
         assert '—' not in text and '–' not in text
 
@@ -245,12 +258,13 @@ def test_no_push_token_spends_no_claim(world: World):
     [
         (timedelta(hours=48) - timedelta(seconds=1), 'recorded_recently'),
         (timedelta(hours=48), None),
-        (timedelta(days=7) - timedelta(seconds=1), None),
+        (timedelta(hours=96) - timedelta(seconds=1), None),
+        (timedelta(hours=96), 'silent_too_long'),
         (timedelta(days=7), 'silent_too_long'),
         (timedelta(days=120), 'silent_too_long'),
     ],
 )
-def test_silence_window_is_48_hours_to_7_days(world: World, silent_for: timedelta, reason: Optional[str]):
+def test_silence_window_is_48_to_96_hours(world: World, silent_for: timedelta, reason: Optional[str]):
     assert push.silence_refusal(NOW - silent_for, NOW) == reason
     world.newest[UID] = NOW - silent_for
     outcomes = world.run()
@@ -273,27 +287,128 @@ def test_one_push_per_silent_spell_however_long_it_lasts(world: World):
             sent_at.append(tick)
         tick += timedelta(minutes=15)
     assert sent_at == [NOW.replace(minute=0)]
-    # The claim ran out on day 7, and the spell was already past its window by then.
+    # The claim ran out on day 7, and the spell was past its 96-hour window long before.
     assert world.claims[UID] < tick
     assert push.silence_refusal(spell_started, world.claims[UID]) == 'silent_too_long'
     assert push.SILENT_UNTIL <= push.SILENT_AFTER + push.MIN_GAP
 
 
-def test_a_second_spell_inside_7_days_gets_nothing_and_after_7_days_gets_one(world: World):
+def test_a_second_spell_inside_7_days_gets_nothing_and_a_later_one_gets_one(world: World):
     first = NOW.replace(minute=0)
     world.run(first)
     assert len(world.sent) == 1
 
     # Records again a day later, then goes quiet: a new spell that is 48 h old on day 3.
     world.newest[UID] = first + timedelta(days=1)
-    for day in range(3, 7):
+    for day in (3, 4):
         assert world.run(first + timedelta(days=day))['already_sent'] == 1
+    # Day 5 on: that spell is past its window, and the claim running out on day 7 changes nothing.
+    for day in range(5, 10):
+        assert world.run(first + timedelta(days=day))['silent_too_long'] == 1
     assert len(world.sent) == 1
 
-    # Day 7: the claim is gone and the second spell is 6 days old, still inside its window.
-    assert world.run(first + timedelta(days=7))[push.SENT] == 1
+    # Records again on day 9, goes quiet: the third spell is 48 h old on day 11, the claim is gone.
+    world.newest[UID] = first + timedelta(days=9)
+    assert world.run(first + timedelta(days=10))['recorded_recently'] == 1
+    assert world.run(first + timedelta(days=11))[push.SENT] == 1
     assert len(world.sent) == 2
-    assert world.sent[1].title == "Omi hasn't heard anything for 6 days"
+    assert world.sent[1].title == "Omi hasn't heard anything for 2 days"
+
+
+# ------------------------------------------------------------------ the backlog and the daily cap
+
+
+def test_the_first_day_on_leaves_the_backlog_of_long_silent_owners_alone(world: World):
+    """Owners silent for 4 days to a year get nothing on any tick of the first week."""
+    for index, days in enumerate((4, 5, 6, 7, 13, 30, 90, 365)):
+        world.add_silent_owner(f'old-{index}', timedelta(days=days, hours=1))
+    world.add_silent_owner('new', timedelta(hours=49))
+    tick = NOW.replace(minute=0)
+    for _ in range(7 * 24 * 4):
+        world.run(tick)
+        tick += timedelta(minutes=15)
+    assert sorted(intent.user_id for intent in world.sent) == ['new', UID]
+
+
+def test_no_more_than_the_daily_cap_goes_out_in_one_utc_day(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    for index in range(2, 26):
+        world.add_silent_owner(f'uid-{index}')
+    first_day = NOW.replace(minute=0)
+    outcomes = world.run(first_day)
+    assert outcomes[push.SENT] == 10 and outcomes[push.DAILY_CAP] == 15
+    assert len(world.sent) == 10 and len(world.claims) == 10
+
+    # The other ticks of that hour, and of that UTC day, read no account at all.
+    world.reads.clear()
+    for quarter in (1, 2, 3):
+        assert world.run(first_day + timedelta(minutes=15 * quarter)) == {'daily_cap_reached': 1}
+    assert world.reads == [] and len(world.sent) == 10
+
+    # Next day the cap has room again and the accounts it left out are still in their window.
+    outcomes = world.run(first_day + timedelta(days=1))
+    assert outcomes[push.SENT] == 10 and outcomes['already_sent'] == 10 and outcomes[push.DAILY_CAP] == 5
+    assert len({intent.user_id for intent in world.sent}) == 20
+
+
+def test_a_dry_run_stops_at_the_daily_cap_too_and_spends_none_of_it(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    for index in range(2, 26):
+        world.add_silent_owner(f'uid-{index}')
+    outcomes = world.run()
+    assert outcomes[push.WOULD_SEND] == 10 and outcomes[push.DAILY_CAP] == 15
+    assert world.sent == [] and world.claims == {} and world.day_counts == {}
+
+
+def test_the_cap_is_counted_in_redis_so_a_second_runner_cannot_go_past_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """The day's count moved after this pass read it: the atomic reserve still refuses."""
+    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.add_silent_owner('uid-2')
+    world.day_counts[NOW.strftime('%Y-%m-%d')] = 9
+    monkeypatch.setattr(push.claims, 'daily_count', lambda day: 0)
+    outcomes = world.run()
+    assert outcomes[push.SENT] + outcomes[push.DAILY_CAP] == 2 and outcomes[push.SENT] == 1
+    assert len(world.sent) == 1 and len(world.claims) == 1
+
+
+def test_an_unreadable_daily_count_sends_nothing(world: World, monkeypatch: pytest.MonkeyPatch):
+    def broken(_day: str) -> int:
+        raise ConnectionError('redis down')
+
+    monkeypatch.setattr(push.claims, 'daily_count', broken)
+    with pytest.raises(ConnectionError):
+        world.run()
+    assert world.reads == [] and world.sent == []
+
+
+def test_the_default_cap_is_a_few_times_the_measured_daily_flow():
+    # reach.json, 2026-12-02: 94 pushable owners cross 48 hours a day.
+    assert push.MAX_SENDS_PER_DAY == 300
+
+
+# ------------------------------------------------------------------ the sent count
+
+
+def test_each_delivered_push_is_counted_once_and_logged(world: World, caplog):
+    before = push.SENT_TOTAL._value.get()
+    with caplog.at_level(logging.INFO):
+        world.run()
+        world.run(NOW + timedelta(minutes=15))
+    assert push.SENT_TOTAL._value.get() == before + 1
+    assert caplog.text.count(f'silent_device_push sent uid={UID} silent_hours=50') == 1
+
+
+def test_an_undelivered_or_dry_run_push_is_not_counted(world: World, monkeypatch: pytest.MonkeyPatch):
+    before = push.SENT_TOTAL._value.get()
+    world.delivered = 0
+    world.run()
+    world.add_silent_owner('uid-2')
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    assert world.run(NOW + timedelta(minutes=15))[push.WOULD_SEND] == 1
+    assert push.SENT_TOTAL._value.get() == before
 
 
 def test_the_claim_is_taken_before_the_send_and_kept_when_delivery_fails(world: World):
@@ -305,11 +420,12 @@ def test_the_claim_is_taken_before_the_send_and_kept_when_delivery_fails(world: 
     assert len(world.sent) == 1
 
 
-def test_a_redis_failure_sends_nothing(world: World, monkeypatch: pytest.MonkeyPatch):
-    def broken(_uid: str, _gap: int) -> bool:
+@pytest.mark.parametrize('broken_call', ['account_claimed', 'reserve_daily_slot', 'claim_account'])
+def test_a_redis_failure_sends_nothing(world: World, monkeypatch: pytest.MonkeyPatch, broken_call: str):
+    def broken(*_args: Any) -> bool:
         raise ConnectionError('redis down')
 
-    monkeypatch.setattr(push.redis_db, 'claim_silent_device_push', broken)
+    monkeypatch.setattr(push.claims, broken_call, broken)
     assert world.run()['error'] == 1
     assert world.sent == []
 
@@ -356,10 +472,7 @@ def test_each_account_gets_it_at_its_own_10_oclock(world: World, time_zone: str,
 
 
 def test_one_failing_account_does_not_stop_the_others(world: World, monkeypatch: pytest.MonkeyPatch):
-    world.users['uid-2'] = _user()
-    world.newest['uid-2'] = NOW - timedelta(hours=60)
-    world.paired.add('uid-2')
-    world.tokens['uid-2'] = ['token-2']
+    world.add_silent_owner('uid-2')
     real = push.notification_db.get_newest_conversation_at
 
     def flaky(uid: str) -> Optional[datetime]:
@@ -389,17 +502,34 @@ def test_a_tick_that_runs_out_of_budget_does_not_starve_the_same_accounts(
 ):
     """Four ticks that each reach only one batch still reach different accounts."""
     for index in range(2, 33):
-        uid = f'uid-{index}'
-        world.users[uid] = _user()
-        world.newest[uid] = NOW - timedelta(hours=60)
-        world.paired.add(uid)
-        world.tokens[uid] = [f'token-{index}']
+        world.add_silent_owner(f'uid-{index}')
     clock = iter(range(1000))
     monkeypatch.setattr(push, 'monotonic', lambda: float(next(clock)))
     monkeypatch.setattr(push, 'PASS_BUDGET_SECONDS', 1.5)
     for quarter in range(4):
         world.run(NOW.replace(minute=15 * quarter))
     assert len({intent.user_id for intent in world.sent}) == 32
+
+
+def test_the_paid_plan_read_has_a_ceiling_and_says_so_when_it_is_hit(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog
+):
+    limits: List[int] = []
+    real = push.notification_db.get_paid_plan_users
+
+    def spy(limit: int) -> list:
+        limits.append(limit)
+        return real(limit)
+
+    monkeypatch.setattr(push.notification_db, 'get_paid_plan_users', spy)
+    world.run()
+    assert limits == [push.MAX_PAID_ACCOUNTS_PER_PASS] == [20000]
+    assert 'paid_accounts_truncated' not in caplog.text
+
+    monkeypatch.setattr(push, 'MAX_PAID_ACCOUNTS_PER_PASS', 1)
+    with caplog.at_level(logging.ERROR):
+        world.run(NOW + timedelta(minutes=15))
+    assert 'silent_device_push paid_accounts_truncated limit=1' in caplog.text
 
 
 # ------------------------------------------------------------------ the claim and the reads
@@ -409,6 +539,7 @@ class _FakeRedis:
     def __init__(self) -> None:
         self.calls: List[Any] = []
         self.keys: Dict[str, int] = {}
+        self.counters: Dict[str, str] = {}
 
     def set(self, key: str, value: str, nx: bool = False, ex: Optional[int] = None) -> Optional[bool]:
         self.calls.append(('set', key, value, nx, ex))
@@ -420,18 +551,56 @@ class _FakeRedis:
     def exists(self, key: str) -> int:
         return int(key in self.keys)
 
+    def get(self, key: str) -> Optional[str]:
+        return self.counters.get(key)
+
+    def pipeline(self) -> '_FakePipeline':
+        return _FakePipeline(self)
+
+
+class _FakePipeline:
+    def __init__(self, redis: _FakeRedis) -> None:
+        self.redis, self.queued = redis, []
+
+    def incr(self, key: str) -> None:
+        self.queued.append(('incr', key))
+
+    def expire(self, key: str, seconds: int) -> None:
+        self.queued.append(('expire', key, seconds))
+
+    def execute(self) -> List[Any]:
+        self.redis.calls.append(('pipeline', self.queued))
+        results: List[Any] = []
+        for step in self.queued:
+            if step[0] == 'incr':
+                count = int(self.redis.counters.get(step[1]) or 0) + 1
+                self.redis.counters[step[1]] = str(count)
+                results.append(count)
+            else:
+                results.append(True)
+        return results
+
 
 def test_the_claim_is_one_atomic_set_that_lasts_the_gap(monkeypatch: pytest.MonkeyPatch):
-    import database.redis_db as redis_db
-
     fake = _FakeRedis()
-    monkeypatch.setattr(redis_db, 'r', fake)
-    assert redis_db.silent_device_push_claimed(UID) is False
-    assert redis_db.claim_silent_device_push(UID, 604800) is True
-    assert redis_db.claim_silent_device_push(UID, 604800) is False
-    assert redis_db.silent_device_push_claimed(UID) is True
+    monkeypatch.setattr(push.claims.redis_db, 'r', fake)
+    assert push.claims.account_claimed(UID) is False
+    assert push.claims.claim_account(UID, 604800) is True
+    assert push.claims.claim_account(UID, 604800) is False
+    assert push.claims.account_claimed(UID) is True
     assert fake.calls[0] == ('set', f'users:{UID}:silent_device_push', '1', True, 604800)
     assert int(push.MIN_GAP.total_seconds()) == 604800
+
+
+def test_the_daily_slot_is_one_atomic_increment_that_expires(monkeypatch: pytest.MonkeyPatch):
+    fake = _FakeRedis()
+    monkeypatch.setattr(push.claims.redis_db, 'r', fake)
+    day, key = '2026-12-02', 'silent_device_push:day:2026-12-02'
+    assert push.claims.daily_count(day) == 0
+    assert [push.claims.reserve_daily_slot(day, 2) for _ in range(3)] == [True, True, False]
+    assert push.claims.daily_count(day) == 3
+    assert push.claims.daily_count('2026-12-03') == 0
+    assert fake.calls[0] == ('pipeline', [('incr', key), ('expire', key, 172800)])
 
 
 class _Query:
@@ -475,7 +644,7 @@ def test_the_reads_ask_for_paid_plans_the_newest_conversation_and_an_omi_source(
     client = _Firestore(
         [_Doc('a', {'subscription': {'plan': 'plus'}})], [_Doc('c1', {'created_at': created})], [], [_Doc('c2', {})], []
     )
-    assert db.get_paid_plan_users(firestore_client=client) == [('a', {'subscription': {'plan': 'plus'}})]
+    assert db.get_paid_plan_users(500, firestore_client=client) == [('a', {'subscription': {'plan': 'plus'}})]
     assert db.get_newest_conversation_at('a', firestore_client=client) == created
     assert db.get_newest_conversation_at('a', firestore_client=client) is None
     assert db.has_omi_device_conversation('a', firestore_client=client) is True
@@ -487,6 +656,7 @@ def test_the_reads_ask_for_paid_plans_the_newest_conversation_and_an_omi_source(
     assert (plan_filter.field_path, plan_filter.op_string) == ('subscription.plan', 'in')
     assert plan_filter.value == ['architect', 'operator', 'plus', 'unlimited', 'unlimited_v2']
     assert 'basic' not in plan_filter.value
+    assert [op[0] for op in paid[1]] == ['where', 'limit', 'select'] and paid[1][1][1] == (500,)
     assert newest[0] == 'users/a/conversations'
     assert [op[0] for op in newest[1]] == ['order_by', 'limit', 'select']
     assert newest[1][0][1] == ('created_at',) and newest[1][0][2] == {'direction': 'DESCENDING'}

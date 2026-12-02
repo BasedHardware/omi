@@ -12,13 +12,20 @@ server form of the same trigger:
   ones included, is left alone;
 - an Omi pendant recorded at least one conversation on the account (the server has no pairing
   record, so that is its proof of a paired Omi);
-- the newest conversation of any source is 48 hours to 7 days old.
+- the newest conversation of any source is 48 to 96 hours old: the silence crossed 48 hours
+  within the last two days. An Omi that went quiet before that is never pushed, so the first
+  day the switch is on reaches two days of newly silent owners, not everyone who ever stopped.
 
-At most one push per silent spell and per 7 days: one Redis claim that lasts 7 days, and a spell
-older than 7 days is never pushed, so the claim always outlives the spell's window. It goes out
-in the 10:00 hour of the account's stored time zone, outside the 22:00 to 08:00 quiet hours
+At most one push per silent spell and per 7 days: one Redis claim that lasts 7 days, longer than
+the spell's window. At most ``MAX_SENDS_PER_DAY`` pushes per UTC day across all accounts, counted
+in Redis; an account the cap leaves out is still in its window at its next 10:00. It goes out in
+the 10:00 hour of the account's stored time zone, outside the 22:00 to 08:00 quiet hours
 utils/proactivity.py keeps; an account with no usable time zone gets nothing. Tapping it opens
 the device page the Home row's Check opens.
+
+Measuring it: every send adds one to ``omi_silent_device_push_sent_total`` and logs
+``silent_device_push sent uid=... silent_hours=...``; a dry run logs the same accounts as
+``would_send`` and sends nothing, which is the baseline to compare against.
 """
 
 import asyncio
@@ -30,9 +37,10 @@ from time import monotonic
 from typing import Any, List, Mapping, Optional, Tuple
 
 import pytz
+from prometheus_client import REGISTRY, Counter as PrometheusCounter
 
 import database.notifications as notification_db
-import database.redis_db as redis_db
+import database.silent_device_push_claims as claims
 from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking
@@ -45,12 +53,20 @@ MODE_OFF, MODE_DRY_RUN, MODE_ON = 'off', 'dry_run', 'on'
 
 SILENT_AFTER = timedelta(hours=48)
 # A spell older than this is left alone: the push is for an Omi that just went quiet, not a
-# reminder to a payer who stopped months ago.
-SILENT_UNTIL = timedelta(days=7)
+# reminder to a payer who stopped months ago. Two days wide, so an account missed at one 10:00
+# (a failed run, the daily cap) is still inside its window at the next.
+SILENT_UNTIL = timedelta(hours=96)
 MIN_GAP = timedelta(days=7)
 # Once the 7-day claim expires the spell it was spent on must be out of its window, or one
 # spell could earn two pushes.
 assert SILENT_UNTIL <= SILENT_AFTER + MIN_GAP
+
+# Hard ceiling on pushes per UTC day, across all accounts. About three times the measured daily
+# flow of newly silent owners, so it only binds when something is wrong (a capture outage makes
+# every owner look silent) and then holds the damage to this many.
+MAX_SENDS_PER_DAY = 300
+# Ceiling on the paid-plan read of one pass, about three times today's paid accounts.
+MAX_PAID_ACCOUNTS_PER_PASS = 20000
 
 SEND_LOCAL_HOUR = 10
 QUIET_HOURS_START, QUIET_HOURS_END = 22, 8
@@ -65,7 +81,21 @@ PUSH_DATA = {'type': 'silent_device', 'navigate_to': '/settings/device'}
 PASS_BUDGET_SECONDS = 60.0
 _BATCH_SIZE = 8
 
-SENT, WOULD_SEND = 'sent', 'would_send'
+SENT, WOULD_SEND, NOT_DELIVERED, DAILY_CAP = 'sent', 'would_send', 'not_delivered', 'daily_cap'
+# Outcomes that use up one of the day's pushes.
+_SPENDS_A_PUSH = frozenset({SENT, WOULD_SEND, NOT_DELIVERED})
+
+
+def _sent_counter() -> PrometheusCounter:
+    name = 'omi_silent_device_push_sent_total'
+    try:
+        return PrometheusCounter(name, 'Silent-device pushes delivered to at least one of the owner\'s devices.')
+    except ValueError:
+        # Fresh-module test imports share the default registry (see daily_summary_metrics).
+        return getattr(REGISTRY, '_names_to_collectors')[name]
+
+
+SENT_TOTAL = _sent_counter()
 
 
 def mode() -> str:
@@ -110,7 +140,7 @@ def account_refusal(user: Mapping[str, Any], now: datetime) -> Optional[str]:
 
 
 def silence_refusal(newest_conversation_at: Optional[datetime], now: datetime) -> Optional[str]:
-    """Why this account's silence earns no push; None when it is 48 hours to 7 days long."""
+    """Why this account's silence earns no push; None when it is 48 to 96 hours long."""
     if newest_conversation_at is None:
         return 'no_conversation'
     silent_for = now - newest_conversation_at
@@ -121,7 +151,7 @@ def silence_refusal(newest_conversation_at: Optional[datetime], now: datetime) -
     return None
 
 
-def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool) -> str:
+def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, day: str) -> str:
     """Decide and act for one account that passed ``account_refusal``. Returns the outcome."""
     newest_at = notification_db.get_newest_conversation_at(uid)
     refusal = silence_refusal(newest_at, now)
@@ -138,9 +168,9 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool) -
     if not tokens:
         return 'no_push_token'
     silent_for = now - newest_at
+    if claims.account_claimed(uid):
+        return 'already_sent'
     if dry_run:
-        if redis_db.silent_device_push_claimed(uid):
-            return 'already_sent'
         logger.info(
             'silent_device_push dry_run would_send uid=%s silent_hours=%d time_zone=%s',
             uid,
@@ -148,7 +178,11 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool) -
             user.get('time_zone'),
         )
         return WOULD_SEND
-    if not redis_db.claim_silent_device_push(uid, int(MIN_GAP.total_seconds())):
+    # The day's push is taken before the account's claim: an account the cap leaves out keeps
+    # its claim free for its next 10:00.
+    if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
+        return DAILY_CAP
+    if not claims.claim_account(uid, int(MIN_GAP.total_seconds())):
         return 'already_sent'
     outcome = dispatch_notification(
         NotificationIntent(
@@ -161,7 +195,8 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool) -
         )
     )
     if not outcome.delivered:
-        return 'not_delivered'
+        return NOT_DELIVERED
+    SENT_TOTAL.inc()
     logger.info('silent_device_push sent uid=%s silent_hours=%d', uid, silent_for.total_seconds() // 3600)
     return SENT
 
@@ -174,7 +209,17 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     now = now if now is not None else datetime.now(timezone.utc)
     deadline = monotonic() + PASS_BUDGET_SECONDS
     outcomes: Counter[str] = Counter()
-    users = await run_blocking(db_executor, notification_db.get_paid_plan_users)
+    day = now.astimezone(timezone.utc).strftime('%Y-%m-%d')
+    # A Redis error here ends the pass: no confirmed room under the cap, no push.
+    room = MAX_SENDS_PER_DAY - await run_blocking(db_executor, claims.daily_count, day)
+    if room <= 0:
+        logger.info('silent_device_push pass mode=%s skipped reason=daily_cap day=%s', current_mode, day)
+        outcomes['daily_cap_reached'] = 1
+        return outcomes
+    users = await run_blocking(db_executor, notification_db.get_paid_plan_users, MAX_PAID_ACCOUNTS_PER_PASS)
+    if len(users) >= MAX_PAID_ACCOUNTS_PER_PASS:
+        # The read is cut off, so some paid accounts are not considered: raise the ceiling.
+        logger.error('silent_device_push paid_accounts_truncated limit=%d', MAX_PAID_ACCOUNTS_PER_PASS)
     due: List[Tuple[str, Mapping[str, Any]]] = []
     for uid, user in users:
         refusal = account_refusal(user, now)
@@ -187,22 +232,34 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     start_at = (now.minute // 15) * len(due) // 4
     due = due[start_at:] + due[:start_at]
     dry_run = current_mode != MODE_ON
-    for start in range(0, len(due), _BATCH_SIZE):
+    start = 0
+    while start < len(due):
+        if room <= 0:
+            # Still in their window at their next 10:00, when the cap has room again.
+            outcomes[DAILY_CAP] += len(due) - start
+            break
         if monotonic() >= deadline:
             # The accounts left are picked up by the next tick of the same local hour.
             outcomes['deferred_budget'] += len(due) - start
             break
-        batch = due[start : start + _BATCH_SIZE]
+        # Never more accounts in flight than pushes left today, so a dry run stops at the cap
+        # exactly as a live pass does.
+        batch = due[start : start + min(_BATCH_SIZE, room)]
+        start += len(batch)
         results = await asyncio.gather(
-            *[run_blocking(db_executor, _consider, uid, user, now, dry_run) for uid, user in batch],
+            *[run_blocking(db_executor, _consider, uid, user, now, dry_run, day) for uid, user in batch],
             return_exceptions=True,
         )
         for (uid, _user), result in zip(batch, results):
             if isinstance(result, BaseException):
                 logger.error('silent_device_push failed uid=%s error_type=%s', uid, type(result).__name__)
                 outcomes['error'] += 1
-            else:
-                outcomes[result] += 1
+                continue
+            outcomes[result] += 1
+            if result == DAILY_CAP:
+                room = 0
+            elif result in _SPENDS_A_PUSH:
+                room -= 1
     logger.info(
         'silent_device_push pass mode=%s paid_accounts=%d due=%d outcomes=%s',
         current_mode,

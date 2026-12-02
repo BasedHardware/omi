@@ -530,8 +530,8 @@ _SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enable
 OMI_DEVICE_SOURCES = ('omi', 'friend')
 
 
-def get_paid_plan_users(*, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
-    """Every account whose stored plan is a paid one, as ``(uid, fields)``.
+def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
+    """Up to ``limit`` accounts whose stored plan is a paid one, as ``(uid, fields)``.
 
     A past_due or fully cancelled subscription is stored as Basic (utils/subscription_state_machine.py),
     so those accounts are not read at all.
@@ -540,6 +540,7 @@ def get_paid_plan_users(*, firestore_client: Any = None) -> List[Tuple[str, Dict
     query = (
         client.collection('users')
         .where(filter=FieldFilter('subscription.plan', 'in', sorted(PAID_PLAN_IDS)))
+        .limit(limit)
         .select(_SILENT_DEVICE_USER_FIELDS)
     )
     return [(str(doc.id), _typed_doc(doc)) for doc in query.stream()]
