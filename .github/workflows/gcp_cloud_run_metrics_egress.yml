@@ -29,6 +29,18 @@ on:
         required: false
         default: true
         type: boolean
+      scope:
+        description: 'Deploy all monitoring releases or only the production sync exporter'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - sync-exporter
+      source_sha:
+        description: 'Exact merged main SHA required for a sync-exporter dispatch'
+        required: false
+        type: string
       pager_only:
         description: 'Read the nine production batch pager rules. Select prod. Skips Helm deploy and Grafana import.'
         required: false
@@ -51,10 +63,32 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
+  validate-scope:
+    if: inputs.scope == 'sync-exporter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate scoped production dispatch
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          PAGER_ONLY: ${{ inputs.pager_only }}
+          IMPORT_GRAFANA: ${{ inputs.import_grafana }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET_ENVIRONMENT" != prod || "$IMPORT_GRAFANA" != false || "$PAGER_ONLY" != false || "$GITHUB_REF" != refs/heads/main || "$SOURCE_SHA" != "$GITHUB_SHA" ]]; then
+            echo "Sync-exporter scope requires prod, import_grafana=false, pager_only=false, and source_sha matching the dispatched main SHA." >&2
+            exit 1
+          fi
+          printf 'scope=sync-exporter environment=prod import_grafana=false pager_only=false source_sha=%s\n' "$SOURCE_SHA"
+
   deploy:
+    needs: validate-scope
     # workflow_dispatch can be started from any ref in the UI. Only reviewed
     # main configuration may receive deployment credentials.
-    if: github.ref == 'refs/heads/main' && inputs.pager_only != true
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && inputs.pager_only != true
+      && (inputs.scope != 'sync-exporter' || needs.validate-scope.result == 'success')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: read
@@ -69,7 +103,7 @@ jobs:
 
       # Required repo or prod Environment variable; fail before credentials/Helm.
       - name: Validate prod dead-man notification channels
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -82,8 +116,21 @@ jobs:
       - name: Resolve environment-specific release contract
         env:
           ENV_SLUG: ${{ vars.ENV }}
+          DEPLOY_SCOPE: ${{ inputs.scope }}
         run: |
           set -euo pipefail
+          if [[ "$DEPLOY_SCOPE" == sync-exporter ]]; then
+            if [[ "$ENV_SLUG" != prod ]]; then
+              echo "Sync-exporter scope requires the prod environment slug." >&2
+              exit 1
+            fi
+            {
+              echo "MONITORING_NAMESPACE=prod-omi-monitoring"
+              echo "SYNC_EXPORTER_RELEASE=prod-omi-cloud-run-sync-metrics-exporter"
+              echo "SYNC_EXPORTER_VALUES=backend/charts/monitoring/prometheus-stackdriver-exporter/prod_sync_omi_cloud_run_metrics_exporter.yaml"
+            } >> "$GITHUB_ENV"
+            exit 0
+          fi
           stats_proxy_sha256=
           case "$ENV_SLUG" in
             dev)
@@ -154,17 +201,22 @@ jobs:
           helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
           helm repo update prometheus-community
 
-      - name: Render Cloud Run metrics egress releases
+      - name: Render sync metrics exporter
+        run: |
+          set -euo pipefail
+          helm template "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
+            --version 4.8.3 \
+            --namespace "$MONITORING_NAMESPACE" \
+            --values "$SYNC_EXPORTER_VALUES" >/dev/null
+
+      - name: Render remaining Cloud Run metrics egress releases
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           helm template "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
             --version 4.8.3 \
             --namespace "$MONITORING_NAMESPACE" \
             --values "$EXPORTER_VALUES" >/dev/null
-          helm template "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
-            --version 4.8.3 \
-            --namespace "$MONITORING_NAMESPACE" \
-            --values "$SYNC_EXPORTER_VALUES" >/dev/null
           stack_values=(--values "$STACK_VALUES")
           stack_flags=()
           if [[ -n "$STATS_PROXY_SHA256" ]]; then
@@ -203,6 +255,7 @@ jobs:
             --timeout 10m
 
       - name: Deploy isolated Cloud Run metrics exporter
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           helm upgrade --install "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -214,6 +267,7 @@ jobs:
             --timeout 10m
 
       - name: Deploy Prometheus scrape configuration
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           stack_values=(--values "$STACK_VALUES")
@@ -241,7 +295,7 @@ jobs:
             --timeout 15m
 
       - name: Verify operator-created production Prometheus replicas
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           PROD_CONTEXT=gke_based-hardware_us-central1_prod-omi-gke
@@ -265,7 +319,17 @@ jobs:
             --pods-json "$RUNNER_TEMP/prometheus-pods.json" \
             --pvcs-json "$RUNNER_TEMP/prometheus-pvcs.json"
 
+      - name: Verify deployed sync exporter
+        if: inputs.scope == 'sync-exporter'
+        run: |
+          set -euo pipefail
+          helm status "$SYNC_EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
+          kubectl rollout status "deployment/$SYNC_EXPORTER_RELEASE" \
+            --namespace "$MONITORING_NAMESPACE" --timeout=5m
+          kubectl get service "$SYNC_EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
+
       - name: Verify deployed egress resources
+        if: inputs.scope != 'sync-exporter'
         run: |
           set -euo pipefail
           helm status "$EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
@@ -280,7 +344,7 @@ jobs:
           done
 
       - name: Verify production GMP query path
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
@@ -299,7 +363,7 @@ jobs:
       # Runs after Helm so a Monitoring permission gap cannot block the Grafana/Prometheus
       # rollout; it still fails the job (fail closed) when the dead-man cannot be reconciled.
       - name: Ensure external prod Grafana dead-man
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope != 'sync-exporter'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -312,7 +376,7 @@ jobs:
     # Grafana alert provisioning is independent of Helm deploy health: a
     # Helm failure must not suppress live-STT alert updates.
     # Skip imports for pager-only dispatches or explicit import_grafana=false.
-    if: github.ref == 'refs/heads/main' && inputs.pager_only != true && github.event.inputs.import_grafana != 'false'
+    if: github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.scope != 'sync-exporter' && github.event.inputs.import_grafana != 'false'
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     concurrency:
       group: grafana-alert-provisioning-${{ github.event.inputs.environment == 'prod' && 'prod' || 'dev' }}
@@ -372,7 +436,7 @@ jobs:
             --fail-on gated
 
   batch-pager-receipt:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.scope != 'sync-exporter' && inputs.environment == 'prod'
     environment: prod
     permissions:
       contents: read
