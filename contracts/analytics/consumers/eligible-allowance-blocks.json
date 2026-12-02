@@ -2,7 +2,7 @@
   "id": "eligible-allowance-blocks",
   "kind": "question",
   "owner": "Subscription",
-  "question": "How many confirmed exhausted-allowance block presentations did clients render by day, namespace, build, surface, current plan and exhaustion reason?",
+  "question": "How many confirmed exhausted-allowance block presentations did clients render by UTC day, namespace, build, surface, current plan and exhaustion reason? Run the operational PostHog query at contracts/analytics/consumers/eligible-allowance-blocks.hogql.",
   "query": "contracts/analytics/consumers/eligible-allowance-blocks.sql",
   "events": ["allowanceBlockShown"],
   "namespace_property": "$app_namespace",
