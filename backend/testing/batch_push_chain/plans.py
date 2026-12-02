@@ -21,8 +21,9 @@ class Timing:
     empty-lane back-off ceiling, BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS).
 
     ``stock_interval`` and ``followup_interval``: the pace of the two scans in a world where rule
-    batch_scan_pace is on. The product has one constant for both (``push_pace.SCAN_PACE_SECONDS``, 300 s);
-    a compressed world sets a shorter one on the instance directly.
+    batch_scan_pace is on. The product has one default for both (``push_pace.SCAN_PACE_SECONDS``, 300 s);
+    a compressed world names a shorter one on the rule's payload (``common.connect``), which the product
+    accepts from 10 s.
 
     ``serving_tick`` is the pause between serving passes (BATCH_PIPELINE_SERVING_TICK_SECONDS; the
     product clamps it to 10 s or more). ``tick``, when set, is a shorter pause put on the instance's loop

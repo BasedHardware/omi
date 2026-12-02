@@ -145,7 +145,8 @@ class World:
         index = len(self.instances)
         name = f'instance-{index}'
         files = {
-            key: str(self.dir / f'{name}.fault-{key}') for key in ('newest_fail', 'stall_followups', 'pause_passes')
+            key: str(self.dir / f'{name}.fault-{key}')
+            for key in ('newest_fail', 'stall_followups', 'pause_passes', 'fail_first_close')
         }
         config = {
             'world': self.spec,
@@ -153,7 +154,10 @@ class World:
             'port': port or free_port(),
             'tick': self.tick,
             'out': str(self.dir / f'{name}.json'),
-            'faults': {**files, **{key: value for key, value in (faults or {}).items() if key == 'wake_settle'}},
+            'faults': {
+                **files,
+                **{key: value for key, value in (faults or {}).items() if key in ('wake_settle', 'backoff_base')},
+            },
         }
         for key in files:
             if (faults or {}).get(key):
