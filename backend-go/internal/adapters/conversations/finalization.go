@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -96,8 +97,8 @@ func stageEmptyDiscardHome(fields, row map[string]any, card *finalization.SyncDi
 func stageSyncSource(fields, row map[string]any, patch Finalization, source *finalization.SyncSourceProjection) {
 	fields["recorded_start"] = source.RecordedStart
 	fields["recorded_end"] = source.RecordedEnd
-	// The live intake receipt takes precedence over the notes projection.
-	if row["arrival_at"] == nil && source.ArrivalAt != nil {
+	// Preserve the intake receipt. A legacy row without one only gets an archived arrival.
+	if field[time.Time](row, "arrival_at").IsZero() && source.ArrivalAt != nil {
 		fields["arrival_at"] = source.ArrivalAt
 	}
 	fields["clock"] = source.Clock
