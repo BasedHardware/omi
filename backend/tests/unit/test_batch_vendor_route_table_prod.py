@@ -8,6 +8,7 @@ cap: a paging alert on its daily audio hours replaces it, so growth never holds 
 selection over the file the runtime overlay serves as BATCH_VENDOR_ROUTE_TABLE. Hermetic.
 """
 
+import functools
 import json
 from pathlib import Path
 
@@ -202,8 +203,15 @@ def test_the_runtime_overlay_serves_this_file_on_every_sync_service(service):
 # --- overflow wait and vendor slots served in production (2026-12-01) -------------------------------
 
 
+@functools.lru_cache(maxsize=None)
+def _load_yaml(path):
+    # One parse per file per run, with libyaml when PyYAML has it: the composed manifest is about
+    # 360 KB and the pure-Python loader took over a second of CPU on it in CI.
+    return yaml.load(path.read_text(), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+
+
 def _overlay_env(service):
-    return yaml.safe_load(OVERLAY_PATH.read_text())['overlay']['cloud_run']['services'][service]['env']
+    return _load_yaml(OVERLAY_PATH)['overlay']['cloud_run']['services'][service]['env']
 
 
 @pytest.mark.parametrize('service', SYNC_SERVICES)
@@ -240,7 +248,7 @@ def test_every_reader_serves_the_same_overflow_values_and_no_other_service_carri
     for name in OVERFLOW_SETTINGS:
         assert len({json.dumps(env[name], sort_keys=True) for env in envs}) == 1, name
         assert envs[0][name]['category'] == 'config'
-    prod = yaml.safe_load(MANIFEST_PATH.read_text())['environments']['prod']
+    prod = _load_yaml(MANIFEST_PATH)['environments']['prod']
     carriers = {
         f'{platform}/{service}'
         for platform in ('cloud_run', 'gke')
