@@ -15470,17 +15470,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get storageNotUploadedTitle => '아직 업로드되지 않음';
 
   @override
-  String get storageOnThisPhone => '이 휴대전화에 있음';
-
-  @override
-  String get storageOnYourOmi => '내 Omi에 있음';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return '이 휴대전화에 있음 $phone · 내 Omi에 있음 $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => '삭제하면 이 오디오는 영구적으로 사라집니다.';
 
   @override
@@ -15493,11 +15482,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => '이미 텍스트로 변환된 오디오의 휴대전화 사본을 삭제합니다. 대화는 그대로 유지됩니다.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration의 오디오를 삭제할까요?';
-  }
 
   @override
   String get storageDeletePendingMessage => '이 오디오는 업로드되지 않아 복구할 수 없습니다. 삭제 중에는 동기화가 일시 중지됩니다.';
@@ -15993,5 +15977,21 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return '오늘 시작하면 첫 결제는 $date경';
+  }
+
+  @override
+  String get storageDeleteFromPhone => '이 휴대폰에서 삭제';
+
+  @override
+  String get storageDeleteFromOmi => '내 Omi에서 삭제';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '이 휴대폰에서 $duration을(를) 삭제하시겠습니까?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '내 Omi에서 $duration을(를) 삭제하시겠습니까?';
   }
 }

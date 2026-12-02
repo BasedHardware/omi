@@ -15750,17 +15750,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get storageNotUploadedTitle => 'Még nincs feltöltve';
 
   @override
-  String get storageOnThisPhone => 'Ezen a telefonon';
-
-  @override
-  String get storageOnYourOmi => 'Az Omi eszközödön';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'A törlés véglegesen eltávolítja ezt a hanganyagot.';
 
   @override
@@ -15774,11 +15763,6 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Törli a már átírt hanganyag ezen a telefonon tárolt másolatát. A beszélgetéseid megmaradnak.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration hanganyag törlése?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16293,5 +16277,21 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Ha ma kezded, az első terhelés kb. $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Törlés erről a telefonról';
+
+  @override
+  String get storageDeleteFromOmi => 'Törlés az Omi eszközödről';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '$duration törlése erről a telefonról?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '$duration törlése az Omi eszközödről?';
   }
 }

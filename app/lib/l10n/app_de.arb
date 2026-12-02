@@ -4750,14 +4750,10 @@
     "storageUploadedSubtitle": "Bereits transkribiert. Beim Entfernen der Kopie auf dem Telefon geht nichts verloren.",
     "storageFreeUpSpace": "Speicherplatz freigeben",
     "storageNotUploadedTitle": "Noch nicht hochgeladen",
-    "storageOnThisPhone": "Auf diesem Telefon",
-    "storageOnYourOmi": "Auf deinem Omi-Gerät",
-    "storageOnPhoneAndOmi": "Auf diesem Telefon {phone} · Auf deinem Omi-Gerät {device}",
     "storageNotUploadedWarning": "Beim Löschen geht dieses Audio dauerhaft verloren.",
     "storageDeleteEverything": "Alles löschen",
     "storageFreeUpTitle": "{duration} Speicherplatz freigeben?",
     "storageFreeUpMessage": "Entfernt die Kopie bereits transkribierten Audios von diesem Telefon. Deine Unterhaltungen bleiben erhalten.",
-    "storageDeletePendingTitle": "{duration} Audio löschen?",
     "storageDeletePendingMessage": "Dieses Audio wurde noch nicht hochgeladen und kann nicht wiederhergestellt werden. Während des Löschens wird die Synchronisierung pausiert.",
     "storageDeleteAllTitle": "Alle {duration} Audio löschen?",
     "storageDeleteAllMessage": "Enthält {duration}, das noch nicht hochgeladen wurde und nicht wiederhergestellt werden kann. Während des Löschens wird die Synchronisierung pausiert.",
@@ -4901,5 +4897,9 @@
     "recapNotifyBody": "Omi fasst deinen Tag zusammen: die Highlights, Entscheidungen und Aufgaben. Aktiviere Benachrichtigungen, um jede Zusammenfassung zu erhalten, sobald sie fertig ist.",
     "recapNotifyAllow": "Mitteilungen aktivieren",
     "livePreviewLiveTextReason": "Sehen Sie, wie Ihre Wörter erscheinen, während Sie sprechen.",
-    "paywallTrialFirstChargeOn": "Wenn du heute startest, erste Abbuchung um den {date}"
+    "paywallTrialFirstChargeOn": "Wenn du heute startest, erste Abbuchung um den {date}",
+    "storageDeleteFromPhone": "Von diesem Telefon löschen",
+    "storageDeleteFromOmi": "Von Ihrem Omi-Gerät löschen",
+    "storageDeletePhoneTitle": "{duration} von diesem Telefon löschen?",
+    "storageDeleteOmiTitle": "{duration} von Ihrem Omi-Gerät löschen?"
 }

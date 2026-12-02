@@ -4785,14 +4785,10 @@
     "storageUploadedSubtitle": "Transkripti çıkarıldı. Telefondaki kopyayı silmek hiçbir şey kaybettirmez.",
     "storageFreeUpSpace": "Alan aç",
     "storageNotUploadedTitle": "Henüz yüklenmedi",
-    "storageOnThisPhone": "Bu telefonda",
-    "storageOnYourOmi": "Omi'nizde",
-    "storageOnPhoneAndOmi": "Bu telefonda {phone} · Omi'nizde {device}",
     "storageNotUploadedWarning": "Silerseniz bu ses kalıcı olarak kaybolur.",
     "storageDeleteEverything": "Tümünü sil",
     "storageFreeUpTitle": "{duration} alan açılsın mı?",
     "storageFreeUpMessage": "Transkripti çıkarılmış sesin bu telefondaki kopyasını kaldırır. Konuşmalarınız kalır.",
-    "storageDeletePendingTitle": "{duration} ses kaydı silinsin mi?",
     "storageDeletePendingMessage": "Bu ses yüklenmediği için kurtarılamaz. Silinirken eşitleme duraklatılır.",
     "storageDeleteAllTitle": "Tüm {duration} ses kaydı silinsin mi?",
     "storageDeleteAllMessage": "Henüz yüklenmemiş ve kurtarılamayacak {duration} ses de buna dahildir. Silinirken eşitleme duraklatılır.",
@@ -4936,5 +4932,9 @@
     "recapNotifyBody": "Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.",
     "recapNotifyAllow": "Bildirimleri Aç",
     "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin.",
-    "paywallTrialFirstChargeOn": "Bugün başlarsan ilk ödeme {date} civarı"
+    "paywallTrialFirstChargeOn": "Bugün başlarsan ilk ödeme {date} civarı",
+    "storageDeleteFromPhone": "Bu telefondan sil",
+    "storageDeleteFromOmi": "Omi'nizden sil",
+    "storageDeletePhoneTitle": "Bu telefondan {duration} silinsin mi?",
+    "storageDeleteOmiTitle": "Omi'nizden {duration} silinsin mi?"
 }
