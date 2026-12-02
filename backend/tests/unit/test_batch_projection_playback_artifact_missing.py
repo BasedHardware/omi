@@ -7,7 +7,7 @@ from google.api_core.exceptions import NotFound
 import pytest
 
 from database import conversations as conversations_db
-from utils.batch_pipeline import artifact_missing, projection
+from utils.batch_pipeline import artifact_missing, projection, record_projection_rebuild
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.sync import merge_audio
 
@@ -85,9 +85,14 @@ def test_other_fetch_errors_still_retry(row, monkeypatch):
 
 
 def test_present_object_still_stores_playback(row, monkeypatch):
-    stored = []
+    stored, projected = [], []
     monkeypatch.setattr(merge_audio, 'store_intake_audio', lambda *args: stored.append(args))
+    monkeypatch.setattr(
+        record_projection_rebuild, 'persist_sync_playback', lambda *args: projected.append((stored[:], args))
+    )
 
     _projector(row, lambda _item: b'RIFF-wav').persist_playback(ITEM, BINDING, 'conv-1', RECEIPT)
 
     assert len(stored) == 1 and stored[0][2] == b'RIFF-wav'
+    # The audio_files projection runs once, after the chunks are stored, on the same row.
+    assert projected == [(stored, ('owner-1', 'conv-1', row))]

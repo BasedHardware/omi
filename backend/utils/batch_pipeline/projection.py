@@ -1479,6 +1479,9 @@ class Projector:
             True,
             canonical,
         )
+        from utils.batch_pipeline.record_projection_rebuild import persist_sync_playback
+
+        persist_sync_playback(binding.owner_id, canonical, row)
 
     def status(self, uid: str, content_id: str) -> dict | None:
         return self.store.status(uid, content_id)
