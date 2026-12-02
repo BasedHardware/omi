@@ -173,15 +173,27 @@ _customer_firestore_client_lock = Lock()
 
 
 def _firestore_database_id(project: str | None = None) -> str | None:
-    """Reject named database overrides outside the emulator, except staging's own DB.
+    """Reject named database overrides outside the emulator, except the listed ones.
 
     The staging deployment (contract (i)) reads and writes the named database
     ``staging`` in ``based-hardware-dev``. That is allowed only when
     ``OMI_DEPLOYMENT=staging`` and the client's project is ``based-hardware-dev``;
     the staging isolation fence runs first, so a staging process pointed at prod
     never gets this far.
+
+    A production process may select one of ``PROD_NAMED_DATABASES``, only when the
+    client's project is the production project and the process is not staging. Every
+    other name is refused, so a stray or misspelled value fails at client build
+    instead of reading an empty database.
     """
-    from utils.staging_fence import STAGING_DATABASE, STAGING_PROJECT, assert_staging_isolation, is_staging
+    from utils.staging_fence import (
+        PROD_FIRESTORE_PROJECT,
+        PROD_NAMED_DATABASES,
+        STAGING_DATABASE,
+        STAGING_PROJECT,
+        assert_staging_isolation,
+        is_staging,
+    )
 
     assert_staging_isolation()
     database = (os.getenv("FIRESTORE_DATABASE_ID") or "").strip()
@@ -189,7 +201,12 @@ def _firestore_database_id(project: str | None = None) -> str | None:
         return None
     if database == STAGING_DATABASE and is_staging() and project == STAGING_PROJECT:
         return database
-    raise RuntimeError("FIRESTORE_DATABASE_ID is restricted to local Firestore emulators and staging")
+    if database in PROD_NAMED_DATABASES and not is_staging() and project == PROD_FIRESTORE_PROJECT:
+        return database
+    raise RuntimeError(
+        "FIRESTORE_DATABASE_ID is restricted to local Firestore emulators, staging, "
+        f"and {sorted(PROD_NAMED_DATABASES)} in {PROD_FIRESTORE_PROJECT}"
+    )
 
 
 def _client_kwargs(credentials: Any, project: str) -> dict[str, Any]:

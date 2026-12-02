@@ -51,6 +51,11 @@ RUN_ROOT = pathlib.Path(
 SETTLEMENT_LAG_DAYS = 2
 
 
+def firestore_database() -> str:
+    """The Firestore database every pull in this run reads; recorded in the run manifest."""
+    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+
+
 def pull_log_tail(log: pathlib.Path, n: int = 80) -> str:
     """Last lines of a pull log. Child stderr is redirected here, so Cloud Logging
     never sees a provider failure unless we copy this tail onto our own stderr."""
@@ -409,6 +414,8 @@ def main() -> None:
         "settlement_frontier_export": settlement_frontier(raw),
         "computed_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "run_dir": str(run),
+        # Same resolution as fs.py / pull_ledger.py, which the pulls inherit (SCA-6184).
+        "firestore_database": firestore_database(),
         "recon_tolerance_pct": a.recon_tolerance_pct,
         "users_snapshot": (
             json.load(open(raw / "_users_snapshot.json")) if (raw / "_users_snapshot.json").exists() else None
@@ -508,6 +515,8 @@ def spend_only(a, raw, derived, run, run_id, start, end, frontier, t0) -> None:
         "settled_through": frontier,
         "computed_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "run_dir": str(run),
+        # Same resolution as fs.py / pull_ledger.py, which the pulls inherit (SCA-6184).
+        "firestore_database": firestore_database(),
         "gcp_bytes_billed": (
             json.load(open(raw / "_gcp_pull_stats.json")).get("bytes_billed_total")
             if (raw / "_gcp_pull_stats.json").exists()
