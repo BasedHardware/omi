@@ -309,13 +309,15 @@ GET https://api.omi.me/v2/integrations/{app_id}/conversations?uid={user_id}
         "overview": "Brief overview of the conversation"
       },
       "transcript_segments": [
-        {"text": "Segment text...", "start_time": 0, "end_time": 10}
+        {"text": "Segment text...", "speaker": "SPEAKER_01", "speaker_name": "Maya Lin", "is_user": false, "person_id": "person_1", "start": 0, "end": 10}
       ],
       "geolocation": {"latitude": 37.7749, "longitude": -122.4194}
     }
   ]
 }
 ```
+
+Each transcript segment includes `speaker_name` on both list and search responses (resolved to the user's name, the matched People name, or a fallback label such as `Speaker A`).
 
 <Accordion title="Example: paginated retrieval" icon="list">
 ```python

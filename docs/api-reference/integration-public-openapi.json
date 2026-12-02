@@ -466,6 +466,17 @@
             ],
             "title": "Speaker"
           },
+          "speaker_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker Name"
+          },
           "start": {
             "default": 0.0,
             "title": "Start",
