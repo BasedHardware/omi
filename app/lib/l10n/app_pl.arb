@@ -4953,8 +4953,6 @@
     "voiceBlockerRememberDetail": "Włącz zapisywanie głosów, aby Omi mogła następnym razem rozpoznać {name}.",
     "voiceBlockerCloudTitle": "Dźwięk w chmurze jest wyłączony",
     "voiceBlockerCloudDetail": "Omi uczy się głosów z zapisanych nagrań. Włącz dźwięk w chmurze, aby mogła rozpoznać {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi musi najpierw poznać Twój głos",
-    "voiceBlockerOwnVoiceDetail": "Naucz Omi swojego głosu, aby nigdy nie pomyliła Cię z osobą {name}.",
     "voiceNotSaved": "Głos nie został zapisany",
     "personVoiceSection": "Głos",
     "personVoiceRecognized": "Omi rozpoznaje głos osoby {name}",

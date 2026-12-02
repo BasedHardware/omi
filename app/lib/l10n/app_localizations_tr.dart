@@ -16302,14 +16302,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi’nin önce sesinizi öğrenmesi gerekiyor';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Omi’nin sizi $name sanmaması için ona sesinizi öğretin.';
-  }
-
-  @override
   String get voiceNotSaved => 'Ses kaydedilmedi';
 
   @override

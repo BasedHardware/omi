@@ -16375,14 +16375,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi primer necessita aprendre la teva veu';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Ensenya a Omi la teva veu perquè no et confongui amb $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'La veu no s’ha desat';
 
   @override

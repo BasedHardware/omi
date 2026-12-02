@@ -16294,14 +16294,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi cần học giọng nói của bạn trước';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Dạy Omi giọng nói của bạn để Omi không nhầm bạn với $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Chưa lưu giọng nói';
 
   @override

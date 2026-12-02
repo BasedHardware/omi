@@ -16348,14 +16348,6 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Първо Omi трябва да научи вашия глас';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Научете Omi на гласа си, за да не ви обърква с $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Гласът не е запазен';
 
   @override

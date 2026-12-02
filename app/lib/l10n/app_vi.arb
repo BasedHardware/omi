@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Bật tùy chọn này để lần sau Omi nhận diện được {name}.",
     "voiceBlockerCloudTitle": "Âm thanh đám mây đang tắt",
     "voiceBlockerCloudDetail": "Omi học giọng nói từ các bản ghi đã lưu. Bật âm thanh đám mây để Omi nhận diện được {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi cần học giọng nói của bạn trước",
-    "voiceBlockerOwnVoiceDetail": "Dạy Omi giọng nói của bạn để Omi không nhầm bạn với {name}.",
     "voiceNotSaved": "Chưa lưu giọng nói",
     "personVoiceSection": "Giọng nói",
     "personVoiceRecognized": "Omi nhận diện được giọng nói của {name}",

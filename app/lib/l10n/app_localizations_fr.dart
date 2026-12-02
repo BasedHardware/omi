@@ -16433,14 +16433,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi doit d’abord connaître votre voix';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Apprenez votre voix à Omi pour qu’il ne vous confonde jamais avec $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Voix non enregistrée';
 
   @override

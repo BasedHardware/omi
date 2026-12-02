@@ -16052,14 +16052,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => '먼저 내 목소리를 Omi에게 알려주세요';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Omi에게 내 목소리를 가르치면 $name님과 혼동하지 않아요.';
-  }
-
-  @override
   String get voiceNotSaved => '목소리가 저장되지 않았어요';
 
   @override

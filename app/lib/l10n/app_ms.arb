@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Hidupkannya supaya Omi dapat mengenali {name} pada kali seterusnya.",
     "voiceBlockerCloudTitle": "Audio awan dimatikan",
     "voiceBlockerCloudDetail": "Omi mempelajari suara daripada rakaman yang disimpan. Hidupkan audio awan supaya Omi dapat mengenali {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi perlu mengenali suara anda dahulu",
-    "voiceBlockerOwnVoiceDetail": "Ajar Omi suara anda supaya Omi tidak tersalah anggap anda sebagai {name}.",
     "voiceNotSaved": "Suara tidak disimpan",
     "personVoiceSection": "Suara",
     "personVoiceRecognized": "Omi mengenali suara {name}",

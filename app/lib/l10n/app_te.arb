@@ -12424,8 +12424,6 @@
     "voiceBlockerRememberDetail": "దీన్ని ఆన్ చేయండి, తద్వారా Omi తదుపరిసారి {name}ను గుర్తించగలదు.",
     "voiceBlockerCloudTitle": "క్లౌడ్ ఆడియో ఆఫ్‌లో ఉంది",
     "voiceBlockerCloudDetail": "Omi సేవ్ చేసిన రికార్డింగ్‌ల నుంచి స్వరాలను నేర్చుకుంటుంది. {name}ను గుర్తించేందుకు క్లౌడ్ ఆడియోను ఆన్ చేయండి.",
-    "voiceBlockerOwnVoiceTitle": "Omiకి ముందుగా మీ స్వరం అవసరం",
-    "voiceBlockerOwnVoiceDetail": "Omi మిమ్మల్ని {name}తో పొరబడకుండా ఉండేందుకు మీ స్వరాన్ని దానికి నేర్పండి.",
     "voiceNotSaved": "స్వరం సేవ్ కాలేదు",
     "personVoiceSection": "స్వరం",
     "personVoiceRecognized": "Omi {name} స్వరాన్ని గుర్తిస్తుంది",

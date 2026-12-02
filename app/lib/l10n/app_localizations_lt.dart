@@ -16317,14 +16317,6 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Pirmiausia Omi turi išmokti jūsų balsą';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Išmokykite Omi savo balso, kad ji nesupainiotų jūsų su $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Balsas neišsaugotas';
 
   @override

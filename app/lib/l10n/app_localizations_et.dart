@@ -16284,14 +16284,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi peab kõigepealt sinu hääle ära tundma';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Õpeta Omile oma häält, et ta ei ajaks sind kunagi segi inimesega $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Häält ei salvestatud';
 
   @override

@@ -4,10 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -279,6 +281,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // Whether the running conversation is this phone's can settle after the page opened.
+    if (_phase == _Phase.busy) context.select<ConversationsV3Provider?, String?>((v3) => v3?.live?.id);
     return widget.frame(
       context,
       [

@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "เปิดการตั้งค่านี้เพื่อให้ Omi จดจำ {name} ได้ในครั้งถัดไป",
     "voiceBlockerCloudTitle": "ปิดเสียงบนคลาวด์อยู่",
     "voiceBlockerCloudDetail": "Omi เรียนรู้เสียงจากบันทึกที่บันทึกไว้ เปิดเสียงบนคลาวด์เพื่อให้ Omi จดจำ {name} ได้",
-    "voiceBlockerOwnVoiceTitle": "Omi ต้องเรียนรู้เสียงของคุณก่อน",
-    "voiceBlockerOwnVoiceDetail": "สอนเสียงของคุณให้ Omi เพื่อไม่ให้ Omi เข้าใจผิดว่าคุณเป็น {name}",
     "voiceNotSaved": "ไม่ได้บันทึกเสียง",
     "personVoiceSection": "เสียง",
     "personVoiceRecognized": "Omi จดจำเสียงของ {name} ได้แล้ว",

@@ -16285,14 +16285,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi اول باید صدای شما را بشناسد';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'صدایتان را به Omi یاد بدهید تا هرگز شما را با $name اشتباه نگیرد.';
-  }
-
-  @override
   String get voiceNotSaved => 'صدا ذخیره نشد';
 
   @override

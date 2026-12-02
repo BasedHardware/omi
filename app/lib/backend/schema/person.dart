@@ -135,6 +135,33 @@ class Person {
     );
   }
 
+  /// This person with the voice-learning fields of a fresher read of them, keeping everything else
+  /// (a single-person read leaves out the speech samples).
+  Person withVoiceOf(Person fresh) => Person(
+        id: id,
+        name: name,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        speechSamples: speechSamples,
+        speechSampleTranscripts: speechSampleTranscripts,
+        speechSamplesVersion: speechSamplesVersion,
+        colorIdx: colorIdx,
+        voiceReadiness: fresh.voiceReadiness,
+        conversationCount: conversationCount,
+        lastHeardAt: lastHeardAt,
+        talkSeconds: talkSeconds,
+        autoConversationCount: autoConversationCount,
+        pinned: pinned,
+        pinnedAt: pinnedAt,
+        confidence: confidence,
+        confidenceReasons: confidenceReasons,
+        labelsToConfirm: labelsToConfirm,
+        lastLabeledAt: lastLabeledAt,
+        voiceLearningState: fresh.voiceLearningState,
+        voiceSpeechSeconds: fresh.voiceSpeechSeconds,
+        voiceNeededSeconds: fresh.voiceNeededSeconds,
+      );
+
   /// How many of a confidence reason, or 0 when absent.
   int reasonCount(String code) => confidenceReasons.firstWhereOrNull((r) => r.code == code)?.count ?? 0;
 

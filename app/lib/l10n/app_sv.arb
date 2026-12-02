@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Slå på röstsparande så att Omi kan känna igen {name} nästa gång.",
     "voiceBlockerCloudTitle": "Ljud i molnet är av",
     "voiceBlockerCloudDetail": "Omi lär sig röster från sparade inspelningar. Slå på ljud i molnet så att Omi kan känna igen {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi behöver din röst först",
-    "voiceBlockerOwnVoiceDetail": "Lär Omi din röst så att den aldrig misstar dig för {name}.",
     "voiceNotSaved": "Rösten sparades inte",
     "personVoiceSection": "Röst",
     "personVoiceRecognized": "Omi känner igen rösten hos {name}",

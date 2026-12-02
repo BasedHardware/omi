@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Įjunkite, kad kitą kartą Omi atpažintų {name}.",
     "voiceBlockerCloudTitle": "Garso įrašai debesyje išjungti",
     "voiceBlockerCloudDetail": "Omi mokosi balsų iš išsaugotų įrašų. Įjunkite garso įrašus debesyje, kad Omi galėtų atpažinti {name}.",
-    "voiceBlockerOwnVoiceTitle": "Pirmiausia Omi turi išmokti jūsų balsą",
-    "voiceBlockerOwnVoiceDetail": "Išmokykite Omi savo balso, kad ji nesupainiotų jūsų su {name}.",
     "voiceNotSaved": "Balsas neišsaugotas",
     "personVoiceSection": "Balsas",
     "personVoiceRecognized": "Omi atpažįsta {name} balsą",

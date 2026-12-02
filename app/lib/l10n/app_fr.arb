@@ -4953,8 +4953,6 @@
     "voiceBlockerRememberDetail": "Activez cette option pour qu’Omi reconnaisse {name} la prochaine fois.",
     "voiceBlockerCloudTitle": "L’audio dans le cloud est désactivé",
     "voiceBlockerCloudDetail": "Omi apprend les voix à partir des enregistrements sauvegardés. Activez l’audio dans le cloud pour qu’Omi reconnaisse {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi doit d’abord connaître votre voix",
-    "voiceBlockerOwnVoiceDetail": "Apprenez votre voix à Omi pour qu’il ne vous confonde jamais avec {name}.",
     "voiceNotSaved": "Voix non enregistrée",
     "personVoiceSection": "Voix",
     "personVoiceRecognized": "Omi reconnaît la voix de {name}",

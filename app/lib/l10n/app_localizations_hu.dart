@@ -16352,14 +16352,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Ominak előbb meg kell ismernie a hangodat';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Tanítsd meg Ominek a hangodat, hogy soha ne tévesszen össze $name személlyel.';
-  }
-
-  @override
   String get voiceNotSaved => 'A hang nem lett mentve';
 
   @override

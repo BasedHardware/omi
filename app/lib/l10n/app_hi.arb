@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "इसे चालू करें, ताकि Omi अगली बार {name} को पहचान सके।",
     "voiceBlockerCloudTitle": "क्लाउड ऑडियो बंद है",
     "voiceBlockerCloudDetail": "Omi सेव की गई रिकॉर्डिंग से आवाज़ें सीखता है। {name} को पहचानने के लिए क्लाउड ऑडियो चालू करें।",
-    "voiceBlockerOwnVoiceTitle": "Omi को पहले आपकी आवाज़ जाननी होगी",
-    "voiceBlockerOwnVoiceDetail": "Omi को अपनी आवाज़ सिखाएं, ताकि वह आपको {name} न समझे।",
     "voiceNotSaved": "आवाज़ सेव नहीं हुई",
     "personVoiceSection": "आवाज़",
     "personVoiceRecognized": "Omi {name} की आवाज़ पहचानता है",

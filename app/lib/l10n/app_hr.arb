@@ -12424,8 +12424,6 @@
     "voiceBlockerRememberDetail": "Uključi to kako bi Omi sljedeći put prepoznao {name}.",
     "voiceBlockerCloudTitle": "Zvuk u oblaku je isključen",
     "voiceBlockerCloudDetail": "Omi uči glasove iz spremljenih snimki. Uključi zvuk u oblaku kako bi Omi prepoznao {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi prvo mora upoznati tvoj glas",
-    "voiceBlockerOwnVoiceDetail": "Nauči Omi svoj glas kako te nikad ne bi zamijenio za {name}.",
     "voiceNotSaved": "Glas nije spremljen",
     "personVoiceSection": "Glas",
     "personVoiceRecognized": "Omi prepoznaje glas osobe {name}",

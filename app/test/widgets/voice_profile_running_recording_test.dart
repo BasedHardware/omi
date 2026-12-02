@@ -141,9 +141,13 @@ class _Capture extends CaptureProvider {
         ),
       );
 
+  /// The conversation each Finish was aimed at.
+  final List<String?> finishTargets = [];
+
   @override
   Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
     calls.add('finish');
+    finishTargets.add(liveConversationId);
     finishes++;
     final answer = finishAnswer();
     if (clearsBeforeAnswer || (endClears && answer.response?.conversation != null)) {
@@ -169,13 +173,15 @@ class _Capture extends CaptureProvider {
   Future<void> onRecordProfileSettingChanged() async => calls.add('recordProfileChanged');
 }
 
-PipelineActivationCapture _page(_Capture capture, {bool expectDevice = false}) =>
+/// [owned] is the account's open conversation when this phone captures it.
+PipelineActivationCapture _page(_Capture capture, {bool expectDevice = false, String? owned = 'live'}) =>
     PipelineActivationCapture.withProviders(
       capture,
       ConversationProvider(isSignedIn: () => false),
       HomeProvider(),
       expectDevice: expectDevice,
       standalone: true,
+      ownedLiveId: () => owned,
     );
 
 /// Starts the page's capture on [capture], then leaves it the way back or Skip does.
@@ -215,8 +221,19 @@ void main() {
       expect(page.canEndRecordingInProgress, isTrue);
       expect(await page.endRecordingInProgress(), isTrue);
       expect(capture.calls, ['finish']);
+      expect(capture.finishTargets, ['live'], reason: 'aimed at the conversation this phone captures');
       expect(await page.start(), ActivationStart.listening);
       await page.cancel();
+    });
+
+    test('a conversation another device feeds is not ended, though an Omi streams here', () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true)..endClears = true;
+      final page = _page(capture, expectDevice: true, owned: null);
+      expect(await page.start(), ActivationStart.busy);
+      expect(page.canEndRecordingInProgress, isFalse);
+      expect(await page.endRecordingInProgress(), isFalse);
+      expect(capture.calls, isEmpty, reason: 'no Finish was sent');
+      expect(capture.segments, hasLength(1));
     });
 
     test('a Finish with no answer keeps the page from listening', () async {
@@ -235,13 +252,18 @@ void main() {
       capture.finishAnswer = () => fail
           ? const InProgressProcessOutcome(absence: ProcessAbsence.transport)
           : const InProgressProcessOutcome(absence: ProcessAbsence.notFound);
-      final page = _page(capture, expectDevice: true);
+      String? owned = 'live';
+      final page = PipelineActivationCapture.withProviders(
+          capture, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+          expectDevice: true, standalone: true, ownedLiveId: () => owned);
       expect(await page.endRecordingInProgress(), isFalse);
       expect(capture.segments, isEmpty, reason: 'the local capture is cleared even though End failed');
 
       fail = false;
+      owned = null; // the cleared capture no longer proves ownership
       expect(await page.endRecordingInProgress(), isTrue);
       expect(capture.finishes, 2, reason: 'the retry asked the server again');
+      expect(capture.finishTargets, ['live', 'live'], reason: 'for the same conversation');
     });
 
     test('a conversation the server left open is not treated as ended', () async {

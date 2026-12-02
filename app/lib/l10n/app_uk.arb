@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Увімкніть це, щоб наступного разу Omi розпізнав {name}.",
     "voiceBlockerCloudTitle": "Хмарне аудіо вимкнено",
     "voiceBlockerCloudDetail": "Omi вивчає голоси зі збережених записів. Увімкніть хмарне аудіо, щоб Omi розпізнавав {name}.",
-    "voiceBlockerOwnVoiceTitle": "Спершу Omi має вивчити ваш голос",
-    "voiceBlockerOwnVoiceDetail": "Навчіть Omi вашого голосу, щоб він не сплутав вас із {name}.",
     "voiceNotSaved": "Голос не збережено",
     "personVoiceSection": "Голос",
     "personVoiceRecognized": "Omi розпізнає голос {name}",

@@ -20098,19 +20098,6 @@
             }
         }
     },
-    "voiceBlockerOwnVoiceTitle": "Omi needs your voice first",
-    "@voiceBlockerOwnVoiceTitle": {
-        "description": "After tagging a person: the voice was not learned because Omi does not know the user's own voice yet"
-    },
-    "voiceBlockerOwnVoiceDetail": "Teach Omi your voice so it never mistakes you for {name}.",
-    "@voiceBlockerOwnVoiceDetail": {
-        "description": "Under 'Omi needs your voice first'; name is the tagged person",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
     "voiceNotSaved": "Voice not saved",
     "@voiceNotSaved": {
         "description": "After tagging a person, briefly, while Omi checks why the voice was not learned"

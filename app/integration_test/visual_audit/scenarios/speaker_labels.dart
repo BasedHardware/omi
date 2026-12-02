@@ -297,26 +297,6 @@ final speakerLabelScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
-    id: 'speaker-labels-tag-outcome-own-voice',
-    title: 'After tagging: voice not learned because Omi does not know the owner yet',
-    page: _transcript,
-    state: 'An unnamed speaker tagged as Maya; the server never settles; no owner voice profile',
-    run: (a) async {
-      final outcome = SpeakerTagOutcomeController(
-        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'unknown')),
-        fetchMatches: (_) async => const ApiSuccess([]),
-        pollInterval: const Duration(milliseconds: 100),
-      );
-      await _pumpTranscript(a, _unnamedConversation('outcome-own'), outcome: outcome, voice: {'ownVoice': false});
-      await _tagFirstSpeakerAsMaya(a);
-      await a.tester.pump(const Duration(seconds: 1));
-      await a.settle();
-      expect(find.byKey(const Key('voice_blocker_ownVoiceMissing')), findsOneWidget);
-      await a.shot('Tag a speaker before teaching Omi your voice: the card asks for your voice first');
-      outcome.dismiss();
-    },
-  ),
-  AuditScenario(
     id: 'speaker-labels-carried-live',
     title: 'Live page: a label carried over from the last conversation',
     page: _live,

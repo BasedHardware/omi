@@ -12424,8 +12424,6 @@
     "voiceBlockerRememberDetail": "I-on ito para makilala ni Omi si {name} sa susunod.",
     "voiceBlockerCloudTitle": "Naka-off ang cloud audio",
     "voiceBlockerCloudDetail": "Natututuhan ni Omi ang mga boses mula sa mga naka-save na recording. I-on ang cloud audio para makilala niya si {name}.",
-    "voiceBlockerOwnVoiceTitle": "Kailangan munang matutuhan ni Omi ang boses mo",
-    "voiceBlockerOwnVoiceDetail": "Ituro kay Omi ang boses mo para hindi ka niya mapagkamalang si {name}.",
     "voiceNotSaved": "Hindi na-save ang boses",
     "personVoiceSection": "Boses",
     "personVoiceRecognized": "Nakikilala ni Omi ang boses ni {name}",

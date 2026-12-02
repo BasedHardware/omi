@@ -16343,14 +16343,6 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omiಗೆ ಮೊದಲು ನಿಮ್ಮ ಧ್ವನಿ ಬೇಕು';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Omiಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಿ, ಆಗ ಅದು ನಿಮ್ಮನ್ನು $name ಎಂದು ತಪ್ಪಾಗಿ ಗುರುತಿಸುವುದಿಲ್ಲ.';
-  }
-
-  @override
   String get voiceNotSaved => 'ಧ್ವನಿ ಉಳಿಸಲಾಗಿಲ್ಲ';
 
   @override

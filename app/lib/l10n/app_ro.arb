@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Activează salvarea vocilor, ca Omi să îl poată recunoaște pe {name} data viitoare.",
     "voiceBlockerCloudTitle": "Audio în cloud este dezactivat",
     "voiceBlockerCloudDetail": "Omi învață vocile din înregistrările salvate. Activează audio în cloud pentru ca Omi să îl poată recunoaște pe {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi are nevoie mai întâi de vocea ta",
-    "voiceBlockerOwnVoiceDetail": "Învață-o pe Omi vocea ta, ca să nu te confunde niciodată cu {name}.",
     "voiceNotSaved": "Vocea nu a fost salvată",
     "personVoiceSection": "Voce",
     "personVoiceRecognized": "Omi recunoaște vocea lui {name}",

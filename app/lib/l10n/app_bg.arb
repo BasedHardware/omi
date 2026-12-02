@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Включете го, за да може Omi да разпознае {name} следващия път.",
     "voiceBlockerCloudTitle": "Аудиото в облака е изключено",
     "voiceBlockerCloudDetail": "Omi научава гласове от запазени записи. Включете аудиото в облака, за да може да разпознае {name}.",
-    "voiceBlockerOwnVoiceTitle": "Първо Omi трябва да научи вашия глас",
-    "voiceBlockerOwnVoiceDetail": "Научете Omi на гласа си, за да не ви обърква с {name}.",
     "voiceNotSaved": "Гласът не е запазен",
     "personVoiceSection": "Глас",
     "personVoiceRecognized": "Omi разпознава гласа на {name}",

@@ -31,9 +31,6 @@ enum VoiceBlocker {
   /// or that conversation had no saved audio). Turning a setting on later does not retry it; labeling
   /// the person again does.
   labelAgain,
-
-  /// Omi does not know the user's own voice, so it cannot tell the user apart from the person.
-  ownVoiceMissing,
 }
 
 /// What the app knows of the three voice-learning prerequisites.
@@ -84,14 +81,15 @@ class VoiceReadiness {
   /// Why a voice in server [state] (`learned`, `pending`, `needs_more_speech`, `disabled`,
   /// `unknown`) was not learned. Null when the voice is learned or learning, when everything is in
   /// place and the person only needs more clear speech, or when the settings that would explain a
-  /// `disabled` voice are still unread. A missing owner voice explains any unlearned voice: without
-  /// it the server cannot tell the user's speech apart from the person's, so more speech would not
-  /// help. The owner voice comes from Home, read at startup, so it does not wait on [known].
+  /// `disabled` voice are still unread.
+  ///
+  /// [ownVoice] never explains a person's voice: the app reads it from the profile recording, and an
+  /// owner taught by labeling their own speech has a voiceprint without one, so its absence is not
+  /// evidence that Omi cannot tell the user apart. It stays a setup step the user can take.
   VoiceBlocker? blockerFor(String state) {
     if (state == 'learned' || state == 'pending') return null;
     if (known && !rememberVoices) return VoiceBlocker.rememberVoicesOff;
     if (known && !cloudAudio) return VoiceBlocker.cloudAudioOff;
-    if (!ownVoice) return VoiceBlocker.ownVoiceMissing;
     if (state == 'disabled' && known) return VoiceBlocker.labelAgain;
     return null;
   }
@@ -164,7 +162,6 @@ Widget unreadVoiceLine(
 VoiceSetupStep? stepFor(VoiceBlocker blocker) => switch (blocker) {
       VoiceBlocker.rememberVoicesOff => VoiceSetupStep.rememberVoices,
       VoiceBlocker.cloudAudioOff => VoiceSetupStep.cloudAudio,
-      VoiceBlocker.ownVoiceMissing => VoiceSetupStep.ownVoice,
       VoiceBlocker.labelAgain => null,
     };
 
@@ -234,7 +231,6 @@ Future<bool> completeVoiceSetupStep(BuildContext context, VoiceSetupStep step, {
     VoiceBlocker.rememberVoicesOff => (l10n.speakerLabelVoiceStatus('disabled'), l10n.voiceBlockerRememberDetail(name)),
     VoiceBlocker.cloudAudioOff => (l10n.voiceBlockerCloudTitle, l10n.voiceBlockerCloudDetail(name)),
     VoiceBlocker.labelAgain => (l10n.speakerLabelVoiceStatus('other'), l10n.personVoiceNoSampleDetail(name)),
-    VoiceBlocker.ownVoiceMissing => (l10n.voiceBlockerOwnVoiceTitle, l10n.voiceBlockerOwnVoiceDetail(name)),
   };
 }
 

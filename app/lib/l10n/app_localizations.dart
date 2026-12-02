@@ -28695,18 +28695,6 @@ abstract class AppLocalizations {
   /// **'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize {name}.'**
   String voiceBlockerCloudDetail(String name);
 
-  /// After tagging a person: the voice was not learned because Omi does not know the user's own voice yet
-  ///
-  /// In en, this message translates to:
-  /// **'Omi needs your voice first'**
-  String get voiceBlockerOwnVoiceTitle;
-
-  /// Under 'Omi needs your voice first'; name is the tagged person
-  ///
-  /// In en, this message translates to:
-  /// **'Teach Omi your voice so it never mistakes you for {name}.'**
-  String voiceBlockerOwnVoiceDetail(String name);
-
   /// After tagging a person, briefly, while Omi checks why the voice was not learned
   ///
   /// In en, this message translates to:

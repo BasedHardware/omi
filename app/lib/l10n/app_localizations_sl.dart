@@ -16319,14 +16319,6 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi najprej potrebuje vaš glas';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Naučite Omi svojega glasu, da vas nikoli ne bo zamenjal za osebo $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Glas ni shranjen';
 
   @override

@@ -12424,8 +12424,6 @@
     "voiceBlockerRememberDetail": "पुढच्या वेळी Omi ला {name} ओळखता यावे यासाठी हे चालू करा.",
     "voiceBlockerCloudTitle": "क्लाउड ऑडिओ बंद आहे",
     "voiceBlockerCloudDetail": "Omi सेव्ह केलेल्या रेकॉर्डिंगमधून आवाज शिकते. {name} ला ओळखण्यासाठी क्लाउड ऑडिओ चालू करा.",
-    "voiceBlockerOwnVoiceTitle": "Omi ला आधी तुमचा आवाज हवा आहे",
-    "voiceBlockerOwnVoiceDetail": "Omi ला तुमचा आवाज शिकवा, म्हणजे ती तुम्हाला {name} समजणार नाही.",
     "voiceNotSaved": "आवाज सेव्ह झाला नाही",
     "personVoiceSection": "आवाज",
     "personVoiceRecognized": "Omi {name} यांचा आवाज ओळखते",

@@ -4953,8 +4953,6 @@
     "voiceBlockerRememberDetail": "Aktifkan agar Omi dapat mengenali {name} lain kali.",
     "voiceBlockerCloudTitle": "Audio cloud nonaktif",
     "voiceBlockerCloudDetail": "Omi mempelajari suara dari rekaman yang disimpan. Aktifkan audio cloud agar Omi dapat mengenali {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi perlu mengenali suara Anda terlebih dahulu",
-    "voiceBlockerOwnVoiceDetail": "Ajari Omi suara Anda agar Omi tidak pernah mengira Anda sebagai {name}.",
     "voiceNotSaved": "Suara tidak disimpan",
     "personVoiceSection": "Suara",
     "personVoiceRecognized": "Omi mengenali suara {name}",

@@ -12424,8 +12424,6 @@
     "voiceBlockerRememberDetail": "ಮುಂದಿನ ಬಾರಿ Omi {name} ಅವರನ್ನು ಗುರುತಿಸಲು ಇದನ್ನು ಆನ್ ಮಾಡಿ.",
     "voiceBlockerCloudTitle": "ಕ್ಲೌಡ್ ಆಡಿಯೋ ಆಫ್ ಆಗಿದೆ",
     "voiceBlockerCloudDetail": "ಉಳಿಸಿದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಂದ Omi ಧ್ವನಿಗಳನ್ನು ಕಲಿಯುತ್ತದೆ. {name} ಅವರನ್ನು ಗುರುತಿಸಲು ಕ್ಲೌಡ್ ಆಡಿಯೋ ಆನ್ ಮಾಡಿ.",
-    "voiceBlockerOwnVoiceTitle": "Omiಗೆ ಮೊದಲು ನಿಮ್ಮ ಧ್ವನಿ ಬೇಕು",
-    "voiceBlockerOwnVoiceDetail": "Omiಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಿ, ಆಗ ಅದು ನಿಮ್ಮನ್ನು {name} ಎಂದು ತಪ್ಪಾಗಿ ಗುರುತಿಸುವುದಿಲ್ಲ.",
     "voiceNotSaved": "ಧ್ವನಿ ಉಳಿಸಲಾಗಿಲ್ಲ",
     "personVoiceSection": "ಧ್ವನಿ",
     "personVoiceRecognized": "Omi {name} ಅವರ ಧ್ವನಿಯನ್ನು ಗುರುತಿಸುತ್ತದೆ",

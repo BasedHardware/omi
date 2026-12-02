@@ -4960,8 +4960,6 @@
     "voiceBlockerRememberDetail": "Slå det til, så Omi kan genkende {name} næste gang.",
     "voiceBlockerCloudTitle": "Lyd i skyen er slået fra",
     "voiceBlockerCloudDetail": "Omi lærer stemmer fra gemte optagelser. Slå lyd i skyen til, så Omi kan genkende {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi skal først lære din stemme",
-    "voiceBlockerOwnVoiceDetail": "Lær Omi din stemme, så Omi ikke forveksler dig med {name}.",
     "voiceNotSaved": "Stemmen blev ikke gemt",
     "personVoiceSection": "Stemme",
     "personVoiceRecognized": "Omi genkender {name}s stemme",

@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Zapnite ukladanie hlasov, aby Omi nabudúce rozpoznala osobu {name}.",
     "voiceBlockerCloudTitle": "Zvuk v cloude je vypnutý",
     "voiceBlockerCloudDetail": "Omi sa učí hlasy z uložených nahrávok. Zapnite zvuk v cloude, aby Omi rozpoznala osobu {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omi najprv potrebuje váš hlas",
-    "voiceBlockerOwnVoiceDetail": "Naučte Omi svoj hlas, aby si vás nikdy nepomýlila s osobou {name}.",
     "voiceNotSaved": "Hlas sa neuložil",
     "personVoiceSection": "Hlas",
     "personVoiceRecognized": "Omi rozpozná hlas osoby {name}",

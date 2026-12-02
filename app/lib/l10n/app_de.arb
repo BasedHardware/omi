@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Schalte es ein, damit Omi {name} beim nächsten Mal erkennt.",
     "voiceBlockerCloudTitle": "Audio in der Cloud ist ausgeschaltet",
     "voiceBlockerCloudDetail": "Omi lernt Stimmen anhand gespeicherter Aufnahmen. Schalte Audio in der Cloud ein, damit Omi {name} erkennt.",
-    "voiceBlockerOwnVoiceTitle": "Omi muss zuerst deine Stimme lernen",
-    "voiceBlockerOwnVoiceDetail": "Bring Omi deine Stimme bei, damit Omi dich nicht mit {name} verwechselt.",
     "voiceNotSaved": "Stimme nicht gespeichert",
     "personVoiceSection": "Stimme",
     "personVoiceRecognized": "Omi erkennt die Stimme von {name}",

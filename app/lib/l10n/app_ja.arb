@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "オンにすると、次回Omiが{name}の声を認識できます。",
     "voiceBlockerCloudTitle": "クラウド音声がオフです",
     "voiceBlockerCloudDetail": "Omiは保存された録音から声を学習します。クラウド音声をオンにすると、Omiが{name}を認識できます。",
-    "voiceBlockerOwnVoiceTitle": "まずあなたの声をOmiに教えてください",
-    "voiceBlockerOwnVoiceDetail": "Omiにあなたの声を教えると、{name}と間違えなくなります。",
     "voiceNotSaved": "音声を保存できませんでした",
     "personVoiceSection": "声",
     "personVoiceRecognized": "Omiは{name}の声を認識しています",

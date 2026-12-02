@@ -16362,14 +16362,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi are nevoie mai întâi de vocea ta';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Învață-o pe Omi vocea ta, ca să nu te confunde niciodată cu $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Vocea nu a fost salvată';
 
   @override

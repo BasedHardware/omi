@@ -118,10 +118,13 @@ void main() {
       expect(all.blockerFor('disabled'), VoiceBlocker.labelAgain);
     });
 
-    test('a missing own voice explains a voice that never settled', () {
-      const noOwn = VoiceReadiness(ownVoice: false, cloudAudio: true, rememberVoices: true, known: true);
-      expect(noOwn.blockerFor('needs_more_speech'), VoiceBlocker.ownVoiceMissing);
-      expect(noOwn.blockerFor('unknown'), VoiceBlocker.ownVoiceMissing);
+    test("no profile recording never replaces the server's advice for a person", () {
+      // An owner taught by labeling has a voiceprint but no profile recording.
+      const noRecording = VoiceReadiness(ownVoice: false, cloudAudio: true, rememberVoices: true, known: true);
+      expect(noRecording.blockerFor('needs_more_speech'), isNull);
+      expect(noRecording.blockerFor('unknown'), isNull);
+      expect(noRecording.blockerFor('disabled'), VoiceBlocker.labelAgain);
+      expect(noRecording.isDone(VoiceSetupStep.ownVoice), isFalse, reason: 'still offered as a setup step');
     });
 
     test('only too little speech is not a blocker', () {
@@ -220,14 +223,14 @@ void main() {
       expect(find.text('Voice not learned yet'), findsOneWidget);
     });
 
-    testWidgets('a voice that never settled without the owner voice asks for the owner voice', (tester) async {
+    testWidgets('without a profile recording, too little speech still says how much more', (tester) async {
       await _pump(
         tester,
         _Settings(ownVoice: false),
         SpeakerTagOutcomeCard(outcome: settled('needs_more_speech'), onClose: () {}),
       );
-      expect(find.byKey(const Key('voice_blocker_ownVoiceMissing')), findsOneWidget);
-      expect(find.text('Teach Omi'), findsOneWidget);
+      expect(find.byKey(const Key('speaker_tag_outcome_voice_needs_more_speech')), findsOneWidget);
+      expect(find.text('Teach Omi'), findsNothing);
     });
 
     testWidgets('without the settings providers the old states still render', (tester) async {
@@ -278,6 +281,54 @@ void main() {
       );
       expect(find.byKey(const Key('person_voice_sample_saved')), findsOneWidget);
       expect(find.byType(OmiSpinner), findsNothing);
+    });
+
+    group('while the voice is learning', () {
+      setUp(() {
+        PersonVoiceStatus.pollInterval = const Duration(milliseconds: 50);
+        PersonVoiceStatus.maxPolls = 3;
+      });
+      tearDown(() {
+        PersonVoiceStatus.pollInterval = const Duration(seconds: 3);
+        PersonVoiceStatus.maxPolls = 20;
+      });
+
+      testWidgets('reads the person again and shows the finished state', (tester) async {
+        var reads = 0;
+        await tester.pumpWidget(_Settings().app(PersonVoiceStatus(
+          person: _person('Maya', state: 'pending'),
+          fetchPerson: (id) async {
+            reads++;
+            return ApiSuccess(_person('Maya', state: reads < 2 ? 'pending' : 'learned'));
+          },
+        )));
+        expect(find.byKey(const Key('person_voice_pending')), findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(reads, 2);
+        expect(find.text("Omi recognizes Maya's voice"), findsOneWidget);
+      });
+
+      testWidgets('stops spinning after a bounded wait and offers Try Again', (tester) async {
+        var reads = 0;
+        await tester.pumpWidget(_Settings().app(PersonVoiceStatus(
+          person: _person('Maya', state: 'pending'),
+          fetchPerson: (id) async {
+            reads++;
+            return reads == 1
+                ? const ApiFailure(ApiProblem(ApiProblemKind.transport))
+                : ApiSuccess(_person('Maya', state: 'pending'));
+          },
+        )));
+        await tester.pumpAndSettle();
+        expect(reads, 3, reason: 'a failed read counts toward the bound');
+        expect(find.byKey(const Key('person_voice_pending_stalled')), findsOneWidget);
+        expect(find.byType(OmiSpinner), findsNothing);
+
+        await tester.tap(find.byKey(const Key('person_voice_pending_retry')));
+        await tester.pumpAndSettle();
+        expect(reads, greaterThan(3), reason: 'Try Again reads again');
+        expect(find.byKey(const Key('person_voice_pending_stalled')), findsOneWidget);
+      });
     });
 
     testWidgets('a person never labeled with everything on is invited to label them', (tester) async {

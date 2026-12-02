@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Ota tämä käyttöön, jotta Omi tunnistaa henkilön {name} ensi kerralla.",
     "voiceBlockerCloudTitle": "Äänen tallennus pilveen ei ole käytössä",
     "voiceBlockerCloudDetail": "Omi oppii äänet tallennetuista keskusteluista. Ota äänen tallennus pilveen käyttöön, jotta se tunnistaa henkilön {name}.",
-    "voiceBlockerOwnVoiceTitle": "Omin on ensin opittava äänesi",
-    "voiceBlockerOwnVoiceDetail": "Opeta äänesi Omille, jotta se ei sekoita sinua henkilöön {name}.",
     "voiceNotSaved": "Ääntä ei tallennettu",
     "personVoiceSection": "Ääni",
     "personVoiceRecognized": "Omi tunnistaa henkilön {name} äänen",

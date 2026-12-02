@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "فعّله كي يتعرّف Omi على {name} في المرة القادمة.",
     "voiceBlockerCloudTitle": "الصوت في السحابة متوقف",
     "voiceBlockerCloudDetail": "يتعلّم Omi الأصوات من التسجيلات المحفوظة. فعّل الصوت في السحابة ليتعرّف على {name}.",
-    "voiceBlockerOwnVoiceTitle": "يحتاج Omi إلى تعلّم صوتك أولًا",
-    "voiceBlockerOwnVoiceDetail": "علّم Omi صوتك كي لا يخلط بينك وبين {name}.",
     "voiceNotSaved": "لم يُحفَظ الصوت",
     "personVoiceSection": "الصوت",
     "personVoiceRecognized": "يتعرّف Omi على صوت {name}",

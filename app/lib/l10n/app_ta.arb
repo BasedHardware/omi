@@ -12424,8 +12424,6 @@
     "voiceBlockerRememberDetail": "அடுத்த முறை {name}-ஐ Omi அடையாளம் காண, குரல் சேமிப்பை இயக்கவும்.",
     "voiceBlockerCloudTitle": "கிளவுட் ஆடியோ முடக்கப்பட்டுள்ளது",
     "voiceBlockerCloudDetail": "சேமிக்கப்பட்ட பதிவுகளிலிருந்து Omi குரல்களைக் கற்றுக்கொள்கிறது. {name}-ஐ அடையாளம் காண கிளவுட் ஆடியோவை இயக்கவும்.",
-    "voiceBlockerOwnVoiceTitle": "முதலில் உங்கள் குரல் Omi-க்குத் தேவை",
-    "voiceBlockerOwnVoiceDetail": "உங்கள் குரலை Omi-க்குக் கற்றுக்கொடுங்கள்; அப்போது உங்களை {name} என்று தவறாக நினைக்காது.",
     "voiceNotSaved": "குரல் சேமிக்கப்படவில்லை",
     "personVoiceSection": "குரல்",
     "personVoiceRecognized": "{name}-ன் குரலை Omi அடையாளம் காண்கிறது",

@@ -16168,14 +16168,6 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi צריך קודם להכיר את הקול שלך';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'למדו את Omi את קולכם כדי שלא יבלבל ביניכם לבין $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'הקול לא נשמר';
 
   @override

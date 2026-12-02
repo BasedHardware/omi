@@ -4918,8 +4918,6 @@
     "voiceBlockerRememberDetail": "Ieslēdziet, lai nākamreiz Omi atpazītu {name}.",
     "voiceBlockerCloudTitle": "Audio mākonī ir izslēgts",
     "voiceBlockerCloudDetail": "Omi mācās balsis no saglabātajiem ierakstiem. Ieslēdziet audio mākonī, lai Omi varētu atpazīt {name}.",
-    "voiceBlockerOwnVoiceTitle": "Vispirms Omi jāiemācās jūsu balss",
-    "voiceBlockerOwnVoiceDetail": "Iemāciet Omi savu balsi, lai tā nekad nesajauktu jūs ar {name}.",
     "voiceNotSaved": "Balss nav saglabāta",
     "personVoiceSection": "Balss",
     "personVoiceRecognized": "Omi atpazīst {name} balsi",

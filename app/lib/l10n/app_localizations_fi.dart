@@ -16297,14 +16297,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omin on ensin opittava äänesi';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Opeta äänesi Omille, jotta se ei sekoita sinua henkilöön $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Ääntä ei tallennettu';
 
   @override

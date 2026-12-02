@@ -16019,14 +16019,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi 需要先学习你的声音';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return '教 Omi 识别你的声音，这样它就不会把你误认成 $name。';
-  }
-
-  @override
   String get voiceNotSaved => '声音未保存';
 
   @override

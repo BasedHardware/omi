@@ -5014,8 +5014,6 @@
     "voiceBlockerRememberDetail": "Kapcsold be, hogy Omi legközelebb felismerje {name} hangját.",
     "voiceBlockerCloudTitle": "A felhőbeli hang ki van kapcsolva",
     "voiceBlockerCloudDetail": "Omi a mentett felvételekből tanulja meg a hangokat. Kapcsold be a felhőbeli hangot, hogy felismerje {name} hangját.",
-    "voiceBlockerOwnVoiceTitle": "Ominak előbb meg kell ismernie a hangodat",
-    "voiceBlockerOwnVoiceDetail": "Tanítsd meg Ominek a hangodat, hogy soha ne tévesszen össze {name} személlyel.",
     "voiceNotSaved": "A hang nem lett mentve",
     "personVoiceSection": "Hang",
     "personVoiceRecognized": "Omi felismeri {name} hangját",

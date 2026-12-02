@@ -16044,14 +16044,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'まずあなたの声をOmiに教えてください';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Omiにあなたの声を教えると、$nameと間違えなくなります。';
-  }
-
-  @override
   String get voiceNotSaved => '音声を保存できませんでした';
 
   @override

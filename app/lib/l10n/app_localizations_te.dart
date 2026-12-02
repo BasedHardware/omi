@@ -16355,14 +16355,6 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omiకి ముందుగా మీ స్వరం అవసరం';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Omi మిమ్మల్ని $nameతో పొరబడకుండా ఉండేందుకు మీ స్వరాన్ని దానికి నేర్పండి.';
-  }
-
-  @override
   String get voiceNotSaved => 'స్వరం సేవ్ కాలేదు';
 
   @override

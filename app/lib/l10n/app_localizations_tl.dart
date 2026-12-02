@@ -16427,14 +16427,6 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Kailangan munang matutuhan ni Omi ang boses mo';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Ituro kay Omi ang boses mo para hindi ka niya mapagkamalang si $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Hindi na-save ang boses';
 
   @override

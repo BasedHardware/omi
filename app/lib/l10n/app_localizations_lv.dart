@@ -16326,14 +16326,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Vispirms Omi jāiemācās jūsu balss';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Iemāciet Omi savu balsi, lai tā nekad nesajauktu jūs ar $name.';
-  }
-
-  @override
   String get voiceNotSaved => 'Balss nav saglabāta';
 
   @override

@@ -12424,8 +12424,6 @@
     "voiceBlockerRememberDetail": "এটি চালু করুন, তাহলে পরের বার Omi {name}-কে চিনতে পারবে।",
     "voiceBlockerCloudTitle": "ক্লাউড অডিও বন্ধ আছে",
     "voiceBlockerCloudDetail": "Omi সংরক্ষিত রেকর্ডিং থেকে কণ্ঠস্বর শেখে। {name}-কে চিনতে ক্লাউড অডিও চালু করুন।",
-    "voiceBlockerOwnVoiceTitle": "আগে Omi-কে আপনার কণ্ঠস্বর শিখতে হবে",
-    "voiceBlockerOwnVoiceDetail": "Omi-কে আপনার কণ্ঠস্বর শেখান, তাহলে সে আপনাকে {name}-এর সঙ্গে গুলিয়ে ফেলবে না।",
     "voiceNotSaved": "কণ্ঠস্বর সংরক্ষিত হয়নি",
     "personVoiceSection": "কণ্ঠস্বর",
     "personVoiceRecognized": "Omi {name}-এর কণ্ঠস্বর চিনতে পারে",

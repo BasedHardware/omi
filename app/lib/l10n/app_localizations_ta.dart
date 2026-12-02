@@ -16415,14 +16415,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'முதலில் உங்கள் குரல் Omi-க்குத் தேவை';
-
-  @override
-  String voiceBlockerOwnVoiceDetail(String name) {
-    return 'உங்கள் குரலை Omi-க்குக் கற்றுக்கொடுங்கள்; அப்போது உங்களை $name என்று தவறாக நினைக்காது.';
-  }
-
-  @override
   String get voiceNotSaved => 'குரல் சேமிக்கப்படவில்லை';
 
   @override
