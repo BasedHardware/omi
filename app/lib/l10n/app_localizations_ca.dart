@@ -13324,6 +13324,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Els últims models d\'IA';
 
   @override
+  String get paywallTrialProofLabel => 'Què en diu la gent';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16566,4 +16569,55 @@ class AppLocalizationsCa extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Es processarà gratis després del $date, o actualitza el pla per processar-ho ara';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Baixa només mentre es carrega';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Cada model admet idiomes diferents. Només es baixa el que fas servir.';
+
+  @override
+  String get onDeviceModelAuto => 'Automàtic';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automàtic ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Tria el model per a l\'idioma de transcripció. En el teu cas, fa servir $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 idiomes europeus, com ara l\'anglès, el castellà, el francès, l\'alemany, l\'italià, el portuguès, el polonès, el neerlandès, el rus i l\'ucraïnès.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Xinès, cantonès, japonès, coreà i anglès.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Prop de 100 idiomes. Fes-lo servir si els altres models no admeten el teu idioma.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Prop de 100 idiomes. Més petit i ràpid, però menys precís.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Aquest telèfon té menys de 6 GB de memòria, per això fa servir Whisper base en lloc dels models més grans.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Vols canviar el model de reconeixement de veu?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'S\'eliminarà el model actual d\'aquest telèfon i es baixarà $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Canvia';
 }

@@ -4122,6 +4122,7 @@
     "paywallTrialInDaysTitle": "Em {days} dias",
     "paywallTrialEndsBody": "O teste termina. Você será cobrado, a menos que cancele.",
     "paywallTrialFeatureModels": "Os modelos de IA mais recentes",
+    "paywallTrialProofLabel": "O que as pessoas dizem",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Cobrado mensalmente",
     "paywallTrialBilledYearly": "Cobrado anualmente",
@@ -5003,5 +5004,19 @@
     "cloudHeldAudioStatus": "Processamento gratuito após a renovação dos minutos em {date}",
     "heldProcessesFreeAfter": "Processamento gratuito após {date}",
     "heldConversationBody": "Processamento gratuito após a renovação dos minutos em {date}. Processe agora usando os minutos deste mês ou faça upgrade.",
-    "onTheWayCloudHeldSubtitle": "Processamento gratuito após {date}, ou faça upgrade para processar agora"
+    "onTheWayCloudHeldSubtitle": "Processamento gratuito após {date}, ou faça upgrade para processar agora",
+    "onDeviceChargingOnly": "Baixar apenas durante o carregamento",
+    "onDeviceModelChoice": "Modelo",
+    "onDeviceModelChoiceBody": "Cada modelo oferece suporte a idiomas diferentes. Só o modelo que você usa é baixado.",
+    "onDeviceModelAuto": "Automático",
+    "onDeviceModelAutoValue": "Automático ({model})",
+    "onDeviceModelAutoBody": "Seleciona o modelo para o idioma da sua transcrição. No seu caso, é {model}.",
+    "onDeviceModelParakeetBody": "25 idiomas europeus, incluindo inglês, espanhol, francês, alemão, italiano, português, polonês, neerlandês, russo e ucraniano.",
+    "onDeviceModelSenseVoiceBody": "Chinês, cantonês, japonês, coreano e inglês.",
+    "onDeviceModelWhisperSmallBody": "Quase 100 idiomas. Use este modelo quando os outros não oferecerem suporte ao seu idioma.",
+    "onDeviceModelWhisperBaseBody": "Quase 100 idiomas. Menor e mais rápido, mas menos preciso.",
+    "onDeviceModelLowMemory": "Este celular tem menos de 6 GB de memória, então usa o Whisper base no lugar dos modelos maiores.",
+    "onDeviceModelSwitchTitle": "Trocar o modelo de fala?",
+    "onDeviceModelSwitchMessage": "O modelo atual será excluído deste celular, e {model} ({size}) será baixado.",
+    "onDeviceModelSwitch": "Trocar"
 }

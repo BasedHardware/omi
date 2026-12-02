@@ -13287,6 +13287,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Model AI terkini';
 
   @override
+  String get paywallTrialProofLabel => 'Apa kata orang';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16521,4 +16524,56 @@ class AppLocalizationsMs extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Diproses secara percuma selepas $date, atau naik taraf untuk memprosesnya sekarang';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Muat turun hanya semasa mengecas';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Setiap model menyokong bahasa yang berbeza. Hanya model yang anda gunakan akan dimuat turun.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatik';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatik ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Memilih model mengikut bahasa transkripsi anda. Model anda ialah $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 bahasa Eropah, termasuk bahasa Inggeris, Sepanyol, Perancis, Jerman, Itali, Portugis, Poland, Belanda, Rusia dan Ukraine.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Bahasa Cina, Kantonis, Jepun, Korea dan Inggeris.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Hampir 100 bahasa. Gunakannya apabila model lain tidak menyokong bahasa anda.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Hampir 100 bahasa. Lebih kecil dan pantas, tetapi kurang tepat.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Telefon ini mempunyai memori kurang daripada 6 GB, jadi Whisper base digunakan sebagai ganti model yang lebih besar.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Tukar model pertuturan?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Model semasa akan dipadamkan daripada telefon ini dan $model ($size) akan dimuat turun.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Tukar';
 }

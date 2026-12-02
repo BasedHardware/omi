@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "در {days} روز",
     "paywallTrialEndsBody": "دوره آزمایشی به پایان می‌رسد. در صورت عدم لغو، هزینه از شما کسر خواهد شد.",
     "paywallTrialFeatureModels": "جدیدترین مدل‌های هوش مصنوعی",
+    "paywallTrialProofLabel": "مردم چه می‌گویند",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "صورت‌حساب ماهانه",
     "paywallTrialBilledYearly": "صورت‌حساب سالانه",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "پس از تمدید دقایق شما در {date}، رایگان پردازش می‌شود",
     "heldProcessesFreeAfter": "پس از {date} رایگان پردازش می‌شود",
     "heldConversationBody": "پس از تمدید دقایق شما در {date}، رایگان پردازش می‌شود. همین حالا با دقایق این ماه پردازش کنید یا ارتقا دهید.",
-    "onTheWayCloudHeldSubtitle": "پس از {date} رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید"
+    "onTheWayCloudHeldSubtitle": "پس از {date} رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید",
+    "onDeviceChargingOnly": "فقط هنگام شارژ دانلود شود",
+    "onDeviceModelChoice": "مدل",
+    "onDeviceModelChoiceBody": "هر مدل زبان‌های متفاوتی را پوشش می‌دهد. فقط مدلی که استفاده می‌کنید دانلود می‌شود.",
+    "onDeviceModelAuto": "خودکار",
+    "onDeviceModelAutoValue": "خودکار ({model})",
+    "onDeviceModelAutoBody": "مدل را بر اساس زبان رونویسی شما انتخاب می‌کند. مدل شما {model} است.",
+    "onDeviceModelParakeetBody": "۲۵ زبان اروپایی، از جمله انگلیسی، اسپانیایی، فرانسوی، آلمانی، ایتالیایی، پرتغالی، لهستانی، هلندی، روسی و اوکراینی.",
+    "onDeviceModelSenseVoiceBody": "چینی، کانتونی، ژاپنی، کره‌ای و انگلیسی.",
+    "onDeviceModelWhisperSmallBody": "نزدیک به ۱۰۰ زبان. وقتی مدل‌های دیگر زبان شما را پوشش نمی‌دهند از این مدل استفاده کنید.",
+    "onDeviceModelWhisperBaseBody": "نزدیک به ۱۰۰ زبان. کوچک‌تر و سریع‌تر است، اما دقت کمتری دارد.",
+    "onDeviceModelLowMemory": "حافظه این تلفن کمتر از ۶ گیگابایت است، بنابراین به‌جای مدل‌های بزرگ‌تر از Whisper base استفاده می‌کند.",
+    "onDeviceModelSwitchTitle": "مدل گفتار عوض شود؟",
+    "onDeviceModelSwitchMessage": "مدل فعلی از این تلفن حذف می‌شود و {model} ({size}) دانلود خواهد شد.",
+    "onDeviceModelSwitch": "تعویض"
 }

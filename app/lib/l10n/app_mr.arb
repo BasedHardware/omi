@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "{days} दिवसांत",
     "paywallTrialEndsBody": "चाचणी संपेल. तुम्ही रद्द न केल्यास तुम्हाला शुल्क आकारले जाईल.",
     "paywallTrialFeatureModels": "नवीनतम AI मॉडेल्स",
+    "paywallTrialProofLabel": "लोक काय म्हणतात",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "मासिक बिल",
     "paywallTrialBilledYearly": "वार्षिक बिल",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल",
     "heldProcessesFreeAfter": "{date} नंतर मोफत प्रक्रिया होईल",
     "heldConversationBody": "{date} रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.",
-    "onTheWayCloudHeldSubtitle": "{date} नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा"
+    "onTheWayCloudHeldSubtitle": "{date} नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा",
+    "onDeviceChargingOnly": "चार्जिंग सुरू असतानाच डाउनलोड करा",
+    "onDeviceModelChoice": "मॉडेल",
+    "onDeviceModelChoiceBody": "प्रत्येक मॉडेल वेगवेगळ्या भाषा समर्थित करते. तुम्ही वापरत असलेलेच मॉडेल डाउनलोड केले जाते.",
+    "onDeviceModelAuto": "स्वयंचलित",
+    "onDeviceModelAutoValue": "स्वयंचलित ({model})",
+    "onDeviceModelAutoBody": "तुमच्या लिप्यंतरणाच्या भाषेसाठी मॉडेल निवडते. तुमच्यासाठी {model} वापरले जाते.",
+    "onDeviceModelParakeetBody": "इंग्रजी, स्पॅनिश, फ्रेंच, जर्मन, इटालियन, पोर्तुगीज, पोलिश, डच, रशियन आणि युक्रेनियनसह २५ युरोपीय भाषा.",
+    "onDeviceModelSenseVoiceBody": "चिनी, कँटोनीज, जपानी, कोरियन आणि इंग्रजी.",
+    "onDeviceModelWhisperSmallBody": "जवळपास १०० भाषा. इतर मॉडेल तुमची भाषा समर्थित करत नसल्यास हे वापरा.",
+    "onDeviceModelWhisperBaseBody": "जवळपास १०० भाषा. आकाराने लहान आणि वेगवान, पण कमी अचूक.",
+    "onDeviceModelLowMemory": "या फोनमध्ये ६ GB पेक्षा कमी मेमरी आहे, त्यामुळे मोठ्या मॉडेलऐवजी Whisper base वापरले जाते.",
+    "onDeviceModelSwitchTitle": "भाषण मॉडेल बदलायचे?",
+    "onDeviceModelSwitchMessage": "सध्याचे मॉडेल या फोनवरून हटवले जाईल आणि {model} ({size}) डाउनलोड होईल.",
+    "onDeviceModelSwitch": "बदला"
 }

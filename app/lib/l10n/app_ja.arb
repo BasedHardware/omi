@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days}日後",
     "paywallTrialEndsBody": "トライアル終了。キャンセルしない限り課金されます。",
     "paywallTrialFeatureModels": "最新のAIモデル",
+    "paywallTrialProofLabel": "利用者の声",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "月額課金",
     "paywallTrialBilledYearly": "年額課金",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "{date}に今月の利用分が更新された後、無料で処理されます",
     "heldProcessesFreeAfter": "{date}以降、無料で処理されます",
     "heldConversationBody": "{date}に今月の利用分が更新された後、無料で処理されます。今月分を使って今すぐ処理するか、アップグレードしてください。",
-    "onTheWayCloudHeldSubtitle": "{date}以降は無料で処理されます。今すぐ処理するにはアップグレードしてください"
+    "onTheWayCloudHeldSubtitle": "{date}以降は無料で処理されます。今すぐ処理するにはアップグレードしてください",
+    "onDeviceChargingOnly": "充電中のみダウンロード",
+    "onDeviceModelChoice": "モデル",
+    "onDeviceModelChoiceBody": "モデルごとに対応言語が異なります。ダウンロードされるのは使用するモデルだけです。",
+    "onDeviceModelAuto": "自動",
+    "onDeviceModelAutoValue": "自動（{model}）",
+    "onDeviceModelAutoBody": "文字起こしの言語に合わせてモデルを選びます。現在は{model}を使用します。",
+    "onDeviceModelParakeetBody": "ヨーロッパの25言語に対応。英語、スペイン語、フランス語、ドイツ語、イタリア語、ポルトガル語、ポーランド語、オランダ語、ロシア語、ウクライナ語など。",
+    "onDeviceModelSenseVoiceBody": "中国語、広東語、日本語、韓国語、英語。",
+    "onDeviceModelWhisperSmallBody": "約100言語に対応。他のモデルで使いたい言語に対応していない場合に使用します。",
+    "onDeviceModelWhisperBaseBody": "約100言語に対応。より小さく高速ですが、精度は低めです。",
+    "onDeviceModelLowMemory": "このスマートフォンのメモリは6 GB未満のため、大きなモデルの代わりにWhisper baseを使用します。",
+    "onDeviceModelSwitchTitle": "音声モデルを切り替えますか？",
+    "onDeviceModelSwitchMessage": "現在のモデルはこのスマートフォンから削除され、{model}（{size}）がダウンロードされます。",
+    "onDeviceModelSwitch": "切り替える"
 }

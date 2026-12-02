@@ -13260,6 +13260,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'नवीनतम AI मॉडेल्स';
 
   @override
+  String get paywallTrialProofLabel => 'लोक काय म्हणतात';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16487,4 +16490,55 @@ class AppLocalizationsMr extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return '$date नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'चार्जिंग सुरू असतानाच डाउनलोड करा';
+
+  @override
+  String get onDeviceModelChoice => 'मॉडेल';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'प्रत्येक मॉडेल वेगवेगळ्या भाषा समर्थित करते. तुम्ही वापरत असलेलेच मॉडेल डाउनलोड केले जाते.';
+
+  @override
+  String get onDeviceModelAuto => 'स्वयंचलित';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'स्वयंचलित ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'तुमच्या लिप्यंतरणाच्या भाषेसाठी मॉडेल निवडते. तुमच्यासाठी $model वापरले जाते.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      'इंग्रजी, स्पॅनिश, फ्रेंच, जर्मन, इटालियन, पोर्तुगीज, पोलिश, डच, रशियन आणि युक्रेनियनसह २५ युरोपीय भाषा.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'चिनी, कँटोनीज, जपानी, कोरियन आणि इंग्रजी.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'जवळपास १०० भाषा. इतर मॉडेल तुमची भाषा समर्थित करत नसल्यास हे वापरा.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'जवळपास १०० भाषा. आकाराने लहान आणि वेगवान, पण कमी अचूक.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'या फोनमध्ये ६ GB पेक्षा कमी मेमरी आहे, त्यामुळे मोठ्या मॉडेलऐवजी Whisper base वापरले जाते.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'भाषण मॉडेल बदलायचे?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'सध्याचे मॉडेल या फोनवरून हटवले जाईल आणि $model ($size) डाउनलोड होईल.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'बदला';
 }

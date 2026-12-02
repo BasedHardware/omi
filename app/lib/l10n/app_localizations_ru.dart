@@ -13301,6 +13301,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Новейшие модели ИИ';
 
   @override
+  String get paywallTrialProofLabel => 'Что говорят люди';
+
+  @override
   String get paywallTrialFeatureAsk => 'Безлимитный Ask Omi';
 
   @override
@@ -16536,4 +16539,55 @@ class AppLocalizationsRu extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Бесплатная обработка после $date или перейдите на платный план, чтобы обработать сейчас';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Скачивать только во время зарядки';
+
+  @override
+  String get onDeviceModelChoice => 'Модель';
+
+  @override
+  String get onDeviceModelChoiceBody => 'У каждой модели свой набор языков. Скачивается только используемая модель.';
+
+  @override
+  String get onDeviceModelAuto => 'Авто';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Авто ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Выбирает модель для языка транскрипции. У вас используется $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 европейских языков, включая английский, испанский, французский, немецкий, итальянский, португальский, польский, нидерландский, русский и украинский.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Китайский, кантонский, японский, корейский и английский.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Почти 100 языков. Используйте эту модель, если остальные не поддерживают ваш язык.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Почти 100 языков. Меньше и быстрее, но менее точная.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'На этом телефоне меньше 6 ГБ памяти, поэтому используется Whisper base вместо более крупных моделей.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Сменить модель распознавания речи?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Текущая модель будет удалена с этого телефона, а $model ($size) будет загружена.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Сменить';
 }

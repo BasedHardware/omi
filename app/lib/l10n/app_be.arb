@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "Праз {days} дзён",
     "paywallTrialEndsBody": "Пробны перыяд заканчваецца. З вас будзе спагнана плата, калі вы не адменіце падпіску.",
     "paywallTrialFeatureModels": "Найноўшыя мадэлі штучнага інтэлекту",
+    "paywallTrialProofLabel": "Што кажуць людзі",
     "paywallTrialFeatureAsk": "Неабмежаваны Ask Omi",
     "paywallTrialBilledMonthly": "Аплата штомесяц",
     "paywallTrialBilledYearly": "Аплата штогод",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін {date}",
     "heldProcessesFreeAfter": "Бясплатная апрацоўка пачнецца пасля {date}",
     "heldConversationBody": "Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін {date}. Апрацуйце зараз за хвіліны гэтага месяца або абнавіце план.",
-    "onTheWayCloudHeldSubtitle": "Бясплатная апрацоўка пачнецца пасля {date}, або абнавіце план, каб апрацаваць зараз"
+    "onTheWayCloudHeldSubtitle": "Бясплатная апрацоўка пачнецца пасля {date}, або абнавіце план, каб апрацаваць зараз",
+    "onDeviceChargingOnly": "Спампоўваць толькі падчас зарадкі",
+    "onDeviceModelChoice": "Мадэль",
+    "onDeviceModelChoiceBody": "Кожная мадэль падтрымлівае розныя мовы. Спампоўваецца толькі тая, якой вы карыстаецеся.",
+    "onDeviceModelAuto": "Аўтаматычна",
+    "onDeviceModelAutoValue": "Аўтаматычна ({model})",
+    "onDeviceModelAutoBody": "Выбірае мадэль для мовы транскрыпцыі. У вас выкарыстоўваецца {model}.",
+    "onDeviceModelParakeetBody": "25 еўрапейскіх моў, у тым ліку англійская, іспанская, французская, нямецкая, італьянская, партугальская, польская, нідэрландская, руская і ўкраінская.",
+    "onDeviceModelSenseVoiceBody": "Кітайская, кантонская, японская, карэйская і англійская мовы.",
+    "onDeviceModelWhisperSmallBody": "Амаль 100 моў. Выкарыстоўвайце яе, калі іншыя мадэлі не падтрымліваюць вашу мову.",
+    "onDeviceModelWhisperBaseBody": "Амаль 100 моў. Меншая і хутчэйшая, але менш дакладная.",
+    "onDeviceModelLowMemory": "У гэтым тэлефоне менш за 6 ГБ памяці, таму ён выкарыстоўвае Whisper base замест большых мадэляў.",
+    "onDeviceModelSwitchTitle": "Пераключыць мадэль распазнавання маўлення?",
+    "onDeviceModelSwitchMessage": "Бягучая мадэль будзе выдалена з гэтага тэлефона, а {model} ({size}) будзе спампавана.",
+    "onDeviceModelSwitch": "Пераключыць"
 }

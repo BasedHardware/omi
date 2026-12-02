@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Za {days} dní",
     "paywallTrialEndsBody": "Skúšobná verzia končí. Budete spoplatnení, pokiaľ nezrušíte.",
     "paywallTrialFeatureModels": "Najnovšie modely AI",
+    "paywallTrialProofLabel": "Čo hovoria ľudia",
     "paywallTrialFeatureAsk": "Neobmedzené Ask Omi",
     "paywallTrialBilledMonthly": "Účtované mesačne",
     "paywallTrialBilledYearly": "Účtované ročne",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Bezplatne sa spracuje po obnovení minút {date}",
     "heldProcessesFreeAfter": "Bezplatné spracovanie po {date}",
     "heldConversationBody": "Bezplatne sa spracuje po obnovení minút {date}. Spracujte nahrávku teraz pomocou minút na tento mesiac alebo prejdite na vyšší plán.",
-    "onTheWayCloudHeldSubtitle": "Bezplatné spracovanie po {date} alebo prejdite na vyšší plán a spracujte to teraz"
+    "onTheWayCloudHeldSubtitle": "Bezplatné spracovanie po {date} alebo prejdite na vyšší plán a spracujte to teraz",
+    "onDeviceChargingOnly": "Sťahovať iba počas nabíjania",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Každý model podporuje iné jazyky. Stiahne sa iba model, ktorý používate.",
+    "onDeviceModelAuto": "Automaticky",
+    "onDeviceModelAutoValue": "Automaticky ({model})",
+    "onDeviceModelAutoBody": "Vyberie model podľa jazyka prepisu. U vás sa používa {model}.",
+    "onDeviceModelParakeetBody": "25 európskych jazykov vrátane angličtiny, španielčiny, francúzštiny, nemčiny, taliančiny, portugalčiny, poľštiny, holandčiny, ruštiny a ukrajinčiny.",
+    "onDeviceModelSenseVoiceBody": "Čínština, kantončina, japončina, kórejčina a angličtina.",
+    "onDeviceModelWhisperSmallBody": "Takmer 100 jazykov. Použite ho, keď ostatné modely nepodporujú váš jazyk.",
+    "onDeviceModelWhisperBaseBody": "Takmer 100 jazykov. Je menší a rýchlejší, ale menej presný.",
+    "onDeviceModelLowMemory": "Tento telefón má menej ako 6 GB pamäte, preto používa Whisper base namiesto väčších modelov.",
+    "onDeviceModelSwitchTitle": "Prepnúť rečový model?",
+    "onDeviceModelSwitchMessage": "Aktuálny model sa z tohto telefónu odstráni a stiahne sa {model} ({size}).",
+    "onDeviceModelSwitch": "Prepnúť"
 }

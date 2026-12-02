@@ -4129,6 +4129,7 @@
     "paywallTrialInDaysTitle": "Om {days} dage",
     "paywallTrialEndsBody": "Prøveperiode slutter. Du bliver opkrævet, medmindre du opsiger.",
     "paywallTrialFeatureModels": "De nyeste AI-modeller",
+    "paywallTrialProofLabel": "Det siger folk",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Faktureres månedligt",
     "paywallTrialBilledYearly": "Faktureres årligt",
@@ -5010,5 +5011,19 @@
     "cloudHeldAudioStatus": "Behandles gratis, når dine minutter fornyes den {date}",
     "heldProcessesFreeAfter": "Behandles gratis efter {date}",
     "heldConversationBody": "Behandles gratis, når dine minutter fornyes den {date}. Behandl den nu med denne måneds minutter, eller opgrader.",
-    "onTheWayCloudHeldSubtitle": "Behandles gratis efter {date}, eller opgrader for at behandle den nu"
+    "onTheWayCloudHeldSubtitle": "Behandles gratis efter {date}, eller opgrader for at behandle den nu",
+    "onDeviceChargingOnly": "Download kun under opladning",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Hver model understøtter forskellige sprog. Kun den model, du bruger, downloades.",
+    "onDeviceModelAuto": "Automatisk",
+    "onDeviceModelAutoValue": "Automatisk ({model})",
+    "onDeviceModelAutoBody": "Vælger modellen til dit transskriptionssprog. Du bruger {model}.",
+    "onDeviceModelParakeetBody": "25 europæiske sprog, herunder engelsk, spansk, fransk, tysk, italiensk, portugisisk, polsk, hollandsk, russisk og ukrainsk.",
+    "onDeviceModelSenseVoiceBody": "Kinesisk, kantonesisk, japansk, koreansk og engelsk.",
+    "onDeviceModelWhisperSmallBody": "Næsten 100 sprog. Brug den, når de andre modeller ikke understøtter dit sprog.",
+    "onDeviceModelWhisperBaseBody": "Næsten 100 sprog. Mindre og hurtigere, men mindre præcis.",
+    "onDeviceModelLowMemory": "Denne telefon har mindre end 6 GB hukommelse og bruger derfor Whisper base i stedet for de større modeller.",
+    "onDeviceModelSwitchTitle": "Skift talegenkendelsesmodel?",
+    "onDeviceModelSwitchMessage": "Den nuværende model slettes fra denne telefon, og {model} ({size}) downloades.",
+    "onDeviceModelSwitch": "Skift"
 }

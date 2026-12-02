@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Trong {days} ngày",
     "paywallTrialEndsBody": "Dùng thử kết thúc. Bạn sẽ bị tính phí trừ khi hủy.",
     "paywallTrialFeatureModels": "Các mô hình AI mới nhất",
+    "paywallTrialProofLabel": "Mọi người nói gì",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Thanh toán hàng tháng",
     "paywallTrialBilledYearly": "Thanh toán hàng năm",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào {date}",
     "heldProcessesFreeAfter": "Được xử lý miễn phí sau {date}",
     "heldConversationBody": "Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào {date}. Dùng số phút của tháng này để xử lý ngay hoặc nâng cấp.",
-    "onTheWayCloudHeldSubtitle": "Được xử lý miễn phí sau {date}, hoặc nâng cấp để xử lý ngay"
+    "onTheWayCloudHeldSubtitle": "Được xử lý miễn phí sau {date}, hoặc nâng cấp để xử lý ngay",
+    "onDeviceChargingOnly": "Chỉ tải xuống khi đang sạc",
+    "onDeviceModelChoice": "Mô hình",
+    "onDeviceModelChoiceBody": "Mỗi mô hình hỗ trợ những ngôn ngữ khác nhau. Chỉ mô hình bạn dùng mới được tải xuống.",
+    "onDeviceModelAuto": "Tự động",
+    "onDeviceModelAutoValue": "Tự động ({model})",
+    "onDeviceModelAutoBody": "Chọn mô hình phù hợp với ngôn ngữ phiên âm của bạn. Bạn đang dùng {model}.",
+    "onDeviceModelParakeetBody": "25 ngôn ngữ châu Âu, gồm tiếng Anh, Tây Ban Nha, Pháp, Đức, Ý, Bồ Đào Nha, Ba Lan, Hà Lan, Nga và Ukraina.",
+    "onDeviceModelSenseVoiceBody": "Tiếng Trung, tiếng Quảng Đông, tiếng Nhật, tiếng Hàn và tiếng Anh.",
+    "onDeviceModelWhisperSmallBody": "Gần 100 ngôn ngữ. Dùng mô hình này khi các mô hình khác không hỗ trợ ngôn ngữ của bạn.",
+    "onDeviceModelWhisperBaseBody": "Gần 100 ngôn ngữ. Nhỏ hơn và nhanh hơn nhưng kém chính xác hơn.",
+    "onDeviceModelLowMemory": "Điện thoại này có dưới 6 GB bộ nhớ nên dùng Whisper base thay cho các mô hình lớn hơn.",
+    "onDeviceModelSwitchTitle": "Chuyển mô hình nhận dạng giọng nói?",
+    "onDeviceModelSwitchMessage": "Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và {model} ({size}) sẽ được tải xuống.",
+    "onDeviceModelSwitch": "Chuyển"
 }

@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Tra {days} giorni",
     "paywallTrialEndsBody": "La prova termina. Ti verrà addebitato l'importo a meno che tu non annulli.",
     "paywallTrialFeatureModels": "Gli ultimi modelli di IA",
+    "paywallTrialProofLabel": "Cosa dice la gente",
     "paywallTrialFeatureAsk": "Ask Omi Unlimited",
     "paywallTrialBilledMonthly": "Fatturato mensilmente",
     "paywallTrialBilledYearly": "Fatturato annualmente",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Elaborazione gratuita dopo il rinnovo dei minuti il {date}",
     "heldProcessesFreeAfter": "Elaborazione gratuita dopo il {date}",
     "heldConversationBody": "Elaborazione gratuita dopo il rinnovo dei minuti il {date}. Elaboralo ora usando i minuti di questo mese oppure passa a un piano superiore.",
-    "onTheWayCloudHeldSubtitle": "Elaborazione gratuita dopo il {date}, oppure passa a un piano superiore per elaborarlo ora"
+    "onTheWayCloudHeldSubtitle": "Elaborazione gratuita dopo il {date}, oppure passa a un piano superiore per elaborarlo ora",
+    "onDeviceChargingOnly": "Scarica solo durante la ricarica",
+    "onDeviceModelChoice": "Modello",
+    "onDeviceModelChoiceBody": "Ogni modello supporta lingue diverse. Viene scaricato solo quello che usi.",
+    "onDeviceModelAuto": "Automatico",
+    "onDeviceModelAutoValue": "Automatico ({model})",
+    "onDeviceModelAutoBody": "Sceglie il modello in base alla lingua di trascrizione. Il tuo usa {model}.",
+    "onDeviceModelParakeetBody": "25 lingue europee, tra cui inglese, spagnolo, francese, tedesco, italiano, portoghese, polacco, olandese, russo e ucraino.",
+    "onDeviceModelSenseVoiceBody": "Cinese, cantonese, giapponese, coreano e inglese.",
+    "onDeviceModelWhisperSmallBody": "Quasi 100 lingue. Usalo quando gli altri modelli non supportano la tua lingua.",
+    "onDeviceModelWhisperBaseBody": "Quasi 100 lingue. Più piccolo e veloce, ma meno preciso.",
+    "onDeviceModelLowMemory": "Questo telefono ha meno di 6 GB di memoria, quindi usa Whisper base invece dei modelli più grandi.",
+    "onDeviceModelSwitchTitle": "Cambiare modello vocale?",
+    "onDeviceModelSwitchMessage": "Il modello attuale verrà eliminato da questo telefono e verrà scaricato {model} ({size}).",
+    "onDeviceModelSwitch": "Cambia"
 }

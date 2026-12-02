@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "Čez {days} dni",
     "paywallTrialEndsBody": "Preizkusna doba se izteče. Brez preklica vam bomo zaračunali.",
     "paywallTrialFeatureModels": "Najnovejši modeli umetne inteligence",
+    "paywallTrialProofLabel": "Kaj pravijo ljudje",
     "paywallTrialFeatureAsk": "Neomejeno Ask Omi",
     "paywallTrialBilledMonthly": "Mesečno zaračunavanje",
     "paywallTrialBilledYearly": "Letno zaračunavanje",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "Brezplačna obdelava po obnovitvi minut {date}",
     "heldProcessesFreeAfter": "Brezplačna obdelava po {date}",
     "heldConversationBody": "Brezplačna obdelava po obnovitvi minut {date}. Posnetek obdelaj zdaj z minutami za ta mesec ali nadgradi paket.",
-    "onTheWayCloudHeldSubtitle": "Brezplačna obdelava po {date} ali nadgradi paket za takojšnjo obdelavo"
+    "onTheWayCloudHeldSubtitle": "Brezplačna obdelava po {date} ali nadgradi paket za takojšnjo obdelavo",
+    "onDeviceChargingOnly": "Prenesi samo med polnjenjem",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Vsak model podpira različne jezike. Prenese se samo model, ki ga uporabljaš.",
+    "onDeviceModelAuto": "Samodejno",
+    "onDeviceModelAutoValue": "Samodejno ({model})",
+    "onDeviceModelAutoBody": "Izbere model za jezik tvoje transkripcije. Uporabljaš {model}.",
+    "onDeviceModelParakeetBody": "25 evropskih jezikov, vključno z angleščino, španščino, francoščino, nemščino, italijanščino, portugalščino, poljščino, nizozemščino, ruščino in ukrajinščino.",
+    "onDeviceModelSenseVoiceBody": "Kitajščina, kantonščina, japonščina, korejščina in angleščina.",
+    "onDeviceModelWhisperSmallBody": "Skoraj 100 jezikov. Uporabi ta model, če drugi ne podpirajo tvojega jezika.",
+    "onDeviceModelWhisperBaseBody": "Skoraj 100 jezikov. Manjši in hitrejši, vendar manj natančen.",
+    "onDeviceModelLowMemory": "Ta telefon ima manj kot 6 GB pomnilnika, zato uporablja Whisper base namesto večjih modelov.",
+    "onDeviceModelSwitchTitle": "Zamenjam govorni model?",
+    "onDeviceModelSwitchMessage": "Trenutni model bo izbrisan s tega telefona, prenesen pa bo {model} ({size}).",
+    "onDeviceModelSwitch": "Zamenjaj"
 }

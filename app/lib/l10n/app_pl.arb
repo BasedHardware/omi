@@ -4122,6 +4122,7 @@
     "paywallTrialInDaysTitle": "Za {days} dni",
     "paywallTrialEndsBody": "Okres próbny się kończy. Zostaniesz obciążony, chyba że anulujesz subskrypcję.",
     "paywallTrialFeatureModels": "Najnowsze modele AI",
+    "paywallTrialProofLabel": "Co mówią ludzie",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Rozliczane miesięcznie",
     "paywallTrialBilledYearly": "Rozliczane rocznie",
@@ -5003,5 +5004,19 @@
     "cloudHeldAudioStatus": "Bezpłatne przetwarzanie po odnowieniu minut {date}",
     "heldProcessesFreeAfter": "Bezpłatne przetwarzanie po {date}",
     "heldConversationBody": "Bezpłatne przetwarzanie po odnowieniu minut {date}. Przetwórz teraz, używając minut z tego miesiąca, lub zmień plan.",
-    "onTheWayCloudHeldSubtitle": "Bezpłatne przetwarzanie po {date} lub zmień plan, aby przetworzyć teraz"
+    "onTheWayCloudHeldSubtitle": "Bezpłatne przetwarzanie po {date} lub zmień plan, aby przetworzyć teraz",
+    "onDeviceChargingOnly": "Pobieraj tylko podczas ładowania",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Każdy model obsługuje inne języki. Pobierany jest tylko używany model.",
+    "onDeviceModelAuto": "Automatycznie",
+    "onDeviceModelAutoValue": "Automatycznie ({model})",
+    "onDeviceModelAutoBody": "Dobiera model do języka transkrypcji. U Ciebie używany jest {model}.",
+    "onDeviceModelParakeetBody": "25 języków europejskich, w tym angielski, hiszpański, francuski, niemiecki, włoski, portugalski, polski, niderlandzki, rosyjski i ukraiński.",
+    "onDeviceModelSenseVoiceBody": "Chiński, kantoński, japoński, koreański i angielski.",
+    "onDeviceModelWhisperSmallBody": "Prawie 100 języków. Użyj tego modelu, jeśli pozostałe nie obsługują Twojego języka.",
+    "onDeviceModelWhisperBaseBody": "Prawie 100 języków. Mniejszy i szybszy, ale mniej dokładny.",
+    "onDeviceModelLowMemory": "Ten telefon ma mniej niż 6 GB pamięci, dlatego używa Whisper base zamiast większych modeli.",
+    "onDeviceModelSwitchTitle": "Zmienić model mowy?",
+    "onDeviceModelSwitchMessage": "Obecny model zostanie usunięty z tego telefonu, a {model} ({size}) zostanie pobrany.",
+    "onDeviceModelSwitch": "Zmień"
 }

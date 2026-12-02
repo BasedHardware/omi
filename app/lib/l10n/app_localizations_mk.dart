@@ -13316,6 +13316,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Најновите AI модели';
 
   @override
+  String get paywallTrialProofLabel => 'Што велат луѓето';
+
+  @override
   String get paywallTrialFeatureAsk => 'Неограничен Ask Omi';
 
   @override
@@ -16550,4 +16553,56 @@ class AppLocalizationsMk extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Бесплатно се обработува по $date, или надгради го планот за да го обработиш сега';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Преземај само додека се полни';
+
+  @override
+  String get onDeviceModelChoice => 'Модел';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Секој модел поддржува различни јазици. Се презема само моделот што го користите.';
+
+  @override
+  String get onDeviceModelAuto => 'Автоматски';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Автоматски ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Го избира моделот според јазикот на транскрипцијата. Се користи $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 европски јазици, вклучувајќи англиски, шпански, француски, германски, италијански, португалски, полски, холандски, руски и украински.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Кинески, кантонски, јапонски, корејски и англиски.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Речиси 100 јазици. Користете го кога другите модели не го поддржуваат вашиот јазик.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Речиси 100 јазици. Помал и побрз, но помалку точен.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Овој телефон има помалку од 6 GB меморија, па затоа користи Whisper base наместо поголемите модели.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Да се смени моделот за говор?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Тековниот модел ќе се избрише од телефонот, а ќе се преземе $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Смени';
 }

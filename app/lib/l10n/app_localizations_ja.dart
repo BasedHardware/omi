@@ -13069,6 +13069,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialFeatureModels => '最新のAIモデル';
 
   @override
+  String get paywallTrialProofLabel => '利用者の声';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16229,4 +16232,52 @@ class AppLocalizationsJa extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return '$date以降は無料で処理されます。今すぐ処理するにはアップグレードしてください';
   }
+
+  @override
+  String get onDeviceChargingOnly => '充電中のみダウンロード';
+
+  @override
+  String get onDeviceModelChoice => 'モデル';
+
+  @override
+  String get onDeviceModelChoiceBody => 'モデルごとに対応言語が異なります。ダウンロードされるのは使用するモデルだけです。';
+
+  @override
+  String get onDeviceModelAuto => '自動';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return '自動（$model）';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return '文字起こしの言語に合わせてモデルを選びます。現在は$modelを使用します。';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody => 'ヨーロッパの25言語に対応。英語、スペイン語、フランス語、ドイツ語、イタリア語、ポルトガル語、ポーランド語、オランダ語、ロシア語、ウクライナ語など。';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => '中国語、広東語、日本語、韓国語、英語。';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => '約100言語に対応。他のモデルで使いたい言語に対応していない場合に使用します。';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => '約100言語に対応。より小さく高速ですが、精度は低めです。';
+
+  @override
+  String get onDeviceModelLowMemory => 'このスマートフォンのメモリは6 GB未満のため、大きなモデルの代わりにWhisper baseを使用します。';
+
+  @override
+  String get onDeviceModelSwitchTitle => '音声モデルを切り替えますか？';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return '現在のモデルはこのスマートフォンから削除され、$model（$size）がダウンロードされます。';
+  }
+
+  @override
+  String get onDeviceModelSwitch => '切り替える';
 }

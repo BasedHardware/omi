@@ -13294,6 +13294,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallTrialFeatureModels => 'ಇತ್ತೀಚಿನ AI ಮಾದರಿಗಳು';
 
   @override
+  String get paywallTrialProofLabel => 'ಜನರು ಏನು ಹೇಳುತ್ತಾರೆ';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16533,4 +16536,56 @@ class AppLocalizationsKn extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return '$date ನಂತರ ಉಚಿತವಾಗಿ ಪ್ರಕ್ರಿಯೆಗೊಳ್ಳುತ್ತದೆ, ಅಥವಾ ಈಗಲೇ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'ಚಾರ್ಜ್ ಮಾಡುವಾಗ ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ';
+
+  @override
+  String get onDeviceModelChoice => 'ಮಾದರಿ';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'ಪ್ರತಿಯೊಂದು ಮಾದರಿಯು ಬೇರೆ ಬೇರೆ ಭಾಷೆಗಳನ್ನು ಬೆಂಬಲಿಸುತ್ತದೆ. ನೀವು ಬಳಸುವ ಮಾದರಿಯನ್ನು ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಲಾಗುತ್ತದೆ.';
+
+  @override
+  String get onDeviceModelAuto => 'ಸ್ವಯಂಚಾಲಿತ';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'ಸ್ವಯಂಚಾಲಿತ ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'ನಿಮ್ಮ ಲಿಪ್ಯಂತರ ಭಾಷೆಗೆ ಮಾದರಿಯನ್ನು ಆಯ್ಕೆಮಾಡುತ್ತದೆ. ನಿಮ್ಮದು $model ಬಳಸುತ್ತದೆ.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      'ಇಂಗ್ಲಿಷ್, ಸ್ಪ್ಯಾನಿಷ್, ಫ್ರೆಂಚ್, ಜರ್ಮನ್, ಇಟಾಲಿಯನ್, ಪೋರ್ಚುಗೀಸ್, ಪೋಲಿಷ್, ಡಚ್, ರಷ್ಯನ್ ಮತ್ತು ಉಕ್ರೇನಿಯನ್ ಸೇರಿದಂತೆ 25 ಯುರೋಪಿಯನ್ ಭಾಷೆಗಳು.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'ಚೈನೀಸ್, ಕ್ಯಾಂಟನೀಸ್, ಜಪಾನೀಸ್, ಕೊರಿಯನ್ ಮತ್ತು ಇಂಗ್ಲಿಷ್.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'ಸುಮಾರು 100 ಭಾಷೆಗಳು. ಇತರ ಮಾದರಿಗಳು ನಿಮ್ಮ ಭಾಷೆಯನ್ನು ಬೆಂಬಲಿಸದಿದ್ದರೆ ಇದನ್ನು ಬಳಸಿ.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'ಸುಮಾರು 100 ಭಾಷೆಗಳು. ಚಿಕ್ಕದು ಮತ್ತು ವೇಗವಾದದ್ದು, ಆದರೆ ನಿಖರತೆ ಕಡಿಮೆ.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'ಈ ಫೋನ್‌ನಲ್ಲಿ 6 GB ಗಿಂತ ಕಡಿಮೆ ಮೆಮೊರಿ ಇದೆ, ಆದ್ದರಿಂದ ದೊಡ್ಡ ಮಾದರಿಗಳ ಬದಲಿಗೆ Whisper base ಬಳಸುತ್ತದೆ.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'ಧ್ವನಿ ಮಾದರಿಯನ್ನು ಬದಲಾಯಿಸಬೇಕೇ?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'ಪ್ರಸ್ತುತ ಮಾದರಿಯನ್ನು ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು $model ($size) ಡೌನ್‌ಲೋಡ್ ಆಗುತ್ತದೆ.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'ಬದಲಾಯಿಸಿ';
 }

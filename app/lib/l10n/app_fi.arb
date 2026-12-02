@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days} päivän kuluttua",
     "paywallTrialEndsBody": "Kokeilujakso päättyy. Sinua veloitetaan, ellet peruuta tilausta.",
     "paywallTrialFeatureModels": "Uusimmat tekoälymallit",
+    "paywallTrialProofLabel": "Mitä ihmiset sanovat",
     "paywallTrialFeatureAsk": "Rajoittamaton Ask Omi",
     "paywallTrialBilledMonthly": "Laskutetaan kuukausittain",
     "paywallTrialBilledYearly": "Laskutetaan vuosittain",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Käsitellään maksutta, kun minuuttisi uusiutuvat {date}",
     "heldProcessesFreeAfter": "Käsitellään maksutta {date} jälkeen",
     "heldConversationBody": "Käsitellään maksutta, kun minuuttisi uusiutuvat {date}. Käsittele nyt tämän kuun minuuteilla tai päivitä tilauksesi.",
-    "onTheWayCloudHeldSubtitle": "Käsitellään maksutta {date} jälkeen tai päivitä tilauksesi käsitelläksesi nyt"
+    "onTheWayCloudHeldSubtitle": "Käsitellään maksutta {date} jälkeen tai päivitä tilauksesi käsitelläksesi nyt",
+    "onDeviceChargingOnly": "Lataa vain puhelimen ollessa latauksessa",
+    "onDeviceModelChoice": "Malli",
+    "onDeviceModelChoiceBody": "Mallit kattavat eri kieliä. Vain käyttämäsi malli ladataan.",
+    "onDeviceModelAuto": "Automaattinen",
+    "onDeviceModelAutoValue": "Automaattinen ({model})",
+    "onDeviceModelAutoBody": "Valitsee mallin litterointikielesi mukaan. Käytössäsi on {model}.",
+    "onDeviceModelParakeetBody": "25 eurooppalaista kieltä, mukaan lukien englanti, espanja, ranska, saksa, italia, portugali, puola, hollanti, venäjä ja ukraina.",
+    "onDeviceModelSenseVoiceBody": "Kiina, kantoni, japani, korea ja englanti.",
+    "onDeviceModelWhisperSmallBody": "Lähes 100 kieltä. Käytä tätä, jos muut mallit eivät kata kieltäsi.",
+    "onDeviceModelWhisperBaseBody": "Lähes 100 kieltä. Pienempi ja nopeampi, mutta epätarkempi.",
+    "onDeviceModelLowMemory": "Puhelimessa on alle 6 Gt muistia, joten se käyttää Whisper base -mallia suurempien mallien sijaan.",
+    "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
+    "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
+    "onDeviceModelSwitch": "Vaihda"
 }

@@ -23709,6 +23709,12 @@ abstract class AppLocalizations {
   /// **'The latest AI models'**
   String get paywallTrialFeatureModels;
 
+  /// Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English.
+  ///
+  /// In en, this message translates to:
+  /// **'What people say'**
+  String get paywallTrialProofLabel;
+
   /// Paywall feature row
   ///
   /// In en, this message translates to:
@@ -29000,6 +29006,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Processes free after {date}, or upgrade to process it now'**
   String onTheWayCloudHeldSubtitle(String date);
+
+  /// Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging.
+  ///
+  /// In en, this message translates to:
+  /// **'Download only while charging'**
+  String get onDeviceChargingOnly;
+
+  /// Settings row label (Android, on-device transcription): which speech recognition model this phone uses. Tapping opens the model chooser.
+  ///
+  /// In en, this message translates to:
+  /// **'Model'**
+  String get onDeviceModelChoice;
+
+  /// Intro text at the top of the on-device speech model chooser (Android).
+  ///
+  /// In en, this message translates to:
+  /// **'Each model covers different languages. Only the one you use is downloaded.'**
+  String get onDeviceModelChoiceBody;
+
+  /// Title of the default choice in the speech model chooser: the app picks the model from the user's transcription language.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get onDeviceModelAuto;
+
+  /// Settings row value when the speech model is chosen automatically. {model} is a product name such as 'Parakeet v3' (never translated).
+  ///
+  /// In en, this message translates to:
+  /// **'Auto ({model})'**
+  String onDeviceModelAutoValue(String model);
+
+  /// Description under 'Auto' in the speech model chooser. {model} is a product name such as 'Parakeet v3' (never translated).
+  ///
+  /// In en, this message translates to:
+  /// **'Picks the model for your transcription language. Yours uses {model}.'**
+  String onDeviceModelAutoBody(String model);
+
+  /// Languages covered by the Parakeet v3 speech model, shown on its card in the speech model chooser.
+  ///
+  /// In en, this message translates to:
+  /// **'25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.'**
+  String get onDeviceModelParakeetBody;
+
+  /// Languages covered by the SenseVoice speech model, shown on its card in the speech model chooser.
+  ///
+  /// In en, this message translates to:
+  /// **'Chinese, Cantonese, Japanese, Korean and English.'**
+  String get onDeviceModelSenseVoiceBody;
+
+  /// Description of the Whisper small speech model card in the speech model chooser: broad language coverage, the fallback model.
+  ///
+  /// In en, this message translates to:
+  /// **'Almost 100 languages. Use it when the others don\'t cover yours.'**
+  String get onDeviceModelWhisperSmallBody;
+
+  /// Description of the Whisper base speech model card in the speech model chooser: the smallest model.
+  ///
+  /// In en, this message translates to:
+  /// **'Almost 100 languages. Smaller and faster, but less accurate.'**
+  String get onDeviceModelWhisperBaseBody;
+
+  /// Notice in the speech model chooser and setup on phones with too little memory for the large models. 'Whisper base' is a product name (never translated).
+  ///
+  /// In en, this message translates to:
+  /// **'This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.'**
+  String get onDeviceModelLowMemory;
+
+  /// Title of the confirmation dialog shown when picking a different on-device speech model while one is installed.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch speech model?'**
+  String get onDeviceModelSwitchTitle;
+
+  /// Body of the switch-model confirmation dialog. {model} is a product name such as 'Whisper small'; {size} is a size like '375 MB'.
+  ///
+  /// In en, this message translates to:
+  /// **'The current model will be deleted from this phone, and {model} ({size}) will download.'**
+  String onDeviceModelSwitchMessage(String model, String size);
+
+  /// Confirm button of the switch-model dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch'**
+  String get onDeviceModelSwitch;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

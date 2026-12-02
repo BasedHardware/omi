@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "בעוד {days} ימים",
     "paywallTrialEndsBody": "הניסיון מסתיים. תחויב אלא אם תבטל.",
     "paywallTrialFeatureModels": "מודלי ה-AI העדכניים ביותר",
+    "paywallTrialProofLabel": "מה אנשים אומרים",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "חיוב חודשי",
     "paywallTrialBilledYearly": "חיוב שנתי",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "יעובד בחינם לאחר חידוש הדקות שלך ב-{date}",
     "heldProcessesFreeAfter": "יעובד בחינם אחרי {date}",
     "heldConversationBody": "יעובד בחינם לאחר חידוש הדקות שלך ב-{date}. אפשר לעבד עכשיו עם דקות החודש או לשדרג.",
-    "onTheWayCloudHeldSubtitle": "יעובד בחינם אחרי {date}, או שדרג כדי לעבד אותו עכשיו"
+    "onTheWayCloudHeldSubtitle": "יעובד בחינם אחרי {date}, או שדרג כדי לעבד אותו עכשיו",
+    "onDeviceChargingOnly": "להוריד רק בזמן טעינה",
+    "onDeviceModelChoice": "מודל",
+    "onDeviceModelChoiceBody": "כל מודל תומך בשפות שונות. רק המודל שבשימוש יורד למכשיר.",
+    "onDeviceModelAuto": "אוטומטי",
+    "onDeviceModelAutoValue": "אוטומטי ({model})",
+    "onDeviceModelAutoBody": "בחירת המודל נעשית לפי שפת התמלול שלך. המודל שלך הוא {model}.",
+    "onDeviceModelParakeetBody": "25 שפות אירופיות, בהן אנגלית, ספרדית, צרפתית, גרמנית, איטלקית, פורטוגזית, פולנית, הולנדית, רוסית ואוקראינית.",
+    "onDeviceModelSenseVoiceBody": "סינית, קנטונזית, יפנית, קוריאנית ואנגלית.",
+    "onDeviceModelWhisperSmallBody": "כמעט 100 שפות. כדאי להשתמש בו אם המודלים האחרים לא תומכים בשפה שלך.",
+    "onDeviceModelWhisperBaseBody": "כמעט 100 שפות. קטן ומהיר יותר, אך פחות מדויק.",
+    "onDeviceModelLowMemory": "במכשיר הזה יש פחות מ־6 GB זיכרון, לכן הוא משתמש ב־Whisper base במקום במודלים הגדולים יותר.",
+    "onDeviceModelSwitchTitle": "להחליף מודל דיבור?",
+    "onDeviceModelSwitchMessage": "המודל הנוכחי יימחק מהמכשיר הזה, ו־{model} ({size}) יורד למכשיר.",
+    "onDeviceModelSwitch": "החלפה"
 }

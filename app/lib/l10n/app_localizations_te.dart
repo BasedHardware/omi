@@ -13309,6 +13309,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get paywallTrialFeatureModels => 'తాజా AI మోడల్స్';
 
   @override
+  String get paywallTrialProofLabel => 'ప్రజలు ఏమంటున్నారు';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16545,4 +16548,55 @@ class AppLocalizationsTe extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return '$date తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది లేదా ఇప్పుడే ప్రాసెస్ చేయడానికి అప్‌గ్రేడ్ చేయండి';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'చార్జింగ్‌లో ఉన్నప్పుడే డౌన్‌లోడ్ చేయండి';
+
+  @override
+  String get onDeviceModelChoice => 'మోడల్';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'ప్రతి మోడల్ వేర్వేరు భాషలకు మద్దతు ఇస్తుంది. మీరు ఉపయోగించేది మాత్రమే డౌన్‌లోడ్ అవుతుంది.';
+
+  @override
+  String get onDeviceModelAuto => 'ఆటోమేటిక్';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'ఆటో ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'మీ ట్రాన్స్‌క్రిప్షన్ భాషకు సరిపోయే మోడల్‌ను ఎంచుకుంటుంది. మీది $modelని ఉపయోగిస్తుంది.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      'ఇంగ్లీష్, స్పానిష్, ఫ్రెంచ్, జర్మన్, ఇటాలియన్, పోర్చుగీస్, పోలిష్, డచ్, రష్యన్, ఉక్రేనియన్ సహా 25 యూరోపియన్ భాషలు.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'చైనీస్, కాంటోనీస్, జపనీస్, కొరియన్ మరియు ఇంగ్లీష్.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'దాదాపు 100 భాషలు. మిగతా మోడళ్లలో మీ భాష లేకపోతే దీన్ని ఉపయోగించండి.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'దాదాపు 100 భాషలు. పరిమాణం తక్కువ, వేగం ఎక్కువ, కానీ ఖచ్చితత్వం తక్కువ.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'ఈ ఫోన్‌లో 6 GB కంటే తక్కువ మెమరీ ఉంది, కాబట్టి పెద్ద మోడళ్లకు బదులుగా Whisper base ఉపయోగిస్తుంది.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'స్పీచ్ మోడల్‌ను మార్చాలా?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'ప్రస్తుత మోడల్ ఈ ఫోన్ నుంచి తొలగించబడుతుంది, ఆపై $model ($size) డౌన్‌లోడ్ అవుతుంది.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'మార్చు';
 }

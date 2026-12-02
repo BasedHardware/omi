@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Po {days} dienų",
     "paywallTrialEndsBody": "Bandomasis laikotarpis baigiasi. Būsite apmokestinti, nebent atšauksite.",
     "paywallTrialFeatureModels": "Naujausi AI modeliai",
+    "paywallTrialProofLabel": "Ką sako žmonės",
     "paywallTrialFeatureAsk": "Neribotas Ask Omi",
     "paywallTrialBilledMonthly": "Apmokestinama kas mėnesį",
     "paywallTrialBilledYearly": "Apmokestinama kasmet",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Nemokamai apdorojama, kai {date} atnaujinamos jūsų minutės",
     "heldProcessesFreeAfter": "Nemokamai apdorojama po {date}",
     "heldConversationBody": "Nemokamai apdorojama, kai {date} atnaujinamos jūsų minutės. Apdorokite dabar naudodami šio mėnesio minutes arba atnaujinkite planą.",
-    "onTheWayCloudHeldSubtitle": "Nemokamai apdorojama po {date}, arba atnaujinkite planą ir apdorokite dabar"
+    "onTheWayCloudHeldSubtitle": "Nemokamai apdorojama po {date}, arba atnaujinkite planą ir apdorokite dabar",
+    "onDeviceChargingOnly": "Atsisiųsti tik kraunant",
+    "onDeviceModelChoice": "Modelis",
+    "onDeviceModelChoiceBody": "Kiekvienas modelis palaiko skirtingas kalbas. Atsisiunčiamas tik jūsų naudojamas modelis.",
+    "onDeviceModelAuto": "Automatinis",
+    "onDeviceModelAutoValue": "Automatinis ({model})",
+    "onDeviceModelAutoBody": "Parenka modelį pagal transkripcijos kalbą. Naudojate {model}.",
+    "onDeviceModelParakeetBody": "25 Europos kalbos, įskaitant anglų, ispanų, prancūzų, vokiečių, italų, portugalų, lenkų, olandų, rusų ir ukrainiečių.",
+    "onDeviceModelSenseVoiceBody": "Kinų, kantoniečių, japonų, korėjiečių ir anglų kalbos.",
+    "onDeviceModelWhisperSmallBody": "Beveik 100 kalbų. Naudokite šį modelį, jei kiti nepalaiko jūsų kalbos.",
+    "onDeviceModelWhisperBaseBody": "Beveik 100 kalbų. Mažesnis ir greitesnis, bet ne toks tikslus.",
+    "onDeviceModelLowMemory": "Šiame telefone yra mažiau nei 6 GB atminties, todėl vietoj didesnių modelių naudojamas Whisper base.",
+    "onDeviceModelSwitchTitle": "Perjungti kalbos modelį?",
+    "onDeviceModelSwitchMessage": "Dabartinis modelis bus ištrintas iš šio telefono, o {model} ({size}) bus atsisiųstas.",
+    "onDeviceModelSwitch": "Perjungti"
 }

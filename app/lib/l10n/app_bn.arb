@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "{days} দিনের মধ্যে",
     "paywallTrialEndsBody": "ট্রায়াল শেষ হবে। বাতিল না করলে আপনার থেকে চার্জ নেওয়া হবে।",
     "paywallTrialFeatureModels": "সর্বশেষ এআই মডেল",
+    "paywallTrialProofLabel": "লোকে কী বলছে",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "মাসিক বিল করা হয়",
     "paywallTrialBilledYearly": "বার্ষিক বিল করা হয়",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "{date}-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে",
     "heldProcessesFreeAfter": "{date}-এর পরে বিনামূল্যে প্রসেস হবে",
     "heldConversationBody": "{date}-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে। এই মাসের মিনিট ব্যবহার করে এখনই প্রসেস করুন, অথবা আপগ্রেড করুন।",
-    "onTheWayCloudHeldSubtitle": "{date}-এর পরে বিনামূল্যে প্রসেস হবে, অথবা এখনই প্রসেস করতে আপগ্রেড করুন"
+    "onTheWayCloudHeldSubtitle": "{date}-এর পরে বিনামূল্যে প্রসেস হবে, অথবা এখনই প্রসেস করতে আপগ্রেড করুন",
+    "onDeviceChargingOnly": "শুধু চার্জ দেওয়ার সময় ডাউনলোড করুন",
+    "onDeviceModelChoice": "মডেল",
+    "onDeviceModelChoiceBody": "প্রতিটি মডেল ভিন্ন ভিন্ন ভাষা সমর্থন করে। আপনি যে মডেলটি ব্যবহার করেন, শুধু সেটিই ডাউনলোড করা হবে।",
+    "onDeviceModelAuto": "স্বয়ংক্রিয়",
+    "onDeviceModelAutoValue": "স্বয়ংক্রিয় ({model})",
+    "onDeviceModelAutoBody": "আপনার ট্রান্সক্রিপশনের ভাষার জন্য মডেলটি বেছে নেয়। আপনার ক্ষেত্রে {model} ব্যবহৃত হয়।",
+    "onDeviceModelParakeetBody": "২৫টি ইউরোপীয় ভাষা, যার মধ্যে ইংরেজি, স্প্যানিশ, ফরাসি, জার্মান, ইতালীয়, পর্তুগিজ, পোলিশ, ডাচ, রুশ ও ইউক্রেনীয় রয়েছে।",
+    "onDeviceModelSenseVoiceBody": "চীনা, ক্যান্টনিজ, জাপানি, কোরিয়ান ও ইংরেজি।",
+    "onDeviceModelWhisperSmallBody": "প্রায় ১০০টি ভাষা। অন্য মডেলগুলো আপনার ভাষা সমর্থন না করলে এটি ব্যবহার করুন।",
+    "onDeviceModelWhisperBaseBody": "প্রায় ১০০টি ভাষা। আকারে ছোট ও দ্রুত, তবে কম নির্ভুল।",
+    "onDeviceModelLowMemory": "এই ফোনে ৬ GB-এর কম মেমরি আছে, তাই বড় মডেলগুলোর বদলে Whisper base ব্যবহার করা হয়।",
+    "onDeviceModelSwitchTitle": "কথা শনাক্তকরণের মডেল বদলাবেন?",
+    "onDeviceModelSwitchMessage": "বর্তমান মডেলটি এই ফোন থেকে মুছে যাবে এবং {model} ({size}) ডাউনলোড হবে।",
+    "onDeviceModelSwitch": "বদলান"
 }

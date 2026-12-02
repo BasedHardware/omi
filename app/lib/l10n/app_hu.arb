@@ -4183,6 +4183,7 @@
     "paywallTrialInDaysTitle": "{days} nap múlva",
     "paywallTrialEndsBody": "A próbaidőszak lejár. Terhelésre kerül a számlád, hacsak nem mondod le.",
     "paywallTrialFeatureModels": "A legújabb AI modellek",
+    "paywallTrialProofLabel": "Mit mondanak mások",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Havi számlázás",
     "paywallTrialBilledYearly": "Éves számlázás",
@@ -5064,5 +5065,19 @@
     "cloudHeldAudioStatus": "A perceid megújulása után, {date} dátumától ingyen dolgozzuk fel",
     "heldProcessesFreeAfter": "{date} után ingyen dolgozzuk fel",
     "heldConversationBody": "A perceid megújulása után, {date} dátumától ingyen dolgozzuk fel. Feldolgozhatod most e havi percekkel, vagy magasabb csomagra válthatsz.",
-    "onTheWayCloudHeldSubtitle": "{date} után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz"
+    "onTheWayCloudHeldSubtitle": "{date} után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz",
+    "onDeviceChargingOnly": "Letöltés csak töltés közben",
+    "onDeviceModelChoice": "Modell",
+    "onDeviceModelChoiceBody": "A modellek különböző nyelveket támogatnak. Csak a használt modell töltődik le.",
+    "onDeviceModelAuto": "Automatikus",
+    "onDeviceModelAutoValue": "Automatikus ({model})",
+    "onDeviceModelAutoBody": "A modellt a leiratozás nyelve alapján választja ki. Nálad a {model} modell van használatban.",
+    "onDeviceModelParakeetBody": "25 európai nyelv, köztük az angol, a spanyol, a francia, a német, az olasz, a portugál, a lengyel, a holland, az orosz és az ukrán.",
+    "onDeviceModelSenseVoiceBody": "Kínai, kantoni, japán, koreai és angol.",
+    "onDeviceModelWhisperSmallBody": "Közel 100 nyelv. Akkor használd, ha a többi modell nem támogatja a nyelvedet.",
+    "onDeviceModelWhisperBaseBody": "Közel 100 nyelv. Kisebb és gyorsabb, de kevésbé pontos.",
+    "onDeviceModelLowMemory": "Ezen a telefonon kevesebb mint 6 GB memória van, ezért a nagyobb modellek helyett a Whisper base modellt használja.",
+    "onDeviceModelSwitchTitle": "Beszédmodell váltása?",
+    "onDeviceModelSwitchMessage": "A jelenlegi modell törlődik erről a telefonról, és letöltődik a(z) {model} ({size}) modell.",
+    "onDeviceModelSwitch": "Váltás"
 }

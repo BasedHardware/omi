@@ -4122,6 +4122,7 @@
     "paywallTrialInDaysTitle": "{days} gün içinde",
     "paywallTrialEndsBody": "Deneme süresi sona erer. İptal etmezseniz ücretlendirilirsiniz.",
     "paywallTrialFeatureModels": "En yeni yapay zeka modelleri",
+    "paywallTrialProofLabel": "İnsanlar ne diyor",
     "paywallTrialFeatureAsk": "Sınırsız Ask Omi",
     "paywallTrialBilledMonthly": "Aylık faturalandırılır",
     "paywallTrialBilledYearly": "Yıllık faturalandırılır",
@@ -5003,5 +5004,19 @@
     "cloudHeldAudioStatus": "Dakikalarınız {date} tarihinde yenilendikten sonra ücretsiz işlenir",
     "heldProcessesFreeAfter": "{date} sonrasında ücretsiz işlenir",
     "heldConversationBody": "Dakikalarınız {date} tarihinde yenilendikten sonra ücretsiz işlenir. Şimdi işlemek için bu ayın dakikalarını kullanın veya planınızı yükseltin.",
-    "onTheWayCloudHeldSubtitle": "{date} sonrasında ücretsiz işlenir veya şimdi işlemek için planınızı yükseltin"
+    "onTheWayCloudHeldSubtitle": "{date} sonrasında ücretsiz işlenir veya şimdi işlemek için planınızı yükseltin",
+    "onDeviceChargingOnly": "Yalnızca şarj olurken indir",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Her model farklı dilleri destekler. Yalnızca kullandığınız model indirilir.",
+    "onDeviceModelAuto": "Otomatik",
+    "onDeviceModelAutoValue": "Otomatik ({model})",
+    "onDeviceModelAutoBody": "Transkripsiyon dilinize uygun modeli seçer. Siz {model} kullanıyorsunuz.",
+    "onDeviceModelParakeetBody": "İngilizce, İspanyolca, Fransızca, Almanca, İtalyanca, Portekizce, Lehçe, Felemenkçe, Rusça ve Ukraynaca dahil 25 Avrupa dili.",
+    "onDeviceModelSenseVoiceBody": "Çince, Kantonca, Japonca, Korece ve İngilizce.",
+    "onDeviceModelWhisperSmallBody": "Neredeyse 100 dil. Diğer modeller dilinizi desteklemiyorsa bunu kullanın.",
+    "onDeviceModelWhisperBaseBody": "Neredeyse 100 dil. Daha küçük ve hızlıdır, ancak doğruluğu daha düşüktür.",
+    "onDeviceModelLowMemory": "Bu telefonda 6 GB'tan az bellek var, bu nedenle büyük modeller yerine Whisper base kullanılıyor.",
+    "onDeviceModelSwitchTitle": "Konuşma modeli değiştirilsin mi?",
+    "onDeviceModelSwitchMessage": "Mevcut model bu telefondan silinecek ve {model} ({size}) indirilecek.",
+    "onDeviceModelSwitch": "Değiştir"
 }

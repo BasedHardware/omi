@@ -13256,6 +13256,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De nyeste AI-modellene';
 
   @override
+  String get paywallTrialProofLabel => 'Dette sier folk';
+
+  @override
   String get paywallTrialFeatureAsk => 'Ubegrenset Ask Omi';
 
   @override
@@ -16485,4 +16488,55 @@ class AppLocalizationsNo extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Behandles gratis etter $date, eller oppgrader for å behandle det nå';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Last ned bare mens telefonen lader';
+
+  @override
+  String get onDeviceModelChoice => 'Modell';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Hver modell støtter ulike språk. Bare modellen du bruker, lastes ned.';
+
+  @override
+  String get onDeviceModelAuto => 'Auto';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Auto ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Velger modell for transkripsjonsspråket ditt. Du bruker $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 europeiske språk, blant annet engelsk, spansk, fransk, tysk, italiensk, portugisisk, polsk, nederlandsk, russisk og ukrainsk.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kinesisk, kantonesisk, japansk, koreansk og engelsk.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Nesten 100 språk. Bruk denne når de andre modellene ikke støtter språket ditt.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Nesten 100 språk. Mindre og raskere, men mindre nøyaktig.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Denne telefonen har mindre enn 6 GB minne, så den bruker Whisper base i stedet for de større modellene.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Bytte talmodell?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Den nåværende modellen slettes fra denne telefonen, og $model ($size) lastes ned.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Bytt';
 }
