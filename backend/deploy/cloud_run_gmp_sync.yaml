@@ -97,7 +97,8 @@ spec:
         # backend-integration at 4,661 and backend-sync-backfill at 2,713, against the 15000 ceiling below.
         # Keep first-summary and done clocks, experiment arms, wait outcomes and settled-group gap histograms.
         # SCA-6168: keep native Finish latency buckets/count/sum and settlement coverage
-        # for the runbook readback in both production scrape profiles.
+        # for runbook readback. At most 120 series per instance: 2 lanes × 3 priorities ×
+        # 19 histogram series for the transcript outcome, plus 6 settlement outcomes.
         - action: keep
           sourceLabels:
             - __name__
