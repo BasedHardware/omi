@@ -1577,3 +1577,66 @@ def test_a_split_line_replanned_under_a_new_id_is_not_appended_again():
         'we should ship the speaker',
         'fix on friday morning',
     ]
+
+
+def test_late_sync_speech_between_a_finished_cards_concurrent_lines_stays_one_card():
+    # Production 2026-12-01: an older talk synced from one phone landed after a finished card from another phone,
+    # recorded at the same time, had spent its one late rewrite. The late file's turns alternate with that card's
+    # turns. Each of the card's lines used to close the late run, so every late turn became a card of its own
+    # (11 cards of about 10 s). A line of another recording is concurrent speech, not a boundary of the late file.
+    live_segments = [{'id': f'l{i}', 'text': 'live turn', 'start': 20 * i, 'end': 20 * i + 10} for i in range(12)]
+    sync_segments = [{'id': f's{i}', 'text': 'late turn', 'start': 20 * i + 10, 'end': 20 * i + 20} for i in range(11)]
+    live = recording('live', segments=live_segments)
+    sync = recording('sync', segments=sync_segments)
+    groups = outline.stretches([live, sync], NOW + timedelta(hours=1))
+    card = {
+        'id': 'card',
+        'status': 'completed',
+        'v3_derived': True,
+        'v3_recording_ids': ['live'],
+        'v3_rewrites': 1,
+        'started_at': NOW,
+        'finished_at': NOW + timedelta(seconds=230),
+        'transcript_segments': deepcopy(live_segments),
+    }
+    recordings = {
+        'live': {'claims': [{'conversation_id': 'card', 'start': NOW, 'end': NOW + timedelta(seconds=230)}]},
+        'sync': {'claims': []},
+    }
+    kept = planner.preserve_finished_windows(
+        planner.windows(groups, [[entry()] for _ in groups]), {'card': card}, recordings
+    )
+    late = [w for w in kept if not w.get('existing_id')]
+    assert [w.get('existing_id') for w in kept if w.get('existing_id')] == ['card']
+    assert len(late) == 1
+    assert [line['segment']['id'] for line in late[0]['lines']] == [f's{i}' for i in range(11)]
+
+
+def test_a_finished_cards_line_on_the_same_recording_still_splits_late_speech():
+    # Late turns on either side of a finished card's own audio on that recording stay apart: the card's claim sits
+    # between them.
+    segments = [{'id': f'x{i}', 'text': 'turn', 'start': 20 * i, 'end': 20 * i + 10} for i in range(3)]
+    groups = outline.stretches([recording(segments=segments)], NOW + timedelta(hours=1))
+    card = {
+        'id': 'card',
+        'status': 'completed',
+        'v3_recording_ids': ['r'],
+        'started_at': NOW + timedelta(seconds=20),
+        'finished_at': NOW + timedelta(seconds=30),
+        'transcript_segments': [{'id': 'x1', 'text': 'turn', 'start': 0.0, 'end': 10.0}],
+    }
+    recordings = {
+        'r': {
+            'claims': [
+                {'conversation_id': 'card', 'start': NOW + timedelta(seconds=20), 'end': NOW + timedelta(seconds=30)}
+            ]
+        }
+    }
+    kept = planner.preserve_finished_windows(
+        planner.windows(groups, [[entry()] for _ in groups]), {'card': card}, recordings
+    )
+    assert [(w.get('existing_id'), [line['segment']['id'] for line in w['lines']]) for w in kept] == [
+        (None, ['x0']),
+        ('card', ['x1']),
+        (None, ['x2']),
+    ]

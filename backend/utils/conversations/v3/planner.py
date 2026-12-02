@@ -1253,7 +1253,27 @@ def preserve_finished_windows(
     fresh_metadata = {'_published': published, '_published_ids': published_ids}
     absorb = absorb_late and absorb_late_speech_enabled()
     for window in planned:
-        gaps = []
+        # ``gap_recordings``: the recordings of the open late run; ``crossed``: the recordings of protected lines
+        # skipped while it was open.
+        gaps, gap_recordings, crossed = [], set(), set()
+        together = window.get('_keep_unmatched_together')
+
+        def flush():
+            nonlocal gaps
+            fresh.append(
+                {
+                    **window,
+                    **fresh_metadata,
+                    'lines': gaps,
+                    'manual_end': False,
+                    'native_manual_end': False,
+                    'finished': True,
+                }
+            )
+            gaps = []
+            gap_recordings.clear()
+            crossed.clear()
+
         partition = window.get('_stretch_partition')
         owners = []
         for line in window['lines']:
@@ -1271,19 +1291,15 @@ def preserve_finished_windows(
                 spans = published.get(line['conversation_id'], {}).get('claims', ())
                 if owner or any(a < line['end'] and line['start'] < b for a, b in spans):
                     published_partitions.add(partition)
+            rid = line['conversation_id']
             if owner:
-                if gaps and not window.get('_keep_unmatched_together'):
-                    fresh.append(
-                        {
-                            **window,
-                            **fresh_metadata,
-                            'lines': gaps,
-                            'manual_end': False,
-                            'native_manual_end': False,
-                            'finished': True,
-                        }
-                    )
-                    gaps = []
+                # A protected line of a recording the late run holds ends it. Another recording's line is concurrent
+                # speech: closing the run there shredded a late file into one card per turn.
+                if gaps and not together:
+                    if rid in gap_recordings:
+                        flush()
+                    else:
+                        crossed.add(rid)
                 target = retained.setdefault(
                     owner['id'],
                     {
@@ -1314,7 +1330,12 @@ def preserve_finished_windows(
                         target['_native_manual_tail'] = line
                         target['native_manual_end'] = True
             else:
+                # Unowned speech of a recording whose protected line the run crossed is past that card on its own
+                # recording (the live continuation): the late run ends before it and never stretches across the card.
+                if gaps and not together and rid in crossed:
+                    flush()
                 gaps.append(line)
+                gap_recordings.add(rid)
         if gaps:
             # Only a fragment reaching the original window's final line can stay open.
             reaches_end = gaps[-1] is window['lines'][-1]
