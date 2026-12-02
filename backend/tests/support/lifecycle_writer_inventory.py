@@ -1,6 +1,10 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # Redis End receipt outcomes are independent of conversation and job status.
+    'utils/conversations/end_checkpoint_receipt.py': [
+        ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
+    ],
     # An End answered while its conversation is still open projects processing into the HTTP response
     # only (flag end_open_conversation). Nothing is stored.
     'utils/conversations/v3/end_answer.py': [
@@ -302,6 +306,47 @@ FIELD_SITES = {
                 'transcript_segments',
                 'v3_derived',
                 'v3_recording_ids',
+            ),
+        ),
+    ],
+    # An ended conversation planned from its End's live words (end_open_conversation): the same row
+    # planner.build makes for a finished window, with no transcript; the builder's commit writes it.
+    'utils/conversations/v3/end_record.py': [
+        (
+            'rows',
+            'status',
+            "'processing'",
+            (
+                '_v3_claims',
+                'audio_files',
+                'created_at',
+                'data_protection_level',
+                'discarded',
+                'finished_at',
+                'geolocation',
+                'home_hidden',
+                'home_hidden_reason',
+                'id',
+                'is_locked',
+                'kind',
+                'language',
+                'manual_end',
+                'outline_kind',
+                'private_cloud_sync_enabled',
+                'recording_pieces',
+                'source',
+                'started_at',
+                'status',
+                'structured',
+                'sync_content_revision',
+                'tile_state',
+                'title_locked',
+                'transcript_segments',
+                'uses_custom_stt',
+                'v3_derived',
+                'v3_process_pending',
+                'v3_recording_ids',
+                'v3_rewrites',
             ),
         ),
     ],
@@ -3245,6 +3290,8 @@ FIELD_SITES = {
             "first.get('state') if first else None",
             ('segment_ids', 'state', 'waited'),
         ),
+        # Gone-head skip (rule commit_wake): the same read-only note, marked ``gone`` when the wait was skipped.
+        ('_fresh_pick', 'state', "rows[0].get('state')", ('gone', 'segment_ids', 'state', 'waited')),
         ('_fresh_pick', 'state', "rows[0].get('state')", ('segment_ids', 'state', 'waited')),
     ],
     'utils/batch_pipeline/provider_stt.py': [

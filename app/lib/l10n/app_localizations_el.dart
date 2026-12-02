@@ -15799,17 +15799,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get storageNotUploadedTitle => 'Δεν έχει μεταφορτωθεί ακόμη';
 
   @override
-  String get storageOnThisPhone => 'Σε αυτό το τηλέφωνο';
-
-  @override
-  String get storageOnYourOmi => 'Στο Omi σας';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Σε αυτό το τηλέφωνο $phone · Στο Omi σας $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Με τη διαγραφή, ο ήχος χάνεται οριστικά.';
 
   @override
@@ -15823,11 +15812,6 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Αφαιρεί το αντίγραφο του ήχου που έχει ήδη απομαγνητοφωνηθεί από αυτό το τηλέφωνο. Οι συνομιλίες σας παραμένουν.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Διαγραφή $duration ήχου;';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16257,10 +16241,150 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Χρησιμοποιείτε άλλη συσκευή; Δείτε όλες τις υποστηριζόμενες συσκευές';
 
   @override
+  String get connectAgentChatApps => 'Εφαρμογές συνομιλίας';
+
+  @override
+  String get connectClaudeTitle => 'Σύνδεση Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Θα χρειαστεί περίπου ένα λεπτό. Προσθέστε το Omi στο Claude μία φορά και θα λειτουργεί στο κινητό και στον υπολογιστή σας.';
+
+  @override
+  String get connectClaudeStepCopy => 'Αντιγράφουμε τον σύνδεσμο διακομιστή του Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Ο σύνδεσμος θα βρίσκεται στο πρόχειρο όταν ανοίξει το Claude.';
+
+  @override
+  String get connectClaudeStepAdd => 'Επικολλήστε τον σε έναν προσαρμοσμένο κονέκτορα';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Το Claude ανοίγει τη φόρμα «Προσθήκη προσαρμοσμένου κονέκτορα». Ονομάστε τον Omi και επικολλήστε τον σύνδεσμο.';
+
+  @override
+  String get connectClaudeStepApprove => 'Πατήστε «Προσθήκη» και μετά «Σύνδεση» και συνδεθείτε στο Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Χρησιμοποιήστε τον ίδιο λογαριασμό που χρησιμοποιείτε εδώ και επιστρέψτε. Θα ελέγξουμε αυτόματα τη σύνδεση.';
+
+  @override
+  String get connectClaudeOpen => 'Αντιγραφή συνδέσμου και άνοιγμα Claude';
+
+  @override
+  String get disconnectClaude => 'Αποσύνδεση Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Αποσύνδεση του Claude;';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'Το Claude δεν θα μπορεί πλέον να διαβάζει τις αναμνήσεις, τις συνομιλίες ή τις εργασίες σας στο Omi.';
+
+  @override
+  String get connectAiPromptTitle => 'Συνδέστε το Omi με την AI που ήδη χρησιμοποιείτε';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Συνδεθείτε μία φορά και μετά ρωτήστε για τις συνομιλίες, τις αναμνήσεις και τις εργασίες σας.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Με ένα πάτημα';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Περίπου ένα λεπτό';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Δεν χρησιμοποιώ εργαλεία AI';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Αν το Claude ζητήσει OAuth Client ID, εισαγάγετε $clientId και αφήστε το client secret κενό.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Μπορείτε να συνδεθείτε ανά πάσα στιγμή από τις Ρυθμίσεις › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor και άλλα';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'Συνδέστε το ChatGPT, το Claude ή τους πράκτορές σας ανά πάσα στιγμή από τις Ρυθμίσεις.';
+
+  @override
+  String get recapNotifyTitle => 'Η ημερήσια ανακεφαλαίωσή σας είναι έτοιμη';
+
+  @override
+  String get recapNotifyBody =>
+      'Το Omi συνοψίζει την ημέρα σας: τα σημαντικότερα στιγμιότυπα, τις αποφάσεις και τις εργασίες. Ενεργοποιήστε τις ειδοποιήσεις για να λαμβάνετε κάθε σύνοψη μόλις είναι έτοιμη.';
+
+  @override
+  String get recapNotifyAllow => 'Ενεργοποίηση ειδοποιήσεων';
+
+  @override
   String get livePreviewLiveTextReason => 'Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε.';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Αν ξεκινήσετε σήμερα, πρώτη χρέωση περίπου $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Διαγραφή από αυτό το τηλέφωνο';
+
+  @override
+  String get storageDeleteFromOmi => 'Διαγραφή από το Omi σας';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Διαγραφή $duration από αυτό το τηλέφωνο;';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Διαγραφή $duration από το Omi σας;';
+  }
+
+  @override
+  String get pairingYourDevices => 'Οι συσκευές σας';
+
+  @override
+  String get pairingYourDevicesHint => 'Πατήστε τη συσκευή που θέλετε να συνδέσετε.';
+
+  @override
+  String get pairingDeviceNearby => 'Κοντά';
+
+  @override
+  String get pairingDeviceNotNearby => 'Δεν είναι κοντά';
+
+  @override
+  String get pairingDeviceChecking => 'Έλεγχος…';
+
+  @override
+  String get pairingDeviceCurrent => 'Τρέχουσα συσκευή';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Δεν ήταν δυνατή η σύνδεση';
+
+  @override
+  String get pairingDeviceOptions => 'Επιλογές συσκευής';
+
+  @override
+  String get pairingRemoveDevice => 'Αφαίρεση από το Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Δεν ήταν δυνατή η αφαίρεση αυτής της συσκευής. Δοκιμάστε ξανά ή αφαιρέστε την από τις Ρυθμίσεις > Omi > Αξεσουάρ.';
+
+  @override
+  String get pairingPairNewDevice => 'Σύζευξη νέας συσκευής';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε την, κρατήστε την κοντά στο τηλέφωνό σας και, στη συνέχεια, συζεύξτε την ως νέα συσκευή.';
 }

@@ -424,7 +424,15 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
     builders = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
+        if isinstance(node, ast.Call)
+        and (
+            getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
+            or (
+                getattr(node.func, 'id', None) == 'call_from_segments_enrichment'
+                and node.args
+                and getattr(node.args[0], 'id', None) == 'build_conversation_prompt_prefix'
+            )
+        )
     ]
     prompt_arguments = [keyword.value for call in builders for keyword in call.keywords if keyword.arg == 'transcript']
     assert any(
@@ -443,6 +451,10 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
         'models/conversation.py',
         'routers/conversations.py',
         'utils/conversations/process_conversation.py',
+        # end_open_conversation's record: counts the words and reads their times to write the ended
+        # conversation's row; the words themselves go nowhere from there
+        # (tests/unit/test_reliability_experiment_end_record.py).
+        'utils/conversations/v3/end_record.py',
         'utils/conversations/v3/end_title.py',
         'utils/conversations/v3/live_tail.py',
         'utils/conversations/v3/manual_cuts.py',

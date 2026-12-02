@@ -261,9 +261,12 @@ void main() {
   }
 
   WalSyncs walSyncsWith(_FakeLocalSync local, _FakeStorageDevice card, List<Wal> wals) {
-    final syncs = WalSyncs(_Listener());
+    final syncs = WalSyncs(_Listener())
+      ..setDevice(
+        BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40),
+        firmwareVersion: '3.0.18',
+      );
     syncs.storage
-      ..testDevice = BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40)
       ..testConnection = card
       ..testWals = wals
       ..setLocalSync(local);
@@ -649,6 +652,7 @@ void main() {
 
     expect(local.added, hasLength(1), reason: 'A-side audio persists independently of the device switch');
     expect(card.deletes, isEmpty, reason: 'the source connection must not delete after a device switch');
+    expect(await sync.getMissingWals(), isEmpty, reason: 'the previous attachment no longer owns the inventory');
     await card.controller.close();
     await sync.stop();
   });

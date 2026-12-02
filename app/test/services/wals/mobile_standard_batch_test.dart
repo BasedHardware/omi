@@ -263,6 +263,18 @@ void main() {
     expect(published.last.totalFrames, 1);
   });
 
+  test('a sealed prefix still awaiting publication prevents a batch checkpoint wait', () async {
+    await enable();
+    bool append() => buffer.append([1], uid: uid, codec: BleAudioCodec.opus, now: clock, recordingSessionId: 'capture');
+    expect(append(), true);
+    buffer.seal();
+    clock = clock.add(const Duration(seconds: 1));
+    expect(append(), true);
+    expect(lane.sealForEnd(endId: 'end', recordingId: 'capture'), false);
+    await buffer.pending;
+    expect(published, hasLength(2));
+  });
+
   test('a 15-second cap seals four files where the default seals one, losing no frame', () async {
     buffer.maxFileSeconds = MobileBatchFileCapGate.shortFileSeconds;
     await enable();
@@ -330,7 +342,7 @@ void main() {
 
   test('speech is reported with its capture time, and the two-second seal does not un-report it', () async {
     final heard = <(String?, DateTime)>[];
-    lane.onSpeech = (recording, at) => heard.add((recording, at));
+    lane.onSpeech = (recording, at, _) => heard.add((recording, at));
     lane.authorize(true);
     await lane.pendingInitialization;
     vad.value = 0.9;

@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
@@ -320,7 +321,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final String url;
     if (deviceName == 'Omi DevKit 2') {
       url = 'https://www.omi.me/pages/charging-devkit2';
-    } else if (deviceName == 'Omi') {
+    } else if (DeviceUtils.isDefaultOmiName(deviceName)) {
       url = 'https://www.omi.me/pages/charging-omi';
     } else {
       url = 'https://www.omi.me/pages/charging';
@@ -329,6 +330,43 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
+  }
+
+  /// Drops the link and stops reconnecting to it, but keeps the device set up and saved: for
+  /// someone moving between several devices. Undone by connecting again, so it asks nothing.
+  Future<void> _disconnectDevice(DeviceProvider provider) async {
+    final deviceId = provider.connectedDevice?.id ?? SharedPreferencesUtil().btDevice.id;
+    if (deviceId.isEmpty) return;
+    provider.markDisconnectIntentional(deviceId);
+    try {
+      await ServiceManager.instance().device.disconnectDevice(deviceId, userInitiated: true);
+    } catch (_) {} // omi-ux-allow: silent-catch -- reconnect is already disarmed; the page shows Disconnected
+    provider.setIsConnected(false);
+    provider.updateConnectingStatus(false);
+    if (!mounted) return;
+    OmiFeedback.info(context, context.l10n.disconnected);
+  }
+
+  /// The Connect page: every device set up for this app, nearby first, and Pair a New Device. Back
+  /// here, the (possibly different) device's info and its LED and mic controls are read again.
+  Future<void> _openConnect() async {
+    await routeToPage(context, ConnectDevicePage(onConnected: _leaveConnect));
+    if (!mounted) return;
+    final provider = context.read<DeviceProvider>();
+    if (!provider.isConnected) return;
+    setState(() {
+      _hasDimmingFeature = null;
+      _hasMicGainFeature = null;
+      _isDimRatioLoaded = false;
+      _isMicGainLoaded = false;
+    });
+    await provider.getDeviceInfo(forceRefresh: true);
+    if (!mounted) return;
+    await _loadDeviceFeatures();
+  }
+
+  void _leaveConnect() {
+    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
   // Forget and unpair. Neither can be undone, so both confirm every time (ux-contract §4).
@@ -592,6 +630,22 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final l10n = context.l10n;
     return OmiSettingsGroup(
       children: [
+        // Disconnect keeps the device for later; Forget removes it from the app.
+        if (provider.isConnected)
+          OmiSettingsRow(
+            key: const Key('disconnect_device_button'),
+            leading: const FaIcon(FontAwesomeIcons.plug),
+            title: l10n.disconnectDevice,
+            showChevron: false,
+            onTap: () => _disconnectDevice(provider),
+          )
+        else
+          OmiSettingsRow(
+            key: const Key('connect_device_button'),
+            leading: const FaIcon(FontAwesomeIcons.bluetooth),
+            title: l10n.connectDevice,
+            onTap: _openConnect,
+          ),
         OmiSettingsRow(
           key: const Key('forget_device_button'),
           leading: const FaIcon(FontAwesomeIcons.linkSlash),
