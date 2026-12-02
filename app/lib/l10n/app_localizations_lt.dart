@@ -16269,4 +16269,42 @@ class AppLocalizationsLt extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Ištrinti $duration iš savo Omi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Jūsų įrenginiai';
+
+  @override
+  String get pairingYourDevicesHint => 'Palieskite įrenginį, kurį norite prijungti.';
+
+  @override
+  String get pairingDeviceNearby => 'Netoliese';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ne netoliese';
+
+  @override
+  String get pairingDeviceChecking => 'Tikrinama…';
+
+  @override
+  String get pairingDeviceCurrent => 'Dabartinis įrenginys';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nepavyko prisijungti';
+
+  @override
+  String get pairingDeviceOptions => 'Įrenginio parinktys';
+
+  @override
+  String get pairingRemoveDevice => 'Pašalinti iš Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nepavyko pašalinti šio įrenginio. Bandykite dar kartą arba pašalinkite jį skiltyje Nustatymai > Omi > Priedai.';
+
+  @override
+  String get pairingPairNewDevice => 'Susieti naują įrenginį';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nerandate sąraše? Įjunkite įrenginį, laikykite jį šalia telefono ir susiekite kaip naują įrenginį.';
 }

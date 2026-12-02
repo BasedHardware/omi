@@ -4903,5 +4903,17 @@
     "storageDeleteFromPhone": "Xóa khỏi điện thoại này",
     "storageDeleteFromOmi": "Xóa khỏi Omi của bạn",
     "storageDeletePhoneTitle": "Xóa {duration} khỏi điện thoại này?",
-    "storageDeleteOmiTitle": "Xóa {duration} khỏi Omi của bạn?"
+    "storageDeleteOmiTitle": "Xóa {duration} khỏi Omi của bạn?",
+    "pairingYourDevices": "Thiết bị của bạn",
+    "pairingYourDevicesHint": "Chạm vào thiết bị bạn muốn kết nối.",
+    "pairingDeviceNearby": "Ở gần",
+    "pairingDeviceNotNearby": "Không ở gần",
+    "pairingDeviceChecking": "Đang kiểm tra…",
+    "pairingDeviceCurrent": "Thiết bị hiện tại",
+    "pairingDeviceCouldNotConnect": "Không thể kết nối",
+    "pairingDeviceOptions": "Tùy chọn thiết bị",
+    "pairingRemoveDevice": "Gỡ khỏi Omi",
+    "pairingRemoveDeviceFailed": "Không thể gỡ thiết bị này. Hãy thử lại hoặc gỡ thiết bị trong Cài đặt > Omi > Phụ kiện.",
+    "pairingPairNewDevice": "Ghép nối thiết bị mới",
+    "pairingNewDeviceHint": "Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới."
 }

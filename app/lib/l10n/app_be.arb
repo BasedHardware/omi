@@ -12409,5 +12409,17 @@
     "storageDeleteFromPhone": "Выдаліць з гэтага тэлефона",
     "storageDeleteFromOmi": "Выдаліць з вашага Omi",
     "storageDeletePhoneTitle": "Выдаліць {duration} з гэтага тэлефона?",
-    "storageDeleteOmiTitle": "Выдаліць {duration} з вашага Omi?"
+    "storageDeleteOmiTitle": "Выдаліць {duration} з вашага Omi?",
+    "pairingYourDevices": "Вашы прылады",
+    "pairingYourDevicesHint": "Націсніце на прыладу, якую хочаце падключыць.",
+    "pairingDeviceNearby": "Паблізу",
+    "pairingDeviceNotNearby": "Не паблізу",
+    "pairingDeviceChecking": "Праверка…",
+    "pairingDeviceCurrent": "Бягучая прылада",
+    "pairingDeviceCouldNotConnect": "Не ўдалося падключыцца",
+    "pairingDeviceOptions": "Параметры прылады",
+    "pairingRemoveDevice": "Выдаліць з Omi",
+    "pairingRemoveDeviceFailed": "Не ўдалося выдаліць гэту прыладу. Паспрабуйце яшчэ раз або выдаліце яе ў Параметрах > Omi > Аксесуары.",
+    "pairingPairNewDevice": "Спалучыць новую прыладу",
+    "pairingNewDeviceHint": "Не бачыце ў спісе? Уключыце яе, паднясіце бліжэй да тэлефона, а потым спалучыце як новую прыладу."
 }

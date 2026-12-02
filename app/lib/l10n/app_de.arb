@@ -4903,5 +4903,17 @@
     "storageDeleteFromPhone": "Von diesem Telefon löschen",
     "storageDeleteFromOmi": "Von Ihrem Omi-Gerät löschen",
     "storageDeletePhoneTitle": "{duration} von diesem Telefon löschen?",
-    "storageDeleteOmiTitle": "{duration} von Ihrem Omi-Gerät löschen?"
+    "storageDeleteOmiTitle": "{duration} von Ihrem Omi-Gerät löschen?",
+    "pairingYourDevices": "Deine Geräte",
+    "pairingYourDevicesHint": "Tippe auf das Gerät, das du verbinden möchtest.",
+    "pairingDeviceNearby": "In der Nähe",
+    "pairingDeviceNotNearby": "Nicht in der Nähe",
+    "pairingDeviceChecking": "Wird überprüft…",
+    "pairingDeviceCurrent": "Aktuelles Gerät",
+    "pairingDeviceCouldNotConnect": "Verbindung fehlgeschlagen",
+    "pairingDeviceOptions": "Geräteoptionen",
+    "pairingRemoveDevice": "Aus Omi entfernen",
+    "pairingRemoveDeviceFailed": "Dieses Gerät konnte nicht entfernt werden. Versuche es erneut oder entferne es unter Einstellungen > Omi > Zubehör.",
+    "pairingPairNewDevice": "Neues Gerät koppeln",
+    "pairingNewDeviceHint": "Nicht aufgelistet? Schalte es ein, halte es in die Nähe deines Smartphones und kopple es dann als neues Gerät."
 }

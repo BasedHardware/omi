@@ -4903,5 +4903,17 @@
     "storageDeleteFromPhone": "Изтриване от този телефон",
     "storageDeleteFromOmi": "Изтриване от вашия Omi",
     "storageDeletePhoneTitle": "Изтриване на {duration} от този телефон?",
-    "storageDeleteOmiTitle": "Изтриване на {duration} от вашия Omi?"
+    "storageDeleteOmiTitle": "Изтриване на {duration} от вашия Omi?",
+    "pairingYourDevices": "Вашите устройства",
+    "pairingYourDevicesHint": "Докоснете устройството, което искате да свържете.",
+    "pairingDeviceNearby": "Наблизо",
+    "pairingDeviceNotNearby": "Не е наблизо",
+    "pairingDeviceChecking": "Проверка…",
+    "pairingDeviceCurrent": "Текущо устройство",
+    "pairingDeviceCouldNotConnect": "Неуспешно свързване",
+    "pairingDeviceOptions": "Опции на устройството",
+    "pairingRemoveDevice": "Премахни от Omi",
+    "pairingRemoveDeviceFailed": "Устройството не можа да бъде премахнато. Опитайте отново или го премахнете от Настройки > Omi > Аксесоари.",
+    "pairingPairNewDevice": "Сдвоете ново устройство",
+    "pairingNewDeviceHint": "Не е в списъка? Включете го, дръжте го близо до телефона си и го сдвоете като ново устройство."
 }

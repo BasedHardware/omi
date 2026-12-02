@@ -12409,5 +12409,17 @@
     "storageDeleteFromPhone": "حذف از این گوشی",
     "storageDeleteFromOmi": "حذف از Omi شما",
     "storageDeletePhoneTitle": "حذف {duration} از این گوشی؟",
-    "storageDeleteOmiTitle": "حذف {duration} از Omi شما؟"
+    "storageDeleteOmiTitle": "حذف {duration} از Omi شما؟",
+    "pairingYourDevices": "دستگاه‌های شما",
+    "pairingYourDevicesHint": "روی دستگاهی که می‌خواهید وصل کنید بزنید.",
+    "pairingDeviceNearby": "نزدیک",
+    "pairingDeviceNotNearby": "نزدیک نیست",
+    "pairingDeviceChecking": "در حال بررسی…",
+    "pairingDeviceCurrent": "دستگاه فعلی",
+    "pairingDeviceCouldNotConnect": "اتصال برقرار نشد",
+    "pairingDeviceOptions": "گزینه‌های دستگاه",
+    "pairingRemoveDevice": "حذف از Omi",
+    "pairingRemoveDeviceFailed": "حذف این دستگاه ممکن نشد. دوباره تلاش کنید یا آن را از تنظیمات > Omi > لوازم جانبی حذف کنید.",
+    "pairingPairNewDevice": "جفت‌سازی دستگاه جدید",
+    "pairingNewDeviceHint": "در فهرست نیست؟ آن را روشن کنید، نزدیک تلفن نگه دارید و سپس به‌عنوان دستگاهی جدید جفت‌سازی کنید."
 }

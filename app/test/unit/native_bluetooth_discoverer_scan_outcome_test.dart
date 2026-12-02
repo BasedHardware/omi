@@ -1,14 +1,27 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
+import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 const _prefix = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('classifies short-ID and renamed pendants by the audio service UUID', () {
+    for (final name in ['Omi', 'Omi BEEF', 'My Pendant']) {
+      final peripheral = BlePeripheral(uuid: 'pendant', name: name, rssi: -55, serviceUuids: [omiServiceUuid]);
+      expect(NativeBluetoothDiscoverer.isSupportedPeripheral(peripheral), isTrue);
+      final device = NativeBluetoothDiscoverer.peripheralToDevice(peripheral);
+      expect(device.type, DeviceType.omi);
+      expect(device.name, name);
+    }
+  });
+
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   late String adapterState;

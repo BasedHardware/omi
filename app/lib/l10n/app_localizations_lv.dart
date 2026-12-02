@@ -16278,4 +16278,42 @@ class AppLocalizationsLv extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Dzēst $duration no jūsu Omi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Jūsu ierīces';
+
+  @override
+  String get pairingYourDevicesHint => 'Pieskarieties ierīcei, kuru vēlaties savienot.';
+
+  @override
+  String get pairingDeviceNearby => 'Tuvumā';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nav tuvumā';
+
+  @override
+  String get pairingDeviceChecking => 'Pārbauda…';
+
+  @override
+  String get pairingDeviceCurrent => 'Pašreizējā ierīce';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Neizdevās izveidot savienojumu';
+
+  @override
+  String get pairingDeviceOptions => 'Ierīces opcijas';
+
+  @override
+  String get pairingRemoveDevice => 'Noņemt no Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Neizdevās noņemt šo ierīci. Mēģiniet vēlreiz vai noņemiet to sadaļā Iestatījumi > Omi > Piederumi.';
+
+  @override
+  String get pairingPairNewDevice => 'Savienot pārī jaunu ierīci';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Ierīce nav sarakstā? Ieslēdziet to, turiet tālruņa tuvumā un savienojiet pārī kā jaunu ierīci.';
 }

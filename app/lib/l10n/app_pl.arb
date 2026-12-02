@@ -4938,5 +4938,17 @@
     "storageDeleteFromPhone": "Usuń z tego telefonu",
     "storageDeleteFromOmi": "Usuń ze swojego Omi",
     "storageDeletePhoneTitle": "Usunąć {duration} z tego telefonu?",
-    "storageDeleteOmiTitle": "Usunąć {duration} ze swojego Omi?"
+    "storageDeleteOmiTitle": "Usunąć {duration} ze swojego Omi?",
+    "pairingYourDevices": "Twoje urządzenia",
+    "pairingYourDevicesHint": "Dotknij urządzenia, które chcesz połączyć.",
+    "pairingDeviceNearby": "W pobliżu",
+    "pairingDeviceNotNearby": "Poza zasięgiem",
+    "pairingDeviceChecking": "Sprawdzanie…",
+    "pairingDeviceCurrent": "Bieżące urządzenie",
+    "pairingDeviceCouldNotConnect": "Nie udało się połączyć",
+    "pairingDeviceOptions": "Opcje urządzenia",
+    "pairingRemoveDevice": "Usuń z Omi",
+    "pairingRemoveDeviceFailed": "Nie udało się usunąć tego urządzenia. Spróbuj ponownie lub usuń je w Ustawieniach > Omi > Akcesoria.",
+    "pairingPairNewDevice": "Sparuj nowe urządzenie",
+    "pairingNewDeviceHint": "Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj jako nowe urządzenie."
 }

@@ -16304,4 +16304,42 @@ class AppLocalizationsHu extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return '$duration törlése az Omi eszközödről?';
   }
+
+  @override
+  String get pairingYourDevices => 'Eszközeid';
+
+  @override
+  String get pairingYourDevicesHint => 'Koppints arra az eszközre, amelyet csatlakoztatni szeretnél.';
+
+  @override
+  String get pairingDeviceNearby => 'Közelben';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nincs a közelben';
+
+  @override
+  String get pairingDeviceChecking => 'Ellenőrzés…';
+
+  @override
+  String get pairingDeviceCurrent => 'Jelenlegi eszköz';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nem sikerült csatlakozni';
+
+  @override
+  String get pairingDeviceOptions => 'További eszközlehetőségek';
+
+  @override
+  String get pairingRemoveDevice => 'Eltávolítás az Omiból';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nem sikerült eltávolítani ezt az eszközt. Próbáld újra, vagy távolítsd el itt: Beállítások > Omi > Kiegészítők.';
+
+  @override
+  String get pairingPairNewDevice => 'Új eszköz párosítása';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
 }

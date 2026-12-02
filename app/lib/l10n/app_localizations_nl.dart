@@ -16286,4 +16286,42 @@ class AppLocalizationsNl extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return '$duration van je Omi-apparaat verwijderen?';
   }
+
+  @override
+  String get pairingYourDevices => 'Je apparaten';
+
+  @override
+  String get pairingYourDevicesHint => 'Tik op het apparaat dat je wilt verbinden.';
+
+  @override
+  String get pairingDeviceNearby => 'In de buurt';
+
+  @override
+  String get pairingDeviceNotNearby => 'Niet in de buurt';
+
+  @override
+  String get pairingDeviceChecking => 'Controleren…';
+
+  @override
+  String get pairingDeviceCurrent => 'Huidig apparaat';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Kan geen verbinding maken';
+
+  @override
+  String get pairingDeviceOptions => 'Apparaatopties';
+
+  @override
+  String get pairingRemoveDevice => 'Verwijderen uit Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Dit apparaat kan niet worden verwijderd. Probeer het opnieuw of verwijder het via Instellingen > Omi > Accessoires.';
+
+  @override
+  String get pairingPairNewDevice => 'Nieuw apparaat koppelen';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat.';
 }

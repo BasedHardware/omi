@@ -12409,5 +12409,17 @@
     "storageDeleteFromPhone": "या फोनवरून हटवा",
     "storageDeleteFromOmi": "आपल्या Omi वरून हटवा",
     "storageDeletePhoneTitle": "या फोनवरून {duration} हटवू?",
-    "storageDeleteOmiTitle": "आपल्या Omi वरून {duration} हटवू?"
+    "storageDeleteOmiTitle": "आपल्या Omi वरून {duration} हटवू?",
+    "pairingYourDevices": "तुमची डिव्हाइस",
+    "pairingYourDevicesHint": "कनेक्ट करायचे डिव्हाइस टॅप करा.",
+    "pairingDeviceNearby": "जवळपास",
+    "pairingDeviceNotNearby": "जवळपास नाही",
+    "pairingDeviceChecking": "तपासत आहे…",
+    "pairingDeviceCurrent": "सध्याचे डिव्हाइस",
+    "pairingDeviceCouldNotConnect": "कनेक्ट होऊ शकले नाही",
+    "pairingDeviceOptions": "डिव्हाइसचे पर्याय",
+    "pairingRemoveDevice": "Omi मधून काढा",
+    "pairingRemoveDeviceFailed": "हे डिव्हाइस काढता आले नाही. पुन्हा प्रयत्न करा किंवा सेटिंग्ज > Omi > अ‍ॅक्सेसरीज मधून काढा.",
+    "pairingPairNewDevice": "नवीन डिव्हाइस पेअर करा",
+    "pairingNewDeviceHint": "यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा."
 }

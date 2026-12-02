@@ -4945,5 +4945,17 @@
     "storageDeleteFromPhone": "Slet fra denne telefon",
     "storageDeleteFromOmi": "Slet fra din Omi",
     "storageDeletePhoneTitle": "Slet {duration} fra denne telefon?",
-    "storageDeleteOmiTitle": "Slet {duration} fra din Omi?"
+    "storageDeleteOmiTitle": "Slet {duration} fra din Omi?",
+    "pairingYourDevices": "Dine enheder",
+    "pairingYourDevicesHint": "Tryk på den enhed, du vil tilslutte.",
+    "pairingDeviceNearby": "I nærheden",
+    "pairingDeviceNotNearby": "Ikke i nærheden",
+    "pairingDeviceChecking": "Kontrollerer…",
+    "pairingDeviceCurrent": "Aktuel enhed",
+    "pairingDeviceCouldNotConnect": "Kunne ikke tilslutte",
+    "pairingDeviceOptions": "Enhedsindstillinger",
+    "pairingRemoveDevice": "Fjern fra Omi",
+    "pairingRemoveDeviceFailed": "Denne enhed kunne ikke fjernes. Prøv igen, eller fjern den under Indstillinger > Omi > Tilbehør.",
+    "pairingPairNewDevice": "Par en ny enhed",
+    "pairingNewDeviceHint": "Ikke på listen? Tænd den, hold den tæt på din telefon, og par den derefter som en ny enhed."
 }

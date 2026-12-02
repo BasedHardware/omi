@@ -4903,5 +4903,17 @@
     "storageDeleteFromPhone": "Smazat z tohoto telefonu",
     "storageDeleteFromOmi": "Smazat z vašeho Omi",
     "storageDeletePhoneTitle": "Smazat {duration} z tohoto telefonu?",
-    "storageDeleteOmiTitle": "Smazat {duration} z vašeho Omi?"
+    "storageDeleteOmiTitle": "Smazat {duration} z vašeho Omi?",
+    "pairingYourDevices": "Vaše zařízení",
+    "pairingYourDevicesHint": "Klepněte na zařízení, které chcete připojit.",
+    "pairingDeviceNearby": "Nablízku",
+    "pairingDeviceNotNearby": "Není nablízku",
+    "pairingDeviceChecking": "Kontrola…",
+    "pairingDeviceCurrent": "Aktuální zařízení",
+    "pairingDeviceCouldNotConnect": "Nepodařilo se připojit",
+    "pairingDeviceOptions": "Možnosti zařízení",
+    "pairingRemoveDevice": "Odebrat z Omi",
+    "pairingRemoveDeviceFailed": "Toto zařízení se nepodařilo odebrat. Zkuste to znovu nebo ho odeberte v Nastavení > Omi > Příslušenství.",
+    "pairingPairNewDevice": "Spárovat nové zařízení",
+    "pairingNewDeviceHint": "Není v seznamu? Zapněte ho, přidržte ho blízko telefonu a spárujte ho jako nové zařízení."
 }

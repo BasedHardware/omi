@@ -1,14 +1,14 @@
 // Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
-// (payment, then connect a device, then firmware, then voice profile, then free minutes running
-// out, then Review), so prompts never stack on Home. When
-// none of those wants the slot, the quiet-payer row may take it; it decides for itself.
+// (payment, then firmware, then voice profile, then free minutes running out, then Review), so
+// prompts never stack on Home. When none of those wants the slot, the quiet-payer row may take it;
+// it decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
+// here.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
@@ -19,25 +19,19 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
-import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/other/temp.dart';
 
 /// What can ask for the reader's attention above Home's list, most important first.
-enum HomePrompt { payment, connectDevice, firmware, voiceProfile, freeMinutes, review }
+enum HomePrompt { payment, firmware, voiceProfile, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
-  bool deviceMissing = false,
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
   bool freeMinutesWarning = false,
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
-  // Conversations are captured only by a wearable (SCA-4440), so with none paired Home records nothing.
-  if (deviceMissing) return HomePrompt.connectDevice;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
   // Dated and answered with one tap, so it goes before Review's standing queue.
@@ -115,9 +109,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   Widget build(BuildContext context) {
     final payment = context
         .select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true && u?.subscription?.paymentIssue != null);
-    final (deviceMissing, firmware, deviceReady) = context.select<DeviceProvider?, (bool, bool, bool)>((d) => (
-          // Before the pairing hydrates, the remembered device still counts: a pendant that is off is paired.
-          d != null && d.connectedDevice == null && !d.hasRememberedDevice,
+    final (firmware, deviceReady) = context.select<DeviceProvider?, (bool, bool)>((d) => (
           d?.havingNewFirmware == true,
           d != null && d.pairedDevice != null && d.isConnected && d.pairedDevice?.firmwareRevision != '1.0.2',
         ));
@@ -127,7 +119,6 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
     final prompt = homePrompt(
       paymentIssue: payment,
-      deviceMissing: deviceMissing,
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
       freeMinutesWarning: minutes != null && minutes.due,
@@ -135,7 +126,6 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     );
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
-      HomePrompt.connectDevice => const ConnectDevicePromptRow(),
       HomePrompt.firmware => const UpdateFirmwareCardWidget(),
       HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
       HomePrompt.freeMinutes => FreeMinutesRow(
@@ -146,30 +136,5 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       HomePrompt.review => const ReviewEntryCard(),
       null => const QuietPayerRow(),
     };
-  }
-}
-
-/// Home's prompt for a reader with no wearable paired: conversations are captured only by a
-/// wearable, so one line says what pairing gives and Connect Device opens pairing.
-class ConnectDevicePromptRow extends StatelessWidget {
-  const ConnectDevicePromptRow({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
-      child: Row(
-        children: [
-          Expanded(child: Text(l10n.firstCaptureConnectDescription, style: OmiType.footnote)),
-          const SizedBox(width: OmiSpacing.sm),
-          OmiButton.secondary(
-            key: const ValueKey('home_connect_device'),
-            label: l10n.connectDevice,
-            onPressed: () => routeToPage(context, const ConnectDevicePage()),
-          ),
-        ],
-      ),
-    );
   }
 }

@@ -406,12 +406,13 @@ def _within(options, ceiling):
 
 
 async def _load_live_batch(
-    uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None, lease_row=None, clock=None
+    uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None, lease_row=None, clock=None, **load
 ):
     """Reduce pending seeds without clipping any selected source's ownership closure.
 
-    ``seed_ceiling`` is the retry after a commit-time locked-closure batch cap: only the ladder's attempts
-    within that (pending, unlocked, total) ceiling run. Every attempt shares the pass's ``sibling_reads``.
+    ``seed_ceiling`` is the retry after a commit-time locked-closure batch cap: only the ladder's attempts within
+    that (pending, unlocked, total) ceiling run. Every attempt shares the pass's ``sibling_reads`` and ``load``
+    (``store.load`` options: the settlement clock).
 
     ``lease_row`` and ``clock`` are experiment lean_builder_pass: the lease document the pass's own claim
     wrote, and when it was taken. With them the first load reuses that document and the pending page the
@@ -447,7 +448,7 @@ async def _load_live_batch(
     overflow = None
     for index, options in enumerate(attempts):
         try:
-            extra: dict[str, Any] = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
+            extra: dict[str, Any] = {**load, **({'unlocked_page': unlocked_page} if unlocked_page is not None else {})}
             if lease_row is not None:
                 extra['batch_gets'] = True
                 if not index:
@@ -1438,6 +1439,10 @@ async def reconcile(
             ):
                 raise Conflict('rederive_live_timing')
             silence_seconds, lock_seconds = HISTORICAL_SITDOWN_TIMING
+        # Older-stretch settlement reads one clock taken before the pass reads its sources: a file landing on a held
+        # recording during the pass moves its deadline, and a later clock would release the stale plan on the old one.
+        settles_older = not (derive or on_open) and settle_older_enabled(uid)
+        settle_clock: dict[str, Any] = {'settle_now': datetime.now(timezone.utc)} if settles_older else {}
         if derive and live:
             recordings, existing, cached, skipped = await run_blocking(
                 db_executor, rederive_store.load_live_rederive, uid, since=since, until=until, run_id=run_id
@@ -1462,10 +1467,10 @@ async def reconcile(
                 unlocked_page,
                 _seed_ceiling,
                 sibling_reads,
-                **({'lease_row': lease_row, 'clock': clock} if lean else {}),
+                **{**settle_clock, **({'lease_row': lease_row, 'clock': clock} if lean else {})},
             )
         else:
-            reuse: dict[str, Any] = {'lease_state': lease_row, 'batch_gets': True} if lean else {}
+            reuse: dict[str, Any] = {**settle_clock, **({'lease_state': lease_row, 'batch_gets': True} if lean else {})}
             recordings, existing, cached = await run_blocking(
                 db_executor,
                 store.load,
@@ -1526,8 +1531,12 @@ async def reconcile(
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=continuity,
-                settle_older=not (derive or on_open) and settle_older_enabled(uid),
+                settle_older=settles_older,
+                **settle_clock,
             )
+            if settles_older and any(row.get(outline.SETTLE_LANDING_UNREADABLE) for row in eligible):
+                logger.warning('event=v3_settle_older outcome=landing_unreadable')
+                record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         if not (derive or on_open):
             held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
             if held:

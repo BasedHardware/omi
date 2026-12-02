@@ -4938,5 +4938,17 @@
     "storageDeleteFromPhone": "Удалить с этого телефона",
     "storageDeleteFromOmi": "Удалить с вашего Omi",
     "storageDeletePhoneTitle": "Удалить {duration} с этого телефона?",
-    "storageDeleteOmiTitle": "Удалить {duration} с вашего Omi?"
+    "storageDeleteOmiTitle": "Удалить {duration} с вашего Omi?",
+    "pairingYourDevices": "Ваши устройства",
+    "pairingYourDevicesHint": "Нажмите на устройство, которое хотите подключить.",
+    "pairingDeviceNearby": "Рядом",
+    "pairingDeviceNotNearby": "Не рядом",
+    "pairingDeviceChecking": "Проверка…",
+    "pairingDeviceCurrent": "Текущее устройство",
+    "pairingDeviceCouldNotConnect": "Не удалось подключиться",
+    "pairingDeviceOptions": "Параметры устройства",
+    "pairingRemoveDevice": "Удалить из Omi",
+    "pairingRemoveDeviceFailed": "Не удалось удалить это устройство. Попробуйте ещё раз или удалите его в разделе «Настройки» > Omi > «Аксессуары».",
+    "pairingPairNewDevice": "Подключить новое устройство",
+    "pairingNewDeviceHint": "Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство."
 }
