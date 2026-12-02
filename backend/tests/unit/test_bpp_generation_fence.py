@@ -86,7 +86,8 @@ def test_all_authority_shapes_share_one_atomic_commit(authority, operation):
         home_writes = 3 if operation == 'transform' else 2  # source metadata folds into ordinary writes
     elif authority == 'users/u/deleted_conversations/c':
         home_writes = 2
-    assert count == 1 and len(prepared.writes) == 2 + home_writes
+    rotates_token = operation != 'update' or authority not in {'users/u', 'users/u/conversations/c'}
+    assert count == 1 and len(prepared.writes) == 1 + home_writes + int(rotates_token)
     original = prepared.writes[0]
     assert original.current_document == write.current_document
     assert original.delete == write.delete and original.transform == write.transform
@@ -96,9 +97,10 @@ def test_all_authority_shapes_share_one_atomic_commit(authority, operation):
     assert set(write.update_mask.field_paths).issubset(original.update_mask.field_paths)
     assert prepared.transaction == b'attempt'
     assert CommitRequest.serialize(request) == before
-    assert prepared.writes[-1].update.name == TOKEN
-    assert set(prepared.writes[-1].update_mask.field_paths) == {fence.TOKEN_FIELD, fence.SCHEMA_FIELD}
-    assert len(prepared.writes[-1].update.fields[fence.TOKEN_FIELD].string_value) == 32
+    if rotates_token:
+        assert prepared.writes[-1].update.name == TOKEN
+        assert set(prepared.writes[-1].update_mask.field_paths) == {fence.TOKEN_FIELD, fence.SCHEMA_FIELD}
+        assert len(prepared.writes[-1].update.fields[fence.TOKEN_FIELD].string_value) == 32
 
 
 def test_one_token_per_plane_and_owner_and_random_on_every_retry():

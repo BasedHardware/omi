@@ -93,9 +93,12 @@ def _validate_authority_write(write: Any) -> None:
 
 def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     # An upsert can change document existence even when its field mask is only
-    # metadata. Only a masked update with an exists=True precondition may be
-    # excluded. CAS update_time also proves existence, but conservatively fences.
-    if write.delete or not write.current_document.exists or not Write.pb(write).HasField('update_mask'):
+    # metadata. Both exists=True and an exact update_time require an existing
+    # document, so only the masked fields can change the decision.
+    if not write.update.name or not Write.pb(write).HasField('update_mask'):
+        return True
+    precondition = write.current_document
+    if not precondition.exists and Precondition.pb(precondition).WhichOneof('condition_type') != 'update_time':
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
     return any(path.split('.', 1)[0].strip('`') in fields for path in paths)

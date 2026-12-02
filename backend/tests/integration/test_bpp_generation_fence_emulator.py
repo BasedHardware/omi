@@ -365,6 +365,22 @@ def test_actual_writer_rotates_token_in_source_commit_and_revalidates(world, mon
             assert w.check() == 7  # Legal holds do not change batch authorization policy.
 
 
+def test_versioned_metadata_update_preserves_privacy_memo(world):
+    from database.batch_privacy_attempt import batch_privacy_attempt
+
+    w = world
+    with batch_privacy_attempt():
+        assert w.check() == 7
+        before = w.token.get().to_dict()
+        source = w.source.get()
+        w.source.update(
+            {'summary_first_pending_at': 75}, option=w.client.write_option(last_update_time=source.update_time)
+        )
+        assert w.source.get().to_dict()['summary_first_pending_at'] == 75
+        assert w.token.get().to_dict() == before
+        assert w.check() == 7
+
+
 def test_failed_cas_rolls_back_source_and_token(world):
     from google.api_core.exceptions import FailedPrecondition
     from google.cloud import firestore
