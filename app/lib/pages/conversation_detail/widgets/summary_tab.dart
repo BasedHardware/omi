@@ -53,9 +53,6 @@ class SummaryTab extends StatefulWidget {
   final VoidCallback? onTapWhenSearchEmpty;
   final ValueChanged<List<String>>? onShowActionItemInTranscript;
 
-  /// Switches the page to the Transcript tab.
-  final VoidCallback? onOpenTranscript;
-
   const SummaryTab(
       {super.key,
       this.reviewEnabled = false,
@@ -70,8 +67,7 @@ class SummaryTab extends StatefulWidget {
       this.currentResultIndex = -1,
       this.summarySearchResultOffset = 0,
       this.onTapWhenSearchEmpty,
-      this.onShowActionItemInTranscript,
-      this.onOpenTranscript});
+      this.onShowActionItemInTranscript});
 
   @override
   State<SummaryTab> createState() => _SummaryTabState();
@@ -197,7 +193,6 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                                     onOpenSource: widget.onOpenSource,
                                     searchQuery: widget.searchQuery,
                                     currentResultIndex: widget.currentResultIndex,
-                                    onOpenTranscript: widget.onOpenTranscript,
                                     canStartEditing: () {
                                       final connectivityProvider =
                                           Provider.of<ConnectivityProvider>(context, listen: false);
