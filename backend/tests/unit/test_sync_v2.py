@@ -8,6 +8,7 @@ polls GET /v2/sync-local-files/{job_id} until the job reaches a terminal status.
 v1 remains completely unchanged.
 """
 
+from pathlib import Path
 from types import SimpleNamespace
 
 from routers import (
@@ -24,7 +25,6 @@ from utils import dream_vocabulary  # noqa: F401 - retain shared keyterms across
 from utils import firestore_document_size  # noqa: F401 - retain pure size estimate across legacy package stubs
 from utils.enrichment import admission  # noqa: F401 - retain shared custody types across package stubs
 from utils.conversations import size_limit as actual_size_limit
-from utils.conversations import episode_attach_key  # noqa: F401 - retain pure identity across legacy package stubs
 from utils import manual_speaker_assignments  # noqa: F401 - retain pure policy across legacy package stubs
 from utils.stt import speaker_identity  # noqa: F401 - retain allocator across legacy package stubs
 from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence policy across legacy package stubs
@@ -1300,14 +1300,6 @@ def _install_sync_observability_stubs(saved_modules):
     )
     sys.modules['utils.metrics'] = MagicMock(OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL=MagicMock())
 
-    # The pipeline schedules the episodes finalize hook at module scope; the
-    # fire-and-forget hook itself is no sync-coordinator concern, so the whole
-    # package stubs like observability above (MagicMock('utils') is not a package).
-    saved_modules.setdefault('utils.episodes', sys.modules.get('utils.episodes'))
-    episodes_pkg = types.ModuleType('utils.episodes')
-    episodes_pkg.__path__ = []  # type: ignore[attr-defined]
-    sys.modules['utils.episodes'] = episodes_pkg
-    install_package_submodule_stubs('utils.episodes', saved_modules)
     return fallback_mod
 
 
@@ -1533,9 +1525,15 @@ class TestAsyncCoordinatorBehavioral:
         # Keep SyncLane real: V2 responses serialize lane as a str-enum value, and a
         # MagicMock lane fails response validation. lanes.py is stdlib-only.
         sys.modules['utils.sync.lanes'] = actual_sync_lanes
-        from testing.import_isolation import register_pure_relevance_modules
+        from testing.import_isolation import load_module_fresh, register_pure_relevance_modules
 
         register_pure_relevance_modules(saved_modules)
+        for leaf in ('end_checkpoint_receipt', 'end_checkpoint'):
+            name = f'utils.conversations.{leaf}'
+            saved_modules.setdefault(name, sys.modules.get(name))
+            path = Path(__file__).resolve().parents[2] / 'utils' / 'conversations' / f'{leaf}.py'
+            module = load_module_fresh(name, str(path))
+            setattr(sys.modules['utils.conversations'], leaf, module)
         sys.modules['utils.conversations.location'].async_resolve_geolocation = _passthrough_resolve_geolocation
         sys.modules['utils.multipart'].MultipartMaxPartSizeRoute = APIRoute
         sys.modules['utils.multipart'].SYNC_AUDIO_MAX_PART_SIZE = 200 * 1024 * 1024
@@ -3642,9 +3640,15 @@ class TestV2EndpointExecution:
         # Keep SyncLane real: V2 responses serialize lane as a str-enum value, and a
         # MagicMock lane fails response validation. lanes.py is stdlib-only.
         sys.modules['utils.sync.lanes'] = actual_sync_lanes
-        from testing.import_isolation import register_pure_relevance_modules
+        from testing.import_isolation import load_module_fresh, register_pure_relevance_modules
 
         register_pure_relevance_modules(saved_modules)
+        for leaf in ('end_checkpoint_receipt', 'end_checkpoint'):
+            name = f'utils.conversations.{leaf}'
+            saved_modules.setdefault(name, sys.modules.get(name))
+            path = Path(__file__).resolve().parents[2] / 'utils' / 'conversations' / f'{leaf}.py'
+            module = load_module_fresh(name, str(path))
+            setattr(sys.modules['utils.conversations'], leaf, module)
         sys.modules['utils.conversations.location'].async_resolve_geolocation = _passthrough_resolve_geolocation
         sys.modules['utils.multipart'].MultipartMaxPartSizeRoute = APIRoute
         sys.modules['utils.multipart'].SYNC_AUDIO_MAX_PART_SIZE = 200 * 1024 * 1024
@@ -4239,9 +4243,7 @@ class TestConversationFinalizerExecutor:
 
     def test_process_conversation_uses_postprocess_bulkhead(self):
         source = self._read_finalizer_source()
-        assert re.search(
-            r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_with_episode_budget,\s+process_conversation', source
-        )
+        assert re.search(r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_conversation,', source)
         # The selector preserves the original bulkhead outside the serve cohort.
         from utils.executors import lifecycle_executor, postprocess_executor
 

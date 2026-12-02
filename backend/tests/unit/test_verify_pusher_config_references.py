@@ -205,14 +205,6 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
     assert {name: preflight.literal_pusher_values(deployment)[name] for name in literals} == literals
     assert literals == {
         "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED": "true",
-        "HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED": "true",
-        "EPISODE_COMPOSER_CONTEXT_ENABLED": "true",
-        "EPISODE_COMPOSER_DETAIL_ENABLED": "true",
-        "EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED": "true",
-        "EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED": "true",
-        "EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED": "true",
-        "EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED": "true",
-        "EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED": "false",
         "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true",
         "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED": "true",
         # Dev-only canary (lead2 2afa3e); prod stays "0".
@@ -253,11 +245,9 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "PLAYBACK_ON_DEMAND_ENABLED": "true",
         "AUDIO_ARCHIVE_LIVE_ENABLED": "true",
         "AUDIO_ARCHIVE_READ_ENABLED": "true",
-        "AUDIO_ARCHIVE_STOP_PCM_ENABLED": "false",
         "AUDIO_ARCHIVE_SYNC_ENABLED": "false",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED": "false",
         "AUDIO_ARCHIVE_PERCENT": "0",
-        "AUDIO_ARCHIVE_STOP_PCM_PERCENT": "0",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT": "0",
         "BUCKET_AUDIO_DERIVED": "",
         "ACTION_ITEM_REFRESH_PRESERVE_ENABLED": "true",

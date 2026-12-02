@@ -1024,6 +1024,152 @@ class TestGetConversationsKeysetCursor:
         assert exc.value.code == -32602
 
 
+class TestGetConversationsIncludeTranscript:
+    """include_transcript=true: verbatim transcripts for copy/sync agents, paged losslessly."""
+
+    def _run(self, page_rows, docs, arguments, resume=None):
+        page_fn = MagicMock(return_value=(page_rows, resume))
+        with (
+            patch.object(conversations_handler.mcp_conversation_pages, "get_mcp_conversation_cards_page", page_fn),
+            patch.object(
+                conversations_handler.conversations_db, "get_mcp_conversations_by_id", side_effect=_batch_fetch(docs)
+            ) as fetch,
+        ):
+            result = sse.execute_tool(UID, "get_conversations", arguments)
+        return result, page_fn, fetch
+
+    def test_default_list_is_unchanged_and_reads_no_documents(self):
+        rows = [_conversation("c1")]
+        with (
+            patch.object(
+                conversations_handler.mcp_conversation_pages,
+                "get_mcp_conversation_cards_page",
+                return_value=(rows, None),
+            ),
+            patch.object(conversations_handler.conversations_db, "get_mcp_conversations_by_id") as fetch,
+        ):
+            result = sse.execute_tool(UID, "get_conversations", {})
+        fetch.assert_not_called()
+        card = result["conversations"][0]
+        assert "transcript_segments" not in card and "transcript" not in card
+        assert "transcript_truncated" not in card
+
+    def test_cards_carry_transcripts_from_one_batch_read(self):
+        rows = [_conversation("c2"), _conversation("c1")]
+        docs = {"c1": _conversation("c1", text="first words"), "c2": _conversation("c2", text="second words")}
+        result, _page_fn, fetch = self._run(rows, docs, {"include_transcript": True})
+        assert fetch.call_count == 1
+        assert fetch.call_args.args[1] == ["c2", "c1"]
+        assert fetch.call_args.kwargs == {"include_transcript": True, "include_discarded": False}
+        first, second = result["conversations"]
+        assert first["id"] == "c2" and first["transcript_segments"][0]["text"] == "second words"
+        assert second["transcript_segments"][0]["text"] == "first words"
+        assert first["total_segments"] == 1
+        assert first["transcript_truncated"] is False and first["transcript_next_cursor"] is None
+        assert first["structured"]["title"] == "title-c2"
+        assert result["has_more"] is False
+
+    def test_reads_transcripts_in_chunks_as_cards_are_admitted(self):
+        big_text = "x" * 30_000
+        rows = [_conversation(f"c{i}") for i in range(20)]
+        docs = {row["id"]: _conversation(row["id"], text=big_text) for row in rows}
+        result, _, fetch = self._run(rows, docs, {"include_transcript": True, "limit": 20})
+        read_ids = [cid for call in fetch.call_args_list for cid in call.args[1]]
+        assert len(result["conversations"]) < 5
+        assert len(read_ids) <= len(result["conversations"]) + conversations_handler._LIST_TRANSCRIPT_READ_CHUNK
+        assert len(read_ids) == len(set(read_ids))
+
+    def test_guidance_does_not_promise_in_progress_cards(self):
+        description = TOOLS_BY_NAME["get_conversations"].description
+        assert "in_progress" not in description
+        assert "dedupe by id" in description
+
+    def test_lines_format(self):
+        rows = [_conversation("c1")]
+        result, _, _ = self._run(
+            rows,
+            {"c1": _conversation("c1", text="hello there")},
+            {
+                "include_transcript": True,
+                "format": "lines",
+            },
+        )
+        card = result["conversations"][0]
+        assert "hello there" in card["transcript"]
+        assert "transcript_segments" not in card
+
+    def test_locked_and_vanished_cards_carry_an_error_and_no_transcript(self):
+        rows = [_conversation("locked"), _conversation("gone"), _conversation("open")]
+        docs = {
+            "locked": _conversation("locked", locked=True, text="PRIVATE-TRANSCRIPT"),
+            "open": _conversation("open"),
+        }
+        result, _, _ = self._run(rows, docs, {"include_transcript": True})
+        locked, gone, open_card = result["conversations"]
+        assert locked["transcript_error"]["code"] == "paid_plan_required"
+        assert gone["transcript_error"]["code"] == "not_found"
+        assert "PRIVATE-TRANSCRIPT" not in json.dumps(result)
+        assert open_card["transcript_segments"]
+
+    def test_truncated_transcript_continues_on_get_conversation_by_id(self):
+        doc = _conversation("c1")
+        doc["transcript_segments"] = [
+            {"id": "s1", "text": "alpha", "speaker_id": 0},
+            {"id": "s2", "text": "beta", "speaker_id": 1},
+        ]
+        result, _, _ = self._run([_conversation("c1")], {"c1": doc}, {"include_transcript": True, "max_segments": 1})
+        card = result["conversations"][0]
+        assert card["transcript_truncated"] is True
+        assert [s["text"] for s in card["transcript_segments"]] == ["alpha"]
+        with patch.object(conversations_handler, "fetch_conversation_for_detail", return_value=doc):
+            rest = sse.execute_tool(
+                UID,
+                "get_conversation_by_id",
+                {"conversation_id": "c1", "max_segments": 1, "cursor": card["transcript_next_cursor"]},
+            )
+        assert [s["text"] for s in rest["conversation"]["transcript_segments"]] == ["beta"]
+
+    def test_budget_stops_page_early_and_cursor_resumes_after_last_returned_card(self):
+        big_text = "x" * 30_000
+        rows = [_conversation(f"c{i}") for i in range(6, 0, -1)]
+        for i, row in enumerate(rows):
+            row["created_at"] = datetime(2026, 6, 11, 10, 0, tzinfo=timezone.utc) - timedelta(minutes=i)
+        docs = {row["id"]: _conversation(row["id"], text=big_text) for row in rows}
+        result, page_fn, _ = self._run(rows, docs, {"include_transcript": True, "limit": 6})
+        returned = result["conversations"]
+        assert 0 < len(returned) < 6
+        assert result["has_more"] is True
+        assert tool_response_serialized_chars(result) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+        last = rows[len(returned) - 1]
+        assert returned[-1]["id"] == last["id"]
+        page_fn2 = MagicMock(return_value=([], None))
+        with patch.object(conversations_handler.mcp_conversation_pages, "get_mcp_conversation_cards_page", page_fn2):
+            sse.execute_tool(
+                UID, "get_conversations", {"include_transcript": True, "limit": 6, "cursor": result["next_cursor"]}
+            )
+        assert page_fn2.call_args.kwargs["after"] == (last["created_at"], last["id"])
+
+    def test_one_card_larger_than_the_budget_gets_a_smaller_page_not_an_error(self):
+        doc = _conversation("c1", text="x" * 100_000)
+        result, _, _ = self._run([_conversation("c1")], {"c1": doc}, {"include_transcript": True, "max_chars": 100_000})
+        card = result["conversations"][0]
+        assert card["transcript_truncated"] is True
+        assert card["transcript_next_cursor"]
+        assert tool_response_serialized_chars(result) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+
+    def test_include_transcript_must_be_boolean(self):
+        with pytest.raises(ToolExecutionError) as exc:
+            sse.execute_tool(UID, "get_conversations", {"include_transcript": "maybe"})
+        assert exc.value.code == -32602
+
+    def test_guidance_names_summaries_and_the_sync_pattern(self):
+        description = TOOLS_BY_NAME["get_conversations"].description
+        assert "summaries Omi wrote" in description
+        assert "include_transcript=true" in description
+        assert "get_deleted_conversations" in description
+        assert "include_transcript=true" in MCP_SERVER_INSTRUCTIONS
+
+
 class _Mem:
     def __init__(self, memory_id, *, tags=None):
         self._data = {

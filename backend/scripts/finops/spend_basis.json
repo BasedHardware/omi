@@ -1,219 +1,272 @@
 {
   "adjustments": {
-    "agent_tooling_excluded": {
-      "cap_usd_day": 80,
-      "rule": "Claude Code / Codex subscriptions are not product cost. Claude Code sits only inside the Mercury Anthropic line, so exclude min(cap, Mercury Anthropic 7d average). The OpenAI line is measured product usage and has no Codex in it.",
-      "ruled": "David 2026-11-04 07:02Z; rule shape from the cl2-cost meter fix 2026-11-04 13:10Z (cl2-helper audit, bus 9e1af0)"
+    "headline": {
+      "rule": "reported variable margin on cash MRR (plan_revenue_daily MRR / 30.44); trial-adjusted only as a labelled forecast",
+      "ruled": "David 2026-11-28 ruling (h)"
     },
-    "dev_excluded": {
-      "source": "10-29 billing day split: prod $2,202 + dev $140 (planscost bus cdf5c5, 11-02). The weekend value has no recorded source; dev deletions since then make both slightly high",
-      "weekday_usd_day": 140,
-      "weekend_usd_day": 137
+    "memo_lines": {
+      "lines": [
+        "gcp_vertex_provisioned_throughput",
+        "gcp_dev",
+        "saas_anthropic_seats",
+        "xai",
+        "replicate",
+        "stripe_fees_other",
+        "stt_modulate_modelled"
+      ],
+      "rule": "shown for transparency, outside both margins; no $80 Claude Code cap estimate (rulings a-c)",
+      "ruled": "David 2026-11-28 (a)-(c)"
     },
-    "modulate_at_cash": {
-      "fallback_usd_day": 71.0,
-      "rule": "use the Mercury 7d cash line instead of the metered audio-hours estimate"
+    "pinecone": {
+      "rule": "invoice / days of the month it covers (billed in arrears; the next calendar month's Pinecone cash); interim: latest invoice / days of its usage month; out of the SaaS run rate",
+      "ruled": "David 2026-11-28 ruling (i)"
     },
-    "pinecone_included": {
-      "basis": "measured serving run-rate (upper end of $17-25/day from GMP read units, cl2-cost decision list 10:46Z item 3); falls to ~$5-6/day after the namespace sweep, so re-measure then",
-      "one_off_not_in_run_rate": "October Pinecone invoice $2,366 (card basis), kept visible as a one-time item, not a daily line",
-      "previous": "usd_day 80 from evidence/2026-11-02-pinecone-cost.md (card basis)",
-      "ruled": "David 2026-11-04 ~14:05Z in chat: switch to measured (supersedes the 11-02 card-basis ruling)",
-      "usd_day": 25
+    "prepaid_run_rate": {
+      "days": 30,
+      "rule": "usage feed where one exists (Soniox, Deepgram); else trailing 30-day Mercury cash / 30, never cash on the payment day",
+      "ruled": "David 2026-11-28 ~17:40Z ruling (f)",
+      "vendors": {
+        "modulate": "stt_modulate_run_rate",
+        "openrouter": "openrouter_run_rate"
+      }
+    },
+    "saas_classes": {
+      "one_time": {
+        "as_of": "2026-11-11",
+        "charges": [
+          {
+            "ledger": "monthly",
+            "merchant": "Google One",
+            "posted": "2026-07-08",
+            "usd": 12.63
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Pro",
+            "posted": "2026-07-09",
+            "usd": 10.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Nous Research",
+            "posted": "2026-07-24",
+            "usd": 20.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Cline",
+            "posted": "2026-08-03",
+            "usd": 5.3
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Conductor",
+            "posted": "2026-08-03",
+            "usd": 50.0
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Anoma.ly",
+            "posted": "2026-08-09",
+            "usd": 5.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Pro System",
+            "posted": "2026-08-14",
+            "usd": 613.03
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "The New York Times",
+            "posted": "2026-08-16",
+            "usd": 6.3
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Opencontrol",
+            "posted": "2026-09-09",
+            "usd": 10.0
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Ryze AI",
+            "posted": "2026-09-15",
+            "usd": 1.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Wispr Flow",
+            "posted": "2026-09-29",
+            "usd": 15.0
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "CamScanner- scanner, PDF maker",
+            "posted": "2026-10-12",
+            "usd": 49.99
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Voyage Ai",
+            "posted": "2026-10-12",
+            "usd": 5.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Commas",
+            "posted": "2026-10-28",
+            "usd": 7500.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Dropbox Sign",
+            "posted": "2026-10-28",
+            "usd": 60.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Shortwave",
+            "posted": "2026-10-29",
+            "usd": 25.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Zero Email",
+            "posted": "2026-10-29",
+            "usd": 1.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "67 Labs Inc.",
+            "posted": "2026-10-30",
+            "usd": 1.0
+          },
+          {
+            "ledger": "annual",
+            "merchant": "Validated Labs",
+            "posted": "2026-10-30",
+            "usd": 6500.0
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Brevo",
+            "posted": "2026-11-04",
+            "usd": 66.43
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Moonshot* Luna",
+            "posted": "2026-11-07",
+            "usd": 1.0
+          },
+          {
+            "ledger": "monthly",
+            "merchant": "Morph",
+            "posted": "2026-11-10",
+            "usd": 200.0
+          }
+        ],
+        "exclude": true,
+        "rule": "A software charge is one-time when its merchant has no other charge in the 365 days before it and none after it up to the list date (Mercury posted transactions, merchant level, the producer's own classify). This includes spend that only looks one-time, as ruling 18 says: a new subscription's first charge is one-time until it charges again, and moves back into all-in at the next list refresh. The list builder fails closed: it refuses an incomplete read, or one that does not cover 365 days before every candidate. Withheld individual payees are not evaluated and stay in all-in. A listed charge leaves all-in: the run rate the producer's ledger carries for it that day is a memo line. Ledger treatment is the producer's own detect_annual_charges (with its vendor map) on its vendor/bucket-day series: annual = cash / 12 / 30.4375 for 12 months from posting; monthly = cash / 30.4375 for the 30 posted days. A one-time charge posted after the list date stays in all-in until the next refresh."
+      },
+      "rule": "saas_tooling (Mercury run rate, Pinecone excluded) = saas_posthog (PostHog bank run rate) + saas_one_time (listed one-time charges, memo, ruling 18) + recurring x class shares: product_runtime, engineering_tooling, unknown in all-in; company_overhead memo",
+      "ruled": "David 2026-11-11 ~05:10Z ('finalize this methodology') on the coordinator's SaaS-and-tooling rule; charter rulings 10 and 15; meter error 1 in evidence/2026-11-11-cost-trend-by-category.md#6-meter-errors-found-ruling-15-audit; ruling 18 (David ~06:00Z, charter KB d921c5e): all-in is recurring all-in, one-time spend is a memo line; David 2026-11-12 ~06:25Z R4 supersedes dev/agent-tooling inclusion only",
+      "shares": {
+        "as_of": "2026-11-22",
+        "company_overhead": 0.4853,
+        "engineering_tooling": 0.2572,
+        "product_runtime": 0.1312,
+        "unknown": 0.1263,
+        "window": "2026-11-02..2026-11-08"
+      }
     },
     "stripe_fees": {
-      "mode": "subscription_only",
-      "previous": "mode actual: 7-day average of all Stripe fees including non-MRR volume (~2.3x MRR), ~$217/d; ruled David 2026-11-04 07:02Z",
-      "rule": "subscription-only: 7-day effective Stripe fee rate (sum fee_usd / sum volume_usd, omi_finops.stripe_fee_daily) x subscription revenue per day (the MRR revenue basis above). Interim estimate until a per-product (subscription vs device/annual) fee split exists.",
-      "ruled": "David 2026-11-04 17:35Z (bus fbed95, relayed by omi-b3)"
+      "mode": "subscription_measured",
+      "rule": "measured per balance transaction: fees on charges with an invoice (subscription billing) plus Stripe Billing fees are variable; every other fee is the non-software memo stripe_fees_other",
+      "ruled": "David 2026-11-28 ruling (g)"
     }
   },
   "exclusions": [
     {
       "id": "vertex_pt_fee",
-      "identify": "GCP billing export SKU 'Vertex AI: Provisioned Throughput 1 Year' (service 'Vertex AI'); $296.88/day since the 11-01 billing day",
-      "not_excluded": "Vertex AI pay-as-you-go (embeddings etc.) stays in cost",
-      "ruled": "David 2026-11-04 10:15Z; clarified 10:52Z (rulings-1052 item 3: only the prepaid reservation is excluded)",
-      "usd_day": 296.88
+      "identify": "GCP billing export SKU 'Vertex AI: Provisioned Throughput%' (service 'Vertex AI'); ~$299.58/day",
+      "rule": "memo line gcp_vertex_provisioned_throughput, in neither variable nor all-in; the PT workload is not re-priced at list",
+      "ruled": "David 2026-11-28 ~17:10Z ruling (a), Margin methodology thread; anx card:goal-margin"
     }
   ],
   "line_classes": {
-    "Cloud Logging": {
+    "GCP fixed remainder": {
       "class": "fixed",
       "driver": null,
-      "why": "infra noise dominates; no user measurably causes it"
+      "why": "each GCP service minus its usage SKUs: storage, network, logging, minimum instances, idle and GPU capacity"
     },
-    "Cloud Run (small services)": {
-      "class": "fixed",
-      "driver": null,
-      "why": "admin/ops oneboxes"
-    },
-    "Cloud Run backend": {
+    "GCP usage SKUs": {
       "class": "variable",
       "driver": "traffic",
-      "why": "scales with API traffic"
-    },
-    "Cloud Run backend-integration": {
-      "class": "variable",
-      "driver": "traffic",
-      "why": "scales with user capture/integration traffic"
-    },
-    "Cloud Run backend-sync": {
-      "class": "variable",
-      "driver": "traffic",
-      "why": "scales with sync traffic"
-    },
-    "Cloud Run frontend": {
-      "class": "fixed",
-      "driver": null,
-      "why": "minimum-instance floor dominates"
-    },
-    "Cloud Run omi-web": {
-      "class": "fixed",
-      "driver": null,
-      "why": "minimum-instance floor dominates"
-    },
-    "Firestore reads (billed doc-read ops)": {
-      "class": "variable",
-      "driver": "doc_reads",
-      "why": "user- and sync-driven reads"
-    },
-    "Firestore writes (billed doc-write ops)": {
-      "class": "variable",
-      "driver": "doc_writes",
-      "why": "capture/session-driven writes"
-    },
-    "GCS Class A+B ops": {
-      "class": "variable",
-      "driver": "audio_h",
-      "why": "audio upload/read volume tracks pipeline load"
-    },
-    "GKE CPU+RAM (audio pools: listen, pusher, ASR)": {
-      "class": "variable",
-      "driver": "audio_h",
-      "why": "pools scale with transcription/listen load"
-    },
-    "GKE CPU+RAM (fixed pools: monitoring, api, default)": {
-      "class": "fixed",
-      "driver": null,
-      "why": "always-on control pools"
-    },
-    "GPU L4 idle (prod pools)": {
-      "class": "fixed",
-      "driver": null,
-      "why": "idle capacity held for bursts"
-    },
-    "GPU L4 utilized (prod pools)": {
-      "class": "variable",
-      "driver": "audio_h",
-      "why": "busy GPU hours are transcription work"
-    },
-    "GPU T4 idle (prod pools)": {
-      "class": "fixed",
-      "driver": null,
-      "why": "idle capacity held for bursts"
-    },
-    "GPU T4 utilized (prod pools)": {
-      "class": "variable",
-      "driver": "audio_h",
-      "why": "busy GPU hours are diarization/VAD work"
+      "why": "Firestore read/write/delete ops, GCS Class A/B ops, Cloud Run backend/backend-integration/backend-sync, CPU+RAM of the audio GKE pools (pull_gcp.MARGIN_CLASS_SQL); GPU SKUs stay fixed (busy share is not in billing)"
     },
     "Infra non-GCP (Cloudflare, Hetzner)": {
       "class": "fixed",
       "driver": null,
       "why": "flat vendor commitments"
     },
-    "LLM Anthropic + other AI (xai/openrouter/replicate)": {
+    "LLM Anthropic API": {
       "class": "variable",
       "driver": "llm_tokens",
-      "why": "per-request pricing"
+      "why": "Anthropic admin cost API usage (ruling b); Mercury Anthropic cash is a seats/tooling memo"
     },
     "LLM OpenAI": {
       "class": "variable",
       "driver": "llm_tokens",
       "why": "per-request pricing"
     },
-    "Other GCP carry (unsplit; run calibrate_split.py)": {
-      "class": "fixed",
-      "driver": null,
-      "why": "unsplit fallback"
-    },
-    "Other GCP: Firestore storage/PITR/backup": {
-      "class": "fixed",
-      "driver": null,
-      "why": "stored bytes"
-    },
-    "Other GCP: GCE rate residual (disks/IPs/K8s fees)": {
-      "class": "fixed",
-      "driver": null,
-      "why": "rate/commitment residual"
-    },
-    "Other GCP: GCS storage + replication": {
-      "class": "fixed",
-      "driver": null,
-      "why": "stored bytes, not per-user activity"
-    },
-    "Other GCP: LB + Cloud Armor": {
-      "class": "fixed",
-      "driver": null,
-      "why": "flat LB minimums"
+    "LLM OpenRouter": {
+      "class": "variable",
+      "driver": "llm_tokens",
+      "why": "prepaid; 30-day Mercury cash run rate (ruling f)"
     },
     "Other GCP: Vertex paygo (Gemini/embeddings)": {
       "class": "variable",
       "driver": "llm_tokens",
       "why": "per-token/requests pricing on Gemini live + embeddings"
     },
-    "Other GCP: egress + network transfer": {
-      "class": "fixed",
-      "driver": null,
-      "why": "replication/inter-zone, not marginal per user"
-    },
-    "Other GCP: registry/SQL/Tasks/BQ/Secret misc": {
-      "class": "fixed",
-      "driver": null,
-      "why": "ops overhead"
-    },
     "STT Modulate": {
       "class": "variable",
       "driver": "audio_h",
-      "why": "vendor bills live audio"
+      "why": "prepaid; 30-day Mercury cash run rate (ruling f); the volume x contract-price model is a memo cross-check"
     },
     "STT Soniox (live)": {
       "class": "variable",
       "driver": "listen_conn_h",
       "why": "vendor bills live listening"
     },
-    "Vertex reserved (1yr committed)": {
-      "class": "excluded",
-      "driver": null,
-      "why": "the prepaid Vertex PT fee; excluded from both figures, workload priced at paygo instead"
-    },
     "pinecone": {
       "class": "variable",
       "driver": "searches",
-      "why": "measured serving run-rate tracks app usage"
+      "why": "invoice / days of the month it covers (ruling i); interim latest invoice until real usage x contract rate lands"
     },
     "stripe_fees": {
       "class": "variable",
       "driver": "revenue",
-      "why": "fees proportional to subscription revenue"
+      "why": "measured fees on subscription-invoice charges plus Stripe Billing fees (ruling g)"
     }
   },
   "lines": {
-    "agent_tooling_claude_code": {
-      "basis_class": "excluded",
-      "class_rule": null,
-      "in_all_in": false,
-      "in_margin_basis": false
-    },
     "gcp:*": {
       "basis_class": "fixed",
-      "class_rule": "Other GCP carry (unsplit; run calibrate_split.py)",
+      "class_rule": "GCP fixed remainder",
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "gcp:*:usage": {
+      "basis_class": "variable",
+      "class_rule": "GCP usage SKUs",
       "in_all_in": true,
       "in_margin_basis": true
     },
     "gcp_dev": {
-      "basis_class": "excluded",
+      "basis_class": "memo",
       "class_rule": null,
       "in_all_in": false,
       "in_margin_basis": false
@@ -231,20 +284,20 @@
       "in_margin_basis": true
     },
     "gcp_vertex_provisioned_throughput": {
-      "basis_class": "excluded",
-      "class_rule": "Vertex reserved (1yr committed)",
-      "in_all_in": true,
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
       "in_margin_basis": false
     },
     "infra_non_gcp": {
       "basis_class": "fixed",
       "class_rule": "Infra non-GCP (Cloudflare, Hetzner)",
       "in_all_in": true,
-      "in_margin_basis": true
+      "in_margin_basis": false
     },
     "llm_anthropic_api": {
       "basis_class": "variable",
-      "class_rule": "LLM Anthropic + other AI (xai/openrouter/replicate)",
+      "class_rule": "LLM Anthropic API",
       "in_all_in": true,
       "in_margin_basis": true
     },
@@ -254,46 +307,82 @@
       "in_all_in": true,
       "in_margin_basis": true
     },
-    "openrouter": {
+    "openrouter_run_rate": {
       "basis_class": "variable",
-      "class_rule": "LLM Anthropic + other AI (xai/openrouter/replicate)",
-      "in_all_in": false,
+      "class_rule": "LLM OpenRouter",
+      "in_all_in": true,
       "in_margin_basis": true
     },
     "pinecone": {
       "basis_class": "variable",
       "class_rule": "pinecone",
-      "in_all_in": false,
+      "in_all_in": true,
       "in_margin_basis": true
     },
     "replicate": {
-      "basis_class": "variable",
-      "class_rule": "LLM Anthropic + other AI (xai/openrouter/replicate)",
+      "basis_class": "memo",
+      "class_rule": null,
       "in_all_in": false,
-      "in_margin_basis": true
+      "in_margin_basis": false
     },
     "saas_anthropic_seats": {
-      "basis_class": "fixed",
+      "basis_class": "memo",
       "class_rule": null,
       "in_all_in": false,
       "in_margin_basis": false
     },
-    "saas_tooling": {
+    "saas_coding_plans": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_company_overhead": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_engineering_tooling": {
       "basis_class": "fixed",
       "class_rule": null,
       "in_all_in": true,
       "in_margin_basis": false
     },
-    "stripe_fees": {
-      "basis_class": "variable",
-      "class_rule": "stripe_fees",
+    "saas_one_time": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_posthog": {
+      "basis_class": "fixed",
+      "class_rule": null,
       "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "saas_product_runtime": {
+      "basis_class": "fixed",
+      "class_rule": null,
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "saas_unknown": {
+      "basis_class": "fixed",
+      "class_rule": null,
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "stripe_fees_other": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
       "in_margin_basis": false
     },
     "stripe_fees_subscription": {
       "basis_class": "variable",
       "class_rule": "stripe_fees",
-      "in_all_in": false,
+      "in_all_in": true,
       "in_margin_basis": true
     },
     "stt_deepgram": {
@@ -302,17 +391,17 @@
       "in_all_in": true,
       "in_margin_basis": true
     },
-    "stt_modulate_cash": {
+    "stt_modulate_modelled": {
+      "basis_class": "crosscheck",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "stt_modulate_run_rate": {
       "basis_class": "variable",
       "class_rule": "STT Modulate",
       "in_all_in": true,
       "in_margin_basis": true
-    },
-    "stt_modulate_modelled": {
-      "basis_class": "variable",
-      "class_rule": "STT Modulate",
-      "in_all_in": true,
-      "in_margin_basis": false
     },
     "stt_soniox": {
       "basis_class": "variable",
@@ -321,11 +410,11 @@
       "in_margin_basis": true
     },
     "xai": {
-      "basis_class": "variable",
-      "class_rule": "LLM Anthropic + other AI (xai/openrouter/replicate)",
+      "basis_class": "memo",
+      "class_rule": null,
       "in_all_in": false,
-      "in_margin_basis": true
+      "in_margin_basis": false
     }
   },
-  "version": "2026-11-06.1"
+  "version": "2026-11-28.1"
 }

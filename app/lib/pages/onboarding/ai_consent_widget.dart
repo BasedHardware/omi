@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
@@ -61,10 +63,15 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
         content: [
-          Semantics(header: true, child: Text(context.l10n.dataAndPrivacy, style: OmiType.title1)),
-          const SizedBox(height: OmiSpacing.md),
-          Text(context.l10n.consentDataMessage, style: OmiType.subhead.copyWith(height: 1.5)),
-          const SizedBox(height: OmiSpacing.md),
+          Semantics(header: true, child: Text(context.l10n.consentPromisesTitle, style: OmiType.title1)),
+          const SizedBox(height: OmiSpacing.lg),
+          // Plain promises first; each one is true today (confirmed by product before shipping copy).
+          _Promise(icon: FontAwesomeIcons.lock, text: context.l10n.consentPromiseEncrypted),
+          _Promise(icon: FontAwesomeIcons.code, text: context.l10n.consentPromiseOpenSource),
+          _Promise(icon: FontAwesomeIcons.trashCan, text: context.l10n.consentPromiseDeleteAnytime),
+          _Promise(icon: FontAwesomeIcons.ban, text: context.l10n.consentPromiseNoTraining),
+          const SizedBox(height: OmiSpacing.sm),
+          // Which partners process data, and how, lives in the privacy policy (kept current there).
           RichText(
             text: TextSpan(
               style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.4),
@@ -91,12 +98,49 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
             },
           ),
           const SizedBox(height: OmiSpacing.xxs),
-          OmiButton.tertiary(
+          // Rarely needed (signed in with the wrong account), so it stays small and quiet.
+          OmiButton(
+            variant: OmiButtonVariant.tertiary,
             key: const Key('ai_consent_use_different_account'),
             label: context.l10n.useDifferentAccount,
-            expand: true,
-            maxLines: null,
+            size: OmiButtonSize.compact,
+            labelStyle: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+            maxLines: null, // wraps at the largest text sizes instead of cutting off
             onPressed: _confirmUseDifferentAccount,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One plain-language promise on the consent step: an icon and one sentence.
+class _Promise extends StatelessWidget {
+  const _Promise({required this.icon, required this.text});
+
+  final FaIconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
+            child: FaIcon(icon, size: 14, color: OmiColors.textPrimary),
+          ),
+          const SizedBox(width: OmiSpacing.sm),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(text, style: OmiType.subhead.copyWith(height: 1.35)),
+            ),
           ),
         ],
       ),

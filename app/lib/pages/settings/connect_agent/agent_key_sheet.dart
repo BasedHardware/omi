@@ -96,9 +96,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> {
           const SizedBox(height: OmiSpacing.sm),
           Row(
             children: [
-              name == null
-                  ? const AgentMonogram('', icon: Icons.terminal, size: 48)
-                  : AgentMonogram(name.substring(0, 2), size: 48),
+              AgentLogo.forAgent(agent, size: 48),
               const SizedBox(width: OmiSpacing.md),
               Expanded(
                 child: Column(
@@ -236,7 +234,6 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final lastUsed = widget.lastUsedAt;
-    final brand = widget.agent.brandName;
     return SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -245,9 +242,7 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
           const SizedBox(height: OmiSpacing.sm),
           Row(
             children: [
-              brand == null
-                  ? const AgentMonogram('', icon: Icons.terminal, size: 48)
-                  : AgentMonogram(brand.substring(0, 2), size: 48),
+              AgentLogo.forAgent(widget.agent, size: 48),
               const SizedBox(width: OmiSpacing.md),
               Expanded(
                 child: Column(

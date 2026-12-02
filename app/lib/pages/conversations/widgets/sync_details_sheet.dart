@@ -94,7 +94,16 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final rightNow = <(String, String)>[
       (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
       (l.syncDetailsWaitingOnOmi, onDevice),
-      (l.syncDetailsWaitingOnPhone, dur(amounts.onPhoneSeconds)),
+      // Copies of conversations the server already created are their own calm line, so a
+      // backlog of copies never reads as hours of missing audio. A server or account error is
+      // named as one instead of reading as audio waiting on the phone.
+      (
+        sync.uploadsFailing && amounts.waitingOnPhoneSeconds > 0
+            ? l.syncDetailsCouldNotUpload
+            : l.syncDetailsWaitingOnPhone,
+        dur(amounts.waitingOnPhoneSeconds)
+      ),
+      if (amounts.checkingSeconds > 0) (l.syncDetailsBeingChecked, dur(amounts.checkingSeconds)),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
     ];
     final forSupport = <(String, String)>[

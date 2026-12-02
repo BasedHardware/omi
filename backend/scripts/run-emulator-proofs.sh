@@ -46,12 +46,14 @@ run_proof() {
   local label="$1"
   shift
   echo "::group::${label}"
+  local started_at=$SECONDS
   if "$@"; then
     echo "PASS ${label}"
   else
     echo "FAIL ${label}"
     failures+=("$label")
   fi
+  printf 'Proof timing: %ss | %s\n' "$((SECONDS - started_at))" "$label"
   echo "::endgroup::"
 }
 
@@ -59,6 +61,8 @@ run_proof() {
 # ordinary unit shards intentionally do not stand up emulator services.
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
+run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_v3_multipart_transcript_firestore.py
 run_proof "PL-158 quiet discovery and admission speech clock" \
   env GOOGLE_CLOUD_PROJECT=demo-pl158-quiet-clock GCLOUD_PROJECT=demo-pl158-quiet-clock FIREBASE_PROJECT_ID=demo-pl158-quiet-clock \
   "$PYTHON" -m scripts.quiet_speech_clock_emulator_test
@@ -86,6 +90,10 @@ run_proof "destructive gate contention (same-kind block / stale takeover fence)"
 # Purge fixtures deliberately refuse cloud fallback. Make a wrong proof host a
 # failure here, rather than recording a successful invocation of skipped tests.
 if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  # The quiet replay proof clears its jobs between scenarios.
+  run_proof "quiet replay (durable successor, stale wake and retirement)" \
+    env GOOGLE_CLOUD_PROJECT=demo-quiet-replay GCLOUD_PROJECT=demo-quiet-replay FIREBASE_PROJECT_ID=demo-quiet-replay \
+    "$PYTHON" -m scripts.quiet_finalization_replay_emulator_test
   run_proof "pipeline ledger and finalization jobs (ordering and account erasure)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
@@ -109,6 +117,13 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_debt_repair_firestore.py \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
+run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_enrichment_unreadable_transcript_firestore.py
+# Two accounts in one database, one with lean_builder_pass, outline_context_on_demand and
+# tombstone_check_written_rows on: the same documents and model prompts after every step, for fewer requests.
+run_proof "v3 builder pass with fewer requests against the baseline (a day, a backlog, parked and busy, deletes)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_fewer_requests_firestore.py
 run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switch)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_unchanged_writes_firestore.py
 # The regression guards only. The full cost matrix (the 1,976- and 1,645-row shapes) runs locally with
@@ -116,6 +131,10 @@ run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switc
 run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, batch cap, per-batch lease renewal, refinement)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_closure_cost_firestore.py \
   -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows"
+# Two accounts in one database, one admitted to outline_keep_stored: the same stories, everything stored
+# compared after every builder pass. The suite's own docstring lists what is real and what is faked.
+run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 
@@ -125,6 +144,13 @@ run_proof "batch projection follow-up (silent ready, rollback and mixed completi
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_pipeline_projection_followup_firestore.py \
   tests/integration/test_batch_pipeline_silence_sizing_firestore.py
+
+# Two accounts in one database, one admitted to declared_unsupported_language_route: a real upload of a
+# multilingual-profile user who declares Japanese takes the vendor route at admission (no probe, nothing in
+# the GPU ring, text written); the account outside the experiment is admitted as multi on the GPU route.
+run_proof "batch intake: a declared unsupported language keeps its vendor route (experiment off against on)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_batch_declared_unsupported_language_route_firestore.py
 
 run_proof "held-partial cursor concurrency (advance and wrap fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_held_partial_cursor_emulator.py
@@ -231,6 +257,18 @@ run_proof "projection discovery conformance (sim + emulator required; Postgres w
 run_proof "stale merge-head promotion (real transactions, privacy fence, stale hints, demotion)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_stale_head_emulator_test.py
+
+run_proof "merge head wait: gone-head skip and wait timer (real transactions, off and on)" \
+  env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_gone_head_emulator_test.py
+
+# The whole chain as separate OS processes (worker with the production pump, two writing instances with
+# the real serving loops and commit-wake route, a private redis-server), time compressed. Three arms:
+# both rules off; commit_wake (wake, head-wait timer, gone-head skip) on for cohort accounts; the same
+# plus batch_scan_pace (both scans paced for every account). And six lost-hint scenarios. The suite's
+# docstring lists what is real, scripted and scaled.
+run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
+  "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 
 run_proof "Firestore read budget: batch unit end-to-end (M3 scenario 1)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_batch_unit.py

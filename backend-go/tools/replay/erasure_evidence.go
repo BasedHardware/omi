@@ -3,16 +3,13 @@ package main
 import "time"
 
 type beforeErasure struct {
-	Document                       any                  `json:"conversation"`
-	Derived                        map[string]any       `json:"derived_documents"`
-	BatchPrivacy                   batchPrivacySnapshot `json:"batch_pipeline_privacy"`
-	Cost                           replayCost           `json:"cost"`
-	UpdatedAtChanged               bool                 `json:"updated_at_changed"`
-	PreservedFields                map[string][]string  `json:"preserved_fields"`
-	EpisodeAttachMemoValid         bool                 `json:"episode_attach_memo_valid"`
-	EpisodeAttachMemoExpected      bool                 `json:"episode_attach_memo_expected"`
-	EpisodeAttachMemoFailureReason string               `json:"episode_attach_memo_failure_reason"`
-	Finished                       time.Time            `json:"finished_at"`
+	Document         any                  `json:"conversation"`
+	Derived          map[string]any       `json:"derived_documents"`
+	BatchPrivacy     batchPrivacySnapshot `json:"batch_pipeline_privacy"`
+	Cost             replayCost           `json:"cost"`
+	UpdatedAtChanged bool                 `json:"updated_at_changed"`
+	PreservedFields  map[string][]string  `json:"preserved_fields"`
+	Finished         time.Time            `json:"finished_at"`
 }
 
 // Select the finalization snapshots only for a proved, paired erasure.
@@ -55,9 +52,6 @@ func beforeErasureView(diffs *[]difference, side string, run *observation) *obse
 	view.Cost = pre.Cost
 	view.UpdatedAtChanged = pre.UpdatedAtChanged
 	view.PreservedFields = pre.PreservedFields
-	view.EpisodeAttachMemoValid = pre.EpisodeAttachMemoValid
-	view.EpisodeAttachMemoExpected = pre.EpisodeAttachMemoExpected
-	view.EpisodeAttachMemoFailureReason = pre.EpisodeAttachMemoFailureReason
 	view.Finished = pre.Finished
 	return &view
 }

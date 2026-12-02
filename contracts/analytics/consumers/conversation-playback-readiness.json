@@ -1,0 +1,13 @@
+{
+  "id": "conversation-playback-readiness",
+  "kind": "question",
+  "owner": "dazheng",
+  "events": [
+    "conversationAudioReady"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How old are conversations when people play them back, how long does audio take to become playable, and how often does it come from the phone instead of the server? The p90 of conversation_age_hours across plays sets the on-phone retention window.",
+  "zero_policy": "Zero events is expected on builds without this instrumentation or when nobody played audio. Absence is not proof that playback works; failures still arrive as Audio Playback Failed.",
+  "query": "contracts/analytics/consumers/conversation-playback-readiness.sql",
+  "posthog_query": "SELECT properties['source'], properties['local_coverage'], quantile(0.5)(toInt64(properties['load_ms'])), quantile(0.9)(toInt64(properties['conversation_age_hours'])), count() FROM events WHERE event = 'Conversation Audio Ready' AND properties['$app_namespace'] = '{app_namespace}' AND coalesce(properties['app_build'], properties['build_number']) = '{build_number}' GROUP BY properties['source'], properties['local_coverage']"
+}

@@ -42,6 +42,7 @@ DUE_FIELDS = frozenset(
         'projection_finish_due_at',
         'projection_followup_due_at',
         'record_dead_letter_deadline_at',
+        'overflow_due_at',
     }
 )
 
@@ -137,6 +138,16 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'held maintenance pass',
         'Select explicitly recoverable due debt',
         '9fb189fd290b893b22a2aad89f5f8442d0b30467532ea2a98c4d8018d7e27951',
+    ),
+    'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
+        'Goal: Pipeline',
+        'Lately admitted quarantines with no recovery intent; the lower bound on admission time keeps older '
+        'stock out, and a handed-over unit leaves the page by its recovery_state',
+        64,
+        'recovery window pass (every 5 s on the leader) while BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS is set',
+        date(2026, 12, 18),
+        'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
+        '7e1cf3e3618b02fee71119a5e700855f78139a6810a6ba66f29d017c006c8710',
     ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
@@ -255,14 +266,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         200,
         'projection sweep or bounded continuation',
         'Migrate to durable projection wake and qualified due readers',
-        '316ffc0964dd270cd73c7e019125723cbeb88f64819d217463e68535975269c0',
+        'e811d9226d9c81815460dc77a77ea86e876fb8434c5e274db74faffdb08003e4',
     ),
     'database.batch_pipeline_store.protected_capture_page': _legacy(
         'Capture window enforces service cohort while availability is checked locally',
         25,
         'bounded protected pull or retry pass',
         'Select due owner head by protected service group',
-        'd3e4d37956edb6ef6553c0bcd4b9616925408271654e673e14d94e3edf5f876e',
+        '8853ffe761c0ce54277dab5cda058699a2b75dca31615b7d37c912d7d3bdfd53',
     ),
     'database.batch_pipeline_store.ready_owners': _legacy(
         'Durable compatibility cursor wraps at pass exhaustion',

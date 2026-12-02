@@ -1,6 +1,6 @@
 """Executable profiles for compact serving and bounded explicit preparation."""
 
-from config.episodes import home_step_projection_enabled
+from config.home import home_step_projection_enabled
 from tests.support.firestore_query_drivers import DriverEntry, SHAPE_UID
 
 
@@ -27,7 +27,6 @@ def entries():
         DriverEntry(
             'database.home_feed.feed',
             base={'uid': SHAPE_UID},
-            domains={'episodes_admitted': [True, False]},
             neutrals={
                 'limit': (50, 'bounded page size only'),
                 'cursor': (None, 'value continuation does not alter filters'),

@@ -99,6 +99,7 @@ class _Usage extends UsageProvider {
     required String priceId,
     String? promotionCode,
     int? trialDays,
+    String? currency,
   }) async {
     checkoutSessions++;
     await whileCheckoutInFlight?.call();

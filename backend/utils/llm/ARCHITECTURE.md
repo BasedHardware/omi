@@ -144,12 +144,6 @@ existing `_SERVE_PERCENT` and `_SERVE_UID_SHA256S` contract.
 deterministic minimum and no emoji or paid notes, for every processing trigger.
 Duration never determines discarding; described photos retain their normal path.
 
-`utils/episodes/moment_render.py` attaches People names to prompt-only segment
-copies. Its `name_segments(segments, names)` contract is for L4;
-`incremental.render_moment` accepts optional `uid`/`conversation_id` for the owner
-name and display scope. Pass `conversation_language` or the resolved
-`output_language` to the incremental update.
-
 The single-language Soniox hint overlay preserves `STT_LEARNED_LANGUAGE_PROFILE`
 and `STT_MULTI_LANGUAGE_HINTS`, never selects another provider and never changes
 prerecorded language gates. Off and shadow return the existing hint list.
@@ -160,5 +154,5 @@ Metrics: `omi_notes_refactor_shadow_total{check,outcome}`,
 synthetic acceptance, attribution/citation violations, latency and paid usage
 before expanding to 1%, 10%, 100% by 2026-10-26, with a complete 24h lookback at
 each step. Any error or attribution regression blocks expansion; rollback is off.
-The retired evidence writer and prompt contract live only under
-`testing/episode_notes/`; live episode lifecycle code is a separate feature.
+The retired evidence writer, its prompt contract and `testing/episode_notes/` were deleted with
+Episodes (SCA-5535).

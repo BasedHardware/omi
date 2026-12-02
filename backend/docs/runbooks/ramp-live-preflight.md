@@ -46,6 +46,15 @@ The gate refuses at the first missing proof:
   check still applies. Other unknown platforms fail closed.
 - `scrape_dead`: the declared job has no samples or any `up` sample differs
   from 1 during the last 30 minutes.
+- `scrape_targets_missing`: a running GKE pod has no fresh `up` series under its
+  own `pod` label. A `Pending` pod is not a target: it has no scrape address, so
+  it is reported as `RAMP_PREFLIGHT NOTE scrape_capacity job=<J> running=<n>
+  unscheduled=<n> starting=<n>` and cannot refuse the step. An `Unknown` pod is
+  still a target: that phase means its node stopped reporting for a pod that was
+  serving, which is when its series stops too.
+- `scrape_no_running_target`: the runtime advertises pods but none of them is a
+  target (all waiting, or all terminating), so there is no per-pod coverage to
+  grant; a fresh series left by a departed pod cannot stand in for it.
 - `metric_dead`: the first `\bomi_[a-z0-9_]+\b` name in `ramp.clean_metric` has
   no nonzero series in the last 30 minutes. Prose without a metric token emits
   `RAMP_PREFLIGHT NOTE metric_unparsed key=<K>` and skips only this check.
@@ -66,8 +75,9 @@ is required for a write.
 
 Cloud Run binds the actual traffic revision, preferring
 `OMI_BACKEND_RELEASE_SHA`, then its image tag / image labels, then `commit-sha`.
-GKE checks all nonterminated matching pods, including old replicas during a
-roll. Digest bindings read the authenticated registry manifest and Docker
+GKE checks all running nonterminated matching pods, including old replicas during
+a roll; a pod that has not started is counted as capacity, not as a target.
+Digest bindings read the authenticated registry manifest and Docker
 config labels using the operator's access token. `omi.release.tree` can bind
 older digest images to the oldest content-identical commit on the named main
 lineage. Missing bindings refuse instead of inferring from deployment times.

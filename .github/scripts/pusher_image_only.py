@@ -58,7 +58,7 @@ from pusher_release_receipt import ReceiptError, config_fingerprint, validate_li
 from verify_pusher_live_deployment_gate import GateError, capacity_evidence
 from verify_pusher_promotion_evidence import _validate_canary, canonical_sha256
 
-BASELINE = "gcr.io/based-hardware/pusher@sha256:f26e8757759fe6907a9ef0e4c31d0a08a8ed527d777db5f472b33bffcff6d925"
+BASELINE = "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f"
 REQUIRED_FIXES = (
     "8609f6c25c6c4d6586dbc87c17e75e59a66b8f1f",  # #25779
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249
@@ -83,6 +83,7 @@ CONTROL_PATHS = (
     ".github/scripts/pusher_canary_inverse.py",
     ".github/scripts/pusher_image_rehearsal.py",
     "backend/scripts/pusher_release_receipt.py",
+    "backend/scripts/pusher_canary_from_live.py",
     "backend/scripts/pusher_prod_canary.py",
     "backend/scripts/pusher_semantic_probe.py",
     "backend/scripts/verify_pusher_promotion_evidence.py",
@@ -181,28 +182,49 @@ def guarded_image_patch(obj, name, expected, desired, *, allow_same=False):
     ]
 
 
-def submit_image_patch(cluster, obj, name, expected, desired, *, dry_run, allow_same=False):
-    patch = guarded_image_patch(obj, name, expected, desired, allow_same=allow_same)
-    mode = "--dry-run=server" if dry_run else "--dry-run=none"
-    admitted = cluster.call(
-        "patch",
-        "deployment.apps",
-        name,
-        "--namespace",
-        NAMESPACE,
-        "--type=json",
-        "--patch-file=/dev/stdin",
-        mode,
-        "-o",
-        "json",
-        reason="server_dry_run_rejected" if dry_run else "live_patch_unconfirmed_reconcile_before_retry",
-        stdin=json.dumps(patch),
-    )
-    require(
-        admitted["metadata"]["uid"] == version(obj)[0] and comparable(admitted) == with_image(obj, name, desired),
-        "admission_changed_more_than_image",
-    )
-    return admitted
+def submit_image_patch(cluster, obj, name, expected, desired, *, dry_run, allow_same=False, attempts=3):
+    """Submit the one guarded patch, re-reading before a read-only probe retry.
+
+    The post-move inverse probe runs a fraction of a second after the forward patch,
+    while the Deployment's status is still being written for the rollout that patch
+    started. Its resourceVersion precondition then fails on a snapshot that is
+    already stale, which is not an admission refusal: the 2026-11-28 promotion
+    (runs 46148826874, 46150013617) reversed twice on exactly that race. A live
+    write is never retried, and a probe that still fails after the bound fails
+    closed as before.
+    """
+
+    current = obj
+    for attempt in range(1, attempts + 1):
+        patch = guarded_image_patch(current, name, expected, desired, allow_same=allow_same)
+        mode = "--dry-run=server" if dry_run else "--dry-run=none"
+        try:
+            admitted = cluster.call(
+                "patch",
+                "deployment.apps",
+                name,
+                "--namespace",
+                NAMESPACE,
+                "--type=json",
+                "--patch-file=/dev/stdin",
+                mode,
+                "-o",
+                "json",
+                reason="server_dry_run_rejected" if dry_run else "live_patch_unconfirmed_reconcile_before_retry",
+                stdin=json.dumps(patch),
+            )
+        except Refused:
+            if not dry_run or attempt == attempts:
+                raise
+            current = cluster.get("deployment.apps", name, namespace=NAMESPACE)
+            continue
+        require(
+            admitted["metadata"]["uid"] == version(current)[0]
+            and comparable(admitted) == with_image(current, name, desired),
+            "admission_changed_more_than_image",
+        )
+        return admitted
+    raise Refused("server_dry_run_rejected")
 
 
 class ReadOnlyCluster:

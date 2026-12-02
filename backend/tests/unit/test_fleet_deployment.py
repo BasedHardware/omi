@@ -92,7 +92,10 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
     script = steps[attach]['run']
     assert 'for service in $SELECTED_CLOUD_RUN_SERVICES' in script
     assert '[[ \"$service\" != backend ]] || continue' in script
-    assert '--config="$DEPLOY_CONTROL_SCRIPTS/../deploy/cloud_run_gmp_sync.yaml"' in script
+    assert '--config="$DEPLOY_CONTROL_SCRIPTS/../deploy/$gmp_config"' in script
+    # SCA-6161: backend-sync gets the trial profile; backfill and integration keep the sync one.
+    assert 'gmp_config=cloud_run_gmp_sync.yaml' in script
+    assert 'if [[ "$service" == backend-sync ]]; then gmp_config=cloud_run_gmp_backend_sync.yaml; fi' in script
     assert '--config-env' in script
     assert '--config-secret' not in script
     backend_attach = next(step for step in steps if step.get('id') == 'attach-backend-gmp-sidecar')

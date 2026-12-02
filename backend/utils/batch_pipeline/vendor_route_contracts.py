@@ -400,6 +400,8 @@ class VendorAttempt:
     outcome: VendorAttemptOutcome = VendorAttemptOutcome.RUNNING
     settled_at: float | None = None
     audio_seconds: float = 0.0  # duration sent to the vendor; 0 when no POST was made
+    eligible_at: float | None = None
+    eligibility_source: str | None = None
 
     @property
     def billable(self) -> bool:
@@ -408,7 +410,7 @@ class VendorAttempt:
         return self.outcome not in UNBILLED_OUTCOMES
 
     def to_dict(self) -> dict:
-        return {
+        value = {
             'attempt': self.attempt,
             'service': self.service,
             'token': self.token,
@@ -419,6 +421,13 @@ class VendorAttempt:
             'settled_at': self.settled_at,
             'audio_seconds': self.audio_seconds,
         }
+        # Old attempts remain explicitly unknown; do not synthesize an eligibility clock when
+        # reading and re-serializing a pre-deployment attempt.
+        if self.eligible_at is not None:
+            value['eligible_at'] = self.eligible_at
+        if self.eligibility_source is not None:
+            value['eligibility_source'] = self.eligibility_source
+        return value
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> 'VendorAttempt':
@@ -439,6 +448,8 @@ class VendorAttempt:
             outcome=VendorAttemptOutcome(raw['outcome']),
             settled_at=raw.get('settled_at'),
             audio_seconds=raw.get('audio_seconds', 0.0),
+            eligible_at=raw.get('eligible_at'),
+            eligibility_source=raw.get('eligibility_source'),
         )
         if (attempt.outcome is VendorAttemptOutcome.RUNNING) != (attempt.settled_at is None):
             raise ValueError('an attempt is running exactly when it is unsettled')
@@ -584,11 +595,11 @@ FLAGS: Final[Mapping[str, tuple[str, str]]] = {
     'BATCH_VENDOR_OVERFLOW_ENABLED': ('B', 'ops_kill, on unless false; false never moves a capable unit off GPU'),
     'BATCH_VENDOR_OVERFLOW_PRIORITIES': (
         'B',
-        'vendor overflow priorities fresh|recent|deep; default fresh, always included',
+        'backend-sync immediate overflow priorities fresh|recent|deep; default fresh, always included',
     ),
     'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS': (
         'B',
-        'per-priority GPU backlog age that starts overflow (stops at half); 1200',
+        'GPU wait after which a unit may move to a free vendor slot, any priority; 1200',
     ),
     'BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS': (
         'B',
@@ -634,5 +645,9 @@ METRIC_OVERFLOW_AUDIO: Final = 'omi_batch_pipeline_vendor_overflow_audio_seconds
 METRIC_SHORT_SPEECH_SKIPPED_AUDIO: Final = (
     'omi_batch_pipeline_vendor_short_speech_skipped_audio_seconds_total'  # {provider}
 )
+# Units the overflow pump moved from the GPU ring to a vendor slot after waiting past the threshold.
+METRIC_OVERFLOW_DIVERTED: Final = 'omi_batch_pipeline_vendor_overflow_diverted_total'  # {provider, priority}
+# Provider-stage deliveries that found every candidate vendor at its in-flight bound and waited.
+METRIC_SLOT_WAITS: Final = 'omi_batch_pipeline_vendor_slot_waits_total'  # {provider}
 BREAKER_STATES: Final[frozenset[str]] = frozenset({'closed', 'degraded', 'open', 'half_open'})
 LATE_RESULT_OUTCOMES: Final[frozenset[str]] = frozenset({'ignored', 'reconciled'})

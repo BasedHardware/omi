@@ -16,22 +16,49 @@ const STATUS = 'UI author approval';
 const READY = 'Checking account-scoped UI approval';
 const MARKER = '<!-- ui-author-approval:git-on-my-level -->';
 const isActor = user => user?.id === ACTOR_ID;
-const isUI = path => !GENERATED_API_FILES.has(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
+// Test sources never ship, so a change to one cannot change what a user sees.
+const TEST_SOURCE = /(^|\/)__tests__\/|\.(test|spec)\.(tsx|jsx|ts|js)$|^desktop\/macos\/Desktop\/Tests\//;
+// A macOS Swift file is UI when it declares an AppKit or UIKit view type, or
+// imports a UI framework and uses anything from it that can draw. Importing
+// AppKit for NSWorkspace or SwiftUI for ObservableObject alone is not UI. The
+// usage list is broad on purpose and reads comments and strings too: a file is
+// released only when nothing in it names a drawing type, wrapper or modifier.
+const SWIFT_UI_TYPE = /:\s*(?:[\w.]+\s*,\s*)*(?:NSView|NSViewController|NSPanel|NSWindow|UIView|UIViewController)\b/;
+const SWIFT_UI_IMPORT = /\bimport\s+(?:SwiftUI|AppKit|Cocoa|UIKit)\b/;
+const SWIFT_UI_USE = new RegExp([
+  // A type whose name ends like a UI type: ChatView, NSWindow, AlertPresenter is not, SettingsSheet is.
+  '\\bView\\b|\\b[A-Z]\\w*(?:View|Window|Panel|ViewController|WindowController|Representable|Style|ViewModifier|Scene|Popover|Alert|Sheet|Menu|MenuItem|Toolbar|Button|TextField|Picker|Toggle|Slider|Stepper|Indicator|HostingController)\\b',
+  // SwiftUI value types, used as a call, a member access or a type.
+  '\\b(?:Text|Image|Color|Font|Label|Button|Toggle|Menu|Picker|Slider|Stepper|TextField|SecureField|TextEditor|Alert|NavigationStack|NavigationLink|Animation|AnyTransition|Canvas|Path|LinearGradient|RadialGradient|Material|Divider|Spacer|Group|Form|List|LazyVStack|LazyHStack|VStack|HStack|ZStack|Grid|Table|Section|Link|GeometryReader|GeometryProxy|ScrollViewReader)\\s*[(.<{]',
+  '(?::|->)\\s*(?:some\\s+|any\\s+)?(?:\\[?)(?:(?:Text|Image|Color|Font|Label|Animation|App|Shape|InsettableShape)\\b|Binding<)',
+  '\\bNS(?:App|Application|Color|Font|Image|Cursor|Screen|Event|Responder|Text\\w*|Control|Table\\w*|Outline\\w*|Scroll\\w*|Stack\\w*|Visual\\w*|Hosting\\w*|Animation\\w*|Appearance|StatusBar|StatusItem|Graphics\\w*|Bezier\\w*|Attributed\\w*|Dock\\w*|Drag\\w*)\\b',
+  '@(?:ViewBuilder|State|StateObject|Binding|Environment|EnvironmentObject|ObservedObject|FocusState|SceneStorage|Namespace|main)\\b',
+  '#Preview|\\bPreviewProvider\\b|\\bwithAnimation\\b',
+  // Geometry: a file that computes sizes, positions or radii decides what is drawn even when a view elsewhere draws it.
+  '\\b(?:CGFloat|CGSize|CGPoint|CGRect|CGVector|CGAffineTransform|CGColor|CGPath|CGContext|NSRect|NSSize|NSPoint|NSEdgeInsets|EdgeInsets|Angle|UnitPoint|Alignment)\\b',
+  '\\.(?:font|padding|frame|foregroundColor|foregroundStyle|background|overlay|opacity|sheet|alert|popover|toolbar|onTapGesture|onAppear|animation|cornerRadius|shadow|offset)\\(',
+].join('|'));
+const swiftUI = source => SWIFT_UI_TYPE.test(source) || (SWIFT_UI_IMPORT.test(source) && SWIFT_UI_USE.test(source));
+const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
   || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
 
-const touchesUI = files => files.some(f => f.ui || isUI(f.filename)
-  || (f.previous_filename && isUI(f.previous_filename)));
+const uiFiles = files => files
+  .filter(f => f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)));
+const touchesUI = files => uiFiles(files).length > 0;
 const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{40})\s*$/;
 const approverCommands = comments => comments
   .filter(c => APPROVER_IDS.has(c.user?.id) && COMMAND.test(c.body.trim()))
   .sort((a, b) => a.id - b.id);
 
-// R29 (David, 2026-11-20): an approval carries to a later head only when the
-// newest approver command on the PR is an /approve-ui for an earlier head (any
-// later /reject-ui withdraws it) and nothing was said about the current head.
-// The caller must still prove the UI did not change between the two heads.
+// An approval carries to a later head only when the newest approver command on
+// the PR is an /approve-ui for an earlier head (any later /reject-ui withdraws
+// it) and nothing was said about the current head. The caller must still prove
+// the UI did not change: either no UI file in approved..head (R29, David
+// 2026-11-20), or the PR's own UI hunks are the same at both heads (David
+// 2026-11-28: approvals bind to the PR and what changed, so a rebase or merge
+// from main keeps them).
 function carryCandidate(comments, headSha) {
   const commands = approverCommands(comments);
   if (commands.some(c => c.body.trim().match(COMMAND)[2] === headSha)) return null;
@@ -89,7 +116,7 @@ async function evidence(github, repo, pr) {
   // named files (for example IntegrationNudgeCard.swift) cannot evade the gate.
   for (const file of first.files) {
     for (const path of new Set([file.filename,file.previous_filename].filter(Boolean))) {
-      if (GENERATED_API_FILES.has(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
+      if (GENERATED_API_FILES.has(path) || TEST_SOURCE.test(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
       for (const ref of [pr.base.sha,pr.head.sha]) {
         try {
           let {data} = await github.rest.repos.getContent({...repo,path,ref});
@@ -113,7 +140,7 @@ async function evidence(github, repo, pr) {
             throw new Error('Incomplete Swift source evidence');
           }
           const source = Buffer.from(data.content,'base64').toString('utf8');
-          file.ui ||= /\bimport\s+(?:SwiftUI|AppKit)\b|:\s*(?:[\w.]+\s*,\s*)*(?:NSView|NSViewController|NSPanel|NSWindow|UIView|UIViewController)\b/.test(source);
+          file.ui ||= swiftUI(source);
         } catch (error) {
           if (error.status !== 404) throw error;
         }
@@ -130,6 +157,29 @@ async function unchangedUI(github, repo, approvedSha, headSha) {
   try {
     const range = await evidence(github, repo, {base:{sha:approvedSha}, head:{sha:headSha}});
     return ['ahead','identical'].includes(range.status) && !touchesUI(range.files);
+  } catch (error) {
+    return false;
+  }
+}
+
+// The PR's own UI change at one head: each UI file's status, rename source and
+// patch against the merge base, with hunk line numbers removed (main moving the
+// file shifts them). A UI file without a readable patch keys as null.
+const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
+const uiChange = files => new Map(uiFiles(files)
+  .map(f => [f.filename, typeof f.patch === 'string'
+    ? JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]) : null]));
+
+// David 2026-11-28: the approved head's UI change equals the current head's,
+// each compared with the base branch from its merge base. Any unreadable
+// evidence, a missing patch, or a UI file on one side only refuses the carry.
+async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
+  try {
+    const before = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:approvedSha}})).files);
+    const after = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:headSha}})).files);
+    if (before.size !== after.size) return false;
+    for (const [path, key] of after) if (key === null || before.get(path) !== key) return false;
+    return true;
   } catch (error) {
     return false;
   }
@@ -152,21 +202,90 @@ async function latestStatus(github, repo, sha) {
 // Status creation is append-only, with no compare-and-set. Serialize the
 // read/write pair with request admission, without putting PR jobs in the
 // worker's cancellable queue. GitHub creates a named ref at most once.
+//
+// A holder's job is killed at its timeout-minutes (5 at most here), and the
+// lock is taken within 45 s of its tag being stamped, so a live lock is under
+// about 6 minutes old. A lock older than 10 minutes has no live holder. Its
+// age comes from the tagger date written into the lock's annotated tag object
+// at creation. GitHub exposes no server-side time for ref or tag creation, so
+// that stamp is the holder runner's clock, NTP-synced like the waiter's. A lock
+// without a readable stamp (for example a legacy commit-target ref) is never
+// broken: its age is unknown, so it keeps the 45 s wait and times out.
+const LOCK_WAIT_MS = 45_000;
+const LOCK_STALE_MS = 10 * 60_000;
+const LOCK_TAGGER = {name:'ui-author-approval',email:'ui-author-approval@users.noreply.github.com'};
+
+const createLockTag = async (github, context, sha) => (await github.rest.git.createTag({
+  ...context.repo,
+  tag:`ui-author-approval-lock-${sha}`,
+  message:`UI author approval lock for ${sha}`,
+  object:context.sha,
+  type:'commit',
+  tagger:{...LOCK_TAGGER,date:new Date().toISOString()},
+})).data.sha;
+
+// Missing ref is a normal outcome: a holder may have released since our create.
+const lockRef = async (github, repo, ref) => {
+  try {
+    return (await github.rest.git.getRef({...repo,ref})).data;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+};
+
+// Deleting an already released or broken lock is success.
+const releaseLockRef = async (github, repo, ref) => {
+  try {
+    await github.rest.git.deleteRef({...repo,ref});
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+};
+
+// Break a lock only if it is a stale annotated tag. GitHub has no compare-and-
+// delete, so two waiters that both read the same stale tag could each delete
+// the other's fresh lock. Creating a claim ref named after that stale tag object
+// is atomic: only one waiter wins it and may delete the lock it inspected. Claim
+// refs are kept, one per broken lock, because deleting them could let a late
+// waiter claim again and remove a newer lock.
+async function breakStaleLock(github, context, sha, held) {
+  const repo = context.repo;
+  if (held.object?.type !== 'tag') return false;
+  const staleTag = held.object.sha;
+  const {data: tag} = await github.rest.git.getTag({...repo,tag_sha:staleTag});
+  const takenAt = Date.parse(tag.tagger?.date);
+  if (!Number.isFinite(takenAt)) return false;
+  const age = Date.now() - takenAt;
+  if (age <= LOCK_STALE_MS) return false;
+  try {
+    await github.rest.git.createRef({...repo,ref:`refs/tags/ui-author-approval-break/${staleTag}`,sha:staleTag});
+  } catch (error) {
+    if (![409,422].includes(error.status)) throw error;
+    return false;
+  }
+  // Another waiter may have broken and re-created the lock since our read.
+  if ((await lockRef(github,repo,`tags/ui-author-approval-lock/${sha}`))?.object?.sha !== staleTag) return false;
+  await releaseLockRef(github,repo,`tags/ui-author-approval-lock/${sha}`);
+  console.warn(`Broke stale UI approval status lock for ${sha}: age ${Math.round(age / 1000)} s, lock tag ${staleTag}`);
+  return true;
+}
+
 async function withStatusLock(github, context, sha, operation) {
   const ref = `tags/ui-author-approval-lock/${sha}`;
   const args = {...context.repo,ref};
-  const deadline = Date.now() + 45_000;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let lock = await createLockTag(github,context,sha);
   for (;;) {
     try {
-      await github.rest.git.createRef({...args,ref:`refs/${ref}`,sha:context.sha});
+      await github.rest.git.createRef({...args,ref:`refs/${ref}`,sha:lock});
       break;
     } catch (error) {
       if (![409,422].includes(error.status)) throw error;
-      try {
-        await github.rest.git.getRef(args);
-      } catch (lookupError) {
-        // A previous holder may have released between create and lookup.
-        if (lookupError.status !== 404) throw lookupError;
+      const held = await lockRef(github,context.repo,ref);
+      if (held && await breakStaleLock(github,context,sha,held)) {
+        lock = await createLockTag(github,context,sha);
+        continue;
       }
       if (Date.now() >= deadline) {
         await publishStatus(github,context.repo,sha,'failure','UI approval status lock timed out; see workflow logs');
@@ -178,7 +297,7 @@ async function withStatusLock(github, context, sha, operation) {
   try {
     return await operation();
   } finally {
-    await github.rest.git.deleteRef(args);
+    await releaseLockRef(github,context.repo,ref);
   }
 }
 
@@ -235,7 +354,9 @@ async function evaluateHead({github, context, headSha, requestId}) {
       });
       let result = decision(pr,files,commits,comments);
       const candidate = result.allowed || result.incomplete ? null : carryCandidate(comments,sha);
-      if (candidate && await unchangedUI(github,repo,candidate,sha)) {
+      if (candidate && (await unchangedUI(github,repo,candidate,sha)
+        // Compare against the base the requirement used: main for stacks, so lane UI counts.
+        || await sameUIChange(github,repo,stack ? main : pr.base.sha,candidate,sha))) {
         result = decision(pr,files,commits,comments,true);
       }
       allowed &&= result.allowed;
@@ -245,8 +366,8 @@ async function evaluateHead({github, context, headSha, requestId}) {
         await github.rest.issues.createComment({...repo,issue_number:pr.number,body:
           `${marker}\n@kodjima33 UI changes involving Git-on-my-level require your approval. `
           + `Review the current diff, then comment \`/approve-ui ${sha}\`. `
-          + 'A later head keeps the approval only when it adds commits on top with no UI changes; '
-          + 'a UI change, rebase or force-push needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
+          + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
+          + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
           + 'Non-UI work and unrelated access are unaffected.'});
       }
     }
@@ -348,3 +469,6 @@ module.exports.evaluateDispatch = evaluateDispatch;
 module.exports.decision = decision;
 module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;
+module.exports.sameUIChange = sameUIChange;
+module.exports.swiftUI = swiftUI;
+module.exports.withStatusLock = withStatusLock;

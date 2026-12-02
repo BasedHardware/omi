@@ -182,6 +182,7 @@ def test_bindings_carry_no_logic(monkeypatch, tmp_path):
 
 def test_stack_runs_one_process_per_production_service_behind_the_edge_router(monkeypatch, tmp_path):
     cfg = _cfg(monkeypatch, tmp_path)
+    monkeypatch.setattr(parity_stack, "batch_worker_python", lambda _cfg: None)  # whatever this checkout has
     processes = {process.name: process for process in parity_stack.processes(cfg)}
 
     for service, name in parity_stack.SERVICE_PROCESSES.items():
@@ -231,6 +232,20 @@ def test_speaker_embedding_is_served_locally_when_the_model_runtime_is_installed
         # The other hosted model services stay unreachable.
         assert processes[name].env.get("HOSTED_DIARIZATION_API_URL", profile.BLACKHOLE) == profile.BLACKHOLE, name
     assert not any("voice-embedding" in note for note in parity_stack.start_notes(cfg))
+
+
+def test_speaker_embedding_needs_no_model_access_token(monkeypatch, tmp_path):
+    """Its model (pyannote/wespeaker-voxceleb-resnet34-LM) is public; only the batch worker's is access-gated."""
+    cfg = _cfg(monkeypatch, tmp_path)
+    monkeypatch.setattr(parity_stack, "batch_worker_python", lambda _cfg: Path("/model-runtime/bin/python"))
+    monkeypatch.setattr(parity_stack, "model_access_token", lambda _cfg: "")
+    processes = {process.name: process for process in parity_stack.processes(cfg)}
+
+    assert "voice-embedding" in processes
+    assert not any(name.startswith("batch-worker") for name in processes)
+    notes = parity_stack.start_notes(cfg)
+    assert any("batch-worker: not started" in note for note in notes)
+    assert not any("voice-embedding" in note for note in notes)
 
 
 def test_speaker_embedding_route_answers_like_the_diarizer(tmp_path):
@@ -318,6 +333,7 @@ def test_profile_is_opt_in_and_names_its_own_required_credentials(monkeypatch, t
 
 def test_report_without_a_snapshot_says_what_the_source_is(monkeypatch, tmp_path):
     cfg = _cfg(monkeypatch, tmp_path)
+    monkeypatch.setattr(parity_stack, "batch_worker_python", lambda _cfg: None)  # whatever this checkout has
     assert parity_report.build(cfg)[1] == 1  # not the prod-parity profile
 
     monkeypatch.setenv(profile.PROFILE_ENV, profile.PROD_PARITY)

@@ -25,6 +25,7 @@ enum WakeTrigger {
   cooldownElapsed,
   userRetry,
   ringChunkDurable,
+  liveTailDurable,
   manualRingUpload,
 
   /// Periodic in-process wake while recordings wait to upload. Wake sources
@@ -194,6 +195,11 @@ class RecordingTransferCoordinator {
     _manualRingGeneration++;
     _manualRingSync = null;
   }
+
+  /// The pass that currently owns the transfer seam, if any, including an
+  /// abandoned one that has not exited yet. A bulk clear waits on it (bounded)
+  /// after cancelling, so it does not delete files an upload is still reading.
+  Future<void>? get activePass => _inFlight ?? _abandonedPass;
 
   /// A storage notification can reach Dart in the background while HTTP is
   /// waiting. Never enqueue this on the upload pass.
@@ -440,6 +446,7 @@ class RecordingTransferCoordinator {
       trigger == WakeTrigger.periodic ||
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.ringChunkDurable ||
+      trigger == WakeTrigger.liveTailDurable ||
       trigger == WakeTrigger.manualRingUpload ||
       trigger == WakeTrigger.deviceConnected ||
       trigger == WakeTrigger.connectivityRestored ||
@@ -460,7 +467,8 @@ class RecordingTransferCoordinator {
         WakeTrigger.deviceConnected ||
         WakeTrigger.connectivityRestored ||
         WakeTrigger.watchdog ||
-        WakeTrigger.ringChunkDurable =>
+        WakeTrigger.ringChunkDurable ||
+        WakeTrigger.liveTailDurable =>
           2,
         WakeTrigger.socketReconnected || WakeTrigger.dataStalled => 1,
         _ => 0,
@@ -599,9 +607,12 @@ class RecordingTransferCoordinator {
         trigger == WakeTrigger.ringChunkDurable ||
         trigger == WakeTrigger.manualRingUpload ||
         trigger == WakeTrigger.watchdog;
-    // A hold expires on a freshly indexed phone WAL. Keep that wake off the
-    // pendant discovery/download path while its capture may still be live.
-    bool canDrainBacklog() => trigger != WakeTrigger.mobileBatchReady && (_foreground || backlogWake);
+    // A newly ready phone WAL can wake us while the pendant is still
+    // capturing. Only drain phone audio on those wakes.
+    bool canDrainBacklog() =>
+        trigger != WakeTrigger.mobileBatchReady &&
+        trigger != WakeTrigger.liveTailDurable &&
+        (_foreground || backlogWake);
     try {
       if (trigger == WakeTrigger.connectivityRestored) {
         await _onConnectivityRestored?.call();

@@ -26,10 +26,6 @@ from utils.sync.vad_segments import MAX_VAD_SEGMENT_SECONDS
 
 import asyncio
 import contextlib
-from utils.conversations.episode_attach_key import should_schedule, process_snapshot
-from config.episodes import episodes_enabled_for
-from config.episode_attach import noop_schedule_enabled
-from utils.sync.repeat_work_metrics import record_feature
 import hashlib
 import io
 import logging
@@ -135,7 +131,6 @@ from utils.conversations.sync_hold_completion import complete_explicit
 from utils.conversations.smart_merge_policy import refresh_owed
 from utils.enrichment.admission import ConversationAbsorbed
 from utils.conversations.relevance import sync_intake_decision
-from utils.episodes.finalize import schedule_after_finalization, schedule_synced_intake_attach
 from utils.executors import (
     db_executor,
     postprocess_executor,
@@ -1072,10 +1067,13 @@ def retrieve_vad_segments(
 
 
 @observe_sync_failures
-def _reprocess_conversation_after_update(uid: str, conversation_id: str, language: str, *, user_selected: bool = False):
+def _reprocess_conversation_after_update(
+    uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
+):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
@@ -1122,7 +1120,6 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
             return sync_result('deferred')
         if not python_owns_finalization(conversation_data):
             raise processing_hold.finalization_owner_deferral()
-
         require_transcript_decoded(conversation_data)
 
     if repair_fenced(conversation_data):
@@ -1241,9 +1238,6 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
     # Convert to Conversation object
     conversation = deserialize_conversation(conversation_data)
     # Use the same model defaults on both sides; retain fields the wire model omits.
-    episode_cohort = episodes_enabled_for(uid)
-    compare_episode = episode_cohort and noop_schedule_enabled()
-    episode_before = process_snapshot(conversation_data, conversation) if compare_episode else None
     if language == _LINEAGE_RETRY_LANGUAGE:
         language = conversation.language or 'en'
 
@@ -1253,10 +1247,7 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
     # process_conversation persists relevance_decision.trigger == 'sync_update'.
     # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
     # this function; that stored trigger is the already-processed signal.
-    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in {
-        ProcessingTrigger.SYNC_UPDATE.value,
-        ProcessingTrigger.BACKLOG_CHOICE.value,
-    }
+    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
@@ -1266,8 +1257,9 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
             uid=uid,
             language_code=language or 'en',
             conversation=conversation,
-            trigger=ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE,
-            defer_derived_effects=silent_redrive,
+            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+            defer_derived_effects=silent_redrive or first_week_forced,
+            first_party_only=first_week_forced,
             user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
             persistence_observer=_require_current_conversation_persistence,
             # Deserialize drops relevance_decision. The raw row still has it:
@@ -1324,19 +1316,6 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
     # without duplicating events on ordinary later reprocessing.
     if not silent_redrive and was_discarded and not processed_conversation.discarded:
         submit_with_context(postprocess_executor, _run_conversation_created_webhook, uid, processed_conversation)
-
-    # Episodes: the WAL row joins the live episode covering it, so Home folds it under the
-    # live row instead of a second capture's fragment. Off this lane, fail-open; a later
-    # WAL append re-runs it and is a no-op once joined.
-    schedule_episode = schedule_after_finalization(
-        uid,
-        conversation_id,
-        ProcessingTrigger.SYNC_UPDATE,
-        row=process_snapshot(conversation_data, processed_conversation) if compare_episode else None,
-        inputs_changed=should_schedule(episode_before, processed_conversation) if compare_episode else True,
-    )
-    if episode_cohort:
-        record_feature(uid, processed_conversation, 'episode_attach', 'scheduled' if schedule_episode else 'unchanged')
 
     logger.info(f'Successfully reprocessed conversation {conversation_id}')
     return sync_done(processed_conversation)
@@ -1987,7 +1966,6 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
             ),
             finish=finish_sync_segment,
             mark_finalize=mark_finalize,
-            attach_episode=schedule_synced_intake_attach,
             acknowledge=partial(
                 acknowledge_processed_segment,
                 deferred_outcome,
@@ -2112,10 +2090,11 @@ def _reprocess_merged_conversations(
     from config.sync_reprocess import coalesce_enabled
 
     from config.demand_processing import enabled as demand_enabled
-    from utils.enrichment.outbox import FirstSummaryCallbackPending, mark
+    from utils.enrichment.outbox import FirstSummaryCallbackPending, TranscriptUnreadable, mark
 
     hold = processing_hold.scheduling_enabled()
     coalescing = (hold or coalesce_enabled() or demand_enabled(uid)) and not user_selected
+    end_tails = response.pop('_end_tails', set())
     merged = response.pop('_merged', {})
     if coalescing:
         # Partial-result IDs survive a crash after append/checkpoint but before
@@ -2138,7 +2117,9 @@ def _reprocess_merged_conversations(
         try:
             if user_selected and not lifecycle_service.restore_discarded(uid, conversation_id):
                 raise SyncConversationPersistenceFenced('selected recording no longer exists')
-            if coalescing:
+            if conversation_id in end_tails and not user_selected:
+                mark(uid, conversation_id, language, end_tail=True)
+            elif coalescing:
                 mark(uid, conversation_id, language, sync_hold=hold)
             else:
                 processed = (
@@ -2151,7 +2132,7 @@ def _reprocess_merged_conversations(
                     from utils.conversations.demand_processing import promote_conversation_effects
 
                     promote_conversation_effects(uid, conversation_id)
-        except FirstSummaryCallbackPending:
+        except (FirstSummaryCallbackPending, TranscriptUnreadable):
             if coalescing or user_selected:
                 raise
             mark(uid, conversation_id, language, sync_hold=hold)
@@ -2352,57 +2333,70 @@ def _retrieve_file_paths_v2(files: List[UploadFile], uid: str, job_id: str, *, p
         # request-level 400 makes the app retry each retained file on its own.
         raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Repeated sync filename'})
     directory = f'syncing/{uid}/{job_id}/'
-    os.makedirs(directory, exist_ok=True)
-    paths = []
-    for file in files:
-        filename = file.filename
-        if not filename:
-            raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Missing sync filename'})
-        if '/' in filename or '\\' in filename or not filename.endswith('.bin'):
-            raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'})
-        if '_' not in filename:
-            raise HTTPException(status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'})
-        try:
-            timestamp = get_timestamp_from_path(filename)
-        except CaptureTimeWindowError as error:
-            _record_capture_time_admission(error.capture_time_reason)
-            raise SyncCaptureTimeRejected() from error
-        except ValueError:
-            _record_capture_time_admission(SyncCaptureTimeReason.REJECTED_MALFORMED)
-            raise SyncCaptureTimeRejected()
+    os.makedirs(directory)
+    try:
+        paths = []
+        for file in files:
+            filename = file.filename
+            if not filename:
+                raise HTTPException(
+                    status_code=400, detail={'code': 'invalid_file', 'message': 'Missing sync filename'}
+                )
+            if '/' in filename or '\\' in filename or not filename.endswith('.bin'):
+                raise HTTPException(
+                    status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'}
+                )
+            if '_' not in filename:
+                raise HTTPException(
+                    status_code=400, detail={'code': 'invalid_file', 'message': 'Invalid sync file format'}
+                )
+            try:
+                timestamp = get_timestamp_from_path(filename)
+            except CaptureTimeWindowError as error:
+                _record_capture_time_admission(error.capture_time_reason)
+                raise SyncCaptureTimeRejected() from error
+            except ValueError:
+                _record_capture_time_admission(SyncCaptureTimeReason.REJECTED_MALFORMED)
+                raise SyncCaptureTimeRejected()
 
-        time_val = datetime.fromtimestamp(timestamp, tz=timezone.utc)
-        now = datetime.now(timezone.utc)
-        ahead_seconds = (time_val - now).total_seconds()
-        rejection = capture_time_rejection(time_val, now=now)
-        if rejection is not None and not (probe_future and rejection is SyncCaptureTimeReason.REJECTED_FUTURE):
-            # Defense in depth: the shared parser already enforces this window.
-            _record_capture_time_admission(rejection, ahead_seconds=ahead_seconds)
-            raise SyncCaptureTimeRejected()
-        if rejection is None:
-            _record_capture_time_admission(
-                (
-                    SyncCaptureTimeReason.ACCEPTED_EARLY_CLAMPED
-                    if is_early_capture_time(timestamp)
-                    else (
-                        SyncCaptureTimeReason.ACCEPTED_FUTURE_SKEW
-                        if ahead_seconds > 0
-                        else SyncCaptureTimeReason.ACCEPTED
-                    )
-                ),
-                ahead_seconds=max(0.0, ahead_seconds),
-            )
+            time_val = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+            now = datetime.now(timezone.utc)
+            ahead_seconds = (time_val - now).total_seconds()
+            rejection = capture_time_rejection(time_val, now=now)
+            if rejection is not None and not (probe_future and rejection is SyncCaptureTimeReason.REJECTED_FUTURE):
+                # Defense in depth: the shared parser already enforces this window.
+                _record_capture_time_admission(rejection, ahead_seconds=ahead_seconds)
+                raise SyncCaptureTimeRejected()
+            if rejection is None:
+                _record_capture_time_admission(
+                    (
+                        SyncCaptureTimeReason.ACCEPTED_EARLY_CLAMPED
+                        if is_early_capture_time(timestamp)
+                        else (
+                            SyncCaptureTimeReason.ACCEPTED_FUTURE_SKEW
+                            if ahead_seconds > 0
+                            else SyncCaptureTimeReason.ACCEPTED
+                        )
+                    ),
+                    ahead_seconds=max(0.0, ahead_seconds),
+                )
 
-        path = f"{directory}{filename}"
+            path = f"{directory}{filename}"
+            try:
+                with open(path, "wb") as buffer:
+                    shutil.copyfileobj(file.file, buffer)
+                paths.append(path)
+            except Exception as error:
+                raise HTTPException(status_code=500, detail='Unable to stage sync file') from error
+        return paths
+    except Exception:
+        # The caller has no paths until this function returns successfully.
+        # No custody or worker handoff can use this request's staging yet.
         try:
-            with open(path, "wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-            paths.append(path)
-        except Exception as error:
-            if os.path.exists(path):
-                os.remove(path)
-            raise HTTPException(status_code=500, detail='Unable to stage sync file') from error
-    return paths
+            shutil.rmtree(directory)
+        except OSError as error:
+            logger.error('event=sync_cleanup outcome=failed exception_type=%s', type(error).__name__)
+        raise
 
 
 def _get_sync_pipeline_semaphore(sync_lane: str = SyncLane.FRESH.value) -> asyncio.Semaphore:
