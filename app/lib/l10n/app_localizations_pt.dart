@@ -11742,12 +11742,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Selecionar pessoas';
-
-  @override
-  String get cleanUpEllipsis => 'Limpar…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16309,4 +16303,124 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Não está na lista? Ligue-o, mantenha-o perto do celular e emparelhe-o como um novo dispositivo.';
+
+  @override
+  String get voiceSetupTitle => 'Ensine a Omi a reconhecer vozes';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total concluídos';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'O reconhecimento de voz está ativado';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Vozes que o Omi reconhece: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'A sua voz';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'A Omi reconhece a sua voz';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Assim, a Omi nunca o confunde com outra pessoa';
+
+  @override
+  String get voiceSetupCloudAudio => 'Áudio na nuvem';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'As gravações são guardadas para a Omi aprender com elas';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'A Omi aprende as vozes a partir das gravações guardadas';
+
+  @override
+  String get voiceSetupRemember => 'Memorizar vozes de pessoas identificadas';
+
+  @override
+  String get voiceSetupRememberDone => 'A Omi guarda uma amostra curta da voz de cada pessoa que identificar';
+
+  @override
+  String get voiceSetupRememberTodo => 'A Omi guarda uma amostra curta quando identificar alguém';
+
+  @override
+  String get voiceSetupTurnOn => 'Ativar';
+
+  @override
+  String get voiceSetupTeach => 'Ensinar a Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Ative a gravação de vozes para a Omi reconhecer $name da próxima vez.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'O áudio na nuvem está desativado';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'A Omi aprende as vozes a partir das gravações guardadas. Ative o áudio na nuvem para que possa reconhecer $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Voz não guardada';
+
+  @override
+  String get personVoiceSection => 'Voz';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'A Omi reconhece a voz de $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'A aprender a voz de $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Ainda sem amostra de voz';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Identifique $name numa conversa e a Omi guardará uma amostra curta da voz dessa pessoa.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Mais cerca de $seconds s de fala clara de $name serão suficientes.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'A Omi também precisa de uma amostra de voz de $name. Termine primeiro a configuração de voz em Pessoas.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'A Omi também precisa de uma amostra de voz de $name. Identifique essa pessoa numa conversa.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Não foi possível excluir todos: $deleted/$total excluídos. Tente novamente para excluir o restante.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'A Omi está a gravar uma conversa neste momento. Termine-a e a Omi irá guardá-la como habitualmente e, depois, ouvir a sua voz.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Terminar conversa e ensinar a Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Não foi possível terminar a conversa. Tente novamente.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Diga o nome de alguém em uma conversa e o Omi aprenderá a reconhecer a voz dessa pessoa';
 }

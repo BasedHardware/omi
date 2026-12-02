@@ -11728,12 +11728,6 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Pilih orang';
-
-  @override
-  String get cleanUpEllipsis => 'Bersihkan…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16291,4 +16285,124 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru.';
+
+  @override
+  String get voiceSetupTitle => 'Ajari Omi mengenali suara';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total selesai';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Pengenalan suara aktif';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Suara yang dikenali Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Suara Anda';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi mengenali suara Anda';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Agar Omi tidak salah mengira Anda sebagai orang lain';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio cloud';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Rekaman disimpan agar Omi bisa mempelajarinya';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi mempelajari setiap suara dari rekaman yang disimpan';
+
+  @override
+  String get voiceSetupRemember => 'Ingat suara orang yang Anda sebutkan';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi menyimpan sampel singkat suara setiap orang yang Anda sebutkan';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi menyimpan sampel singkat saat Anda menyebutkan seseorang';
+
+  @override
+  String get voiceSetupTurnOn => 'Aktifkan';
+
+  @override
+  String get voiceSetupTeach => 'Ajari Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Aktifkan agar Omi dapat mengenali $name lain kali.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Audio cloud nonaktif';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi mempelajari suara dari rekaman yang disimpan. Aktifkan audio cloud agar Omi dapat mengenali $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Suara tidak disimpan';
+
+  @override
+  String get personVoiceSection => 'Suara';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi mengenali suara $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi sedang mempelajari suara $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Belum ada sampel suara';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Tandai $name dalam percakapan dan Omi akan menyimpan sampel suaranya yang singkat.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Sekitar $seconds s lagi ucapan jelas dari $name sudah cukup.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi juga memerlukan sampel suara $name. Selesaikan penyiapan suara di Orang terlebih dahulu.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi juga memerlukan sampel suara $name. Tandai orang tersebut dalam percakapan.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Tidak dapat menghapus semua: $deleted/$total dihapus. Coba lagi untuk sisanya.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi sedang merekam percakapan. Akhiri percakapan dan Omi akan menyimpannya seperti biasa, lalu mendengarkan suara Anda.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Akhiri Percakapan dan Ajari';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Percakapan tidak dapat diakhiri. Coba lagi.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya';
 }
