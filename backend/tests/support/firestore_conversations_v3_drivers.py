@@ -385,6 +385,11 @@ def entries():
         DriverEntry(
             'database.conversations_v3_manual_cuts.clear_tails_before', base={'uid': SHAPE_UID, 'before': FROZEN_NOW}
         ),
+        # The recent Ends that carry live words and recording attributes (end_open_conversation): the
+        # same single-field range read on the cut time as ``load``.
+        DriverEntry(
+            'database.conversations_v3_manual_cuts.recent_with_words', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}
+        ),
         DriverEntry(
             'utils.conversations.v3.service.has_pending',
             base={'uid': SHAPE_UID},
