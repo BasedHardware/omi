@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_ci_budget import refresh, totals, validate
+from check_ci_budget import inventory, refresh, totals, validate
 
 WORKFLOW = """name: Fixture
 on:
@@ -64,6 +64,16 @@ class BudgetTests(unittest.TestCase):
         data["jobs"][key]["budget_p50_minutes"] += 1
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
+
+    def test_dynamic_matrix_uses_its_declared_runner_bound(self):
+        workflow = WORKFLOW.replace(
+            "    steps: []",
+            "    strategy:\n      max-parallel: 8\n      matrix:\n        shard: ${{ fromJSON(needs.plan.outputs.shards) }}\n    steps: []",
+        )
+        (self.path.parent / "fixture.yml").write_text(workflow)
+        job = inventory(self.root)["jobs"]["fixture.yml/test"]
+        self.assertEqual(job["matrix_size"], 8)
+        self.assertEqual(job["runner_counts"], {"linux": 8})
 
     def test_runner_upgrade_needs_budget_and_rationale(self):
         self.path.write_text(WORKFLOW.replace("ubuntu-latest", "macos-latest"))

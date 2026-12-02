@@ -52,14 +52,25 @@ def matrix_size(strategy) -> int:
         return 1
     result = 1
     dimensions = 0
+    dynamic_dimensions = 0
     for key, values in matrix.items():
         if key not in ("include", "exclude") and isinstance(values, list):
             result *= len(values)
             dimensions += 1
+        elif key not in ("include", "exclude") and isinstance(values, str) and "${{" in values:
+            dynamic_dimensions += 1
     if isinstance(matrix.get("include"), list):
         result = (result if dimensions else 0) + len(matrix["include"])
     if isinstance(matrix.get("exclude"), list):
         result = max(0, result - len(matrix["exclude"]))
+    if dynamic_dimensions:
+        # Dynamic matrices must declare a runner budget bound. For the unit
+        # suite, the planner and its contract test cap the emitted matrix at
+        # this same max-parallel value, so the inventory keeps the safe max.
+        maximum = strategy.get("max-parallel")
+        if not isinstance(maximum, str) or not maximum.isdigit() or int(maximum) < 1:
+            raise ValueError("dynamic workflow matrices require a positive max-parallel budget bound")
+        result *= int(maximum)
     return result
 
 

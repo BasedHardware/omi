@@ -480,6 +480,12 @@ def test_deployment_inventory_and_selector_changes_select_coverage_guard(selecto
         selected, _ = selector.tests_for_changed_paths([path], all_tests)
         assert 'tests/unit/test_workflow_contracts.py' in selected
 
+    selected, _ = selector.tests_for_changed_paths(
+        ['.github/actions/ci-tier/prepare_backend_unit_shards.sh'], all_tests
+    )
+    assert 'tests/unit/test_workflow_contracts.py' in selected
+    assert 'tests/unit/test_backend_unit_sharding.py' in selected
+
 
 def test_backend_unit_ci_runner_stays_in_ci_while_pre_push_keeps_its_budget():
     """#9440: CI is full-suite authority; push latency must remain bounded."""
@@ -528,27 +534,29 @@ def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
 
 
 def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
-    """The suite is per-file pytest process bound; CI fans it out, guarded.
+    """The suite is per-file pytest process bound; CI sizes its guarded matrix.
 
     Measured 2026-09-10 (run 34430370667): 1126 files each in its own pytest
     session cost 19m18s of a 21m53s run while only two files exceeded 4.5s of
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
-    measurement in backend/test.sh). The workflow therefore runs the SAME
-    selection as eight parallel shard jobs whose weighted partitions cover
-    the sorted file list exactly (union = full selection), plus a concurrent
-    guardrails job, and publishes the verdict through a literal-named gate so
-    the required check surface never changes. Each shard carries a wall-clock
-    regression budget; duration drift fails the run instead of publishing
-    green.
+    measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
+    the smallest shard count with a 20% cushion under the existing wall budget;
+    full-CI paths keep eight. The weighted partitions still cover the selected
+    file list exactly, and the literal-named gate preserves the required check.
     """
     repo = BACKEND_DIR.parent
     workflow = (repo / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
     runner = (BACKEND_DIR / "scripts/run-unit-ci.sh").read_text(encoding="utf-8")
 
-    assert "shard: [1, 2, 3, 4, 5, 6, 7, 8]" in workflow
-    assert "--shard 8/${{ matrix.shard }}" in workflow
-    assert "name: Backend unit shard ${{ matrix.shard }}/8" in workflow
+    assert "shard: ${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}" in workflow
+    assert "max-parallel: 8" in workflow
+    assert "name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}" in workflow
+    assert "fetch-depth: 1" in workflow
+    assert "fetch-depth: 0" in workflow
+    assert "actions/upload-artifact@v4" in workflow
+    assert "actions/download-artifact@v4" in workflow
+    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
     assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"' in workflow
     assert "backend unit shard wall: ${elapsed}s" in workflow
     # The gate keeps the exact check name and fails closed on any shard or
@@ -563,13 +571,68 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert '::notice title=Heavy CI deferred::' in workflow
     assert 'echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"' in workflow
     assert 'guardrails_required=skipped' in workflow
-    # The runner deals the deterministic selection heaviest-first (measured
-    # weights) to the least loaded shard (PR #23767: round-robin left walls
-    # 433-754s); ties fall back to round-robin with one-based shard labels.
-    assert "backend_unit_shard_weights.tsv" in runner
+    # The shared planner deals the deterministic selection heaviest-first
+    # (measured weights) to the least loaded shard (PR #23767: round-robin left
+    # walls 433-754s); ties use file count, then one-based shard index.
+    sharding = (BACKEND_DIR / "scripts/backend_unit_sharding.py").read_text(encoding="utf-8")
+    prepare = (repo / ".github/actions/ci-tier/prepare_backend_unit_shards.sh").read_text(encoding="utf-8")
+    assert "backend_unit_sharding.py" in runner
+    assert "backend_unit_shard_weights.tsv" in sharding
     assert (BACKEND_DIR / "scripts/backend_unit_shard_weights.tsv").is_file()
-    assert "key=lambda index: (load[index], count[index], index)" in runner
-    assert "assigned[path] = target + 1" in runner
+    assert "key=lambda index: (loads[index], counts[index], index)" in sharding
+    assert "assigned[path] = target" in sharding
+    assert 'if [[ "${FULL_CI:-false}" != true ]]' in prepare
+    assert 'target_met="$(python3 -c' in prepare
+
+
+@pytest.mark.parametrize(("full_ci", "expected_shard_count"), [("false", 1), ("true", 8)])
+def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(tmp_path, full_ci, expected_shard_count):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    backend_scripts = repo / "backend/scripts"
+    backend_scripts.mkdir(parents=True)
+    changed_files = repo / "scripts/changed-files"
+    changed_files.write_text(
+        "#!/usr/bin/env bash\nprintf '%s\\n' 'backend/tests/unit/test_backend_unit_sharding.py'\n",
+        encoding="utf-8",
+    )
+    changed_files.chmod(0o755)
+    for name in (
+        "select_backend_unit_tests.py",
+        "backend_unit_sharding.py",
+        "backend_unit_shard_weights.tsv",
+        "needs-typecheck.sh",
+    ):
+        os.symlink(BACKEND_DIR / "scripts" / name, backend_scripts / name)
+
+    runner_temp = tmp_path / "runner"
+    output = tmp_path / "github-output"
+    result = subprocess.run(
+        ["bash", str(BACKEND_DIR.parent / ".github/actions/ci-tier/prepare_backend_unit_shards.sh")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "APPLIES": "true",
+            "BASE_REF": "main",
+            "BACKEND_UNIT_GRAPH_SELECTION": "1",
+            "FULL_CI": full_ci,
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(runner_temp),
+            "UNIT_MODE": "pr",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    outputs = output.read_text(encoding="utf-8")
+    expected_shards = "[" + ",".join(str(index) for index in range(1, expected_shard_count + 1)) + "]"
+    assert f"shard_count={expected_shard_count}" in outputs
+    assert f"shards={expected_shards}" in outputs
+    assert (runner_temp / "backend-unit-selection/changed-files.txt").read_text().strip() == (
+        "backend/tests/unit/test_backend_unit_sharding.py"
+    )
 
 
 def test_backend_test_runner_defaults_python_to_utf8():
