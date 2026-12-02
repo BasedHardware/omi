@@ -47,6 +47,7 @@ import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/integrations_page.dart' show IntegrationApp, IntegrationsPage;
 import 'package:omi/services/audio_download_service.dart';
+import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
@@ -573,6 +574,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       SiriIntegration.instance.setCurrentScreen("/conversation/${widget.conversation.id}", widget.conversation.id),
     );
     unawaited(SiriIntegration.instance.donateUiAction('conversation', widget.conversation.id));
+    unawaited(SummaryGenerationV2Gate.refresh());
 
     // The supplied conversation can be a list projection whose app results
     // are hydrated after the first frame. Start on Summary, then select the
@@ -1828,6 +1830,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       showError: (error) {
         switch (error) {
           case 'REPROCESS_FAILED':
+            // The redesigned Summary tab explains the failure in place, with its own actions.
+            if (SummaryGenerationV2Gate.isEnabled) break;
             // The provider is shared: a reprocess started on another conversation can fail after
             // the reader opened this one. Report only this page's own failure, and retry only it.
             final failedId = detailProvider.lastFailedReprocessConversationId;
@@ -1862,6 +1866,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               OmiFeedback.confirm(context, context.l10n.conversationReprocessed);
             }
           case 'REPROCESS_TRANSCRIPTION_PENDING':
+            // The redesigned Summary tab explains this in place.
+            if (SummaryGenerationV2Gate.isEnabled) break;
             final open = detailProvider.conversationOrNull;
             final failedId = detailProvider.lastFailedReprocessConversationId;
             if (open == null || failedId == null || failedId != open.id) break;

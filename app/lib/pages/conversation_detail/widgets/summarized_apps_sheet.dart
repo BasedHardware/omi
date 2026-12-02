@@ -13,14 +13,18 @@ import 'package:omi/pages/apps/widgets/capability_apps_page.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets/create_template_bottom_sheet.dart';
+import 'package:omi/pages/conversation_detail/widgets/summary_template_sheet.dart';
+import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/extensions/string.dart';
 
-/// Opens the summary-template picker for the conversation on screen.
+/// Opens the summary-template picker for the conversation on screen: the "Summarize with" sheet
+/// when [SummaryGenerationV2Gate] is on, otherwise the template list.
 Future<void> showSummarizedAppsSheet(BuildContext context) {
+  if (SummaryGenerationV2Gate.isEnabled) return showSummaryTemplateSheet(context);
   return showOmiSheet<void>(
     context: context,
     title: context.l10n.summaryTemplate,

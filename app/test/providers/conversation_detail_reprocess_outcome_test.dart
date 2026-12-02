@@ -432,18 +432,19 @@ void main() {
   });
 
   group('template lists', () {
-    test('a failed installed-template read keeps the cache, and a retry loads', () async {
+    test('a failed installed-template read is failed, never an empty list', () async {
       final fetches = SummaryTemplateFetches();
       final provider = summaryProvider(summaryConversation(), fetches: fetches);
       addTearDown(provider.dispose);
       final pending = provider.fetchAndCacheEnabledConversationApps();
       fetches.enabled.single.completeError(StateError('offline'));
       await pending;
-      expect(provider.cachedEnabledConversationApps, isEmpty);
+      expect(provider.enabledTemplatesLoad, SummaryTemplatesLoad.failed);
 
       final retry = provider.fetchAndCacheEnabledConversationApps();
       fetches.enabled.last.complete([]);
       await retry;
+      expect(provider.enabledTemplatesLoad, SummaryTemplatesLoad.loaded);
       expect(provider.cachedEnabledConversationApps, isEmpty);
     });
 
@@ -455,10 +456,12 @@ void main() {
       final newer = provider.fetchAndCacheEnabledConversationApps();
       fetches.enabled[1].complete([summaryApp('pg', 'Paul Graham')]);
       await newer;
+      expect(provider.enabledTemplatesLoad, SummaryTemplatesLoad.loaded);
 
       fetches.enabled[0].completeError(StateError('stale timeout'));
       await older;
-      expect(provider.cachedEnabledConversationApps.map((app) => app.id), ['pg'], reason: 'a stale failure is dropped');
+      expect(provider.enabledTemplatesLoad, SummaryTemplatesLoad.loaded, reason: 'a stale failure is dropped');
+      expect(provider.cachedEnabledConversationApps.map((app) => app.id), ['pg']);
 
       final olderSuccess = provider.fetchAndCacheEnabledConversationApps();
       final newest = provider.fetchAndCacheEnabledConversationApps();
@@ -480,6 +483,7 @@ void main() {
 
       provider.setCachedConversation(summaryConversation(id: 'b'));
       expect(provider.cachedSuggestedApps, isEmpty);
+      expect(provider.suggestedTemplatesLoad, SummaryTemplatesLoad.idle);
     });
 
     test('a suggestion response for a conversation the page left is dropped', () async {
@@ -501,6 +505,21 @@ void main() {
     expect(reprocessQuery(), '');
   });
 
+  test('"Make this my default" writes the server preference: a template sets it, Omi clears it', () async {
+    final writes = <String?>[];
+    final provider = summaryProvider(
+      summaryConversation(),
+      writePreferredSummaryApp: (appId) async {
+        writes.add(appId);
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    expect(await provider.setDefaultSummaryTemplateAppId('pg'), isTrue);
+    expect(await provider.setDefaultSummaryTemplateAppId(null), isTrue);
+    expect(writes, ['pg', null]);
+  });
+
   test('legacy Set Default persists the built-in through the shared writer', () async {
     final writes = <String?>[];
     final provider = summaryProvider(summaryConversation(), writePreferredSummaryApp: (id) async {
@@ -512,13 +531,26 @@ void main() {
     expect(writes, [builtInSummaryTemplateAppId]);
     expect(provider.preferredSummarizationAppId, builtInSummaryTemplateAppId);
     expect(provider.defaultSummaryTemplateAppId, builtInSummaryTemplateAppId);
+    expect(await provider.setDefaultSummaryTemplateAppId(null), isTrue);
+    expect(writes, [builtInSummaryTemplateAppId, null]);
+    expect(provider.defaultSummaryTemplateAppId, isNull);
+  });
+
+  test('a failed server preference write keeps the local default and reports false', () async {
+    final provider = summaryProvider(
+      summaryConversation(),
+      writePreferredSummaryApp: (_) async => throw StateError('offline'),
+    );
+    addTearDown(provider.dispose);
+    expect(await provider.setDefaultSummaryTemplateAppId('pg'), isFalse);
+    expect(provider.defaultSummaryTemplateAppId, 'pg');
   });
 
   test('the default summary template is saved locally; null is Omi', () {
     final provider = summaryProvider(summaryConversation());
     addTearDown(provider.dispose);
     expect(provider.defaultSummaryTemplateAppId, 'omi-default-summary');
-    provider.rememberDefaultSummaryTemplateAppId('pg');
+    provider.setDefaultSummaryTemplateAppId('pg');
     expect(provider.defaultSummaryTemplateAppId, 'pg');
     final otherUser = summaryProvider(summaryConversation());
     addTearDown(otherUser.dispose);
@@ -526,7 +558,7 @@ void main() {
     expect(otherUser.defaultSummaryTemplateAppId, 'omi-default-summary', reason: 'the default is per signed-in user');
     SharedPreferencesUtil().uid = '';
     expect(provider.defaultSummaryTemplateAppId, 'pg');
-    provider.rememberDefaultSummaryTemplateAppId(null);
+    provider.setDefaultSummaryTemplateAppId(null);
     expect(provider.defaultSummaryTemplateAppId, isNull);
   });
 }

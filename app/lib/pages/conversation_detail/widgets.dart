@@ -24,6 +24,7 @@ import 'package:omi/pages/conversation_detail/widgets/conversation_markdown_widg
 import 'package:omi/pages/conversation_detail/widgets/note_sections_sliver.dart';
 import 'package:omi/pages/conversation_detail/widgets/summarized_apps_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/summary_generation.dart';
+import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/extensions/string.dart';
@@ -530,6 +531,9 @@ class GetAppsWidgets extends StatelessWidget {
   final void Function(ConversationSummarySelection selection)? onEditCancelled;
   final bool Function()? canStartEditing;
   final ValueChanged<String>? onOpenSource;
+
+  /// Switches the page to the Transcript tab (the empty state's "Read Full Transcript").
+  final VoidCallback? onOpenTranscript;
   const GetAppsWidgets({
     super.key,
     this.searchQuery = '',
@@ -539,20 +543,23 @@ class GetAppsWidgets extends StatelessWidget {
     this.onEditCancelled,
     this.canStartEditing,
     this.onOpenSource,
+    this.onOpenTranscript,
   });
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       // The not-transcribed answer changes which empty state applies, including when it expires.
-      listenable: TranscriptionPendingConversations.ids,
+      listenable: Listenable.merge([SummaryGenerationV2Gate.listenable, TranscriptionPendingConversations.ids]),
       builder: (context, _) => Consumer<ConversationDetailProvider>(
         builder: (context, provider, child) {
+          final redesign = SummaryGenerationV2Gate.isEnabled;
           // One progress surface: while a summary is being written, the tab shows that, never the
           // summary it is about to replace (and never a second "Generate Summary").
           if (provider.isReprocessingOpenConversation) {
             return const SliverToBoxAdapter(child: SummaryGeneratingState());
           }
+          final failure = redesign ? provider.summaryFailure : null;
           final selection = provider.getDisplayedSummarySelection();
           if (selection.kind == ConversationSummaryKind.empty) {
             final conversation = provider.conversation;
@@ -594,6 +601,9 @@ class GetAppsWidgets extends StatelessWidget {
                 ),
               );
             }
+            if (failure != null && !conversation.isAdmittedForTranscription) {
+              return SliverToBoxAdapter(child: SummaryFailureCard(failure: failure));
+            }
             // A failed processing pass can be retried the same way as a failed summary.
             if (summaryRetrySlotApplies(conversation)) {
               return const SliverToBoxAdapter(child: SummaryRetryWidget());
@@ -606,11 +616,15 @@ class GetAppsWidgets extends StatelessWidget {
                 ),
               );
             }
+            if (redesign) return SliverToBoxAdapter(child: SummaryEmptyState(onOpenTranscript: onOpenTranscript));
             return SliverToBoxAdapter(child: child!);
           }
 
           return SliverMainAxisGroup(
             slivers: [
+              if (failure != null) SliverToBoxAdapter(child: SummaryFailureCard(failure: failure)),
+              if (redesign && !provider.conversation.discarded)
+                SliverToBoxAdapter(child: SummarySourceChips(selection: selection)),
               if (!provider.conversation.discarded)
                 AppResultDetailWidget(
                   summarySelection: selection,

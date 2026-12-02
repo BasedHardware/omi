@@ -103,6 +103,7 @@
   {"key": "paywall-variant", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
   {"key": "proactivity_v2", "owner": "auditfix", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "screen_activity_lossless_sync", "owner": "uicleanup", "class": "decided-read", "due": "2026-11-22", "required_action": "retire the code path"},
+  {"key": "summary-generation-v2", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "web-contextual-upsells", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"},
   {"key": "web-plan-storefront", "owner": "uicleanup", "class": "deadline", "due": "2026-11-22", "required_action": "ramp or retire"}
 ]

@@ -26,6 +26,9 @@ typedef SuggestedSummaryAppsFetch = Future<List<App>> Function(String conversati
 /// Resolves false when the server did not store it.
 typedef PreferredSummaryAppWrite = Future<bool> Function(String? appId);
 
+/// Where a template list fetch stands. [failed] is distinct from an empty [loaded] list.
+enum SummaryTemplatesLoad { idle, loading, loaded, failed }
+
 /// Why the last summary request on a conversation produced no summary.
 enum SummaryFailureKind {
   /// The chosen template ran but returned nothing (or the server would not run it).
@@ -108,8 +111,8 @@ Future<List<App>> fetchConversationSuggestedSummaryApps(String conversationId) a
   return apps;
 }
 
-/// Summary-generation state of the conversation detail page: the template lists (with
-/// stale-response guards), the last failed summary request, the saved default template
+/// Summary-generation state of the conversation detail page: the template lists (with load
+/// states and stale-response guards), the last failed summary request, the saved default template
 /// and which summary source the Summary tab shows. ConversationDetailProvider mixes it in.
 mixin ConversationSummaryGeneration on ChangeNotifier {
   String? _preferredSummarizationAppId;
@@ -166,6 +169,13 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
     return failure;
   }
 
+  /// Hides the failure card (the reader acknowledged it).
+  void dismissSummaryFailure() {
+    if (_summaryFailure == null) return;
+    _summaryFailure = null;
+    notifyListeners();
+  }
+
   /// Retires a card a fresh copy shows is stale, without notifying (the refresh notifies): a
   /// summary ends a busy or not-transcribed card, and a transcript ends a not-transcribed one.
   @protected
@@ -192,6 +202,8 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
   String? _cachedSuggestedAppsConversationId;
   int _suggestedAppsGeneration = 0;
   int _enabledAppsGeneration = 0;
+  SummaryTemplatesLoad enabledTemplatesLoad = SummaryTemplatesLoad.idle;
+  SummaryTemplatesLoad suggestedTemplatesLoad = SummaryTemplatesLoad.idle;
   // Track locally added apps (e.g., from quick template creator) to preserve during refetch
   final Set<String> _locallyAddedAppIds = {};
 
@@ -210,6 +222,7 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
     _cachedSuggestedApps.clear();
     _cachedSuggestedAppsConversationId = null;
     _suggestedAppsGeneration++;
+    suggestedTemplatesLoad = SummaryTemplatesLoad.idle;
   }
 
   /// The summary source the Summary tab shows for the open conversation, as `sourceKey`; null
@@ -230,6 +243,15 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
     return ConversationSummarySelection.select(target);
   }
 
+  /// Shows [selection]'s source on the Summary tab.
+  void showSummarySource(ConversationSummarySelection selection) {
+    final target = conversationOrNull;
+    if (target == null) return;
+    _summaryViewConversationId = target.id;
+    _summaryViewKey = selection.sourceKey;
+    notifyListeners();
+  }
+
   /// After a reprocess lands, show the source it was asked for (Omi when [appId] is null).
   @protected
   void showRequestedSummarySource(String conversationId, String? appId) {
@@ -237,17 +259,21 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
     _summaryViewKey = appId == null ? 'omi' : 'app:$appId';
   }
 
-  /// Fetches and caches enabled conversation apps. A failed read keeps whatever was cached; it is
-  /// never an empty list. Preserves locally added apps that may not yet be returned by the API.
+  /// Fetches and caches enabled conversation apps, keeping [enabledTemplatesLoad] current. A failed
+  /// read keeps whatever was cached and reports [SummaryTemplatesLoad.failed]; it is never an empty
+  /// list. Preserves locally added apps that may not yet be returned by the API.
   Future<void> fetchAndCacheEnabledConversationApps() async {
     // Only the newest read may publish: an older one finishing late must not overwrite it.
     final generation = ++_enabledAppsGeneration;
+    // Not notified: callers start fetches from initState, and the sheet reads idle and loading alike.
+    enabledTemplatesLoad = SummaryTemplatesLoad.loading;
     List<App> apps;
     try {
       apps = await enabledSummaryAppsFetch();
     } catch (e) {
       Logger.debug('Error fetching enabled conversation apps: ${e.runtimeType}');
       if (summaryGenerationDisposed || generation != _enabledAppsGeneration) return;
+      enabledTemplatesLoad = SummaryTemplatesLoad.failed;
       notifyListeners();
       return;
     }
@@ -269,15 +295,17 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
         _locallyAddedAppIds.remove(localApp.id);
       }
     }
+    enabledTemplatesLoad = SummaryTemplatesLoad.loaded;
     notifyListeners();
   }
 
-  /// Fetches and caches the open conversation's suggested apps. A response for a conversation the
-  /// page no longer shows is dropped.
+  /// Fetches and caches the open conversation's suggested apps, keeping [suggestedTemplatesLoad]
+  /// current. A response for a conversation the page no longer shows is dropped.
   Future<void> fetchAndCacheSuggestedApps() async {
     final conversationId = conversationOrNull?.id;
     if (conversationId == null) return;
     final generation = ++_suggestedAppsGeneration;
+    suggestedTemplatesLoad = SummaryTemplatesLoad.loading;
     List<App>? apps;
     try {
       apps = await suggestedSummaryAppsFetch(conversationId);
@@ -289,6 +317,7 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
     _cachedSuggestedApps.clear();
     if (apps != null) _cachedSuggestedApps.addAll(apps);
     _cachedSuggestedAppsConversationId = conversationId;
+    suggestedTemplatesLoad = apps == null ? SummaryTemplatesLoad.failed : SummaryTemplatesLoad.loaded;
     notifyListeners();
   }
 
@@ -392,10 +421,23 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
     return id.isEmpty ? null : id;
   }
 
-  /// Saves the default locally on this device; [setPreferredSummarizationApp] calls it once the
-  /// server has stored the preferred template.
+  /// Saves the default locally (the sheet's initial choice on this device) and on the server, which
+  /// owns what automatic processing runs: a template is set as the preferred app, Omi clears it.
+  /// Resolves whether the server stored it; the local choice is kept either way.
   void rememberDefaultSummaryTemplateAppId(String? appId) {
     SharedPreferencesUtil().saveString(_defaultTemplateKey(), appId ?? '');
     notifyListeners();
+  }
+
+  Future<bool> setDefaultSummaryTemplateAppId(String? appId) async {
+    rememberDefaultSummaryTemplateAppId(appId);
+    try {
+      final stored = await preferredSummaryAppWrite(appId);
+      if (!stored) Logger.debug('preferred summary app was not stored on the server');
+      return stored;
+    } catch (e) {
+      Logger.debug('preferred summary app write failed: ${e.runtimeType}');
+      return false;
+    }
   }
 }

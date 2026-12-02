@@ -22,6 +22,7 @@ import 'package:omi/pages/conversation_detail/widgets/conversation_detail_header
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
+import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/ui/ui.dart';
 import '../helpers/reprocess_fakes.dart';
 import '../helpers/transcription_hold_wire.dart';
@@ -249,9 +250,11 @@ void main() {
     expect(find.textContaining('We picked Friday.', findRichText: true), findsOneWidget);
   });
 
-  testWidgets('a refresh that lands a transcript retires the not-transcribed failure', (tester) async {
+  testWidgets('redesign: a refresh that lands a transcript retires the not-transcribed card', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
+    SummaryGenerationV2Gate.debugOverride = true;
+    addTearDown(() => SummaryGenerationV2Gate.debugOverride = null);
     var fetched = heldDetail();
     final detail = ConversationDetailProvider(
       reprocess: heldWireReprocess(409, heldReprocess409Body),
@@ -282,7 +285,9 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  testWidgets('a busy failure stays on a transcript-only refresh and goes once a summary lands', (tester) async {
+  testWidgets('redesign: a busy card stays on a transcript-only refresh and goes once a summary lands', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = true;
+    addTearDown(() => SummaryGenerationV2Gate.debugOverride = null);
     var fetched = _conversation(summaryRetryable: false);
     final detail = ConversationDetailProvider(
       reprocess: (id, {appId, requireSpeakerReceipt = false, forceOmi = false}) async => const ReprocessBusy(),

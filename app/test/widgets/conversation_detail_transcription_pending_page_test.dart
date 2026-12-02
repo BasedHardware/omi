@@ -32,6 +32,7 @@ import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
+import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 
@@ -218,6 +219,7 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
   tearDown(() {
+    SummaryGenerationV2Gate.debugOverride = null;
     TranscriptionPendingConversations.reset();
   });
 
@@ -251,6 +253,7 @@ void main() {
   ]) {
     testWidgets('LIVE route first frame and hydration with $scenario', (tester) async {
       SharedPreferencesUtil().uid = 'account';
+      SummaryGenerationV2Gate.debugOverride = false;
       final origin = DateTime.utc(2026, 11, 18);
       final engine = FakeLivePreviewEngine();
       final preview = LivePreviewController(
@@ -356,6 +359,7 @@ void main() {
   }
 
   testWidgets('legacy, opened from the Home row: after the 409 the tab shows the notice and no action', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
     // The list row (a) opens the page; the detail read lands copy (b), which has no Home step.
     final (detail, l10n) = await _pumpPage(tester, heldListRow(), fetched: heldDetail());
     expect(await detail.refreshConversation(), isTrue);
@@ -368,6 +372,7 @@ void main() {
   });
 
   testWidgets('legacy, cached detail copy: Generate Summary gives way to the notice after the 409', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
     if (_evidence.isNotEmpty) {
       await tester.runAsync(_loadEvidenceFonts);
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -393,6 +398,7 @@ void main() {
   });
 
   testWidgets('legacy, Transcript tab open: it says so once, not as an error', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
     final (detail, l10n) = await _pumpPage(tester, heldDetail(), tab: ConversationTab.transcript);
     expect(await detail.reprocessConversation(), isFalse);
     await _settle(tester);
@@ -403,6 +409,7 @@ void main() {
   });
 
   testWidgets('legacy: a pending answer for another conversation says nothing here', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
     final (detail, l10n) = await _pumpPage(tester, heldDetail(), tab: ConversationTab.transcript);
     detail.lastFailedReprocessConversationId = 'another-conversation';
     detail.notifyInfo('REPROCESS_TRANSCRIPTION_PENDING');
@@ -411,36 +418,51 @@ void main() {
     await _drain(tester);
   });
 
-  for (final (code, localizedMessage) in <(String?, String Function(AppLocalizations)?)>[
-    ('byok_quota', (l10n) => l10n.summaryProviderQuota),
-    ('byok_rate_limit', (l10n) => l10n.summaryProviderRateLimit),
-    ('byok_invalid_key', (l10n) => l10n.summaryProviderInvalidKey),
-    ('byok_future_code', null),
-    (null, null),
-  ]) {
-    testWidgets('French provider account message for $code', (tester) async {
-      const rawMessage = 'Raw gateway text';
-      final (detail, l10n) = await _pumpPage(
-        tester,
-        heldDetail(),
-        locale: const Locale('fr'),
-        reprocess: heldWireReprocess(429, {
-          'detail': {if (code != null) 'code': code, 'message': rawMessage},
-        }),
-      );
+  testWidgets('redesign: the Summary card explains it in place with no extra message', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = true;
+    final (detail, l10n) = await _pumpPage(tester, heldListRow(), fetched: heldDetail());
+    expect(await detail.reprocessConversation(), isFalse);
+    await _settle(tester);
+    expect(find.text(l10n.summaryTranscriptionPendingTitle), findsOneWidget);
+    expect(find.text(l10n.summaryTranscriptionPendingBody), findsOneWidget);
+    expect(find.text(l10n.errorProcessingConversation), findsNothing);
+    await _drain(tester);
+    TranscriptionPendingConversations.reset();
+  });
 
-      expect(await detail.reprocessConversation(appId: 'omi-default-summary'), isFalse);
-      await _settle(tester);
+  for (final redesigned in [false, true]) {
+    for (final (code, localizedMessage) in <(String?, String Function(AppLocalizations)?)>[
+      ('byok_quota', (l10n) => l10n.summaryProviderQuota),
+      ('byok_rate_limit', (l10n) => l10n.summaryProviderRateLimit),
+      ('byok_invalid_key', (l10n) => l10n.summaryProviderInvalidKey),
+      ('byok_future_code', null),
+      (null, null),
+    ]) {
+      testWidgets('French provider account message for $code (redesign=$redesigned)', (tester) async {
+        SummaryGenerationV2Gate.debugOverride = redesigned;
+        const rawMessage = 'Raw gateway text';
+        final (detail, l10n) = await _pumpPage(
+          tester,
+          heldDetail(),
+          locale: const Locale('fr'),
+          reprocess: heldWireReprocess(429, {
+            'detail': {if (code != null) 'code': code, 'message': rawMessage},
+          }),
+        );
 
-      expect(l10n.localeName, 'fr');
-      if (localizedMessage == null) {
-        expect(find.text(rawMessage), findsOneWidget);
-      } else {
-        expect(localizedMessage(l10n), isNot(localizedMessage(lookupAppLocalizations(const Locale('en')))));
-        expect(find.text(localizedMessage(l10n)), findsOneWidget);
-        expect(find.text(rawMessage), findsNothing);
-      }
-      await _drain(tester);
-    });
+        expect(await detail.reprocessConversation(appId: 'omi-default-summary'), isFalse);
+        await _settle(tester);
+
+        expect(l10n.localeName, 'fr');
+        if (localizedMessage == null) {
+          expect(find.text(rawMessage), findsOneWidget);
+        } else {
+          expect(localizedMessage(l10n), isNot(localizedMessage(lookupAppLocalizations(const Locale('en')))));
+          expect(find.text(localizedMessage(l10n)), findsOneWidget);
+          expect(find.text(rawMessage), findsNothing);
+        }
+        await _drain(tester);
+      });
+    }
   }
 }
