@@ -18,7 +18,8 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-11'
+NOTES_PROMPT_VERSION = 'notes-12'
+# notes-12 applies the selected output language to every generated note field.
 # notes-11 scopes background model attempts for Flex and lease handoff.
 # Prompt inputs and the output contract are unchanged, so notes-10 checkpoints stay reusable.
 # notes-10 fences model admission for backfilled v3 notes during account deletion.
