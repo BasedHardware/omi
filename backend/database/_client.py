@@ -199,8 +199,9 @@ def _firestore_database_id(project: str | None = None) -> str | None:
     the production project only. Dev uses it: its data plane is prod (INV-DATA-1), while
     its bare-ADC clients stay on the dev project's own database, which
     ``FIRESTORE_DATABASE_ID`` would also retarget. It admits only a listed production
-    database, outside staging, and must agree with ``FIRESTORE_DATABASE_ID`` when both
-    are set.
+    database, outside staging. Dev must not set ``FIRESTORE_DATABASE_ID`` at all: it
+    still governs every other client, so a dev-local client refuses a production
+    database even when the two values agree. Two values that disagree are refused.
     """
     from utils.staging_fence import (
         PROD_FIRESTORE_PROJECT,

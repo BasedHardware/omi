@@ -8,6 +8,7 @@ Without the cutover setting every client stays on ``(default)``.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -244,13 +245,27 @@ def test_data_plane_switch_agrees_with_the_prod_switch(monkeypatch):
     monkeypatch.setenv('FIRESTORE_DATABASE_ID', TARGET)
     staging_fence.reset_for_tests()
     assert _client._firestore_database_id(PROD) == TARGET
+    # Dev must not set FIRESTORE_DATABASE_ID: even an agreeing value still retargets dev-local clients, which refuse it.
+    with pytest.raises(RuntimeError, match='restricted'):
+        _client._firestore_database_id('based-hardware-dev')
     staging_fence.reset_for_tests()
 
 
 def test_staging_fence_refuses_the_data_plane_switch():
     env = {'OMI_DEPLOYMENT': 'staging', DEV_SWITCH: TARGET}
     assert ('database', DEV_SWITCH) in staging_fence.staging_violations(env)
-    assert ('database', DEV_SWITCH) not in staging_fence.staging_violations({'OMI_DEPLOYMENT': 'staging'})
+    for unset in ({'OMI_DEPLOYMENT': 'staging'}, {'OMI_DEPLOYMENT': 'staging', DEV_SWITCH: '(default)'}):
+        assert ('database', DEV_SWITCH) not in staging_fence.staging_violations(unset)
+
+
+def test_workerd_admits_the_same_named_databases_as_the_python_clients():
+    """workerd keeps its own copy of the allowlist; a database added to one runtime must reach the other."""
+    source = (BACKEND.parent / 'backend-go' / 'cmd' / 'workerd' / 'config.go').read_text()
+    project = re.search(r'const prodFirestoreProject = "([^"]+)"', source)
+    names = re.search(r'var prodNamedDatabases = map\[string\]bool\{([^}]*)\}', source)
+    assert project and names, 'workerd allowlist moved; update this check'
+    assert project.group(1) == staging_fence.PROD_FIRESTORE_PROJECT
+    assert set(re.findall(r'"([^"]+)":\s*true', names.group(1))) == set(staging_fence.PROD_NAMED_DATABASES)
 
 
 def test_batch_worker_chart_refuses_the_prod_switch_in_dev():
