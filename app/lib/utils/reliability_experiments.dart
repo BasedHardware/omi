@@ -56,6 +56,12 @@ class ReliabilityExperiments {
         '(X-Omi-Ended-At). When the server stores the End before its conversation exists, Home\'s Processing row '
         'is handed to the conversation that carries the same End time (v3_manual_cut_at) and is removed after two '
         'minutes if none comes. Off: the open file is left to its own rules and no End time is sent.',
+    'end_checkpoint': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, a pendant double-tap) is a '
+        'barrier in the audio: the phone waits up to 1.5 s for the closing pendant packet (the pendant names it in '
+        'its double-tap event, else the last packet received plus 300 ms), then sends an end_checkpoint frame right '
+        'after it on the live socket, or seals, tags and uploads the batch file that holds it. The End request '
+        'carries X-Omi-End-Id and X-Omi-End-Lane, and the server finalizes once that audio is transcribed (bounded). '
+        'Also stamps X-Omi-Ended-At. Off: the End finalizes with whatever the server already has.',
     'fast_end_feedback': 'After a conversation is ended (End Conversation, Finish, Wrap Up, the record button\'s '
         'stop or a pendant double-tap), two waiting requests (waitForConversationSummary) return it the moment it is '
         'committed with its outline and the moment its summary is stored; Home, the open conversation page and the '

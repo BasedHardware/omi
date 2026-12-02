@@ -207,9 +207,9 @@ AUDIO_SPAN_TOLERANCE = 0.05
 CHECK_FIELDS = (
     'recordings', 'recordings_include', 'visible', 'on_home', 'manual_end', 'hidden_reason', 'min_words', 'kind',
     'titled', 'has_notes', 'home_titled', 'home_has_notes', 'holders', 'speakers', 'max_words', 'lines',
-    'memory_runs', 'memory_final', 'summary_owed',
+    'memory_runs', 'memory_final', 'summary_owed', 'rewrites',
 )  # fmt: skip
-COUNT_FIELDS = ('min_words', 'max_words', 'lines', 'memory_runs')
+COUNT_FIELDS = ('min_words', 'max_words', 'lines', 'memory_runs', 'rewrites')
 # ``speakers`` expect keys: a minimum on a rate, a maximum on a rate or count, and the voice count.
 SPEAKER_MIN = ('attribution', 'owner_precision', 'owner_recall', 'named_accuracy', 'named_coverage')
 SPEAKER_MAX = ('wrong_name', 'owner_words')
@@ -289,6 +289,7 @@ class Finish:
     fast_finish: bool = True
     provisional_latency: float = 15.0
     again_at: tuple[float, ...] = ()
+    checkpoint: bool = False
 
     @property
     def taps(self) -> tuple[float, ...]:
@@ -1080,7 +1081,7 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
         item = raw['finish']
         if not isinstance(item, Mapping):
             raise ScenarioError('finish: expected an object')
-        _keys(item, ('at', 'fast_finish', 'provisional_latency', 'again_at'), 'finish')
+        _keys(item, ('at', 'fast_finish', 'provisional_latency', 'again_at', 'checkpoint'), 'finish')
         first = _number(item.get('at'), 'finish.at')
         again = item.get('again_at') or []
         if not isinstance(again, list):
@@ -1088,8 +1089,12 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
         again_at = tuple(_number(v, f'finish.again_at[{i}]') for i, v in enumerate(again))
         if any(b < a for a, b in zip((first, *again_at), again_at)):
             raise ScenarioError('finish.again_at: each tap at or after the one before it')
+        checkpoint = item.get('checkpoint', False)
+        if not isinstance(checkpoint, bool):
+            raise ScenarioError('finish.checkpoint: expected a boolean')
         finish = Finish(
             at=first,
+            checkpoint=checkpoint,
             fast_finish=bool(item.get('fast_finish', True)),
             provisional_latency=_number(item.get('provisional_latency', 15.0), 'finish.provisional_latency'),
             again_at=again_at,
