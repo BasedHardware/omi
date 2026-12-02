@@ -273,17 +273,18 @@ class UsageProvider with ChangeNotifier {
   bool get subscriptionStale => _subscriptionStale;
   bool _subscriptionStale = false;
 
-  /// When the plan on hand was read, on this phone's clock, and how long ago on a clock nobody can
-  /// set. Both null until a read succeeds. A server deadline is timed from here, not from the phone's date.
+  /// When the read that brought the plan on hand was sent, on this phone's clock, and how long ago
+  /// on a clock nobody can set. Both null until a read succeeds. A server deadline is timed from
+  /// here, not from the phone's date: counted from the send, a slow answer cannot outlive it.
   DateTime? get subscriptionReadAt => _subscriptionReadAt;
   Duration? get subscriptionAge => _subscriptionAge?.elapsed;
   DateTime? _subscriptionReadAt;
   Stopwatch? _subscriptionAge;
   final Stopwatch Function() _newStopwatch;
 
-  void _markSubscriptionRead() {
-    _subscriptionReadAt = clock.now();
-    _subscriptionAge = _newStopwatch()..start();
+  void _markSubscriptionRead({DateTime? sentAt, Stopwatch? sinceSent}) {
+    _subscriptionReadAt = sentAt ?? clock.now();
+    _subscriptionAge = sinceSent ?? (_newStopwatch()..start());
   }
 
   /// The provider is not known yet and a read is (or will be) in flight: show loading, not an error.
@@ -712,6 +713,8 @@ class UsageProvider with ChangeNotifier {
     notifyListeners();
 
     try {
+      final sentAt = clock.now();
+      final sinceSent = _newStopwatch()..start();
       final subscription = await _subscriptionRequest();
       if (generation != _sessionGeneration || backlogGeneration != _backlogMutationGeneration) return;
       if (subscription == null) {
@@ -722,7 +725,7 @@ class UsageProvider with ChangeNotifier {
       }
       _subscription = subscription;
       _subscriptionStale = false;
-      _markSubscriptionRead();
+      _markSubscriptionRead(sentAt: sentAt, sinceSent: sinceSent);
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);

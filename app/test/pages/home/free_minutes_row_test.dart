@@ -118,7 +118,8 @@ FreeMinutesWarning? _warning(UserSubscriptionResponse response, {DateTime? readA
   return withClock(Clock(() => _now), () => FreeMinutesWarning.of(usage));
 }
 
-/// The warning a read at [_now] gives for a [threshold] of 300 minutes.
+/// The warning a read at [_now] gives for a [threshold] of 300 minutes. The row ends one second
+/// before the month does: the server's clock is in whole seconds.
 FreeMinutesWarning _step(int threshold, {int? resetAt, DateTime? expiresAt}) {
   final resetsAt = DateTime.fromMillisecondsSinceEpoch((resetAt ?? _december) * 1000, isUtc: true);
   return FreeMinutesWarning(
@@ -126,7 +127,7 @@ FreeMinutesWarning _step(int threshold, {int? resetAt, DateTime? expiresAt}) {
     limitMinutes: 300,
     threshold: threshold,
     resetsAt: resetsAt,
-    expiresAt: expiresAt ?? resetsAt,
+    expiresAt: expiresAt ?? resetsAt.subtract(const Duration(seconds: 1)),
   );
 }
 
@@ -386,8 +387,10 @@ void main() {
       _now = read;
       final response = _response();
       expect(_warning(response)?.resetsAt, DateTime.utc(2027, 1, 1));
-      _now = DateTime.utc(2026, 12, 31, 23, 59, 59);
+      _now = DateTime.utc(2026, 12, 31, 23, 59, 58);
       expect(_warning(response, readAt: read), isNotNull);
+      _now = DateTime.utc(2026, 12, 31, 23, 59, 59);
+      expect(_warning(response, readAt: read), isNull, reason: 'the server counts whole seconds: one early');
       _now = DateTime.utc(2027, 1, 1);
       expect(_warning(response, readAt: read), isNull, reason: 'December numbers on January 1');
       _now = DateTime.utc(2027, 1, 20);
@@ -399,18 +402,19 @@ void main() {
       final serverNow = DateTime.utc(2026, 12, 31, 23, 59);
       final read = DateTime.utc(2026, 11, 19, 8);
       final response = _response(percent: 70, serverNow: serverNow);
-      _now = read.add(const Duration(seconds: 59));
+      _now = read.add(const Duration(seconds: 58));
       final behind = _warning(response, readAt: read)!;
       expect(behind.resetsAt, DateTime.utc(2027, 1, 1), reason: 'the day shown is the server\'s');
-      expect(behind.expiresAt, read.add(const Duration(minutes: 1)));
-      _now = read.add(const Duration(minutes: 1));
+      expect(behind.expiresAt, read.add(const Duration(seconds: 59)));
+      _now = read.add(const Duration(seconds: 59));
       expect(_warning(response, readAt: read), isNull, reason: 'the month ended, whatever the phone\'s date');
 
       // A phone three days ahead of a December 10 answer: the row is the server's, and so is its end.
       final ahead = DateTime.utc(2026, 12, 13, 15);
       final early = _response(serverNow: DateTime.utc(2026, 12, 10, 15));
       _now = ahead;
-      expect(_warning(early, readAt: ahead)?.expiresAt, ahead.add(const Duration(days: 21, hours: 9)));
+      expect(_warning(early, readAt: ahead)?.expiresAt,
+          ahead.add(const Duration(days: 21, hours: 8, minutes: 59, seconds: 59)));
     });
 
     on('a clock moved after the read never keeps an ended month on screen', () {
@@ -422,8 +426,8 @@ void main() {
       expect(_warning(response, readAt: read), isNull);
       // Set back by seconds, which the date check lets through; the minute has passed all the same.
       _now = read.subtract(const Duration(seconds: 20));
-      expect(_warning(response, readAt: read, age: _Age(const Duration(seconds: 59))), isNotNull);
-      expect(_warning(response, readAt: read, age: _Age(const Duration(minutes: 1))), isNull);
+      expect(_warning(response, readAt: read, age: _Age(const Duration(seconds: 58))), isNotNull);
+      expect(_warning(response, readAt: read, age: _Age(const Duration(seconds: 59))), isNull);
     });
 
     on('an object that does not describe a month in progress: no row', () {
@@ -436,6 +440,38 @@ void main() {
       expect(sent(serverNow: DateTime.utc(2027, 1, 1)), isNull, reason: 'read at the end of its own month');
       expect(sent(serverNow: DateTime.utc(2027, 1, 5)), isNull);
       expect(sent(serverNow: DateTime.utc(2026, 11, 20)), isNull, reason: 'no month is that long');
+    });
+
+    on('a slow answer is timed from when it was asked for, so it cannot arrive into the next month', () async {
+      // Asked at 23:59:57. The server reads usage at 23:59:58; the answer lands at 00:00:01.
+      final asked = DateTime.utc(2026, 12, 31, 23, 59, 57);
+      final age = _Age(Duration.zero);
+      final usage = UsageProvider(
+        stopwatch: () => age,
+        subscriptionRequest: () async {
+          _now = DateTime.utc(2027, 1, 1, 0, 0, 1);
+          age.elapsed = const Duration(seconds: 4);
+          return _response(percent: 70, serverNow: DateTime.utc(2026, 12, 31, 23, 59, 58));
+        },
+      );
+      addTearDown(usage.dispose);
+      _now = asked;
+      await usage.fetchSubscription();
+      expect(usage.subscriptionReadAt, asked);
+      expect(FreeMinutesWarning.of(usage), isNull, reason: 'December numbers delivered in January');
+
+      // The phone's date was also set back while the answer travelled: the other clock still ends it.
+      _now = asked;
+      expect(FreeMinutesWarning.of(usage), isNull);
+
+      // The same answer delivered at once is shown until the second before the month ends.
+      final quick = UsageProvider(
+        stopwatch: () => _Age(Duration.zero),
+        subscriptionRequest: () async => _response(percent: 70, serverNow: DateTime.utc(2026, 12, 31, 23, 59, 58)),
+      );
+      addTearDown(quick.dispose);
+      await quick.fetchSubscription();
+      expect(FreeMinutesWarning.of(quick)?.threshold, 70);
     });
 
     on('a failed read retires the plan on hand until a read succeeds', () async {

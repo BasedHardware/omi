@@ -76,9 +76,10 @@ class FreeMinutesWarning {
     final limit = offer.limitSeconds;
     if (limit <= 0 || used <= 0 || used >= limit) return null;
     final resetsAt = _monthEnd(offer.periodEnd);
-    // The time the server said was left in the month, counted from the read on two clocks: the
-    // phone's (it keeps running while the app sleeps) and one nobody can set.
-    final left = Duration(seconds: offer.periodEnd - offer.asOf);
+    // The time the server said was left in the month, counted from when the read was sent on two
+    // clocks: the phone's (it keeps running while the app sleeps) and one nobody can set. The
+    // server's clock is in whole seconds, so one second comes off: the row never outlives the month.
+    final left = Duration(seconds: offer.periodEnd - offer.asOf - 1);
     if (resetsAt == null || left <= Duration.zero || left > const Duration(days: 32)) return null;
     final expiresAt = readAt.add(left);
     final now = clock.now();
