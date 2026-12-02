@@ -114,6 +114,27 @@ def test_hash_ignores_key_order_and_reference_database_but_flags_foreign_referen
     assert verify.document_hash(changed, DST, []) != expected
 
 
+def test_target_reference_still_naming_the_source_fails_verification():
+    other = 'projects/p/databases/omi-flags/documents/flags/f1'
+    docs = [
+        {'name': f'{SRC}/documents/c/1', 'fields': {'r': {'referenceValue': f'{SRC}/documents/users/u1'}}},
+        {'name': f'{SRC}/documents/c/2', 'fields': {'r': {'referenceValue': other}}},
+    ]
+    target = {
+        f'{DST}/documents/c/1': {
+            'name': f'{DST}/documents/c/1',
+            'fields': {'r': {'referenceValue': f'{SRC}/documents/users/u1'}},
+        },
+        f'{DST}/documents/c/2': {'name': f'{DST}/documents/c/2', 'fields': {'r': {'referenceValue': other}}},
+    }
+    result = verify.GroupResult('c', source_count=2, target_count=2)
+    verify.compare_documents(docs, _FakeApi(target), SRC, DST, result)
+    assert result.mismatched == 0
+    assert result.foreign_references_in_target == 2
+    assert result.stale_source_references_in_target == 1
+    assert not result.ok
+
+
 def test_reference_count_walks_maps_and_arrays():
     fields = {
         'a': {'mapValue': {'fields': {'r': {'referenceValue': 'x'}}}},

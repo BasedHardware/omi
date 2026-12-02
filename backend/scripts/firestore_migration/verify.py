@@ -100,6 +100,7 @@ class GroupResult:
     mismatched: int = 0
     references_seen: int = 0
     foreign_references_in_target: int = 0
+    stale_source_references_in_target: int = 0
     source_docs_read: int = 0
     target_docs_read: int = 0
     count_queries: int = 0
@@ -113,6 +114,7 @@ class GroupResult:
             and self.source_count == self.target_count
             and not self.missing_in_target
             and not self.mismatched
+            and not self.stale_source_references_in_target
         )
 
 
@@ -252,6 +254,10 @@ def compare_documents(
         foreign: list[str] = []
         target_hash = document_hash(other, target_db, foreign)
         result.foreign_references_in_target += len(foreign)
+        stale = [reference for reference in foreign if reference_database(reference) == source_db]
+        result.stale_source_references_in_target += len(stale)
+        if stale and len(result.examples) < 5:
+            result.examples.append(f'stale source reference in {name}: {stale[0]}')
         if document_hash(doc, source_db, []) != target_hash:
             result.mismatched += 1
             if len(result.examples) < 5:
@@ -341,6 +347,7 @@ def summarize(results: Iterable[GroupResult]) -> dict[str, Any]:
         'mismatched': sum(row.mismatched for row in rows),
         'references_seen': sum(row.references_seen for row in rows),
         'foreign_references_in_target': sum(row.foreign_references_in_target for row in rows),
+        'stale_source_references_in_target': sum(row.stale_source_references_in_target for row in rows),
         'source_docs_read': sum(row.source_docs_read for row in rows),
         'target_docs_read': sum(row.target_docs_read for row in rows),
         'count_queries': sum(row.count_queries for row in rows),
@@ -406,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
             f'{state:4} {row.group}: count {row.source_count} -> {row.target_count}, compared {row.compared}, '
             f'missing {row.missing_in_target}, mismatched {row.mismatched}, refs {row.references_seen}'
             f'{", foreign refs " + str(row.foreign_references_in_target) if row.foreign_references_in_target else ""}'
+            f'{", STALE source refs " + str(row.stale_source_references_in_target) if row.stale_source_references_in_target else ""}'
             f'{", error " + row.error if row.error else ""}'
         )
         for example in row.examples:
