@@ -79,6 +79,7 @@ Future<FinishOutcome> finishLiveCapture(
     // the server already closed is the previous window's, not the one this tap finishes.
     final verified = provider.verifiedLiveServerRecordingId;
     final finishingRecording = verified != null && !provider.hasClosedServerRecording(verified) ? verified : null;
+    final reportEnd = retry ? null : provider.beginHomeRowEndTap(conversationId: liveConversationId);
     provider.noteClientFinish();
     final thisFinish = provider.lastClientFinish;
     FinishOutcome outcome;
@@ -105,6 +106,7 @@ Future<FinishOutcome> finishLiveCapture(
     } catch (_) {
       outcome = const FinishFailed(FinishFailure.exception);
     }
+    reportEnd?.call(outcome is! FinishNothingNew && outcome is! FinishSavedForLater && outcome is! FinishDiscarded);
     // Nothing was processed, so the next Finish must still send it.
     if (outcome is FinishFailed || outcome is FinishNotReceived) provider.lastClientFinish = previousFinish;
     return outcome;
