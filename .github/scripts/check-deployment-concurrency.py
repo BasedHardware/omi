@@ -74,7 +74,7 @@ LOCK_CONTRACTS = {
         "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}"
     ),
     "gcp_backend_pusher.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') == 'llm-gateway' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}"
     ),
     "gcp_backend_pusher_auto_deploy.yml": LockContract("deploy-gke-pusher-development"),
     "gcp_diarizer.yml": LockContract(
@@ -773,24 +773,21 @@ PROD_TRAIN_WRITERS = {
     "config_train.yml": "deploy-backend-stack-prod",
     "gcp_backend.yml": "deploy-backend-stack-prod",
     "gcp_backend_listen_helm.yml": "deploy-backend-stack-prod",
-    # Only Pusher's LLM Gateway lane (it reapplies shared backend-secrets) stays on prod-train.
-    "gcp_backend_pusher.yml": "deploy-backend-stack-prod",
+    # The full Pusher deploy applies the shared backend-config ConfigMap; its isolated lanes take the Pusher lock.
+    "gcp_backend_pusher.yml": "deploy-gke-pusher-prod",
     "gcp_llm_gateway.yml": "deploy-backend-stack-prod",
     "sync_ledger_fence_cutover.yml": "deploy-backend-stack-prod",
 }
-# The service a writer's prod-train lane is probed with (its other services take their surface lock).
-PROD_TRAIN_PROBE_SERVICE = {"gcp_backend_pusher.yml": "llm-gateway"}
 
 # Per-surface prod locks (David, 2026-12-02, release delay audit). prod-train serialized every prod writer, and
 # GitHub keeps one pending run per group, so a queued batch run replaced a pending Listen deploy (run
 # 46829709282). These writers touch only their own GKE release, so prod serializes per release instead.
 # Everything that writes the shared backend stack (Cloud Run services, queues, backend-secrets, the Listen
-# release and ConfigMap) stays on prod-train above. The ramp controller still holds while any writer in
+# release, the backend-config ConfigMap) stays on prod-train above, including the full Pusher deploy. The ramp controller still holds while any writer in
 # either map runs: backend/scripts/prod_train_lock.py reads them all, and the self-test keeps the sets equal.
 # workflow -> {service input: its prod lock}; "" is a workflow without a service input.
 PUSHER_SURFACE_LOCK = "deploy-gke-pusher-prod"
 SURFACE_WRITERS = {
-    "gcp_backend_pusher.yml": {"pusher": PUSHER_SURFACE_LOCK},
     "gcp_diarizer.yml": {"diarizer": "deploy-gke-diarizer-prod",
                          "diarizer-batch": "deploy-gke-diarizer-batch-prod",
                          "batch-pipeline-worker": "deploy-gke-batch-pipeline-worker-prod"},
@@ -832,21 +829,20 @@ def validate_surface_locks(groups: dict[str, str]) -> list[str]:
 def validate_prod_train_lock(groups: dict[str, str], workflow_text: dict[str, str]) -> list[str]:
     errors: list[str] = []
     for name, group in sorted(groups.items()):
-        probe = PROD_TRAIN_PROBE_SERVICE.get(name, "")
-        resolved = resolve_environment(group, "prod", service=probe)
+        resolved = resolve_environment(group, "prod")
         if name not in PROD_TRAIN_WRITERS:
             if resolved == PROD_TRAIN_GROUP:
                 errors.append(f"{name}: only audited prod-train writers may take the prod-train lock")
             continue
         if resolved != PROD_TRAIN_GROUP:
             errors.append(f"{name}: prod must resolve to the {PROD_TRAIN_GROUP!r} lock, got {resolved!r}")
-        broken = resolve_environment(group, "prod", break_glass=True, service=probe)
+        broken = resolve_environment(group, "prod", break_glass=True)
         if broken != PROD_TRAIN_WRITERS[name]:
             errors.append(
                 f"{name}: break-glass must fall back to its per-target lock "
                 f"{PROD_TRAIN_WRITERS[name]!r}, got {broken!r}"
             )
-        if resolve_environment(group, "development", service=probe) == PROD_TRAIN_GROUP:
+        if resolve_environment(group, "development") == PROD_TRAIN_GROUP:
             errors.append(f"{name}: development must never take the prod-train lock")
         if "      break_glass_lock:\n" not in workflow_text.get(name, ""):
             errors.append(f"{name}: prod-train writers must declare the break_glass_lock dispatch input")
@@ -1600,11 +1596,11 @@ def _self_test_prod_train_lock() -> None:
     if resolve_environment(pusher, "prod", break_glass=True, service="llm-gateway") != "deploy-backend-stack-prod":
         raise PolicyError("pusher llm-gateway break-glass did not keep the backend-stack lock")
 
-    # SCA-4763: the isolated Pusher lanes take the per-target lock, and llm-gateway never leaves the stack
-    # lock. Since 2026-12-02 the ordinary full deploy takes the per-target lock too (per-surface prod locks).
+    # SCA-4763: the isolated Pusher lanes take the per-target lock, the ordinary full deploy keeps prod-train
+    # (it applies the shared backend-config ConfigMap), and llm-gateway never leaves the stack lock.
     isolated = LOCK_CONTRACTS["gcp_backend_pusher.yml"].group
     isolated_cases = (
-        (("prod", {}), "deploy-gke-pusher-prod"),
+        (("prod", {}), "prod-train"),
         (("prod", {"pusher_canary_only": True}), "deploy-gke-pusher-prod"),
         (("prod", {"pusher_image_only": "preview"}), "deploy-gke-pusher-prod"),
         (("prod", {"pusher_image_only": "promote"}), "deploy-gke-pusher-prod"),
@@ -1643,8 +1639,7 @@ def _self_test_prod_train_lock() -> None:
         "github.event.inputs.mode == 'workerd-rollback') && ")
     if not validate_build_only_lane("gcp_backend.yml", one_mode):
         raise PolicyError("a group that moves workerd-rollback off prod-train satisfied the build-only contract")
-    unserialized_pusher = isolated.replace(
-        "format('deploy-gke-pusher-{0}', github.event.inputs.environment)", "format('pusher-{0}', github.run_id)")
+    unserialized_pusher = isolated.replace("'deploy-gke-pusher-prod'", "format('pusher-{0}', github.run_id)")
     if not validate_pusher_isolated_lanes("gcp_backend_pusher.yml", unserialized_pusher):
         raise PolicyError("a run-scoped pusher isolated lane satisfied the per-target contract")
 
@@ -1663,10 +1658,10 @@ def _self_test_prod_train_lock() -> None:
         "format('publish-batch-pipeline-worker-prod-{0}', github.event.inputs.branch) || ", "")
     if not validate_surface_locks(dict(surfaces, **{"gcp_diarizer.yml": no_publish})):
         raise PolicyError("a batch publish-only run that can displace a pending batch deploy satisfied the contract")
-    gateway_off_train = surfaces["gcp_backend_pusher.yml"].replace("&& 'prod-train' ||", "&& 'deploy-gke-pusher-prod' ||")
-    if not validate_prod_train_lock({"gcp_backend_pusher.yml": gateway_off_train},
-                                    {"gcp_backend_pusher.yml": text}):
-        raise PolicyError("a Pusher LLM Gateway lane off prod-train satisfied the contract")
+    pusher = LOCK_CONTRACTS["gcp_backend_pusher.yml"].group
+    full_off_train = pusher.replace("&& 'prod-train' ||", "&& 'deploy-gke-pusher-prod' ||")
+    if not validate_prod_train_lock({"gcp_backend_pusher.yml": full_off_train}, {"gcp_backend_pusher.yml": text}):
+        raise PolicyError("a full Pusher deploy off prod-train (it writes the shared ConfigMap) satisfied the contract")
     # The ramp controller's holder set (prod_train_lock.py) must name exactly the audited prod writers.
     lock_reader = (Path(__file__).resolve().parents[2] / "backend/scripts/prod_train_lock.py").read_text()
     readers = set(re.findall(r"'\.github/workflows/([a-z0-9_]+\.yml)'", lock_reader))

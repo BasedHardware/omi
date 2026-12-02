@@ -25,7 +25,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPR = re.compile(r"\$\{\{(.*?)\}\}", re.S)
-FROM_JSON = re.compile(r"fromJSON\(\s*(?:github\.event\.)?inputs\.([A-Za-z0-9_-]+)\s*\)")
+# fromJSON(<argument>) with up to two levels of nested parentheses; the inputs it reads are found inside.
+FROM_JSON_CALL = re.compile(r"fromJSON\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)")
+INPUT_REF = re.compile(r"(?<![A-Za-z0-9_.])(?:github\.event\.)?inputs\.([A-Za-z0-9_-]+)")
+
+
+def parsed_inputs(text: str) -> list[str]:
+    """Inputs read inside any fromJSON(...) argument in ``text`` (wrapped in || '', format() and so on)."""
+    return [name for argument in FROM_JSON_CALL.findall(text) for name in INPUT_REF.findall(argument)]
 
 
 def optional_inputs(doc: dict) -> set[str]:
@@ -72,7 +79,7 @@ def unguarded(expr: str, optional: set[str]) -> list[str]:
         if first.startswith("(") and first.endswith(")"):
             found += unguarded(first[1:-1], optional)  # a parenthesised first term follows the same rule
         else:
-            found += [name for name in FROM_JSON.findall(first) if name in optional]
+            found += [name for name in parsed_inputs(first) if name in optional]
     return found
 
 

@@ -63,6 +63,12 @@ class TemplateGuardTests(unittest.TestCase):
         nested = "${{ (inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).a) || 'none' }}"
         self.assertEqual(findings(f"      - run: x\n        env:\n          V: \"{nested}\"\n"), [])
 
+    def test_wrapped_arguments_are_checked(self):
+        # Luna review on #26954: an input wrapped in `|| ''` or inside format() still parses as ''.
+        for expr in ("${{ format('{0}', fromJSON(github.event.inputs.evidence_request || '')) }}",
+                     "${{ fromJSON(format('{0}', inputs.evidence_request)).a }}"):
+            self.assertEqual(len(findings(f"      - run: x\n        env:\n          V: \"{expr}\"\n")), 1, expr)
+
     def test_a_required_input_with_a_value_needs_no_guard(self):
         self.assertEqual(findings("      - run: x\n        env:\n          V: ${{ fromJSON(inputs.must).a }}\n"), [])
 
