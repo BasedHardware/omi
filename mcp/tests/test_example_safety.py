@@ -1,6 +1,4 @@
-"""Safety checks for the Streamlit example: no debug prints, constant error
-surfaces, and a functional proof that a secret inside an exception never reaches
-stdout or ``st.error``."""
+"""Streamlit example contract for model settings, tool access and error redaction."""
 
 from __future__ import annotations
 
@@ -10,7 +8,7 @@ import importlib.util
 import sys
 import types
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -46,10 +44,10 @@ def _install_fake_modules(monkeypatch: pytest.MonkeyPatch, errors: list[str]) ->
     fake_dotenv.load_dotenv = lambda *a, **k: None
 
     fake_agents = types.ModuleType("agents")
-    fake_agents.Agent = MagicMock
-    fake_agents.Runner = MagicMock
-    fake_agents.trace = MagicMock
-    fake_agents.ModelSettings = MagicMock
+    fake_agents.Agent = MagicMock()
+    fake_agents.Runner = MagicMock()
+    fake_agents.trace = MagicMock()
+    fake_agents.ModelSettings = MagicMock()
 
     fake_agents_mcp = types.ModuleType("agents.mcp")
 
@@ -62,7 +60,7 @@ def _install_fake_modules(monkeypatch: pytest.MonkeyPatch, errors: list[str]) ->
     fake_openai = types.ModuleType("openai")
     fake_openai_types = types.ModuleType("openai.types")
     fake_openai_shared = types.ModuleType("openai.types.shared")
-    fake_openai_shared.Reasoning = MagicMock
+    fake_openai_shared.Reasoning = MagicMock()
 
     for name, module in {
         "streamlit": fake_st,
@@ -76,15 +74,46 @@ def _install_fake_modules(monkeypatch: pytest.MonkeyPatch, errors: list[str]) ->
         monkeypatch.setitem(sys.modules, name, module)
 
 
+def _load_app():
+    spec = importlib.util.spec_from_file_location("omi_example_app", APP_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_streamlit_example_uses_replacement_model_with_omi_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    errors: list[str] = []
+    _install_fake_modules(monkeypatch, errors)
+    app = _load_app()
+    transport = MagicMock()
+    server = object()
+    transport.return_value.__aenter__.return_value = server
+    monkeypatch.setattr(app, "MCPServerStreamableHttp", transport)
+    details = {"type": "function_call"}
+    app.Runner.run = AsyncMock(
+        return_value=types.SimpleNamespace(
+            final_output="Synthetic answer",
+            new_items=[types.SimpleNamespace(raw_item=details)],
+        )
+    )
+    messages = [{"role": "user", "content": "Synthetic question"}]
+
+    assert asyncio.run(app.process_message_with_agent(messages, "omi_mcp_fixture")) == ("Synthetic answer", [details])
+    assert not errors
+    assert app.Agent.call_args.kwargs["model"] == "gpt-6.2-sol"
+    assert app.Agent.call_args.kwargs["mcp_servers"] == [server]
+    app.Reasoning.assert_called_once_with(effort="high")
+    app.ModelSettings.assert_called_once_with(reasoning=app.Reasoning.return_value)
+    app.Runner.run.assert_awaited_once_with(starting_agent=app.Agent.return_value, input=messages)
+
+
 def test_process_message_never_leaks_exception_secret(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     errors: list[str] = []
     _install_fake_modules(monkeypatch, errors)
 
-    spec = importlib.util.spec_from_file_location("omi_example_app", APP_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _load_app()
 
     result = asyncio.run(
         module.process_message_with_agent([{"role": "user", "content": "hello"}], "omi_mcp_real_key")
