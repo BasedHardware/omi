@@ -18,13 +18,13 @@ class _File:
 @pytest.fixture
 def world(monkeypatch):
     calls = {'discover': [], 'apply': [], 'due': [], 'wake': []}
-    state = {'expected': [], 'files': [_File('f1')], 'apply': [True], 'gone': False}
+    state = {'expected': [], 'files': [_File('f1')], 'apply': [True], 'gone': False, 'raw': True, 'allowed': True}
 
     def discover(uid, cid):
         calls['discover'].append((uid, cid))
         if state['gone']:
             return None
-        return state['expected'], [], state['files'], True
+        return state['expected'], [], state['files'], state['raw']
 
     def apply(uid, cid, payload, *, expected_audio_files):
         calls['apply'].append((uid, cid, payload, expected_audio_files))
@@ -36,6 +36,8 @@ def world(monkeypatch):
     monkeypatch.setattr(rebuild, 'discover', discover)
     monkeypatch.setattr(rebuild.jobs, 'apply_projection', apply)
     monkeypatch.setattr(rebuild.jobs, 'mark_due', lambda uid, cid: calls['due'].append((uid, cid)))
+    monkeypatch.setattr(rebuild.jobs, 'preflight_projection', lambda uid, cid: state['allowed'])
+    monkeypatch.setattr(rebuild.time, 'sleep', lambda _seconds: None)
     monkeypatch.setattr(triggers, 'changed', lambda uid, cid, **kw: calls['wake'].append((uid, cid, kw)))
     monkeypatch.delenv('SYNC_PLAYBACK_AUDIO_FILES_ENABLED', raising=False)
     return calls, state
@@ -108,11 +110,42 @@ def test_a_legacy_row_gets_audio_files_without_a_v3_wake(world):
     assert calls['wake'] == []
 
 
-@pytest.mark.parametrize('row', [{'recording': True, 'v3_derived': True}])
-def test_a_v3_card_is_never_given_recording_audio(world, row):
+def test_a_v3_card_is_never_given_recording_audio(world):
     calls, _state = world
-    rebuild.persist_sync_playback('u', 'card', row)
+    rebuild.persist_sync_playback('u', 'card', {'recording': True, 'v3_derived': True})
     assert calls['discover'] == [] and calls['apply'] == []
+
+
+def test_consent_hold_lists_nothing_and_leaves_debt(world):
+    calls, state = world
+    state['allowed'] = False
+    assert rebuild.project_sync_playback('u', 'rec', recording=True) == 'held'
+    assert calls['discover'] == [] and calls['apply'] == [] and calls['due'] == [('u', 'rec')]
+
+
+def test_a_partial_pack_listing_is_never_projected(world):
+    calls, state = world
+    state['raw'] = False
+    assert rebuild.project_sync_playback('u', 'rec', recording=True) == 'deferred'
+    assert calls['apply'] == [] and calls['wake'] == [] and calls['due'] == [('u', 'rec')]
+
+
+def test_a_failing_wake_is_retried_after_the_committed_write(world, monkeypatch):
+    calls, _state = world
+    failures = [OSError('unavailable'), OSError('unavailable')]
+
+    def flaky(uid, cid, **kw):
+        if failures:
+            raise failures.pop(0)
+        calls['wake'].append((uid, cid, kw))
+
+    monkeypatch.setattr(triggers, 'changed', flaky)
+    assert rebuild.project_sync_playback('u', 'rec', recording=True) == 'applied'
+    assert calls['wake'] == [('u', 'rec', {'wake_key': 'sync-playback:rec'})]
+
+    failures[:] = [OSError('down')] * 3
+    with pytest.raises(OSError):
+        rebuild._wake_v3('u', 'rec')
 
 
 def test_kill_switch_off_skips_everything(world, monkeypatch):
