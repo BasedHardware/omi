@@ -53,7 +53,9 @@ def candidate_lifecycle(raw_cases, cases, binary, database, key, backend, diag):
                 byok['last_seen_at'] = datetime.now(timezone.utc)
             state.user.set(
                 {
-                    'data_protection_level': (raw_case.get('document') or {}).get('data_protection_level', 'standard'),
+                    # Match the frozen Python owner seed. The archived
+                    # conversation retains its independent protection level.
+                    'data_protection_level': 'standard',
                     'byok': byok,
                 }
             )
