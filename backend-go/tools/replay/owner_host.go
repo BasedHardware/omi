@@ -17,7 +17,7 @@ func ownerCorpusHostAllowed(hostname string, selfName func() string, ci bool) er
 		return nil
 	}
 	tailscaleLabel, _, _ := strings.Cut(selfName(), ".")
-	if !strings.HasPrefix(tailscaleLabel, "m5-mbp") {
+	if !strings.HasPrefix(tailscaleLabel, "m5-mbp") && tailscaleLabel != "davids-macbook-pro-2026" {
 		return errors.New("owner corpora may only be opened on m5-mbp")
 	}
 	return nil
