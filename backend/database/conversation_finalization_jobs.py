@@ -1133,10 +1133,9 @@ def mark_finalization_completed(
     )
 
 
-def _is_client_finalize(job: Mapping[str, Any]) -> bool:
-    """The user ended this capture. Uses the documented resolver, so a legacy force_process job counts."""
+def _matches_processing_trigger(job: Mapping[str, Any], expected: ProcessingTrigger) -> bool:
     try:
-        return trigger_for_finalization_job(job) is ProcessingTrigger.CLIENT_FINALIZE
+        return trigger_for_finalization_job(job) is expected
     except ValueError:
         return False
 
@@ -1189,7 +1188,7 @@ def _complete_server_batch_capture_txn(
         capture_allowed(capture, current)
         if register_native is None
         else (
-            job.get('processing_trigger') == ProcessingTrigger.CAPTURE_END.value
+            _matches_processing_trigger(job, ProcessingTrigger.CAPTURE_END)
             and capture.get('_recovery_transcript_decoded') is True
             and not capture.get('transcript_segments')
             and not capture.get('photos')
@@ -1235,7 +1234,9 @@ def _complete_server_batch_capture_txn(
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     manual_end_update: dict[str, Any] = (
         {'v3_manual_end_requested': True}
-        if current.get('recording') is True and _is_client_finalize(job) and server_batch.manual_end_marker_enabled()
+        if current.get('recording') is True
+        and _matches_processing_trigger(job, ProcessingTrigger.CLIENT_FINALIZE)
+        and server_batch.manual_end_marker_enabled()
         else {}
     )
     if manual_end_update and not current.get(FINISH_STAMP_FIELD):

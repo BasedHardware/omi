@@ -27,13 +27,24 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('change', [None, 'transcript', 'photo', 'opt_out', 'opt_out_registered', 'discard'])
-async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeypatch, change):
+@pytest.mark.parametrize(
+    'change,legacy_trigger',
+    [
+        (None, False),
+        pytest.param(None, True, id='legacy-capture-end'),
+        ('transcript', False),
+        ('photo', False),
+        ('opt_out', False),
+        ('opt_out_registered', False),
+        ('discard', False),
+    ],
+)
+async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeypatch, change, legacy_trigger):
     from database.batch_pipeline_store import FirestoreStore
     from database import conversation_finalization_jobs as jobs
     from utils.batch_pipeline import live as live_batch
     from utils.conversations import finalizer, home_step, transcribing_hold
-    from utils.conversations.processing_trigger import ProcessingTrigger
+    from utils.conversations.processing_trigger import ProcessingTrigger, trigger_for_finalization_job
 
     # The fixture uses an anonymous client in an isolated emulator project.
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
@@ -67,18 +78,20 @@ async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeyp
         )
     )
     job_ref = lane.client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id)
-    job_ref.set(
-        {
-            'uid': lane.uid,
-            'conversation_id': cid,
-            'finalization_revision': 1,
-            'processing_trigger': ProcessingTrigger.CAPTURE_END.value,
-            'status': 'leased',
-            'lease_epoch': 1,
-            'dispatch_generation': 1,
-            'lease_expires_at': now + timedelta(minutes=5),
-        }
-    )
+    job = {
+        'uid': lane.uid,
+        'conversation_id': cid,
+        'finalization_revision': 1,
+        'force_process': False,
+        'status': 'leased',
+        'lease_epoch': 1,
+        'dispatch_generation': 1,
+        'lease_expires_at': now + timedelta(minutes=5),
+    }
+    if not legacy_trigger:
+        job['processing_trigger'] = ProcessingTrigger.CAPTURE_END.value
+    job_ref.set(job)
+    trigger = trigger_for_finalization_job(job)
 
     def read(owner, conversation, **kwargs):
         return get_conversation(owner, conversation, firestore_client=lane.client, **kwargs)
@@ -128,7 +141,7 @@ async def test_capture_end_hands_sealed_native_audio_to_batch_once(lane, monkeyp
 
     async def finalize():
         return await finalizer.finalize_persisted_conversation(
-            lane.uid, cid, finalization_job_id=job_id, dispatch_generation=1, lease_epoch=1
+            lane.uid, cid, finalization_job_id=job_id, dispatch_generation=1, lease_epoch=1, trigger=trigger
         )
 
     if change:
