@@ -318,10 +318,6 @@ overlay:
           secret:
             name: prod-omi-backend-secrets
             key: MCP_OAUTH_CLIENTS_JSON
-        CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256:
-          secret:
-            name: prod-omi-backend-secrets
-            key: CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256
         CONVERSATION_RELEVANCE_JEV_PERCENT:
           value: '100'
         NOTES_TIER_ESCALATION_ENABLED:
@@ -1122,9 +1118,6 @@ overlay:
             version: latest
           DREAM_AGENT_FEEDBACK_SALT:
             secret: DREAM_AGENT_FEEDBACK_SALT
-            version: latest
-          CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256:
-            secret: CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256
             version: latest
         env:
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}

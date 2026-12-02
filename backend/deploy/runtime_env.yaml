@@ -3376,10 +3376,6 @@ environments:
             secret:
               name: prod-omi-backend-secrets
               key: MCP_OAUTH_CLIENTS_JSON
-          CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256:
-            secret:
-              name: prod-omi-backend-secrets
-              key: CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256
           NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
           SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
           CONVERSATIONS_V3_STAGE:
@@ -4616,9 +4612,6 @@ environments:
               version: latest
             DREAM_AGENT_FEEDBACK_SALT:
               secret: DREAM_AGENT_FEEDBACK_SALT
-              version: latest
-            CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256:
-              secret: CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256
               version: latest
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:

@@ -902,11 +902,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: MCP_OAUTH_CLIENTS_JSON
-  - name: CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256
   - name: LISTEN_QUIET_FINALIZATION_ENABLED
     value: 'true'
   # Quiet-check empty exit; evaluated on backend-sync (Cloud Tasks handler), pinned here for consistency (lead2 9b4ffd).
