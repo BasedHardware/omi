@@ -320,7 +320,7 @@ def _parked_owner(discovery, monkeypatch, *, managed_from):
 
 
 def test_month_rollover_alone_keeps_held_audio_parked(discovery, monkeypatch):
-    monkeypatch.delenv(allowance_hold.ROLLOVER_HOLD_SWITCH, raising=False)
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
     december = stamp('2026-12-01T00:00:30')
     store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
     november = store.rows['allowance_holds', key]['generation']
@@ -336,7 +336,7 @@ def test_month_rollover_alone_keeps_held_audio_parked(discovery, monkeypatch):
 
 
 def test_rollover_switch_off_restores_the_monthly_release(discovery, monkeypatch):
-    monkeypatch.setenv(allowance_hold.ROLLOVER_HOLD_SWITCH, 'off')
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'off')
     december = stamp('2026-12-01T00:00:30')
     store, controller, _ = _parked_owner(discovery, monkeypatch, managed_from=december)
     discovery.clock[0] = december
@@ -345,7 +345,7 @@ def test_rollover_switch_off_restores_the_monthly_release(discovery, monkeypatch
 
 
 def test_plan_change_at_the_rollover_still_releases(discovery, monkeypatch):
-    monkeypatch.delenv(allowance_hold.ROLLOVER_HOLD_SWITCH, raising=False)
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
     december = stamp('2026-12-01T00:00:30')
     store, controller, _ = _parked_owner(discovery, monkeypatch, managed_from=december)
     discovery.user['subscription'] = {'plan': 'unlimited_v2', 'status': 'active'}
@@ -355,7 +355,7 @@ def test_plan_change_at_the_rollover_still_releases(discovery, monkeypatch):
 
 
 def test_owner_without_recorded_authority_keeps_the_legacy_release(discovery, monkeypatch):
-    monkeypatch.delenv(allowance_hold.ROLLOVER_HOLD_SWITCH, raising=False)
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
     december = stamp('2026-12-01T00:00:30')
     store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
     del store.rows['allowance_holds', key]['authority']  # Acknowledged before this change shipped.

@@ -84,9 +84,6 @@ def authority(snapshot: dict, now: float) -> str:
     return _digest(value)
 
 
-ROLLOVER_HOLD_SWITCH = 'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED'
-
-
 def rollover_hold_enabled() -> bool:
     """On unless off: a usage-month rollover alone does not release held audio.
 
@@ -94,7 +91,7 @@ def rollover_hold_enabled() -> bool:
     chooses to process it. Plan, grant and support-credit changes still
     release. ``off`` restores the monthly re-offer.
     """
-    return kill_switch(ROLLOVER_HOLD_SWITCH, log=False)
+    return kill_switch('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', log=False)
 
 
 class Entitlement(tuple):

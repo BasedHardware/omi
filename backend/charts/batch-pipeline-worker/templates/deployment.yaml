@@ -14,6 +14,10 @@
 {{- if or (lt $processes 1) (gt $processes 3) }}
 {{- fail "worker.processes must be in [1,3]" }}
 {{- end }}
+{{- /* The worker accepts only ^[1-9][0-9]{0,4}[MG]$ (batch_pipeline_mps) and refuses three clients without it. */}}
+{{- if and (ge $processes 3) (not (regexMatch "^[1-9][0-9]{0,4}[MG]$" (upper (toString (.Values.worker.mpsClientMemoryLimit | default ""))))) }}
+{{- fail "worker.processes 3 runs MPS clients and requires worker.mpsClientMemoryLimit like 7G (digits then M or G; the worker refuses to start without it)" }}
+{{- end }}
 {{- $resources := .Values.resources }}
 {{- if gt $processes 1 }}
 {{- $resources = required (printf "processResources.%d must size the pod for %d worker processes" $processes $processes) (index (.Values.processResources | default dict) (toString $processes)) }}
@@ -194,6 +198,9 @@ spec:
             {{- if not (has "RECORD_SEAL_REPAIR_FRESH_ENABLED" $preserveLiveEnv) }}
             - {name: RECORD_SEAL_REPAIR_FRESH_ENABLED, value: {{ if hasKey .Values.recordSealRepair "freshEnabled" }}{{ .Values.recordSealRepair.freshEnabled | quote }}{{ else }}"true"{{ end }}}
             {{- end }}
+            {{- with .Values.worker.BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED }}
+            - {name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED, value: {{ . | quote }}}
+            {{- end }}
             - {name: BATCH_INPUT_EXPIRING_ENABLED, value: {{ .Values.worker.inputExpiringEnabled | quote }}}
             - {name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED, value: {{ .Values.worker.emptyAsrDispositionEnabled | quote }}}
             - {name: BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED, value: {{ .Values.worker.emptyAsrSafetyNetEnabled | quote }}}
@@ -209,6 +216,9 @@ spec:
             # Pump processes sharing this pod's GPU; "1" is the single-process kill switch.
             - {name: BATCH_PIPELINE_WORKER_PROCESSES, value: {{ $processes | quote }}}
             - {name: BATCH_PIPELINE_WORKER_IO_CONCURRENCY, value: {{ .Values.worker.ioConcurrency | default 5 | quote }}}
+            {{- with .Values.worker.mpsClientMemoryLimit }}
+            - {name: BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT, value: {{ . | quote }}}
+            {{- end }}
             # Prepare the budgeted flight prefix before the GPU lock; "false" is the kill switch.
             - {name: BATCH_PIPELINE_PREPARE_FLIGHT_ENABLED, value: {{ .Values.worker.prepareFlightEnabled | quote }}}
             - {name: BATCH_PIPELINE_WORKER_ENABLED, value: "true"}
