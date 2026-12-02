@@ -741,6 +741,80 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
             assert result.outcome is Outcome.DISCARDED
 
 
+@pytest.mark.parametrize('privacy_change', ['account_deletion', 'purge', 'tombstone'])
+def test_bound_go_lost_response_redelivery_discards_when_privacy_changes(outbox, monkeypatch, privacy_change):
+    import httpx
+
+    from utils.enrichment.consumer import EnrichmentConsumer
+    from utils.sync import go_finalization, processing_hold
+
+    client, uid, _ = outbox
+    user = client.collection('users').document(uid)
+    source = user.collection('conversations').document('c')
+    marker = client.collection('account_deletions').document(uid)
+    tombstone = user.collection('deleted_conversations').document('c')
+    source.set(
+        {
+            'id': 'c',
+            'owner_uid': uid,
+            'source': 'omi',
+            'status': 'completed',
+            'data_protection_level': 'standard',
+            'sync_content_revision': 1,
+            processing_hold.FIELD: {
+                'held': True,
+                'pending_since': 1,
+                'last_content_at': 1,
+                processing_hold.GO_CANDIDATE: True,
+            },
+        }
+    )
+    reprocess.mark(uid, 'c', 'en', now=1, sync_hold=True)
+    key = reprocess.key(uid, 'c')
+    original = row(client, uid, 'c')
+    assert original is not None
+    now = max(1000, original['due_at'])
+
+    def bind_and_drop(_origin, _audience, body):
+        assert source.get().get('finalization_engine') == 'pending'
+        source.update(
+            {
+                'status': 'processing',
+                'finalization_engine': 'go',
+                'finalization_owner_epoch': body['pending_epoch'] + 1,
+                'go_finalization_custody': {'status': 'queued', 'source_revision': body['source_revision']},
+            }
+        )
+        raise httpx.ReadTimeout('fixture lost the admission response')
+
+    post = Mock(side_effect=bind_and_drop)
+    process = Mock(side_effect=AssertionError('bound Go custody must avoid the Python callback'))
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    monkeypatch.setattr(go_finalization, '_post', post)
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.invalid', 'fixture'))
+    monkeypatch.setattr(go_finalization, 'select_new_source', lambda _uid: True)
+    monkeypatch.setattr('utils.enrichment.callback.enrich_conversation', process)
+    consumer = EnrichmentConsumer(FirestoreEnrichmentOutbox(client))
+    assert consumer.run_push(key, original['task_token'], now=now).outcome is Outcome.RETRY
+    try:
+        if privacy_change == 'account_deletion':
+            marker.set({'wipe_status': 'deletion_started'})
+        elif privacy_change == 'purge':
+            batch_pipeline_privacy.advance_privacy_generation(client, uid, blocked=False)
+        else:
+            tombstone.set({'deleted': True})
+        result = consumer.run_push(key, original['task_token'], now=now + 1)
+    finally:
+        if privacy_change == 'account_deletion':
+            marker.delete()
+        elif privacy_change == 'tombstone':
+            tombstone.delete()
+    post.assert_called_once()
+    process.assert_not_called()
+    assert result.outcome is Outcome.DISCARDED
+    assert row(client, uid, 'c') is None
+
+
 @pytest.mark.parametrize(
     'source_state', ['in_flight', 'discarded', 'summarized', 'deletion_started', 'purging', 'leased']
 )
