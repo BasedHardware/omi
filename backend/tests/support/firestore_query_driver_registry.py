@@ -164,6 +164,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.recurring_voice_privacy._resume': 'ca26bc4bf706eb8e09c990ab240aadecf4d8af451da252d491bcfad3fff8066c',
     'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
@@ -1627,11 +1628,46 @@ _add(
         neutrals={'now': (T1, 'claim clock; does not change serving query')},
     )
 )
+
+
+def _queue_recurring_voice_scrub(client, combo, trial):
+    client.queue_results(
+        [
+            client.snapshot(
+                f'users/{UID}',
+                {'speaker_recurring_voice_scrub': {'version': 1, 'cursor': 'conv-1', 'ready_at': T0, 'trace_id': '-'}},
+            )
+        ]
+    )
+
+
 _add(
     DriverEntry(
         'database.recurring_voice_privacy.scrub_transcripts',
         base={'uid': UID},
+        neutrals={
+            'progress': (None, 'the Scheduler driver witnesses the saved conversation cursor'),
+            'expected_job': (None, 'transaction fence only; no query shape change'),
+            'one_page': (False, 'limits the number of pages, not the query shape'),
+        },
         profiles=(CallerProfile('recurring-optout-transcript-scrub', {}),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.recurring_voice_privacy.resume_pending_scrubs',
+        profiles=(CallerProfile('scheduled-recurring-voice-scrub-resume', {}),),
+        setup=_queue_recurring_voice_scrub,
+        patchers=(_stub('database.recurring_voice_privacy.scrub_budget_seconds', 15),),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recurring_voice_privacy._resume',
+        covered_by=('database.recurring_voice_privacy.resume_pending_scrubs',),
+        reason='delegates the conversation page query to scrub_transcripts; the scheduled caller supplies its cursor',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.recurring_voice_privacy._resume'],
     )
 )
 _add(DriverEntry('database.conversations.iter_all_conversation_photos', base={'uid': UID}))
