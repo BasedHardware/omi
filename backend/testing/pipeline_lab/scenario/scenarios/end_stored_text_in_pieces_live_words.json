@@ -1,6 +1,6 @@
 {
   "name": "end_stored_text_in_pieces_live_words",
-  "description": "Reliability experiment end_open_conversation with live words (the production shape of 2026-12-02, End 1: two Home rows for one End). The owner presses End 19 s into a talk on the phone-file route: the listening session's own recording holds no words, and the talk's stored text is still on its way. The End carries 40 live words, so the builder writes the ended conversation from them at once. The stored text then lands on one recording in three pieces, each planned by a builder pass of its own as 10 s batch units are (a minute apart here: the lab runs one landing wake a minute), the first line starting 0.65 s before the first live word. Every piece must join the conversation the End wrote: one conversation carries the End, it alone holds the recording, and nothing hidden holds any of its speech. Before the fix the first landing cleared the row's mark and each later piece, inside the row's time and outside its audio claim, became a second conversation with the same End.",
+  "description": "Reliability experiment end_open_conversation with live words (the production shape of 2026-12-02, End 1: two Home rows for one End). The owner presses End 19 s into a talk on the phone-file route: the listening session's own recording holds no words, and the talk's stored text is still on its way. The End carries 40 live words, so the builder writes the ended conversation from them at once. The stored text then lands on one recording in three pieces, each planned by a builder pass of its own as 10 s batch units are (a minute apart here: the lab runs one landing wake a minute), the first line starting 0.65 s before the first live word. Every piece must join the conversation the End wrote: one conversation carries the End, it alone holds the recording, and nothing hidden holds any of its speech. Before the fix the first landing cleared the row's mark and each later piece, inside the row's time and outside its audio claim, became a second conversation with the same End. The piece that reaches the End's last live word owes the notes one more pass, so they rest on the whole transcript.",
   "env": {
     "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation,vendor_recognizer_on_opened_app,live_words_cascade"
   },
@@ -180,14 +180,14 @@
     }
   ],
   "budget": {
-    "reads": 407,
-    "writes": 121,
-    "deletes": 3,
+    "reads": 487,
+    "writes": 139,
+    "deletes": 5,
     "noop_writes": 7,
     "vendor_calls": {
       "stt": 0,
-      "llm": 14
+      "llm": 17
     },
-    "note": "Measured 2026-12-02 at the head that added it, two repeats alike (370 reads, 110 writes, 3 deletes, 7 no-op, 0 STT, 12 LLM; caps about +10%). All 7 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant. Before the fix the same story cost a second conversation (its summary and memory passes included)."
+    "note": "Measured 2026-12-02 at the head that added the final notes pass (443 reads, 126 writes, 4 deletes, 7 no-op, 0 STT, 15 LLM; caps about +10%). All 7 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant. The third piece brings the stored text up to the End's last live word and owes one more summary and memory pass on the whole transcript (end_record.caught_up): 73 reads, 16 writes and 3 model calls more than the head before it (370, 110, 12), where the notes rested on the first two pieces. Before the first fix the same story cost a second conversation (its summary and memory passes included)."
   }
 }
