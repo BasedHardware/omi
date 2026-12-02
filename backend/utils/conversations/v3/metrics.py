@@ -1,5 +1,6 @@
 """Static-label v3 rollout and builder meters."""
 
+import hashlib
 import logging
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -20,6 +21,11 @@ logger = logging.getLogger(__name__)
 SPEECH_LANDED_FIELD = 'v3_speech_landed_at'
 _metric_warning_lock = Lock()
 _metric_warning_logged = False
+
+
+def owner_tag(uid):
+    """The account in a log line: a short hash, never the id."""
+    return hashlib.sha256(str(uid).encode()).hexdigest()[:12]
 
 
 def safe_metric(fn: Callable[[], None]) -> None:
@@ -531,6 +537,14 @@ RECONCILE_BILLED_WRITES = Histogram(
     'Confirmed Firestore writes per builder pass chain including leases and commit-hook writes',
     ['caller'],
     buckets=(0, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 90, 130),
+)
+
+
+PASS_STAGE_SECONDS = Histogram(
+    'omi_conversations_v3_pass_stage_seconds',
+    'Wall-clock seconds of one builder pass chain by stage (pass_timing.py); stage total is the whole chain',
+    ['caller', 'stage'],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 40, 80, 160),
 )
 
 

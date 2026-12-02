@@ -257,6 +257,11 @@ class LivePreviewController extends ChangeNotifier {
   List<LivePreviewLine> wordsUntil(DateTime endedAt) =>
       List.unmodifiable(LiveWordsCut.within(_mergedLines(), from: _cutAt, before: endedAt));
 
+  /// The same stretch as [wordsUntil], from the streaming recogniser alone: the words the End request
+  /// carries (`live_tail`). The phone's own recogniser's words stay on the screen and go nowhere.
+  List<LivePreviewLine> vendorWordsUntil(DateTime endedAt) =>
+      List.unmodifiable(LiveWordsCut.within(_vendorLines, from: _cutAt, before: endedAt));
+
   /// A conversation was ended at [endedAt] (the instant the End request carries): from now on [lines]
   /// holds only words spoken at or after it, split per word.
   void cutAtEnd(DateTime endedAt) {

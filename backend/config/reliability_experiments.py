@@ -83,7 +83,18 @@ EXPERIMENTS = {
         'the last recording that already landed, later audio becomes its own conversation, and an uploaded unit '
         'joins the nearest recording row whatever Ends lie between. The conversation an End closed carries that '
         'End\'s instant (v3_manual_cut_at) and the conversation reads serve it, so the app can find the result of '
-        'an End that was answered before its conversation existed; off, the field is never stamped.'
+        'an End that was answered before its conversation existed; off, the field is never stamped. An End whose '
+        'speech has no stored text yet (still on the phone or in transcription) does not wait for it when it '
+        'carries live words (live_tail, which arrives only with live_words_cascade): the End request keeps, with '
+        'the stored End, the row attributes of the listening session\'s recording a conversation is built with '
+        '(no content), and the builder pass the End wakes writes the ended conversation itself, an ordinary '
+        'user-ended row with the End instant, the time range of the live words, no transcript and its summary '
+        'owed (utils/conversations/v3/end_record.py). The summary stage then writes its notes from the live '
+        'words alone, as live_words_cascade already adds them to a transcript. Stored text that lands later for '
+        'the time before that End joins the same conversation, and its first landing owes one more summary '
+        'pass, not counted as the one late rewrite, so notes, memories and tasks rest on the stored transcript; '
+        'until then the row owes no conversation-created delivery. Off, or for an End without live words, an '
+        'End with no stored text waits for it.'
     ),
     FAST_END_FEEDBACK_FLAG_KEY: (
         'A v3 conversation is shown as done (tile_state) as soon as its summary is stored, before folder '
@@ -131,21 +142,30 @@ EXPERIMENTS = {
         'lease expired, a day ago; a vendor-route unit about to be sent again is not one). A unit on a GPU '
         'or in a vendor call right now, and a privacy-blocked unit, always keep the wait. Every earlier pending unit must be one of those: read '
         'once outside the commit transaction, then each read again inside it. The skipped units append later '
-        'as late_capture, exactly as after the wait. Every push is a hint held in memory: a lost one is found '
+        'as late_capture, exactly as after the wait. (4) Closing retry. A follow-up attempt a walk asked for '
+        '(owed or targeted) that ends retry, claim_busy or timeout is tried again by the same serving process '
+        'after about 2, 6 and 15 s (each stretched by up to half; a timeout once, after the longest), '
+        'through the ordinary follow-up queue, so '
+        'it takes the same slots, segment claim and receipt fences; at most 256 rows wait per process. '
+        'Blocked and incomplete attempts and discovered rows are not retried. Every push is a hint held in '
+        'memory: a lost one is found '
         'by the scans as before, and every fence of the projection and of the merge transaction is unchanged. '
-        'Off, the worker sends nothing, the endpoint accepts nothing, no timer is set and every unready head '
-        'makes later results wait. What cannot be switched per account is rule batch_scan_pace.'
+        'Off, the worker sends nothing, the endpoint accepts nothing, no timer is set, every unready head '
+        'makes later results wait and a failed closing attempt waits for the follow-up discovery read. What '
+        'cannot be switched per account is rule batch_scan_pace.'
     ),
     BATCH_SCAN_PACE_FLAG_KEY: (
         'Batch pipeline, the serving scans: one switch for every account, because a scan page holds rows of '
         'all accounts and its pace cannot differ between them. It is read once per process and counts as on '
         'only when the rule admits everyone (active, 100 %, nobody denied); an allow list alone does not '
-        'switch it. On: (1) the projection sweep reads its old stock (the main cursor over every pending row '
-        'and the finish page) at most once per 300 s per process; its read of the newest commits still runs '
+        'switch it. The interval below is 300 s unless the rule\'s payload names another one, '
+        '{"interval_seconds": N} with N from 10 to 900; any other payload, or a value outside those bounds, '
+        'keeps 300. On: (1) the projection sweep reads its old stock (the main cursor over every pending row '
+        'and the finish page) at most once per interval per process; its read of the newest commits still runs '
         'on every pass with the same size, so a freshly committed row is offered as before, with or without a '
         'commit wake; a pass whose newest-commits read fails or is off reads whole pages, and a new process '
         'reads the stock on its first pass. (2) The follow-up scan reads its discovery page at most once per '
-        '300 s per process, unless BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS is set: a set '
+        'interval per process, unless BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS is set: a set '
         'value decides for that process, and an explicit 0 reads every pass. (3) While that read is paced, the rows a walk just wrote start their follow-ups '
         'without waiting for it, and the per-owner drain starts the follow-ups it owes at once. Nothing '
         'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
@@ -308,6 +328,7 @@ _warmer: Callable[[str], Awaitable[Any]] | None = None
 _rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
 _everyone: Callable[[str], bool] | None = None
 _rule_active: Callable[[str], bool] | None = None
+_everyone_payload: Callable[[str], str | None] | None = None
 
 
 def configure_resolver(
@@ -316,11 +337,14 @@ def configure_resolver(
     rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
     everyone: Callable[[str], bool] | None = None,
     rule_active: Callable[[str], bool] | None = None,
+    everyone_payload: Callable[[str], str | None] | None = None,
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account,
-    ``everyone(key)`` whether it admits every account, ``rule_active(key)`` whether it is active at all."""
-    global _resolver, _warmer, _rule_warmer, _everyone, _rule_active
+    ``everyone(key)`` whether it admits every account, ``rule_active(key)`` whether it is active at all,
+    ``everyone_payload(key)`` the rule's payload while it admits every account."""
+    global _resolver, _warmer, _rule_warmer, _everyone, _rule_active, _everyone_payload
     _resolver, _warmer, _rule_warmer, _everyone, _rule_active = resolver, warmer, rule_warmer, everyone, rule_active
+    _everyone_payload = everyone_payload
 
 
 def selected() -> frozenset[str]:
@@ -360,6 +384,23 @@ def enabled_for_everyone(name: str) -> bool:
         return _everyone(name) is True
     except Exception:
         return False  # A switch never fails the path it guards.
+
+
+def payload_for_everyone(name: str) -> str | None:
+    """The payload (JSON text) of ``name``'s rule while that rule admits every account, else None.
+
+    For a value a process uses for all accounts at once (a scan's interval), read through the same
+    "admits everyone" read as ``enabled_for_everyone``. The local override switches a name on without
+    a rule, so it carries no payload."""
+    _check(name)
+    names = selected()
+    if name in names or 'all' in names or _everyone_payload is None:
+        return None  # The override's interval is the default, whatever a reachable flag store holds.
+    try:
+        payload = _everyone_payload(name)
+    except Exception:
+        return None  # A switch never fails the path it guards.
+    return payload if isinstance(payload, str) and payload else None
 
 
 def running(name: str) -> bool:

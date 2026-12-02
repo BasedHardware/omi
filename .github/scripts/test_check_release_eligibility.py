@@ -206,13 +206,13 @@ class WorkflowContractTests(unittest.TestCase):
         cases = (
             (
                 "missing setup",
-                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84\n      with:\n        # Exact version resolves locally; an unset version means \"latest\",\n        # which fetches the astral-sh/versions manifest and has hard-failed\n        # CI on that network call. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
+                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a\n      with:\n        # v7.4 resolves an exact version offline; 7.5 and later fetch the\n        # astral-sh/versions manifest on every install and hard-fail CI when\n        # that single request blips. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
                 "",
                 "release eligibility is missing its uv setup step",
             ),
             (
                 "unpinned-or-wrong setup",
-                "uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84",
+                "uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a",
                 "uses: astral-sh/setup-uv@v7",
                 "release eligibility uv setup step must use the pinned setup action",
             ),
@@ -230,7 +230,7 @@ class WorkflowContractTests(unittest.TestCase):
             ),
             (
                 "setup after preflight",
-                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84\n      with:\n        # Exact version resolves locally; an unset version means \"latest\",\n        # which fetches the astral-sh/versions manifest and has hard-failed\n        # CI on that network call. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
+                "    - name: Set up uv for canonical checks\n      uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a\n      with:\n        # v7.4 resolves an exact version offline; 7.5 and later fetch the\n        # astral-sh/versions manifest on every install and hard-fail CI when\n        # that single request blips. Matches backend/Dockerfile UV_VERSION.\n        version: \"0.11.13\"\n        enable-cache: true\n        cache-dependency-glob: backend/openapi-requirements.txt\n\n",
                 "",
                 "release eligibility must set up uv before the canonical preflight",
             ),

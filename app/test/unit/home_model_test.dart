@@ -226,13 +226,13 @@ void main() {
     });
   });
 
-  test('one prompt at most: payment, then connect a device, then firmware, then voice profile, then Review', () {
-    HomePrompt? prompt({bool p = false, bool d = false, bool f = false, bool v = false, bool r = false}) =>
-        homePrompt(paymentIssue: p, deviceMissing: d, firmwareUpdate: f, voiceProfileMissing: v, reviewWaiting: r);
-    expect(prompt(p: true, d: true, f: true, v: true, r: true), HomePrompt.payment);
-    expect(prompt(d: true, f: true, v: true, r: true), HomePrompt.connectDevice);
-    expect(prompt(f: true, v: true, r: true), HomePrompt.firmware);
-    expect(prompt(v: true, r: true), HomePrompt.voiceProfile);
+  test('one prompt at most: payment, then firmware, then voice profile, then free minutes, then Review', () {
+    HomePrompt? prompt({bool p = false, bool f = false, bool v = false, bool m = false, bool r = false}) =>
+        homePrompt(paymentIssue: p, firmwareUpdate: f, voiceProfileMissing: v, freeMinutesWarning: m, reviewWaiting: r);
+    expect(prompt(p: true, f: true, v: true, m: true, r: true), HomePrompt.payment);
+    expect(prompt(f: true, v: true, m: true, r: true), HomePrompt.firmware);
+    expect(prompt(v: true, m: true, r: true), HomePrompt.voiceProfile);
+    expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
     expect(prompt(r: true), HomePrompt.review);
     expect(prompt(), isNull);
   });

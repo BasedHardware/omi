@@ -643,16 +643,17 @@ class AnalyticsManager {
   final Set<String> _recordedFlagExposures = {};
 
   /// PostHog Experiments exposure (`$feature_flag_called`), once per identity/flag/arm; also sets `$feature/<key>`.
-  bool recordFeatureFlagExposure(String key, String variant) {
+  bool recordFeatureFlagExposure(String key, String variant, {DateTime? occurredAt}) {
     final identity = _settledDistinctId;
     if (identity == null || !_trackingEnabled) return false;
     if (!_recordedFlagExposures.add('$identity:$key:$variant')) return false;
     _adapter?.registerSuperProperties({'\$feature/$key': variant});
-    track(r'$feature_flag_called', properties: {r'$feature_flag': key, r'$feature_flag_response': variant});
+    _track(r'$feature_flag_called', {r'$feature_flag': key, r'$feature_flag_response': variant}, occurredAt);
     return true;
   }
 
-  void track(String eventName, {Map<String, dynamic>? properties}) =>
+  void track(String eventName, {Map<String, dynamic>? properties}) => _track(eventName, properties);
+  void _track(String eventName, Map<String, dynamic>? properties, [DateTime? occurredAt]) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
         if (adapter == null || !_trackingEnabled) return;
@@ -687,7 +688,7 @@ class AnalyticsManager {
             properties: props,
             ownedKeys: ownedKeys,
             eventId: const Uuid().v4(),
-            occurredAt: DateTime.now().toUtc(),
+            occurredAt: (occurredAt ?? DateTime.now()).toUtc(),
             identityEpoch: _identityEpoch,
           ),
         );
