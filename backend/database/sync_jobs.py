@@ -156,6 +156,12 @@ def get_sync_ledger_fence_mode() -> SyncLedgerFenceMode:
         return SyncLedgerFenceMode.STANDBY
 
 
+def sync_ledger_fence_standby_configured() -> bool:
+    """Whether standby is the configured mode, not an invalid setting failing closed to it."""
+    raw = os.getenv(SYNC_LEDGER_FENCE_MODE_ENV, SyncLedgerFenceMode.LEGACY.value).strip().lower()
+    return raw == SyncLedgerFenceMode.STANDBY.value
+
+
 def sync_job_uses_ledger_fence(job: Dict[str, Any]) -> bool:
     """Whether this persisted job was admitted after the active cutover."""
     return job.get('ledger_fence_mode') == SyncLedgerFenceMode.ACTIVE.value
@@ -193,6 +199,8 @@ def create_sync_job(
     ledger_fence_mode: str = SyncLedgerFenceMode.LEGACY.value,
     recording_ids: list[str] | None = None,
     target_conversation_id: str | None = None,
+    end_id: str | None = None,
+    end_through_s: float | None = None,
     policy=None,
 ) -> Dict[str, Any]:
     """Create a new sync job and store in Redis. Returns the job dict."""
@@ -239,6 +247,8 @@ def create_sync_job(
             else SyncLedgerFenceMode.LEGACY.value
         ),
     }
+    if end_id:
+        job.update(end_id=end_id, end_through_s=end_through_s)
     key = _key(f'{JOB_KEY_PREFIX}{job_id}')
     r.set(key, json.dumps(job, default=str), ex=JOB_TTL_SECONDS)
     index_key = _key(f'pending_sync_jobs:{uid}')
@@ -875,6 +885,13 @@ def _sync_job_finalization_updates(
     )
 
 
+def _publish_end_checkpoint(finalized, result, status, total):
+    if status == 'completed' and finalized.get('end_id'):
+        from utils.conversations.end_checkpoint_receipt import batch_completed
+
+        batch_completed(finalized, result, total)
+
+
 def _log_sync_job_finalized(
     *,
     finalized: Dict[str, Any],
@@ -941,6 +958,7 @@ def finalize_sync_job(
     if finalized is not None:
         if dead_letter:
             _backfill_dead_letter_confirmed(job_id, finalized)
+        _publish_end_checkpoint(finalized, result, status, total)
         _log_sync_job_finalized(
             finalized=finalized,
             result=result,
@@ -989,6 +1007,7 @@ def _fenced_finalize_sync_job(
     if mutation.applied and mutation.job is not None:
         if dead_letter:
             _backfill_dead_letter_confirmed(job_id, mutation.job)
+        _publish_end_checkpoint(mutation.job, result, status, total)
         _log_sync_job_finalized(
             finalized=mutation.job,
             result=result,

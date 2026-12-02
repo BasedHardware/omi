@@ -25,7 +25,7 @@ void main() {
   Future<void> writeSelection(String text) =>
       File('${dir.path}/${ReliabilityExperiments.fileName}').writeAsString(text);
 
-  test('the twelve app experiments are registered with a description', () {
+  test('the sixteen app experiments are registered with a description', () {
     expect(ReliabilityExperiments.registered.keys, {
       'receipt_long_poll',
       'receipt_finished_note',
@@ -33,12 +33,17 @@ void main() {
       'status_fetch_failure_isolated',
       'keep_cooldown_after_upload',
       'end_open_conversation',
+      'end_checkpoint',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',
       'vendor_recognizer_on_opened_app',
       'phone_recogniser_mute',
       'early_title_icon',
+      'no_live_player',
+      'title_at_end',
+      'live_words_cascade',
+      'one_capture_transport',
     });
     expect(ReliabilityExperiments.registered.values.every((text) => text.trim().isNotEmpty), isTrue);
   });
@@ -85,6 +90,7 @@ void main() {
     expect(ReliabilityExperiments.registered.keys.toSet().containsAll(ReliabilityFlags.keys.keys), isTrue);
     expect(ReliabilityFlags.keys.keys, {
       'end_open_conversation',
+      'end_checkpoint',
       'fast_end_feedback',
       'end_button_by_device',
       'instant_live_text',
@@ -92,6 +98,10 @@ void main() {
       'receipt_long_poll',
       'receipt_finished_note',
       'vendor_recognizer_on_opened_app',
+      'no_live_player',
+      'title_at_end',
+      'live_words_cascade',
+      'one_capture_transport',
     });
     expect(ReliabilityFlags.keys.values.toSet().length, ReliabilityFlags.keys.length);
     expect(ReliabilityFlags.enabled('phone_recogniser_mute', readFlag: (_) => true), isFalse);

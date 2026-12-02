@@ -23,6 +23,7 @@ from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPExcept
 from fastapi.responses import HTMLResponse
 
 from config import play_billing as play_billing_config
+from config.refactor_modes import default_off
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from utils.apps import _clamp_review_score, fetch_app_chat_tools_from_manifest
@@ -440,6 +441,15 @@ class AddTesterRequest(PydanticBaseModel):
 class TesterAccessRequest(PydanticBaseModel):
     uid: str
     app_id: str
+
+
+def _logo_temp_path(app_id: str) -> str:
+    """Server-chosen staging path for an app/persona logo.
+
+    Never derived from the client's upload filename (path traversal). One file
+    per app id, so repeated uploads overwrite instead of accumulating.
+    """
+    return f"_temp/apps/{os.path.basename(app_id)}.png"
 
 
 def _write_file(path: str, data: bytes):
@@ -915,7 +925,7 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
                         detail=f'Unsupported action type. Supported types: {", ".join([action_type.value for action_type in ActionType])}',
                     )
     os.makedirs('_temp/apps', exist_ok=True)
-    file_path = f"_temp/apps/{file.filename}"
+    file_path = _logo_temp_path(data['id'])
     with open(file_path, 'wb') as f:
         f.write(file.file.read())
     img_url = upload_app_logo(file_path, data['id'])
@@ -974,7 +984,7 @@ async def create_persona(
     data['persona_prompt'] = await generate_persona_prompt(uid, data)
     data['description'] = await run_blocking(llm_executor, generate_persona_desc, uid, data['name'])
     os.makedirs('_temp/apps', exist_ok=True)
-    file_path = f"_temp/apps/{file.filename}"
+    file_path = _logo_temp_path(data['id'])
     contents = await file.read()
     await run_blocking(storage_executor, _write_file, file_path, contents)
     img_url = await run_blocking(storage_executor, upload_app_logo, file_path, data['id'])
@@ -1030,7 +1040,7 @@ async def update_persona(
         ):
             await run_blocking(storage_executor, delete_app_logo, persona['image'])
         os.makedirs('_temp/apps', exist_ok=True)
-        file_path = f"_temp/apps/{file.filename}"
+        file_path = _logo_temp_path(persona_id)
         contents = await file.read()
         await run_blocking(storage_executor, _write_file, file_path, contents)
         img_url = await run_blocking(storage_executor, upload_app_logo, file_path, persona_id)
@@ -1163,7 +1173,7 @@ def update_app(
         if 'image' in app and len(app['image']) > 0 and app['image'].startswith('https://storage.googleapis.com/'):
             delete_app_logo(app['image'])
         os.makedirs('_temp/apps', exist_ok=True)
-        file_path = f"_temp/apps/{file.filename}"
+        file_path = _logo_temp_path(app_id)
         with open(file_path, 'wb') as f:
             f.write(file.file.read())
         img_url = upload_app_logo(file_path, app_id)
@@ -1759,9 +1769,6 @@ async def generate_app_icon_endpoint(
     """
     if generated_compute_configured():
         await run_blocking(db_executor, require_generated_compute, uid, 'app_generator', allow_byok=False)
-    from utils.llm.app_generator import generate_app_icon
-    import base64
-
     # User-initiated LLM generation — same free-tier gate as chat (402 past cap).
     await run_blocking(db_executor, enforce_chat_quota, uid, platform=x_app_platform)
 
@@ -1775,8 +1782,18 @@ async def generate_app_icon_endpoint(
     if not app_description:
         raise HTTPException(status_code=422, detail='App description is required')
 
+    # The provider retired the only image model in the gateway rate card.
+    if not default_off('APP_ICON_GENERATION_ENABLED'):
+        raise HTTPException(
+            status_code=424,
+            detail={'code': 'icon_generation_disabled', 'retryable': False},
+        )
+
+    from utils.llm.app_generator import generate_app_icon
+    from utils.llm.gateway_client import ImageGatewayError
+    import base64
+
     try:
-        # Generate icon using DALL-E
         with track_usage(uid, Features.APP_GENERATOR):
             icon_bytes = await generate_app_icon(app_name, app_description, category)
 
@@ -1786,8 +1803,11 @@ async def generate_app_icon_endpoint(
         return {'status': 'ok', 'icon_base64': icon_base64, 'mime_type': 'image/png'}
     except HTTPException:
         raise
+    except ImageGatewayError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail, headers=exc.headers) from exc
     except Exception as e:
-        logger.error(f"Error generating icon: {e}")
+        gateway_status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
+        logger.error('Error generating icon: %s gateway_http_status=%s', type(e).__name__, gateway_status)
         raise HTTPException(status_code=500, detail='Failed to generate icon')
 
 

@@ -1,34 +1,72 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 
-/// A neutral square tile with a short mark for an app or agent ("GPT", "Mu"). Colour stays for
-/// state (INV-UI-1), so every tile is the same surface; the name beside it carries the identity.
-class AgentMonogram extends StatelessWidget {
-  const AgentMonogram(this.mark, {super.key, this.icon, this.size = 32});
+/// Bundled app icons for Omi and the apps and agents it connects to (assets/agent_logos): each
+/// product's own full-bleed icon (App Store or official site), or its mark on its brand's backing,
+/// so every logo is a clean square that the widget alone rounds.
+abstract final class AgentLogos {
+  static String get omi => Assets.agentLogos.omi.path;
+  static String get chatGpt => Assets.agentLogos.chatgpt.path;
+  static String get claude => Assets.agentLogos.claude.path;
 
-  final String mark;
-  final IconData? icon;
+  /// Null for the catch-all, which shows a terminal glyph.
+  static String? forAgent(ComputerAgent agent) => switch (agent) {
+        ComputerAgent.grokBot => Assets.agentLogos.grokBot.path,
+        ComputerAgent.muse => Assets.agentLogos.muse.path,
+        ComputerAgent.instinct => Assets.agentLogos.instinct.path,
+        ComputerAgent.hermes => Assets.agentLogos.hermes.path,
+        ComputerAgent.openClaw => Assets.agentLogos.openclaw.path,
+        ComputerAgent.other => null,
+      };
+}
+
+/// An app's icon as a rounded square, or a terminal glyph on a neutral tile when [asset] is null.
+/// Decorative: the name beside it carries the identity for screen readers.
+class AgentLogo extends StatelessWidget {
+  const AgentLogo(this.asset, {super.key, this.size = 32});
+
+  AgentLogo.forAgent(ComputerAgent agent, {Key? key, double size = 32})
+      : this(AgentLogos.forAgent(agent), key: key, size: size);
+
+  final String? asset;
   final double size;
 
   @override
   Widget build(BuildContext context) {
+    final asset = this.asset;
     return ExcludeSemantics(
       child: Container(
         width: size,
         height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(color: OmiColors.surface3, borderRadius: OmiRadius.smAll),
-        child: icon != null
-            ? Icon(icon, size: size * 0.55, color: OmiColors.textPrimary)
-            : Text(
-                mark,
-                maxLines: 1,
-                style: OmiType.footnote.copyWith(fontWeight: FontWeight.w700, color: OmiColors.textPrimary),
-              ),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: OmiColors.surface3,
+          // The iOS app-icon proportion, so every logo reads as an app. No outline: the icons are
+          // full-bleed, and a hairline over a clipped edge reads as a cut-off border.
+          borderRadius: BorderRadius.circular(size * 0.225),
+        ),
+        child: asset == null
+            ? Icon(Icons.terminal, size: size * 0.5, color: OmiColors.textPrimary)
+            : Image.asset(asset, width: size, height: size, fit: BoxFit.cover),
       ),
     );
   }
+}
+
+/// What an agent's row says under its name: the catch-all lists examples until it holds a key;
+/// a key the agent has not used yet means the prompt was not run, not that it is connected.
+String? agentRowSubtitle(BuildContext context, ComputerAgent agent, AgentConnections connections) {
+  final l10n = context.l10n;
+  final key = connections.agentKeys[agent];
+  if (key == null) return agent == ComputerAgent.other ? l10n.connectAgentOtherAgentDetail : null;
+  final lastUsed = key.lastUsedAt;
+  if (lastUsed == null) return l10n.connectAgentWaiting;
+  return '${l10n.connectAgentKeyActive} · '
+      '${l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()))}';
 }
 
 /// One numbered step in a setup sheet.

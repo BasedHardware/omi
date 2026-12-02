@@ -81,6 +81,9 @@ class UsageProvider with ChangeNotifier {
 
   bool get isProcessingBacklog => _isProcessingBacklog;
 
+  /// Fences a confirmation across account changes while allowing plan refreshes.
+  int get backlogDecisionSession => _sessionGeneration;
+
   /// A cancelled choice ends its retry identity. An in-flight request owns its
   /// identity until it answers, even if another surface is postponed.
   void cancelBacklogDecision() {
@@ -898,6 +901,7 @@ class UsageProvider with ChangeNotifier {
     required String priceId,
     String? promotionCode,
     int? trialDays,
+    String? currency,
   }) async {
     if (_isPaymentLoading) return null;
 
@@ -906,8 +910,8 @@ class UsageProvider with ChangeNotifier {
     notifyListeners();
 
     try {
-      final sessionData =
-          await createCheckoutSession(priceId: priceId, promotionCode: promotionCode, trialDays: trialDays);
+      final sessionData = await createCheckoutSession(
+          priceId: priceId, promotionCode: promotionCode, trialDays: trialDays, currency: currency);
       return sessionData;
     } catch (e) {
       _error = 'Failed to create checkout session. Please try again later.';

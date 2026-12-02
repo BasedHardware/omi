@@ -1,4 +1,5 @@
 // Account-scoped UI approval. All inputs are API data, never executable PR code.
+const {setTimeout: delay} = require('node:timers/promises');
 const ACTOR_ID = 9387252; // Git-on-my-level, stable across login renames.
 const NIK_ID = 43514161;
 const APPROVER_IDS = new Set([NIK_ID, ACTOR_ID]);
@@ -12,24 +13,52 @@ const GENERATED_API_FILES = new Set([
   'desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift',
 ]);
 const STATUS = 'UI author approval';
+const READY = 'Checking account-scoped UI approval';
 const MARKER = '<!-- ui-author-approval:git-on-my-level -->';
 const isActor = user => user?.id === ACTOR_ID;
-const isUI = path => !GENERATED_API_FILES.has(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
+// Test sources never ship, so a change to one cannot change what a user sees.
+const TEST_SOURCE = /(^|\/)__tests__\/|\.(test|spec)\.(tsx|jsx|ts|js)$|^desktop\/macos\/Desktop\/Tests\//;
+// A macOS Swift file is UI when it declares an AppKit or UIKit view type, or
+// imports a UI framework and uses anything from it that can draw. Importing
+// AppKit for NSWorkspace or SwiftUI for ObservableObject alone is not UI. The
+// usage list is broad on purpose and reads comments and strings too: a file is
+// released only when nothing in it names a drawing type, wrapper or modifier.
+const SWIFT_UI_TYPE = /:\s*(?:[\w.]+\s*,\s*)*(?:NSView|NSViewController|NSPanel|NSWindow|UIView|UIViewController)\b/;
+const SWIFT_UI_IMPORT = /\bimport\s+(?:SwiftUI|AppKit|Cocoa|UIKit)\b/;
+const SWIFT_UI_USE = new RegExp([
+  // A type whose name ends like a UI type: ChatView, NSWindow, AlertPresenter is not, SettingsSheet is.
+  '\\bView\\b|\\b[A-Z]\\w*(?:View|Window|Panel|ViewController|WindowController|Representable|Style|ViewModifier|Scene|Popover|Alert|Sheet|Menu|MenuItem|Toolbar|Button|TextField|Picker|Toggle|Slider|Stepper|Indicator|HostingController)\\b',
+  // SwiftUI value types, used as a call, a member access or a type.
+  '\\b(?:Text|Image|Color|Font|Label|Button|Toggle|Menu|Picker|Slider|Stepper|TextField|SecureField|TextEditor|Alert|NavigationStack|NavigationLink|Animation|AnyTransition|Canvas|Path|LinearGradient|RadialGradient|Material|Divider|Spacer|Group|Form|List|LazyVStack|LazyHStack|VStack|HStack|ZStack|Grid|Table|Section|Link|GeometryReader|GeometryProxy|ScrollViewReader)\\s*[(.<{]',
+  '(?::|->)\\s*(?:some\\s+|any\\s+)?(?:\\[?)(?:(?:Text|Image|Color|Font|Label|Animation|App|Shape|InsettableShape)\\b|Binding<)',
+  '\\bNS(?:App|Application|Color|Font|Image|Cursor|Screen|Event|Responder|Text\\w*|Control|Table\\w*|Outline\\w*|Scroll\\w*|Stack\\w*|Visual\\w*|Hosting\\w*|Animation\\w*|Appearance|StatusBar|StatusItem|Graphics\\w*|Bezier\\w*|Attributed\\w*|Dock\\w*|Drag\\w*)\\b',
+  '@(?:ViewBuilder|State|StateObject|Binding|Environment|EnvironmentObject|ObservedObject|FocusState|SceneStorage|Namespace|main)\\b',
+  '#Preview|\\bPreviewProvider\\b|\\bwithAnimation\\b',
+  // Geometry: a file that computes sizes, positions or radii decides what is drawn even when a view elsewhere draws it.
+  '\\b(?:CGFloat|CGSize|CGPoint|CGRect|CGVector|CGAffineTransform|CGColor|CGPath|CGContext|NSRect|NSSize|NSPoint|NSEdgeInsets|EdgeInsets|Angle|UnitPoint|Alignment)\\b',
+  '\\.(?:font|padding|frame|foregroundColor|foregroundStyle|background|overlay|opacity|sheet|alert|popover|toolbar|onTapGesture|onAppear|animation|cornerRadius|shadow|offset)\\(',
+].join('|'));
+const swiftUI = source => SWIFT_UI_TYPE.test(source) || (SWIFT_UI_IMPORT.test(source) && SWIFT_UI_USE.test(source));
+const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
   || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
 
-const touchesUI = files => files.some(f => f.ui || isUI(f.filename)
-  || (f.previous_filename && isUI(f.previous_filename)));
+const uiFiles = files => files
+  .filter(f => f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)));
+const touchesUI = files => uiFiles(files).length > 0;
 const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{40})\s*$/;
 const approverCommands = comments => comments
   .filter(c => APPROVER_IDS.has(c.user?.id) && COMMAND.test(c.body.trim()))
   .sort((a, b) => a.id - b.id);
 
-// R29 (David, 2026-11-20): an approval carries to a later head only when the
-// newest approver command on the PR is an /approve-ui for an earlier head (any
-// later /reject-ui withdraws it) and nothing was said about the current head.
-// The caller must still prove the UI did not change between the two heads.
+// An approval carries to a later head only when the newest approver command on
+// the PR is an /approve-ui for an earlier head (any later /reject-ui withdraws
+// it) and nothing was said about the current head. The caller must still prove
+// the UI did not change: either no UI file in approved..head (R29, David
+// 2026-11-20), or the PR's own UI hunks are the same at both heads (David
+// 2026-11-28: approvals bind to the PR and what changed, so a rebase or merge
+// from main keeps them).
 function carryCandidate(comments, headSha) {
   const commands = approverCommands(comments);
   if (commands.some(c => c.body.trim().match(COMMAND)[2] === headSha)) return null;
@@ -87,7 +116,7 @@ async function evidence(github, repo, pr) {
   // named files (for example IntegrationNudgeCard.swift) cannot evade the gate.
   for (const file of first.files) {
     for (const path of new Set([file.filename,file.previous_filename].filter(Boolean))) {
-      if (GENERATED_API_FILES.has(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
+      if (GENERATED_API_FILES.has(path) || TEST_SOURCE.test(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
       for (const ref of [pr.base.sha,pr.head.sha]) {
         try {
           let {data} = await github.rest.repos.getContent({...repo,path,ref});
@@ -111,7 +140,7 @@ async function evidence(github, repo, pr) {
             throw new Error('Incomplete Swift source evidence');
           }
           const source = Buffer.from(data.content,'base64').toString('utf8');
-          file.ui ||= /\bimport\s+(?:SwiftUI|AppKit)\b|:\s*(?:[\w.]+\s*,\s*)*(?:NSView|NSViewController|NSPanel|NSWindow|UIView|UIViewController)\b/.test(source);
+          file.ui ||= swiftUI(source);
         } catch (error) {
           if (error.status !== 404) throw error;
         }
@@ -133,28 +162,106 @@ async function unchangedUI(github, repo, approvedSha, headSha) {
   }
 }
 
-async function evaluateHead({github, context, headSha}) {
-  const repo = context.repo;
-  const pull_number = context.payload.pull_request?.number || context.payload.issue.number;
-  const trigger = (await github.rest.pulls.get({...repo,pull_number})).data;
-  if (!headSha && (trigger.state !== 'open' || trigger.base.ref !== 'main')) return;
-  const sha = headSha || trigger.head.sha;
-  const status = (state, description) => github.rest.repos.createCommitStatus({
-    ...repo,sha,state,context:STATUS,description,
-  });
+// The PR's own UI change at one head: each UI file's status, rename source and
+// patch against the merge base, with hunk line numbers removed (main moving the
+// file shifts them). A UI file without a readable patch keys as null.
+const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
+const uiChange = files => new Map(uiFiles(files)
+  .map(f => [f.filename, typeof f.patch === 'string'
+    ? JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]) : null]));
+
+// David 2026-11-28: the approved head's UI change equals the current head's,
+// each compared with the base branch from its merge base. Any unreadable
+// evidence, a missing patch, or a UI file on one side only refuses the carry.
+async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
   try {
-    // A commit status is shared by head SHA. Main-target PRs take precedence.
-    // Without one, reconcile every open stack on that SHA.
-    const sameHeadCandidates = async () => {
-      const open = await github.paginate(github.rest.pulls.list, {...repo,state:'open',per_page:100});
-      const sameHead = open.filter(pr => pr.head.sha === sha);
-      const mainTargets = sameHead.filter(pr => pr.base.ref === 'main');
-      return mainTargets.length ? mainTargets : sameHead;
-    };
-    const candidates = await sameHeadCandidates();
+    const before = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:approvedSha}})).files);
+    const after = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:headSha}})).files);
+    if (before.size !== after.size) return false;
+    for (const [path, key] of after) if (key === null || before.get(path) !== key) return false;
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+const publishStatus = (github, repo, sha, state, description) => github.rest.repos.createCommitStatus({
+  ...repo,sha,state,context:STATUS,description,
+});
+
+async function latestStatus(github, repo, sha) {
+  const pages = github.paginate.iterator(github.rest.repos.listCommitStatusesForRef, {
+    ...repo,ref:sha,per_page:100,
+  });
+  for await (const {data} of pages) {
+    const latest = data.find(status => status.context.toLowerCase() === STATUS.toLowerCase());
+    if (latest) return latest;
+  }
+}
+
+// Status creation is append-only, with no compare-and-set. Serialize the
+// read/write pair with request admission, without putting PR jobs in the
+// worker's cancellable queue. GitHub creates a named ref at most once.
+async function withStatusLock(github, context, sha, operation) {
+  const ref = `tags/ui-author-approval-lock/${sha}`;
+  const args = {...context.repo,ref};
+  const deadline = Date.now() + 45_000;
+  for (;;) {
+    try {
+      await github.rest.git.createRef({...args,ref:`refs/${ref}`,sha:context.sha});
+      break;
+    } catch (error) {
+      if (![409,422].includes(error.status)) throw error;
+      try {
+        await github.rest.git.getRef(args);
+      } catch (lookupError) {
+        // A previous holder may have released between create and lookup.
+        if (lookupError.status !== 404) throw lookupError;
+      }
+      if (Date.now() >= deadline) {
+        await publishStatus(github,context.repo,sha,'failure','UI approval status lock timed out; see workflow logs');
+        throw new Error(`Could not acquire UI approval status lock: ${ref}`,{cause:error});
+      }
+      await delay(200 + Math.random() * 300);
+    }
+  }
+  try {
+    return await operation();
+  } finally {
+    await github.rest.git.deleteRef(args);
+  }
+}
+
+async function sameHeadCandidates(github, repo, sha) {
+  // A commit status is shared by head SHA. Main-target PRs take precedence.
+  // Without one, reconcile every open stack on that SHA.
+  const open = await github.paginate(github.rest.pulls.list, {...repo,state:'open',per_page:100});
+  const sameHead = open.filter(pr => pr.head.sha === sha);
+  const mainTargets = sameHead.filter(pr => pr.base.ref === 'main');
+  return mainTargets.length ? mainTargets : sameHead;
+}
+
+async function evaluateHead({github, context, headSha, requestId}) {
+  const repo = context.repo;
+  let sha = headSha;
+  if (!sha) {
+    const pull_number = context.payload.pull_request?.number || context.payload.issue.number;
+    const trigger = (await github.rest.pulls.get({...repo,pull_number})).data;
+    if (trigger.state !== 'open' || trigger.base.ref !== 'main') return;
+    sha = trigger.head.sha;
+  }
+  const status = (state, description) => {
+    if (!requestId) return publishStatus(github,repo,sha,state,description);
+    return withStatusLock(github,context,sha,async () => {
+      const latest = await latestStatus(github,repo,sha);
+      if (latest?.node_id === requestId) await publishStatus(github,repo,sha,state,description);
+    });
+  };
+  try {
+    const candidates = await sameHeadCandidates(github,repo,sha);
     // Events can refer to historical heads that no open PR uses anymore.
     if (candidates.length === 0) return;
-    await status('pending','Checking account-scoped UI approval');
+    if (!requestId) await status('pending','Checking account-scoped UI approval');
     const stack = candidates[0].base.ref !== 'main';
     const readMain = async () => {
       const {data} = await github.rest.git.getRef({...repo,ref:'heads/main'});
@@ -178,7 +285,9 @@ async function evaluateHead({github, context, headSha}) {
       });
       let result = decision(pr,files,commits,comments);
       const candidate = result.allowed || result.incomplete ? null : carryCandidate(comments,sha);
-      if (candidate && await unchangedUI(github,repo,candidate,sha)) {
+      if (candidate && (await unchangedUI(github,repo,candidate,sha)
+        // Compare against the base the requirement used: main for stacks, so lane UI counts.
+        || await sameUIChange(github,repo,stack ? main : pr.base.sha,candidate,sha))) {
         result = decision(pr,files,commits,comments,true);
       }
       allowed &&= result.allowed;
@@ -188,12 +297,12 @@ async function evaluateHead({github, context, headSha}) {
         await github.rest.issues.createComment({...repo,issue_number:pr.number,body:
           `${marker}\n@kodjima33 UI changes involving Git-on-my-level require your approval. `
           + `Review the current diff, then comment \`/approve-ui ${sha}\`. `
-          + 'A later head keeps the approval only when it adds commits on top with no UI changes; '
-          + 'a UI change, rebase or force-push needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
+          + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
+          + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
           + 'Non-UI work and unrelated access are unaffected.'});
       }
     }
-    const latest = await sameHeadCandidates();
+    const latest = await sameHeadCandidates(github,repo,sha);
     const signature = list => list.map(pr => JSON.stringify([pr.number,pr.base.ref,pr.base.sha])).sort().join(',');
     if (signature(latest) !== signature(candidates) || (stack && await readMain() !== main)) {
       throw new Error('PR set or main moved during verification');
@@ -207,12 +316,89 @@ async function evaluateHead({github, context, headSha}) {
     throw error;
   }
 }
-async function run(args) {
-  // Workflow concurrency is keyed to the resolved immutable head. Replaced
-  // pending events therefore still evaluate that same head's latest comments.
-  return evaluateHead(args);
+async function requestEvaluation({github, context}) {
+  const event = context.payload;
+  const pr = event.pull_request || await resolveCommentPR(github,context,event.issue.number);
+  const heads = new Set([pr.head?.sha]);
+  // Synchronize changes membership for both the event head and its predecessor.
+  if (event.pull_request && event.action === 'synchronize') heads.add(event.before);
+  if ([...heads].some(sha => !/^[a-f0-9]{40}$/.test(sha))) throw new Error('Invalid head SHA');
+  const results = await Promise.allSettled([...heads].map(sha => requestHead({github,context,pr,sha})));
+  const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (errors.length) throw new AggregateError(errors,errors.map(error => error.message).join('\n'));
+  return results.filter(result => result.value).length;
 }
-module.exports = run;
+
+async function resolveCommentPR(github, context, pull_number) {
+  try {
+    const {data: pr} = await github.rest.pulls.get({...context.repo,pull_number});
+    if (!/^[a-f0-9]{40}$/.test(pr.head?.sha)) throw new Error('Invalid head SHA');
+    return pr;
+  } catch (lookupError) {
+    try {
+      // issue_comment has no head SHA. GitHub owns this ref in the base
+      // repository, including for fork PRs. Use it only to invalidate approval.
+      const {data} = await github.rest.git.getRef({...context.repo,ref:`pull/${pull_number}/head`});
+      const sha = data.object?.sha;
+      if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid PR head ref');
+      await withStatusLock(github,context,sha,() =>
+        publishStatus(github,context.repo,sha,'failure','Unable to resolve PR for UI approval; see workflow logs'));
+    } catch (invalidationError) {
+      throw new AggregateError([lookupError,invalidationError],
+        `PR #${pull_number} lookup failed and approval invalidation reported an error: ${invalidationError.message}`);
+    }
+    throw lookupError;
+  }
+}
+
+async function requestHead({github, context, pr, sha}) {
+  return withStatusLock(github,context,sha,async () => {
+    if (pr.state !== 'open' || pr.head.sha !== sha) {
+      let candidates;
+      try {
+        candidates = await sameHeadCandidates(github,context.repo,sha);
+      } catch (error) {
+        await publishStatus(github,context.repo,sha,'failure','Unable to verify UI approval; see workflow logs');
+        throw error;
+      }
+      if (!candidates.length) return false;
+    }
+    await publishStatus(github,context.repo,sha,'pending','Requesting UI approval evaluation');
+    try {
+      await github.rest.actions.createWorkflowDispatch({
+        ...context.repo,
+        workflow_id:'ui-author-approval.yml',
+        ref:'main',
+        inputs:{pull_number:String(pr.number),head_sha:sha},
+      });
+    } catch (error) {
+      await publishStatus(github,context.repo,sha,'failure','Could not dispatch UI approval evaluation; see workflow logs');
+      throw new Error(`Could not request UI approval evaluation for ${sha}: ${error.message}`,{cause:error});
+    }
+    // Dispatch arrival is unordered. Any surviving worker may evaluate the
+    // latest successfully dispatched request, after capturing its status ID.
+    await publishStatus(github,context.repo,sha,'pending',READY);
+    return true;
+  });
+}
+
+async function evaluateDispatch({github, context}) {
+  const {pull_number, head_sha: headSha} = context.payload.inputs;
+  const pullNumber = Number(pull_number);
+  if (!/^[1-9][0-9]*$/.test(pull_number) || !Number.isSafeInteger(pullNumber)
+      || !/^[a-f0-9]{40}$/.test(headSha)) {
+    throw new Error('Invalid UI approval evaluation inputs');
+  }
+  const latest = await withStatusLock(github,context,headSha,() => latestStatus(github,context.repo,headSha));
+  if (latest?.state !== 'pending' || latest.description !== READY || !latest.node_id) return;
+  return evaluateHead({github,context,headSha,requestId:latest.node_id});
+}
+
+module.exports = evaluateHead;
+module.exports.requestEvaluation = requestEvaluation;
+module.exports.evaluateDispatch = evaluateDispatch;
 module.exports.decision = decision;
 module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;
+module.exports.sameUIChange = sameUIChange;
+module.exports.swiftUI = swiftUI;

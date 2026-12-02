@@ -35,6 +35,13 @@ INTENTIONAL_STAGING_QUEUE_CAPACITY_DIVERGENCES = {
         'max_concurrent_dispatches': (96, 48),
         'max_dispatches_per_second': (20.0, 10.0),
     },
+    # 2026-11-30: production worker refusals outran 16 recovery slots; staging has no such volume.
+    'batch-quarantine-recovery': {'max_concurrent_dispatches': (64, 16)},
+    # SCA-6050 (David GO 2026-12-01): production builder backlog drain; staging has no such volume.
+    'conversations-v3': {
+        'max_concurrent_dispatches': (256, 64),
+        'max_dispatches_per_second': (40.0, 20.0),
+    },
 }
 
 
@@ -46,13 +53,14 @@ def test_fresh_queue_capacity_keeps_concurrency_and_retry_ownership():
 
 
 @pytest.mark.parametrize(
-    'environment,service', [('prod', 'backend-integration'), ('staging', 'backend-integration-staging')]
+    'environment,service,tick',
+    [('prod', 'backend-integration', '20'), ('staging', 'backend-integration-staging', '10')],
 )
-def test_restored_integration_cadence_is_pinned_only_on_its_ops_service(environment, service):
+def test_integration_cadence_is_pinned_only_on_its_ops_service(environment, service, tick):
     services = yaml.safe_load((BACKEND / f'deploy/ops/{environment}.yaml').read_text())['cloud_run']
     expected = {
         'BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS': '200',
-        'BATCH_PIPELINE_SERVING_TICK_SECONDS': '10',
+        'BATCH_PIPELINE_SERVING_TICK_SECONDS': tick,
         'BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT': '16',
     }
     assert service in services
@@ -253,7 +261,7 @@ def test_prod_carries_both_stall_repoints_and_recovery_16_8():
     assert all(services[s].env['FAIR_USE_ENABLED'] == 'true' for s in services)
     queues = {q.name: q for q in spec.queues}
     recovery = queues['batch-quarantine-recovery'].fields
-    assert (recovery['max_concurrent_dispatches'], recovery['max_dispatches_per_second']) == (16, 8.0)
+    assert (recovery['max_concurrent_dispatches'], recovery['max_dispatches_per_second']) == (64, 8.0)
     # Plan C prod activation: the config-train creates C3's enrichment and C8's provider-stt queues before the
     # backend roll that points ENRICHMENT_ROUTE / PROVIDER_STT_TASKS_* at them (draining needs provider_stt_live).
     assert queues['enrichment'].enabled is True
@@ -284,10 +292,13 @@ def test_staging_mirrors_prod_except_names_and_intentional_env_and_capacity_dive
         assert cap not in twin.env
         if svc.name == 'backend-integration':
             assert shared_env.pop(cap) == '8'
+            tick = 'BATCH_PIPELINE_SERVING_TICK_SECONDS'
+            assert (shared_env[tick], twin.env[tick]) == ('20', '10')
+            shared_env[tick] = '10'
         else:
             assert cap not in shared_env
         assert set(twin.env) == set(shared_env)
-        # Queue names carry the staging- prefix; every shared ops value is identical.
+        # Queue names carry the staging- prefix; the remaining shared values are identical.
         assert all(twin.env[k] == (f'staging-{v}' if k.endswith('_QUEUE') else v) for k, v in shared_env.items())
         assert (svc.memory is None) == (twin.memory is None)
         # Scaling (replica counts) is on contract (i)'s staging allowlist; only env must mirror.

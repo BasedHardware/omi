@@ -1,18 +1,50 @@
 """Refresh derived visibility only after a terminal transaction commits."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
+from typing import Callable, Iterator, Mapping
 
 from database import conversations as conversations_db
 from utils.observability.fallback import record_fallback
 
 _pending: ContextVar[set[tuple[str, str]] | None] = ContextVar('terminal_visibility_refresh', default=None)
+_pending_title_drops: ContextVar[list[dict[str, str]] | None] = ContextVar('terminal_title_drops', default=None)
 
 
 def stage_terminal_visibility_refresh(uid: str, conversation_id: str) -> None:
     pending = _pending.get()
     if pending is not None:
         pending.add((uid, conversation_id))
+
+
+def begin_terminal_transaction_attempt() -> None:
+    """Discard title-drop effects from any earlier retry of this transaction."""
+    pending = _pending_title_drops.get()
+    if pending is not None:
+        pending.clear()
+
+
+def stage_terminal_title_drop(path: str, conversation_id: str) -> None:
+    pending = _pending_title_drops.get()
+    if pending is not None:
+        pending.append({'path': path, 'conversation_id': conversation_id})
+
+
+@contextmanager
+def terminal_title_drop_after_commit(publish: Callable[[tuple[Mapping[str, str], ...]], None]) -> Iterator[None]:
+    """Publish staged title-drop telemetry only after the transaction returns successfully."""
+    pending: list[dict[str, str]] = []
+    token = _pending_title_drops.set(pending)
+    try:
+        yield
+    except BaseException:
+        raise
+    else:
+        if pending:
+            publish(tuple(pending))
+    finally:
+        _pending_title_drops.reset(token)
 
 
 def refresh_terminal_visibility_after_commit(operation):

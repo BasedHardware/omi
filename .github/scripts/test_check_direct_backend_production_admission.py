@@ -21,6 +21,15 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
     def test_inventory_is_admitted_and_uses_checked_out_source_identity(self) -> None:
         self.assertEqual(CHECKER.validate(ROOT), [])
 
+    def test_image_only_control_checkout_cannot_use_candidate_source(self):
+        text = (ROOT / CHECKER.PUSHER_WORKFLOW).read_text(encoding="utf-8")
+        legacy, separator, image_only = text.partition("\n  pusher-image-only:\n")
+        self.assertTrue(CHECKER.pusher_image_only_checkout_is_bound(text))
+        for ref in ("main", "${{ inputs.branch }}"):
+            with self.subTest(ref=ref):
+                mutated = image_only.replace("ref: ${{ github.workflow_sha }}", f"ref: {ref}", 1)
+                self.assertFalse(CHECKER.pusher_image_only_checkout_is_bound(legacy + separator + mutated))
+
     def test_listen_exporter_job_checks_out_exact_admitted_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -38,6 +47,26 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 f"{CHECKER.LISTEN_WORKFLOW} exporter job must check out the exact source admitted by helm-upgrade",
                 CHECKER.validate(root),
             )
+
+    def test_listen_permission_checkout_cannot_use_mutable_source_or_run_as_deploy(self):
+        source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()
+        self.assertTrue(CHECKER.listen_canary_checkout_is_bound(source))
+        for old, new in (
+            ("ref: ${{ github.sha }}", "ref: main"),
+            (
+                "github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions'",
+                "github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'",
+            ),
+            (
+                "environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}",
+                "environment: prod",
+            ),
+            ('"$DISPATCH_ENVIRONMENT" != prod', '"$DISPATCH_ENVIRONMENT" == prod'),
+            ("path: .github/listen-canary-control", "path: ."),
+            ("inputs.mode != 'canary-permissions'", "inputs.mode == 'canary-permissions'"),
+        ):
+            with self.subTest(new=new):
+                self.assertFalse(CHECKER.listen_canary_checkout_is_bound(source.replace(old, new, 1)))
 
     def test_evidence_source_cannot_use_mutable_or_candidate_controls(self):
         # Mutate the actual checked-in pin/comment spelling, not an obsolete alias fixture.

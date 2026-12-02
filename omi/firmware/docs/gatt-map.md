@@ -227,3 +227,21 @@ SMP bootloader mode and application slot hashes remain different concepts.
 Target build and physical read-permission/hash comparison remain required before
 this candidate is considered jig-ready. Approved-loader hashes and qualification
 policy remain in `../bootloader/cv1-bootloader-policy.json`.
+
+
+## Button end checkpoint (`23BA7925`)
+
+Reads and ordinary gesture notifications contain two little-endian int32 words.
+A double-tap notification starts with the original words (2, 0) and appends a
+little-endian uint32. Its value is 0x10000 OR the 16-bit packet index of the
+last fragment of the Opus frame being captured at recognition. Zero means
+there is no usable live marker (including mute, no audio subscription, or a
+dropped target frame). Older firmware sends eight bytes for double tap.
+
+CV1 captures 320 stereo samples per channel in each DMA block. The PDM STARTED
+interrupt identifies the active block even when completed blocks await the mic
+thread. Its ordinal follows the mono frame through the PCM and encoded queues.
+The sender resolves the index after successful submission, including across
+16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
+notification failure retries the same payload on the original connection up
+to three times at 100-ms intervals.

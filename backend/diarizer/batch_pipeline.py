@@ -24,6 +24,7 @@ from diarizer.batch_pipeline_context import LeftContextIndex, capture_stream, st
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
     LONG_SPEECH_HANDOFF_SECONDS,
+    dispatch_overlap_enabled,
     long_speech_handoff_enabled,
     empty_asr_recovery_enabled,
     empty_asr_disposition_enabled,
@@ -38,6 +39,8 @@ from config.stt_provider_policy import PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline import leaf_timings
+from diarizer.batch_dispatch_vad import MAX_LOOKAHEAD_AUDIO_SECONDS, DispatchVad
+from diarizer import asr_spend
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.contracts import (
     WorkItem,
@@ -396,6 +399,8 @@ class PipelineWorker:
             else None
         )
         self._decode_budget = DecodeBudget(PREFETCH_AHEAD_SECONDS)
+        # A packed segmentation must retain its original model batching.
+        self._lookahead = DispatchVad() if dispatch_overlap_enabled() and self.flight is None else None
 
     def _decode_context(self, item):
         try:
@@ -461,6 +466,46 @@ class PipelineWorker:
                 handle.close()
             raise
         return PreparedFlight(handles) if handles else None
+
+    def offer_vad(self, prepared, valid):
+        if self._lookahead:
+            self._lookahead.offer(prepared, valid)
+
+    def dispatch_vad_candidate(self):
+        return self._lookahead.candidate() if self._lookahead else None
+
+    def run_prepared_vad(self, candidate, pending, synchronize):
+        """Advance one queued lane at the existing exclusive GPU owner."""
+        lookahead = self._lookahead
+        if lookahead is None:
+            return None
+        handle = candidate.handles[0]
+        with handle.pin_ready() as decoded:
+            if decoded is None or pending.done() or lookahead.candidate() is not candidate:
+                return None
+            samples = decoded[0]
+            actual = len(samples) / SAMPLE_RATE
+            if not 0 < actual <= min(self.config.max_unit_seconds, MAX_LOOKAHEAD_AUDIO_SECONDS):
+                return None
+            if abs(actual - handle.item.duration_seconds) > 0.1:
+                return None
+            spans = None
+            try:
+                spans = list(self.timings.call('dispatch_vad', self.vad, samples))
+            except Exception as exc:
+                if is_fatal_cuda_error(exc):
+                    self._fatal(exc)
+                # The owning flight classifies an ordinary VAD failure on its
+                # normal attempt. No synthetic silence or failure is cached.
+            finally:
+                try:
+                    synchronize()
+                except Exception as exc:
+                    self._fatal(exc)
+            ready_at = time.monotonic()
+            if spans is not None:
+                lookahead.save(candidate, spans)
+            return ready_at
 
     def _fatal(self, exc):
         self._unavailable = True
@@ -610,11 +655,8 @@ class PipelineWorker:
             raise ValueError('pull must contain at most 32 distinct conversations')
         if not all(within_unit_ceiling(item.duration_seconds, self.config.max_unit_seconds) for item in items):
             raise ValueError('conversation requires a dedicated batch GPU or a smaller admitted unit')
-        if self.config.pool_kind == 'shared_live' and sum(i.duration_seconds for i in items) > 120:
-            raise ValueError('shared-live pull exceeds 120 audio seconds; yield between pulls')
-        if self.config.pool_kind == 'shared_live' and any(i.unit_kind != 'capture_span' for i in items):
-            raise ValueError('shared-live requires explicitly admitted capture spans, never conversation units')
         with self._lock, leaf_timings.active(self.timings):
+            prepared_vad = self._lookahead.consume(prepared) if self._lookahead else None
             if self._unavailable:
                 raise FatalGpuError('GPU chain unavailable; restart required')
             pending, group, seconds = [], [], 0
@@ -623,12 +665,23 @@ class PipelineWorker:
             try:
                 for item in items:
                     if group and seconds + item.duration_seconds > 7200:
-                        pending.append(self._process(group, authorize_dispatch=authorize_dispatch, prepared=prepared))
-                        prepared = None
+                        pending.append(
+                            self._process(
+                                group,
+                                authorize_dispatch=authorize_dispatch,
+                                prepared=prepared,
+                                prepared_vad=prepared_vad,
+                            )
+                        )
+                        prepared = prepared_vad = None
                         group, seconds = [], 0
                     group.append(item)
                     seconds += item.duration_seconds
-                pending.append(self._process(group, authorize_dispatch=authorize_dispatch, prepared=prepared))
+                pending.append(
+                    self._process(
+                        group, authorize_dispatch=authorize_dispatch, prepared=prepared, prepared_vad=prepared_vad
+                    )
+                )
             except BaseException:
                 # A later group's fatal failure must drain earlier writes too.
                 for receipt in pending:
@@ -645,7 +698,7 @@ class PipelineWorker:
                 [future for receipt in pending for future in receipt.futures],
             )
 
-    def _process(self, items, *, authorize_dispatch=None, prepared=None) -> PendingResults:
+    def _process(self, items, *, authorize_dispatch=None, prepared=None, prepared_vad=None) -> PendingResults:
         states: dict[str, dict[str, Any]] = {}
         windows, failed, results = [], set(), []
         failure_records = []
@@ -654,7 +707,12 @@ class PipelineWorker:
         recovery_records = []
         silence_records = []
         strict_measurements = {}
+        primary_spend: dict[str, list[tuple[list[str], int]]] = {}
         shapes = {item.segment_id: {'samples': -1, 'vad_spans': -1, 'windows': -1, 'asr_words': 0} for item in items}
+
+        def spend_cohort(segment_id):
+            state = states[segment_id]
+            return asr_spend.audio_cohort(state.get('speech_seconds'), shadow=state['item'].shadow)
 
         def inspect_silence(item, samples):
             if not safety_net_enabled():
@@ -672,6 +730,8 @@ class PipelineWorker:
             try:
                 decisions = authorize_dispatch(required) or {}
                 return {segment_id: decisions.get(segment_id, '') for segment_id in required}
+            except FatalGpuError:
+                raise
             except Exception:
                 return {segment_id: '' for segment_id in required}
 
@@ -794,6 +854,7 @@ class PipelineWorker:
             if has_silence:
                 silence_records.append(item.segment_id)
 
+        phase = self.timings.phases()
         try:
 
             frozen_languages = {}
@@ -804,7 +865,11 @@ class PipelineWorker:
                 for index, item in enumerate(items):
                     self.counts['items'] += 1
                     try:
-                        samples = prefetch.take(index) if prefetch is not None else self._decode_context(item)
+                        if prefetch is not None:
+                            # Decode not finished before the chain needed it: IO wait under the GPU lock.
+                            samples = self.timings.call('prefetch_wait', prefetch.take, index)
+                        else:
+                            samples = self._decode_context(item)
                         samples, frozen_language, frozen_stream, shadow_silent = samples
                         shapes[item.segment_id]['samples'] = len(samples)
                         duration = len(samples) / SAMPLE_RATE
@@ -861,8 +926,8 @@ class PipelineWorker:
                 try:
                     duration = len(samples) / SAMPLE_RATE
                     silence = None
-                    spans = None
-                    pyannote_observed = False
+                    spans = prepared_vad if prepared is not None and prepared.item is item else None
+                    pyannote_observed = spans is not None
                     if item.segment_id in flight_excluded and worker_validation_disposition_enabled():
                         # Excluded from the packed pass by the frozen language:
                         # the independent strict VAD decides speech vs silence
@@ -968,6 +1033,7 @@ class PipelineWorker:
                 except Exception as exc:
                     fail(item, exc, stage)
 
+            phase.mark('chain_vad_phase')
             # Predecessors in this flight become visible before any lookup;
             # earlier flights' tails persist in the bounded index.
             for state in states.values():
@@ -1010,7 +1076,8 @@ class PipelineWorker:
                 if not batch:
                     continue
                 try:
-                    hypotheses = self.timings.call('asr', self.words.transcribe_batch, [w.samples for w in batch])
+                    with asr_spend.windows('primary', (spend_cohort(w.segment_id) for w in batch)) as dispatch_outcomes:
+                        hypotheses = self.timings.call('asr', self.words.transcribe_batch, [w.samples for w in batch])
                     for window in batch:
                         if not states[window.segment_id]['item'].shadow and cap_dispatch_enabled(
                             states[window.segment_id]['item'].owner_id, 'batch'
@@ -1022,7 +1089,9 @@ class PipelineWorker:
                     for window in batch:
                         fail(states[window.segment_id]['item'], exc, 'asr')
                     continue
-                for window, hypothesis in zip(batch, hypotheses):
+                for index, (window, hypothesis) in enumerate(zip(batch, hypotheses)):
+                    if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[index] == 'words':
+                        primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, index))
                     try:
                         checked_words = bounded_window_words(hypothesis, window.duration)
                         for word in checked_words:
@@ -1039,6 +1108,7 @@ class PipelineWorker:
                     except Exception as exc:
                         fail(states[window.segment_id]['item'], exc, 'word_clocks')
 
+            phase.mark('chain_asr_phase')
             prepared = []
             for state in states.values():
                 item = state['item']
@@ -1056,6 +1126,8 @@ class PipelineWorker:
                         # Punctuation/single-character debris is not sufficient
                         # recognition of a speech-bearing unit. Replace the whole
                         # hypothesis; never combine it with the retry.
+                        for outcomes, index in primary_spend.get(item.segment_id, ()):
+                            outcomes[index] = 'near_empty'
                         words = []
                     if not state['silence'] and not words and self.recover_words is not None:
                         # Retry this unit once, independently of the length-bucketed
@@ -1099,14 +1171,15 @@ class PipelineWorker:
                                     dispatch_hold.append(reason)
                                     return reason is None
 
-                                recovered = self.timings.call(
-                                    'asr_recovery',
-                                    self.recover_words,
-                                    retry_samples,
-                                    self.config.max_padded_seconds,
-                                    before_dispatch=recheck,
-                                    after_dispatch=lambda seconds: accepted(item.segment_id, seconds),
-                                )
+                                with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)) as retry_outcomes:
+                                    recovered = self.timings.call(
+                                        'asr_recovery',
+                                        self.recover_words,
+                                        retry_samples,
+                                        self.config.max_padded_seconds,
+                                        before_dispatch=recheck,
+                                        after_dispatch=lambda seconds: accepted(item.segment_id, seconds),
+                                    )
                                 if recovered is None and (
                                     fits_retry
                                     or not (
@@ -1122,9 +1195,13 @@ class PipelineWorker:
                                     results.append(HeldWork(item.segment_id, reason=hold_reason))
                                     continue
                             else:
-                                recovered = self.timings.call(
-                                    'asr_recovery', self.recover_words, retry_samples, self.config.max_padded_seconds
-                                )
+                                with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)) as retry_outcomes:
+                                    recovered = self.timings.call(
+                                        'asr_recovery',
+                                        self.recover_words,
+                                        retry_samples,
+                                        self.config.max_padded_seconds,
+                                    )
                             if recovered is None or not fits_retry:
                                 words = []
                                 state['padded_retry'] = 'skipped_oversize'
@@ -1138,7 +1215,9 @@ class PipelineWorker:
                                     if 0 <= (start + end) / 2 < duration:
                                         words.append({**word, 'timestamp': [max(0.0, start), min(duration, end)]})
                                 words = validate_words(words, duration)
-                                if safety and near_empty_words(words, state['speech_seconds']):
+                                if safety and words and near_empty_words(words, state['speech_seconds']):
+                                    if retry_outcomes == ['words']:
+                                        retry_outcomes[0] = 'near_empty'
                                     words = []
                                 state['padded_retry'] = 'recovered' if words else 'empty'
                                 state['padded_retry_empty'] = not words
@@ -1199,6 +1278,7 @@ class PipelineWorker:
                 except Exception as exc:
                     fail(item, exc, stage)
 
+            phase.mark('chain_assemble_phase')
             # Speaker labels never pool across units: packing shares only model
             # forwards. Missing outcomes take the serial diarize call below.
             flight_diarized = self._flight_diarize(
@@ -1290,6 +1370,7 @@ class PipelineWorker:
                         silence_records.append(item.segment_id)
                 except Exception as exc:
                     fail(item, exc, stage)
+            phase.mark('chain_diarize_phase')
             handed_off = True
         finally:
             if prefetch is not None:

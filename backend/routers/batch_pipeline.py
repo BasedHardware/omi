@@ -68,7 +68,6 @@ class WorkerRequest(BaseModel):
 
 class PullRequest(WorkerRequest):
     limit: int = Field(default=8, ge=1, le=32, strict=True)
-    pool: Literal['batch', 'live'] = 'batch'
     capacity: PoolCapacity
 
 
@@ -96,15 +95,10 @@ class RedriveRequest(WorkerRequest):
     segment_id: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
 
 
-class IdleRequest(WorkerRequest):
-    gpu_id: str = Field(min_length=1, max_length=128)
-    token: str = Field(min_length=1, max_length=128)
-
-
 @router.post('/pull', include_in_schema=False)
 async def pull(body: PullRequest):
     try:
-        leases = await run_blocking(db_executor, body.service().pull, body.limit, body.capacity, pool=body.pool)
+        leases = await run_blocking(db_executor, body.service().pull, body.limit, body.capacity)
     except BatchPrivacyBlocked:
         return {'leases': []}
     return {'leases': [{**asdict(lease), 'item': lease.item.to_dict(include_nulls=True)} for lease in leases]}
@@ -155,7 +149,11 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     if not service.recovery:
         # Contract (d): a switched-off target answers 409, never 503 (fast 5xx throttles the queue).
         return retry_response(RetryReason.KILL_SWITCH_OFF)
-    job = await run_blocking(db_executor, service.store.run, lambda tx: tx.get('jobs', body.segment_id))
+
+    def read_recovery_job(tx):
+        return tx.get('jobs', body.segment_id)
+
+    job = await run_blocking(db_executor, service.store.run, read_recovery_job)
     if not job:
         return {'status': 'held'}
     started = time.monotonic()
@@ -179,7 +177,12 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     if outcome in {'recovered', 'reconciled'}:
         started = time.monotonic()
         try:
-            await service.reconcile_async(owner_id=job['owner_id'], recovered=body.segment_id, owner_only=True)
+            await service.reconcile_async(
+                owner_id=job['owner_id'],
+                recovered=body.segment_id,
+                owner_only=True,
+                run_held_expiry=False,
+            )
         finally:
             logger.info(
                 'event=batch_recovery_stage stage=post_recovery duration_seconds=%.3f', time.monotonic() - started
@@ -263,15 +266,9 @@ async def commit_wake(body: CommitWakeRequest):
     return {'accepted': wake.request(owners) if owners else 0}
 
 
-@router.post('/gpu-idle', include_in_schema=False)
-async def gpu_idle(body: IdleRequest):
-    accepted = await run_blocking(db_executor, body.service().queue().acknowledge_gpu_idle, body.gpu_id, body.token)
-    return {'accepted': accepted}
-
-
 @router.post('/reconcile', include_in_schema=False)
 async def reconcile(body: WorkerRequest):
-    await body.service().reconcile_async(recover_quarantine=True)
+    await body.service().reconcile_async(recover_quarantine=True, run_held_expiry=False)
     return {'status': 'reconciled'}
 
 
@@ -282,7 +279,7 @@ async def metrics():
         await run_blocking(db_executor, service.metrics.refresh, service.store, time.time())
     else:
         # Periodic maintenance uses the leader lease; per-unit policy decides follow-ups.
-        await service.reconcile_async(periodic=True)
+        await service.reconcile_async(periodic=True, run_held_expiry=False)
     return Response(generate_latest(), headers={'Content-Type': CONTENT_TYPE_LATEST})
 
 

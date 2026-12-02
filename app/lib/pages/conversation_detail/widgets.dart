@@ -1,3 +1,4 @@
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
@@ -131,13 +132,14 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     final text = widget.controller?.text ?? '';
     // At rest the title is drawn as text so a long one ends in "…" instead of being cut off; the
     // field stays underneath (invisible) so a tap still lands in it and starts editing.
-    final atRest = text.isNotEmpty && !(widget.focusNode?.hasFocus ?? false);
+    final preview = widget.displayText?.call(text) ?? text;
+    final atRest = (text.isNotEmpty || preview.isNotEmpty) && !(widget.focusNode?.hasFocus ?? false);
     final field = _buildField(context);
     if (!atRest) return field;
     return Stack(
       children: [
-        Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
-        Positioned.fill(
+        SizedBox(
+          width: double.infinity,
           child: IgnorePointer(
             child: ExcludeSemantics(
               child: Text(
@@ -148,6 +150,12 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
                 style: widget.style,
               ),
             ),
+          ),
+        ),
+        Positioned.fill(
+          child: Semantics(
+            label: text.isEmpty ? preview : null,
+            child: Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
           ),
         ),
       ],
@@ -635,7 +643,11 @@ class GetGeolocationWidgets extends StatelessWidget {
     return Selector<ConversationDetailProvider, Geolocation?>(
       selector: (context, provider) {
         if (provider.conversation.discarded) return null;
-        return provider.conversation.geolocation;
+        final geolocation = provider.conversation.geolocation;
+        // Experimental design: a place with no name is not shown at all, instead of a map
+        // captioned "Unknown location".
+        if (ExperimentalDesign.enabled && (geolocation?.address ?? '').trim().isEmpty) return null;
+        return geolocation;
       },
       builder: (context, geolocation, child) {
         return Column(

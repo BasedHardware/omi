@@ -1,6 +1,7 @@
 """Shared projection finish and follow-up clocks for state transitions."""
 
 from google.cloud import firestore
+from prometheus_client import Counter
 
 from database.batch_pipeline_projection_followup_clock import state_fields as followup_state_fields
 
@@ -10,6 +11,12 @@ PROJECTION_FINISH_STEP_FIELD = 'projection_finish_backoff_step'
 PROJECTION_FINISH_ASYNC_CLOCK = -1.0
 # The page that this clock bounds. Assignment keeps its own pending-only page.
 PROJECTION_FINISH_STATES = ('persisted', 'ready')
+
+HOLD_FIELD_CHANGES = Counter(
+    'omi_batch_pipeline_projection_hold_field_changes_total',
+    'Committed quarantine hold updates that changed a projection field',
+    ['field'],
+)
 
 
 def projection_finish_state_fields(state: str | None, now: float, *, async_projection: bool = False) -> dict:
@@ -41,3 +48,16 @@ def projection_finish_entry_fields(state: str | None, now: float, *, async_proje
         PROJECTION_FINISH_STEP_FIELD: 0,
         **followup_state_fields(state, now, entry=True),
     }
+
+
+def count_hold_field_changes(field_diffs: dict[str, int], before: dict, fields: dict) -> None:
+    """Add, per field, whether a staged hold update differs from its transaction preimage."""
+    for field, value in fields.items():
+        previous = before.get(field)
+        changed = type(previous) is not type(value) or previous != value
+        field_diffs[field] = field_diffs.get(field, 0) + changed
+
+
+def record_hold_field_changes(field_diffs: dict[str, int]) -> None:
+    for field, count in field_diffs.items():
+        HOLD_FIELD_CHANGES.labels(field).inc(count)

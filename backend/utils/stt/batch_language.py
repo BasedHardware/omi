@@ -24,6 +24,7 @@ from config.prerecorded_language import (
     self_lid_confidence_floor,
 )
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_stt_language
+from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
 from utils.stt.vendor_guard import (
@@ -59,6 +60,13 @@ PROBE_SECONDS = Counter(
     'omi_batch_pipeline_language_probe_audio_seconds_total', 'Bounded paid audio LID samples', ['outcome']
 )
 PROBE_OUTCOMES = Counter('omi_batch_pipeline_language_probe_total', 'One outcome per LID probe call', ['outcome'])
+# Sticky per-conversation multilingual decisions at sync intake: `reused` per unit that skipped its probe,
+# `miss` and `read_error` per upload read, `recorded`, `fenced` and `write_error` per write attempt.
+DECISION_REUSE = Counter(
+    'omi_batch_pipeline_language_decision_reuse_total',
+    'Per-conversation multilingual LID decisions reused instead of probing',
+    ['outcome'],
+)
 
 
 @dataclass(frozen=True)
@@ -162,7 +170,7 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         if not breaker_allows(ENDPOINT_LID):
             outcome = 'breaker_open'
             return decision, outcome
-        with httpx.Client(timeout=httpx.Timeout(8, connect=2)) as client:
+        with httpx.Client(timeout=probe_timeout(httpx.Timeout(8, connect=2))) as client:
             sent = True
             record_vendor_payload('modulate', 'lid', len(body))
             response = client.post(
@@ -350,7 +358,7 @@ def resolve_language(
     **audio_options,
 ) -> LanguageDecision:
     code = normalized_stt_language(language.strip() if isinstance(language, str) else None)
-    if not language_guard_enabled() or language_class(language) != 'unknown':
+    if not would_probe(language):
         return LanguageDecision(code, 1.0, 'declared')
     enforced, verdict = (
         _self_gate(audio, surface, cohort_key, audio_options)
@@ -378,6 +386,17 @@ def resolve_language(
         if not enforced and decision.evidence == 'unavailable' and bool(set(outcomes) & VENDOR_OUTAGE_OUTCOMES):
             fallback = _outage_fallback(audio, surface, audio_options, verdict, before_probe=before_self_probe)
             decision = fallback or decision
+    record_decision(decision)
+    return decision
+
+
+def would_probe(language) -> bool:
+    """Whether ``resolve_language`` classifies audio for this input language (else it is declared)."""
+    return language_guard_enabled() and language_class(language) == 'unknown'
+
+
+def record_decision(decision: LanguageDecision) -> None:
+    """Count one routing decision; a reused conversation decision is counted exactly like a fresh one."""
     bounded = decision.language if decision.language in MODULATE_SUPPORTED_LANGUAGES else 'other'
     if decision.language == 'und':
         bounded = 'und'
@@ -391,7 +410,6 @@ def resolve_language(
             )
     except Exception:
         pass
-    return decision
 
 
 def select_decision(language, decision, selector):
