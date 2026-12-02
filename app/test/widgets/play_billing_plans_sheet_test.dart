@@ -242,27 +242,30 @@ Future<_World> _pump(
   Widget? child,
   bool fetchFirst = true,
   double textScale = 1,
+  FakePlayPlatform? platform,
+  bool stripeCatalog = true,
 }) async {
   tester.view.physicalSize = const Size(430, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final world = _World(responses);
+  final world = _World(responses, platform: platform);
   addTearDown(world.billing.dispose);
   addTearDown(world.usage.dispose);
   world.usage.debugSetAvailablePlans({
-    'plans': [
-      {
-        'id': 'price_year',
-        'plan_id': 'unlimited_v2',
-        'title': 'Unlimited Annual',
-        'interval': 'year',
-        'unit_amount': 26991,
-        'currency': 'usd',
-        'price_string': r'$269.91/yr',
-        'is_active': false,
-      },
-    ],
+    if (stripeCatalog)
+      'plans': [
+        {
+          'id': 'price_year',
+          'plan_id': 'unlimited_v2',
+          'title': 'Unlimited Annual',
+          'interval': 'year',
+          'unit_amount': 26991,
+          'currency': 'usd',
+          'price_string': r'$269.91/yr',
+          'is_active': false,
+        },
+      ],
   });
   if (fetchFirst) await world.usage.fetchSubscription();
   await tester.pumpWidget(
@@ -903,6 +906,79 @@ void main() {
     expect(world.usage.checkoutSessions, 0);
     expect(find.byType(PaymentWebViewPage), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  // What the sign-up placement stores for a closed paywall follows the provider that sells on this
+  // build: a page that showed Play's prices was offered, whatever the Stripe catalog did.
+  testWidgets('trial paywall reports its offer when Play priced it and the Stripe catalog did not load',
+      (tester) async {
+    var offered = 0;
+    final world = await _pump(
+      tester,
+      [_response()],
+      stripeCatalog: false,
+      child: TrialPaywallPage(source: 'onboarding', now: DateTime(2026, 11, 22), onOfferPresented: () => offered++),
+    );
+    expect(world.usage.availablePlans, isEmpty);
+    expect(find.textContaining('₹22,500.00'), findsWidgets);
+    expect(find.byKey(const Key('trial_paywall_cta')), findsOneWidget);
+    expect(offered, 1);
+    // Redraws do not report it again.
+    world.usage.debugSetAvailablePlans({});
+    await tester.pumpAndSettle();
+    expect(offered, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  for (final (name, platform) in [
+    ('unavailable', FakePlayPlatform(available: false)),
+    ('still loading', FakePlayPlatform(hang: true)),
+  ]) {
+    testWidgets('trial paywall reports no offer when Play is $name, even with the Stripe catalog loaded',
+        (tester) async {
+      var offered = 0;
+      final world = _World([_response()], platform: platform);
+      addTearDown(world.billing.dispose);
+      addTearDown(world.usage.dispose);
+      world.usage.debugSetAvailablePlans({
+        'plans': [
+          {'id': 'price_year', 'plan_id': 'unlimited_v2', 'interval': 'year', 'unit_amount': 26991, 'currency': 'usd'},
+        ],
+      });
+      await world.usage.fetchSubscription();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<UsageProvider>.value(
+          value: world.usage,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: const [Locale('en')],
+            home:
+                TrialPaywallPage(source: 'onboarding', now: DateTime(2026, 11, 22), onOfferPresented: () => offered++),
+          ),
+        ),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(world.usage.playBilledPurchaser, isTrue);
+      expect(world.usage.availablePlans, isNotEmpty);
+      // No price from either provider is on the page: nothing the reader could have bought.
+      expect(find.textContaining('269.91'), findsNothing);
+      expect(find.textContaining('₹'), findsNothing);
+      expect(offered, 0);
+      // Past Play's own wait for an answer: still nothing to buy, still not reported.
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      expect(find.textContaining('₹'), findsNothing);
+      expect(offered, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('trial paywall reports its Stripe offer once on a Stripe-billed build', (tester) async {
+    var offered = 0;
+    await _pump(tester, [_response(play: null)],
+        child: TrialPaywallPage(source: 'onboarding', now: DateTime(2026, 11, 22), onOfferPresented: () => offered++));
+    expect(find.byKey(const Key('trial_paywall_cta')), findsOneWidget);
+    expect(offered, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('trial paywall: Play disclosure, Play price strings, no computed was or saving', (tester) async {
     await _pump(tester, [_response()], child: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)));
