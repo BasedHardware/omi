@@ -426,7 +426,7 @@ def test_write_sites_are_traced_only_when_asked():
             assert site.startswith('users writes: tests/unit/test_pipeline_lab_scenario_budget.py:')
 
 
-def test_account_document_ops_of_a_racy_caller_are_kept_apart():
+def test_fenced_document_ops_of_a_racy_caller_are_kept_apart():
     from testing.pipeline_lab.determinism import WALL_CLOCK_FIELDS
 
     racy = SimpleNamespace(filename=str(budget.BACKEND / 'utils/ai_profile_refresh.py'), lineno=1, name='_generate')
@@ -438,12 +438,20 @@ def test_account_document_ops_of_a_racy_caller_are_kept_apart():
     budget.racy_caller = lambda: 'utils/ai_profile_refresh.py'
     try:
         counter.add('writes', doc('users/u'))
-        counter.add('writes', doc('users/u/conversations/c'))  # not the account document: counted
+        # A contended fenced write reads its source conversation and tombstone again on every attempt.
+        counter.add('reads', doc('users/u/conversations/c'), 3)
+        counter.add('reads', doc('users/u/deleted_conversations/c'), 3)
+        counter.add('writes', doc('users/u/memories/m'))  # not a fenced document: counted
+        counter.add('reads', doc('users/u/memories/m'))
     finally:
         budget.racy_caller = original
+    counter.add('reads', doc('users/u/conversations/c'))  # any other caller: counted
     summary = counter.summary()
     assert summary['writes'] == 1
-    assert summary['racy_ops'] == {'utils/ai_profile_refresh.py': {'writes': 1}}
+    assert summary['reads'] == 2
+    assert summary['by_path']['users/conversations']['reads'] == 1
+    assert 'users/deleted_conversations' not in summary['by_path']
+    assert summary['racy_ops'] == {'utils/ai_profile_refresh.py': {'writes': 1, 'reads': 6}}
     assert 'racy_ops' in WALL_CLOCK_FIELDS
 
 

@@ -26,8 +26,9 @@ What is counted (``result.json`` ``ops``; the verdict row's ``ops``; the web vie
   scripted recording is a lab write (``batch_projection``), not an STT call, and is not counted.
 
 Reads of a collection in :data:`WALL_CLOCK_COLLECTIONS` (a real-time TTL cache) are kept apart in
-``wall_clock_reads``, and account-document operations of a :data:`RACY_CALLERS` caller (detached work whose
-writes depend on thread timing) in ``racy_ops``: shown, never totalled, budgeted or compared between repeats.
+``wall_clock_reads``, and the operations of a :data:`RACY_CALLERS` caller (detached work whose writes depend on
+thread timing) on a :data:`RACY_PATHS` document in ``racy_ops``: shown, never totalled, budgeted or compared
+between repeats.
 
 Scopes: ``pipeline`` (the product, and the lab stand-ins that write in its place), ``home`` (the Home route
 calls of ``scenario/home.py``) and ``lab`` (the lab's own reads: snapshots, flags, the driver's pending
@@ -67,13 +68,18 @@ _PLUMBING = (
     ('database/transcript_pointer.py', '<lambda>'),
 )
 SITE_FRAMES = 3
-# Callers whose operations on the account document (``users/<uid>``) depend on thread timing inside one event:
-# detached work fenced against concurrent effects, so whether it reads and writes varies between repeats. Their
-# operations are shown (``racy_ops``) but never totalled, budgeted or compared (``determinism.WALL_CLOCK_FIELDS``).
+# Callers whose operations on a ``RACY_PATHS`` document depend on thread timing inside one event: detached work
+# fenced against concurrent effects, so whether it reads and writes, and how often its transaction is retried,
+# varies between repeats. Their operations there are shown (``racy_ops``) but never totalled, budgeted or
+# compared (``determinism.WALL_CLOCK_FIELDS``).
 RACY_CALLERS = {
     'utils/ai_profile_refresh.py': 'AI profile refresh: a detached postprocess job whose write is fenced against '
     'concurrent effects on its source conversation (database/users.py write_ai_user_profile_if_unchanged)',
 }
+# What such a caller touches under its fence: the account document it writes, and the source conversations and
+# their tombstones, which the fence reads again on every attempt of a contended transaction (two more reads of
+# each when the write is retried twice). Only operations on these paths walk the stack for a racy caller.
+RACY_PATHS = frozenset({'users', 'users/conversations', 'users/deleted_conversations'})
 # ``OMI_PIPELINE_LAB_WRITE_SITES=1``: also name the call site of every write (``write_sites``), for finding
 # where a count comes from. Off by default: it walks the stack on every commit.
 WRITE_SITES_ENV = 'OMI_PIPELINE_LAB_WRITE_SITES'
@@ -190,7 +196,7 @@ class OpCounter:
             with self._lock:
                 self.wall_clock_reads[top] = self.wall_clock_reads.get(top, 0) + n
             return
-        if path == 'users':  # the account document: only here is the stack walked for a racy caller
+        if path in RACY_PATHS:  # only here is the stack walked for a racy caller
             racy = racy_caller()
             if racy is not None:
                 with self._lock:
