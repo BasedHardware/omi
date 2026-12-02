@@ -18,7 +18,6 @@ from dataclasses import replace
 
 from prometheus_client import Counter, Histogram
 
-from config import reliability_experiments
 from config.batch_live_preview import local_preview_batch_owned
 from config.cloud_live_stt import OFF, STREAM, local_preview_batch_enabled
 from config.server_batch import owned
@@ -57,7 +56,6 @@ OMI_LISTEN_LOCAL_PREVIEW_ENGINE_UNAVAILABLE_TOTAL = Counter(
 )
 
 ADMITTED = LocalPreviewOutcome.ADMITTED.value
-ONE_TRANSPORT_EXPERIMENT = reliability_experiments.ONE_CAPTURE_TRANSPORT_FLAG_KEY
 # Closed reason set; every refusal keeps today's streaming behavior.
 REASONS = frozenset(outcome.value for outcome in LocalPreviewOutcome) - {LocalPreviewOutcome.UNKNOWN.value}
 
@@ -87,38 +85,7 @@ def local_preview_reason(host) -> str:
     except Exception as error:
         logger.warning('Local preview batch policy failed type=%s', type(error).__name__)
         return 'policy_error'
-    # Reliability experiment one_capture_transport: the grant sends this session's audio to batch as
-    # phone files, so it goes only to a session the server also transcribes in batch. A session it
-    # recognises live keeps its provider stream and gets no grant. Off: the session mode is not read.
-    if reliability_experiments.enabled(ONE_TRANSPORT_EXPERIMENT, request.uid) and (
-        getattr(host, 'server_batch_only', False) is not True
-    ):
-        return 'live_session'
     return ADMITTED
-
-
-async def learn_transport_rule(host) -> None:
-    """Before admission, for a session that asks: learn the account's one_capture_transport rule off the loop.
-
-    The admission below reads it on the event loop, where a process that has not seen the account
-    would read it as off and grant by default.
-    """
-    request = getattr(host, 'request', None)
-    if getattr(request, 'local_preview', False):
-        await reliability_experiments.warm(getattr(request, 'uid', None))
-
-
-def renewal_session_mode(host) -> bool | None:
-    """``server_batch_only`` for a ``mobile_batch_admission`` renewal.
-
-    Reliability experiment one_capture_transport: the renewal says whether this socket's audio is only
-    kept for batch (true) or recognised live (false), so the phone keeps pendant audio off a batch-only
-    socket and resumes at once if that changes. Off: None, and the field is absent from the payload.
-    """
-    uid = getattr(getattr(host, 'request', None), 'uid', None)
-    if not reliability_experiments.enabled(ONE_TRANSPORT_EXPERIMENT, uid):
-        return None
-    return batch_only_live_path(host)
 
 
 def admit_local_preview(host) -> bool:

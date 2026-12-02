@@ -29,9 +29,7 @@ keep the WAL+socket carve-out below.
 
 ## Routing
 
-With single transport active, a confirmed batch session may journal across transcript visibility changes.
-Live sessions and sessions awaiting their mode bypass the journal. Under legacy routing,
-a preview grant ignores transcript visibility. While preview is admitted,
+While admitted, `MobileStandardBatch.eligible` ignores transcript visibility and
 voice-command sessions no longer force frames to the socket. Every other
 realtime-consumer clause is unchanged; a frame the journal refuses still goes to
 the safety WAL and the socket. Any audio reaching an admitted socket opens the

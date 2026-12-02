@@ -15,7 +15,6 @@ class _ConversationClose {
     required this.needsRepair,
     required this.customStt,
     required this.snapshot,
-    this.untagged = false,
   });
 
   final dynamic phone;
@@ -26,13 +25,6 @@ class _ConversationClose {
   final String? recordingId;
   final Map<String, int> segmentArrivals;
   final bool needsRepair, customStt;
-
-  /// Reliability experiment one_capture_transport: pendant audio of this window was kept off a
-  /// batch-only socket, so the server's recording row does not hold all of it. Its safety copies are
-  /// not tagged with that row: an untagged copy is an ordinary upload, a tagged one waits for audio
-  /// that never comes. A window that also sent audio (the mode changed on a renewal) is untagged
-  /// whole: the sent part uploads a second time, none is left waiting.
-  final bool untagged;
   final Future<ConversationWalSnapshot?> snapshot;
   final Completer<String?> decision = Completer<String?>();
   late final Future<void> stamped;
@@ -93,7 +85,6 @@ extension _CaptureConversationCustody on CaptureController {
       needsRepair: _sessionTransportInterrupted,
       customStt: _socket?.customSttMode ?? _lastPublishedSocketCustomStt,
       snapshot: snapshot,
-      untagged: _windowWithheldAudio,
     );
     _admittedConversationCloses.add(close);
     final predecessor = _pendingFinalizeAndStamp;
@@ -103,7 +94,7 @@ extension _CaptureConversationCustody on CaptureController {
         final cut = await snapshot;
         if (predecessor != null) await predecessor;
         final id = await close.decision.future;
-        if (id == null || start <= 0 || close.untagged || !_closeStoreIsCurrent(close)) return;
+        if (id == null || start <= 0 || !_closeStoreIsCurrent(close)) return;
         if (phone is LocalWalSyncImpl) {
           if (cut != null) await phone.stampConversationSnapshot(cut, id);
         } else {

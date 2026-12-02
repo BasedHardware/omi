@@ -6764,20 +6764,6 @@ journals every pendant frame, visible or not, through the mobile Standard batch
 route above (lossless WAL, `/v2/sync-local-files`, batch record), so the batch
 lane owns the transcript.
 
-With reliability experiment `one_capture_transport` on for the account (an Omi
-flag store rule, default off), admission also requires that the server itself
-transcribes the session in batch (`server_batch_only`): a session it recognises
-live is refused with outcome `live_session`, opens its ordinary provider stream
-at once and gets no grant on renewal. `mobile_batch_admission` then also carries
-the boolean `server_batch_only` on every renewal, true or false; off, the field
-is absent there. A client with both this experiment and `end_open_conversation` enabled for the account sends no pendant audio on
-a socket whose latest `server_batch_only` is true when its journal or safety WAL has the frame.
-The Standard cohort grant also requires a batch session, at startup and on renewal.
-An eligible pendant journal then continues across transcript visibility changes. A live session
-keeps its main audio stream and uses its live transcript for display. See the
-[initial transport change](listen_pusher_pipeline/changes/2026-11-30-one-capture-transport.md) and
-[Standard grant follow-up](listen_pusher_pipeline/changes/2026-12-01-standard-grant-session-mode.md).
-
 Listen opens no cloud provider socket at session start. With
 `LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED` (default on), the first decoded audio that
 leaks through this socket claims durable server-batch ownership before original
