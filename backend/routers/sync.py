@@ -886,6 +886,8 @@ async def sync_local_files_v2(
     """
     # Empty/torn-header clips contain no audio frames. Acknowledge them before
     # clock/age admission; a bogus date on zero audio has nothing to recover.
+    # Bind the request's trace before any handler or custody-wait mark can fire.
+    designed_refusal.bind_request(x_cloud_trace_context)
     upload_filenames = [f.filename or '' for f in files]
     supplied_conversation_id = conversation_id  # Authenticate original custody proof before ignoring a stale target.
     repair_identity = repair_job_id if isinstance(repair_job_id, str) else None
@@ -963,7 +965,7 @@ async def sync_local_files_v2(
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
         # An invalid setting also fails closed to STANDBY; only a configured cutover is designed.
         if await run_blocking(db_executor, sync_ledger_fence_standby_configured):
-            designed_refusal.mark_designed_refusal(uid, 'sync_ledger_fence_cutover', x_cloud_trace_context)
+            designed_refusal.mark_designed_refusal('sync_ledger_fence_cutover', x_cloud_trace_context)
         # The one-time hard-revision-retirement cutover intentionally blocks
         # before app-managed raw-file persistence or a content claim. Clients
         # retain their WAL/audio and retry after the services become active.
@@ -1086,7 +1088,7 @@ async def sync_local_files_v2(
     )
     if lane_decision.lane == SyncLane.BACKFILL and os.getenv('SYNC_BACKFILL_ENABLED', 'true').lower() != 'true':
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-        designed_refusal.mark_designed_refusal(uid, 'backfill_disabled', x_cloud_trace_context)
+        designed_refusal.mark_designed_refusal('backfill_disabled', x_cloud_trace_context)
         return JSONResponse(
             status_code=503,
             headers={'Retry-After': '3600', 'X-Omi-Rate-Limit-Reason': 'backfill_capacity'},
@@ -1153,7 +1155,7 @@ async def sync_local_files_v2(
             critical_executor, _backfill_day_cap_defers, uid, lane_decision.lane, repair_identity, allowance
         ):
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-            designed_refusal.mark_designed_refusal(uid, 'backfill_day_cap', x_cloud_trace_context)
+            designed_refusal.mark_designed_refusal('backfill_day_cap', x_cloud_trace_context)
             return JSONResponse(
                 status_code=503,
                 headers={
@@ -1233,7 +1235,7 @@ async def sync_local_files_v2(
                 raise
             if os.getenv('SYNC_BACKFILL_ENABLED', 'true').lower() != 'true':
                 future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-                designed_refusal.mark_designed_refusal(uid, 'retained_recovery_disabled', x_cloud_trace_context)
+                designed_refusal.mark_designed_refusal('retained_recovery_disabled', x_cloud_trace_context)
                 raise HTTPException(503, detail='Historical recovery is paused; retain local audio')
             lane_decision = replace(
                 lane_decision,
@@ -1285,7 +1287,7 @@ async def sync_local_files_v2(
                 and not client_device_context.client_device_id
             ):
                 future_capture_request.mark(FutureCaptureOutcome.IDENTITY_REQUIRED)
-                designed_refusal.mark_designed_refusal(uid, 'capture_clock_identity_required', x_cloud_trace_context)
+                designed_refusal.mark_designed_refusal('capture_clock_identity_required', x_cloud_trace_context)
                 return JSONResponse(
                     status_code=503,
                     headers={'Retry-After': '30'},
@@ -1643,7 +1645,7 @@ async def sync_local_files_v2(
         if estimated_capture or retained_capture:
             # A repaired clock must retain its per-source isolation even when
             # the batch cohort/language/capacity path declines this upload.
-            designed_refusal.mark_designed_refusal(uid, 'repaired_clock_batch_declined', x_cloud_trace_context)
+            designed_refusal.mark_designed_refusal('repaired_clock_batch_declined', x_cloud_trace_context)
             return JSONResponse(
                 status_code=503,
                 headers={'Retry-After': '30'},
@@ -1896,7 +1898,7 @@ async def sync_local_files_v2(
                     await run_blocking(db_executor, release_backfill_slot, uid, job_id)
                     backfill_slot_acquired = False
                 if dispatch_hold:
-                    designed_refusal.mark_designed_refusal(uid, 'dispatch_hold', x_cloud_trace_context)
+                    designed_refusal.mark_designed_refusal('dispatch_hold', x_cloud_trace_context)
                     return JSONResponse(
                         status_code=503,
                         headers={
