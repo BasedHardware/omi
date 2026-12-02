@@ -4785,14 +4785,10 @@
     "storageUploadedSubtitle": "Transcrit. Supprimer la copie du téléphone ne fait rien perdre.",
     "storageFreeUpSpace": "Libérer de l'espace",
     "storageNotUploadedTitle": "Pas encore envoyé",
-    "storageOnThisPhone": "Sur ce téléphone",
-    "storageOnYourOmi": "Sur votre Omi",
-    "storageOnPhoneAndOmi": "Sur ce téléphone {phone} · Sur votre Omi {device}",
     "storageNotUploadedWarning": "La suppression de cet audio est définitive.",
     "storageDeleteEverything": "Tout supprimer",
     "storageFreeUpTitle": "Libérer {duration} ?",
     "storageFreeUpMessage": "Supprime la copie sur ce téléphone de l'audio déjà transcrit. Vos conversations sont conservées.",
-    "storageDeletePendingTitle": "Supprimer {duration} d'audio ?",
     "storageDeletePendingMessage": "Cet audio n'a pas été envoyé, il est donc irrécupérable. La synchronisation est suspendue pendant la suppression.",
     "storageDeleteAllTitle": "Supprimer tous les {duration} d'audio ?",
     "storageDeleteAllMessage": "Cela inclut {duration} qui n'a pas été envoyé et ne peut pas être récupéré. La synchronisation est suspendue pendant la suppression.",
@@ -4936,5 +4932,9 @@
     "recapNotifyBody": "Omi résume votre journée : les moments forts, les décisions et les tâches. Activez les notifications pour recevoir chaque récap dès qu'il est prêt.",
     "recapNotifyAllow": "Activer les notifications",
     "livePreviewLiveTextReason": "Voyez vos mots apparaître pendant que vous parlez.",
-    "paywallTrialFirstChargeOn": "Si vous commencez aujourd'hui, premier prélèvement vers le {date}"
+    "paywallTrialFirstChargeOn": "Si vous commencez aujourd'hui, premier prélèvement vers le {date}",
+    "storageDeleteFromPhone": "Supprimer de ce téléphone",
+    "storageDeleteFromOmi": "Supprimer de votre Omi",
+    "storageDeletePhoneTitle": "Supprimer {duration} de ce téléphone ?",
+    "storageDeleteOmiTitle": "Supprimer {duration} de votre Omi ?"
 }
