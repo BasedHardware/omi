@@ -599,11 +599,11 @@ class FirestoreEnrichmentOutbox:
                 committed_version=committed_version,
                 live_user_out=live_user,
             )
-            if isinstance(result, (Outcome, StagedGoAdmission)):
-                return result
-            outcome, row = result
         else:
-            outcome, row = self._mutate(row_id, claim)
+            result = self._mutate(row_id, claim)
+        if isinstance(result, (Outcome, StagedGoAdmission)):
+            return result
+        outcome, row = result
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
