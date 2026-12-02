@@ -56,9 +56,12 @@ COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
     "backend-unit-tests.yml": "backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
 }
 
+PUSH_RANGE_WORKFLOW_GROUPS = {
+    "backend-go-checks.yml": "backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}",
+}
+
 TRIMMED_MAIN_PUSH_WORKFLOWS = {
     "backend-checks.yml": {"workflow_call", "pull_request"},
-    "backend-go-checks.yml": {"workflow_call", "pull_request"},
     "repo-checks.yml": {"workflow_call", "pull_request"},
     "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "schedule", "merge_group", "workflow_dispatch"},
     "openapi-contract.yml": {"workflow_call", "pull_request", "workflow_dispatch"},
@@ -184,6 +187,24 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                     "same group evicts the newest pending push run and leaves a cancelled push check"
                 ))
                 self.assertIn("|| format('run-{0}', github.run_id)", group, f"{name}: non-push events must keep per-run groups")
+
+    def test_backend_go_publisher_keeps_filtered_main_pushes_without_running_checks(self):
+        workflow = load_workflow("backend-go-checks.yml")
+        triggers = workflow["on"]
+        self.assertEqual(["main"], triggers["push"]["branches"])
+        self.assertEqual(triggers["pull_request"]["paths"], triggers["push"]["paths"])
+
+        jobs = workflow["jobs"]
+        self.assertIn("github.event_name == 'push'", jobs["port-tasks"]["if"])
+        self.assertEqual("github.event_name == 'pull_request'", jobs["port-task-tests"]["if"])
+        self.assertNotIn("github.event_name == 'push'", jobs["check"]["if"])
+
+    def test_backend_go_main_pushes_keep_distinct_publisher_ranges(self):
+        for name, expected_group in PUSH_RANGE_WORKFLOW_GROUPS.items():
+            with self.subTest(workflow=name):
+                concurrency = load_workflow(name)["concurrency"]
+                self.assertEqual(expected_group, concurrency["group"])
+                self.assertEqual("true", str(concurrency["cancel-in-progress"]).lower())
 
     def test_backend_hermetic_keeps_pr_and_non_push_runs_isolated(self):
         workflow = load_workflow("backend-hermetic-e2e.yml")

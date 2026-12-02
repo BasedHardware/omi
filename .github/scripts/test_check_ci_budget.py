@@ -182,13 +182,29 @@ class BudgetTests(unittest.TestCase):
             self.save(data)
             self.assertIn("nightly frequency", " ".join(validate(self.root, self.base)))
 
-    def test_removed_push_trigger_is_a_narrowing(self):
+    def test_removed_push_trigger_is_a_narrowing_when_other_triggers_are_unchanged(self):
         self.path.write_text(PUSH_WORKFLOW)
         refresh(self.root)
         self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
         self.path.write_text(WORKFLOW)
         refresh(self.root)
         self.assertEqual(validate(self.root, self.base), [])
+
+    def test_removed_push_trigger_exemption_rejects_a_schedule_change(self):
+        before = PUSH_WORKFLOW.replace(
+            "  push:\n    branches: main\n",
+            "  push:\n    branches: main\n  schedule:\n    - cron: '0 0 * * *'\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+
+        after = before.replace("  push:\n    branches: main\n", "").replace("'0 0 * * *'", "'0 * * * *'")
+        self.path.write_text(after)
+        refresh(self.root)
+
+        errors = validate(self.root, self.base)
+        self.assertIn("structural or budget change needs rationale change", " ".join(errors))
 
     def test_dormant_push_only_job_can_have_zero_frequency_after_trigger_removal(self):
         push_only = WORKFLOW.replace(

@@ -228,7 +228,7 @@ def normalize_narrowed_inventory(section: str, previous: dict, row: dict, genera
     if (
         section == "workflows"
         and changed_fields == {"triggers"}
-        and not trigger_widened(previous.get("triggers", {}), row.get("triggers", {}))
+        and only_push_trigger_removed(previous.get("triggers", {}), row.get("triggers", {}))
     ):
         previous = dict(previous)
         previous["triggers"] = row["triggers"]
@@ -248,13 +248,28 @@ def normalize_narrowed_inventory(section: str, previous: dict, row: dict, genera
     return previous
 
 
+def only_push_trigger_removed(before: dict, after: dict) -> bool:
+    """Return true only when the entire trigger diff removes the push event."""
+    if not isinstance(before, dict) or not isinstance(after, dict) or "push" not in before or "push" in after:
+        return False
+    remaining = dict(before)
+    del remaining["push"]
+    return remaining == after
+
+
 def trigger_widened(before: dict, after: dict) -> bool:
     """A conservative semantic comparison of GitHub event filters."""
     if set(after) - set(before):
         return True
     for event in set(before) & set(after):
-        old = before[event] if isinstance(before[event], dict) else {}
-        new = after[event] if isinstance(after[event], dict) else {}
+        old_value = before[event]
+        new_value = after[event]
+        if not isinstance(old_value, dict) or not isinstance(new_value, dict):
+            if old_value != new_value:
+                return True
+            continue
+        old = old_value
+        new = new_value
         for field in ("branches", "paths", "types"):
             old_values = old.get(field)
             new_values = new.get(field)

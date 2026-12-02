@@ -20,11 +20,22 @@ on:
       - ".github/scripts/go_port_tasks.py"
       - ".github/scripts/test_go_port_tasks.py"
       - ".github/workflows/backend-go-checks.yml"
+  # Run only the publisher on relevant main changes; the Go checks stay PR/nightly-only.
+  push:
+    branches: [main]
+    paths:
+      - "backend-go/**"
+      - "backend/**/*.py"
+      - "backend/testing/finalization_replay/**"
+      - ".github/scripts/go_port_tasks.py"
+      - ".github/scripts/test_go_port_tasks.py"
+      - ".github/workflows/backend-go-checks.yml"
 permissions:
   contents: read
 
 concurrency:
-  group: backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # Each main push owns a distinct PR range; do not let one publisher cancel another.
+  group: backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}
   cancel-in-progress: true
 
 env:
@@ -266,7 +277,6 @@ jobs:
     if: >-
       ${{ !cancelled() && (
         github.event_name == 'workflow_call' ||
-        (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
         (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
       ) }}
     runs-on: ubuntu-latest
