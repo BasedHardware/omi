@@ -155,6 +155,8 @@ jobs:
 
       - name: Deploy to Cloud Run Job
         id: deploy
+        env:
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
         run: |
           # Required mounts: a missing resource here must fail the deploy.
           secrets=/run/secrets/finops/OMI_PROMETHEUS_TOKEN/OMI_PROMETHEUS_TOKEN=OMI_PROMETHEUS_TOKEN:latest
@@ -189,13 +191,15 @@ jobs:
               echo "optional secret $name: not provisioned in this project; line stays unavailable"
             fi
           done
+          # INV-DATA-1: the database switch may only name a production database in based-hardware (SCA-6184).
+          case "$FIRESTORE_DATABASE_ID" in "(default)"|omi-uc1) ;; *) echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not a production database" >&2; exit 1;; esac
           gcloud run jobs deploy "${{ env.SERVICE }}" \
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="${{ env.REGION }}" \
             --image="gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.short_sha }}" \
             --service-account="finops-writer@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
             --set-secrets="$secrets" \
-            --set-env-vars=FINOPS_LOCK_BUCKET=${{ vars.GCP_PROJECT_ID }}-finops-runs,FINOPS_AUTH=cloudrun,FINOPS_WRITER_SA=finops-writer@based-hardware.iam.gserviceaccount.com,FINOPS_MERCURY_ENABLED=true,FIRESTORE_DATABASE_ID=${{ vars.FIRESTORE_DATABASE_ID || '(default)' }} \
+            --set-env-vars=FINOPS_LOCK_BUCKET=${{ vars.GCP_PROJECT_ID }}-finops-runs,FINOPS_AUTH=cloudrun,FINOPS_WRITER_SA=finops-writer@based-hardware.iam.gserviceaccount.com,FINOPS_MERCURY_ENABLED=true,FIRESTORE_DATABASE_ID="$FIRESTORE_DATABASE_ID" \
             --region="${{ env.REGION }}" \
             --max-retries=1 \
             --task-timeout=3600s \

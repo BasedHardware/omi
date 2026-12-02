@@ -122,6 +122,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+          # INV-DATA-1: the database switch may only name a production database in based-hardware (SCA-6184).
+          case "$FIRESTORE_DATABASE_ID" in "(default)"|omi-uc1) ;; *) echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not a production database" >&2; exit 1;; esac
           ACCESS_TOKEN=$(gcloud auth print-access-token)
           BASE="https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents/desktop_update_channels"
           curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" "$BASE/macos-beta" > /tmp/macos-beta-pointer.json
@@ -258,6 +260,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+          # INV-DATA-1: the database switch may only name a production database in based-hardware (SCA-6184).
+          case "$FIRESTORE_DATABASE_ID" in "(default)"|omi-uc1) ;; *) echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not a production database" >&2; exit 1;; esac
           ACCESS_TOKEN=$(gcloud auth print-access-token)
           BASE="https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents"
           # The workspace is the candidate tag, which can predate this workflow.
