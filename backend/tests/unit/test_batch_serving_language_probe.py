@@ -83,7 +83,6 @@ def world(monkeypatch, tmp_path):
     state.funding = Mock(return_value=True)
     monkeypatch.setattr(funded_processing, 'consent_allows', state.consent)
     monkeypatch.setattr(stt_cap_dispatch, 'sync_allowed', state.funding)
-    monkeypatch.setattr(batch_language.language_gate, 'enforced_for', lambda *_: False)
     monkeypatch.setattr(batch_language, 'language_gate_shadow_enabled', lambda: False)
     state.model = Mock(return_value=None)
     monkeypatch.setattr(batch_language.language_gate, 'self_detect', state.model)

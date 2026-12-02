@@ -212,15 +212,13 @@ uses `surface=batch_shadow`, canonical decoded units and durable probe budgets;
 it never routes or projects user output. Its sample window must use the current
 candidate threshold, with language/duration coverage reported separately.
 
-Enforcement (`STT_PRERECORDED_LANGUAGE_GATE_PERCENT`, default 0): a stable uid
-cohort on legacy sync, or an audio-hash cohort for voice messages, uses the gate
-instead of the Modulate probe, which no longer runs for that cohort. Any gate
-failure (503, timeout, malformed body, no `HOSTED_PARAKEET_API_URL`) falls back
-to the vendor probe path, counted as `route=vendor_fallback` in
-`omi_stt_language_gate_enforced_total`. Batch intake shares the same stable uid
-cohort enforcement: the GPU worker accepts `self_lid` evidence (with the probe
-length frozen beside it), so an enforced cohort classifies on the self-hosted
-gate and skips the paid vendor probe.
+The percentage cohort that let the gate replace the Modulate probe
+(`STT_PRERECORDED_LANGUAGE_GATE_PERCENT`) was retired on 2026-12-01 without ever
+serving in production. The gate decides a route only through the confident skip
+on legacy sync (`STT_PRERECORDED_LANGUAGE_GATE_CONFIDENT_SKIP`) and the
+vendor-outage fallback; the GPU worker still
+accepts `self_lid` evidence (with the probe length frozen beside it) from those
+paths.
 
 Wrong-language alarm: Parakeet counts the text language of every `/v2`
 transcript with at least 24 letters in `parakeet_output_language_total{bucket}`.

@@ -218,18 +218,15 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             record_vendor_burn(ENDPOINT_LID, 'ok' if outcome == 'accepted' else 'error', seconds)
 
 
-def _self_gate(
-    audio: bytes, surface: str, cohort_key, audio_options, *, before_probe=None
-) -> tuple[bool, language_gate.SelfVerdict | None]:
-    """(enforced, verdict), using the shared percentage cohort on every intake surface."""
+def _self_gate(audio: bytes, surface: str, audio_options, *, before_probe=None) -> language_gate.SelfVerdict | None:
+    """The shadow self-gate verdict for this audio, or None when shadow is off or unavailable."""
+    if not language_gate_shadow_enabled():
+        return None
     try:
         probe, probe_seconds = probe_wav(audio, **audio_options)
     except Exception:
-        return False, None
-    enforced = language_gate.enforced_for(cohort_key, probe)
-    if not enforced and not language_gate_shadow_enabled():
-        return False, None
-    return enforced, _self_verdict(probe, probe_seconds, surface, before_probe=before_probe)
+        return None
+    return _self_verdict(probe, probe_seconds, surface, before_probe=before_probe)
 
 
 def _self_verdict(probe: bytes, probe_seconds: float, surface: str, *, before_probe=None):
@@ -268,7 +265,7 @@ def _outage_fallback(audio, surface, audio_options, verdict, *, before_probe=Non
     """The vendor probe is down: use the self-hosted gate's verdict under its own confidence floor.
 
     The smallest proven route (vroute-d, David 11-01: LID must survive a Modulate outage): the same
-    model, floor and evidence an enforced gate cohort uses, consulted only when the vendor answer
+    model, floor and evidence as the shadow self gate, consulted only when the vendor answer
     is unusable. An unsafe or missing verdict keeps today's 'und' (held for recovery, never a guess).
     ``BATCH_VENDOR_FAILOVER_ENABLED=false`` restores vendor-only LID.
     """
@@ -332,7 +329,7 @@ def _confident_skip_route(verdict: language_gate.SelfVerdict | None) -> str | No
 
     Legacy sync segments only (resolve_file): the disagreement rate below was measured there, and
     sampled batch admission requires vendor audio_lid evidence. A self-parakeet verdict clears the
-    enforced gate's floor (prod shadow 24 h to 11-02 04:55Z: the vendor called 0.07% of them an
+    self gate's confidence floor (prod shadow 24 h to 11-02 04:55Z: the vendor called 0.07% of them an
     unsupported language at >= 0.9). An unsupported top-1 can only move speech to the multilingual
     route. Anything in between keeps the vendor probe.
     """
@@ -353,37 +350,29 @@ def resolve_language(
     before_probe=None,
     before_self_probe=None,
     surface='prerecorded',
-    cohort_key=None,
     confident_skip=False,
     **audio_options,
 ) -> LanguageDecision:
     code = normalized_stt_language(language.strip() if isinstance(language, str) else None)
     if not would_probe(language):
         return LanguageDecision(code, 1.0, 'declared')
-    enforced, verdict = (
-        _self_gate(audio, surface, cohort_key, audio_options)
+    verdict = (
+        _self_gate(audio, surface, audio_options)
         if before_self_probe is None
-        else _self_gate(audio, surface, cohort_key, audio_options, before_probe=before_self_probe)
+        else _self_gate(audio, surface, audio_options, before_probe=before_self_probe)
     )
-    if enforced:
-        language_gate.record_enforced(surface, verdict)
-    skip = _confident_skip_route(verdict) if confident_skip and surface == 'prerecorded' and not enforced else None
+    skip = _confident_skip_route(verdict) if confident_skip and surface == 'prerecorded' else None
     if skip is not None and _confident_skip_audited(audio):
         language_gate.record_confident_skip(surface, 'audit')
         skip = None
-    if enforced and verdict is not None:
-        decision = _self_decision(verdict)
-    elif skip is not None and verdict is not None:
+    if skip is not None and verdict is not None:
         language_gate.record_confident_skip(surface, skip)
         decision = _self_decision(verdict)
     else:
-        # Gate unavailable in an enforced cohort falls back to today's vendor path.
         outcomes: list[str] = []
         decision = detect(audio, before_probe=before_probe, outcome_sink=outcomes, **audio_options)
-        if not enforced:
-            language_gate.record_shadow(surface, verdict, decision)
-        # An enforced cohort already asked the self gate (it was unavailable); never ask it twice.
-        if not enforced and decision.evidence == 'unavailable' and bool(set(outcomes) & VENDOR_OUTAGE_OUTCOMES):
+        language_gate.record_shadow(surface, verdict, decision)
+        if decision.evidence == 'unavailable' and bool(set(outcomes) & VENDOR_OUTAGE_OUTCOMES):
             fallback = _outage_fallback(audio, surface, audio_options, verdict, before_probe=before_self_probe)
             decision = fallback or decision
     record_decision(decision)
@@ -421,16 +410,14 @@ def select_decision(language, decision, selector):
     return selected
 
 
-def resolve_file(language, path, *, selector, before_probe=None, cohort_key=None):
+def resolve_file(language, path, *, selector, before_probe=None):
     """Return the final provider before a sync segment's dispatch/accounting."""
     if not language_guard_enabled() or language_class(language) != 'unknown':
         return selector(language)
     try:
         with wave.open(str(path), 'rb') as source:
             body, _ = probe_wav_from_reader(source)
-        decision = resolve_language(
-            language, body, before_probe=before_probe, cohort_key=cohort_key, confident_skip=True
-        )
+        decision = resolve_language(language, body, before_probe=before_probe, confident_skip=True)
     except Exception:
         decision = LanguageDecision('und', 0.0, 'unavailable')
     return select_decision(language, decision, selector)

@@ -244,7 +244,6 @@ def outage(monkeypatch, outcome='breaker_open'):
     monkeypatch.setattr(
         lid, '_detect', lambda audio, **kwargs: (lid.LanguageDecision('und', 0.0, 'unavailable'), outcome)
     )
-    monkeypatch.setattr(language_gate, 'enforced_for', lambda *args: False)
     monkeypatch.setattr(lid, 'language_gate_shadow_enabled', lambda: False)
 
 
