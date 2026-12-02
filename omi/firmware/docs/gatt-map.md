@@ -246,3 +246,9 @@ The sender resolves the index after successful submission, including across
 16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
 notification failure retries the same payload on the original connection up
 to three times at 100-ms intervals.
+
+### CV1 add-device request (3.0.26)
+
+Write the single byte `01` with response to `19b10017-e8f2-537e-4f6c-d104768a1214` in the settings service on a bonded, encrypted connection. The owner has 60 seconds to start and complete a single tap. The pendant consumes that tap locally and opens a 120-second window for one new bond. A full table refuses the request. A triple tap remains available without a phone. The first normal boot that completes legacy-bond migration also opens a 120-second first-setup window. Subsequent normal boots require physical consent.
+
+See the [owner firmware guide](cv1-owner-firmware.md) for the developer GATT service.

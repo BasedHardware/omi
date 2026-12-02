@@ -29,3 +29,11 @@ plugins {
 }
 
 include ":app"
+
+def mcu = findProject(':mcumgr_flutter')
+if (mcu != null) {
+    def patched = providers.exec {
+        commandLine 'python3', file('../scripts/prepare_mcumgr_attempt.py'), mcu.projectDir.parentFile, 'android'
+    }.standardOutput.asText.get().trim()
+    mcu.projectDir = new File(patched, 'android')
+}

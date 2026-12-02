@@ -29102,6 +29102,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Switch'**
   String get onDeviceModelSwitch;
+
+  /// Pendant pairing guidance. Tap your pendant
+  ///
+  /// In en, this message translates to:
+  /// **'Tap your pendant'**
+  String get tapYourPendant;
+
+  /// Pendant pairing guidance. Tap the button on Omi once. When the light blinks blue, continue here and accept the pairing request on your phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the button on Omi once. When the light blinks blue, continue here and accept the pairing request on your phone.'**
+  String get omiFirstPairingStep;
+
+  /// Pendant pairing guidance. Pair another device
+  ///
+  /// In en, this message translates to:
+  /// **'Pair another device'**
+  String get pairAnotherDevice;
+
+  /// Pendant pairing guidance. Tap Omi once within 60 seconds. Then open Omi on the other device and pair while the light blinks blue.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Omi once within 60 seconds. Then open Omi on the other device and pair while the light blinks blue.'**
+  String get confirmAnotherDevice;
+
+  /// Pendant pairing guidance. Couldn’t start pairing. Check the pendant connection. If four devices are paired, the bond table is full.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t start pairing. Check the pendant connection. If four devices are paired, the bond table is full.'**
+  String get addDeviceRequestFailed;
+
+  /// Pendant pairing guidance. Tap Omi once for first setup, or triple-tap to add another device. When the light blinks blue, connect again.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Omi once for first setup, or triple-tap to add another device. When the light blinks blue, connect again.'**
+  String get omiPairingResetMessage;
+
+  /// Pendant pairing guidance. Your phone and pendant have different pairing keys. Repair the pairing, then tap the pendant and reconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone and pendant have different pairing keys. Repair the pairing, then tap the pendant and reconnect.'**
+  String get omiPairingStaleMessage;
+
+  /// Pendant pairing guidance. Pairing didn’t finish. Connect again and tap Pair when your phone asks.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing didn’t finish. Connect again and tap Pair when your phone asks.'**
+  String get omiPairingCancelledMessage;
+
+  /// Pendant pairing guidance. Tap your pendant to finish the update. When Omi blinks blue, reconnect and accept the pairing request.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap your pendant to finish the update. When Omi blinks blue, reconnect and accept the pairing request.'**
+  String get firmwarePostUpgradePairingGuidance;
+
+  /// Pendant pairing guidance. Repair pairing
+  ///
+  /// In en, this message translates to:
+  /// **'Repair pairing'**
+  String get repairPairing;
+
+  /// Pendant pairing guidance. In Settings → Bluetooth, select Omi and choose Forget This Device. Then tap the pendant and connect again.
+  ///
+  /// In en, this message translates to:
+  /// **'In Settings → Bluetooth, select Omi and choose Forget This Device. Then tap the pendant and connect again.'**
+  String get forgetPendantIos;
+
+  /// Pendant pairing guidance. Open Bluetooth settings, forget Omi, then tap the pendant and connect again.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Bluetooth settings, forget Omi, then tap the pendant and connect again.'**
+  String get forgetPendantAndroid;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

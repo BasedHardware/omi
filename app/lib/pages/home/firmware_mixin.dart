@@ -62,6 +62,8 @@ String firmwareNotInstalledMessage(AppLocalizations l10n, BtDevice? device, Stri
       : l10n.firmwareUpdateNotInstalledMessage(observedVersion);
 }
 
+int _mcuAttemptSerial = 0;
+
 mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   FirmwareUpdateBuildPolicy get firmwareUpdatePolicy => FirmwareUpdateBuildPolicy.current;
 
@@ -217,9 +219,9 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       _fail(FirmwareUpdateFailure.download);
       return;
     }
-    const configuration = mcumgr.FirmwareUpgradeConfiguration(
-      estimatedSwapTime: Duration(seconds: 0),
-      eraseAppSettings: true,
+    final configuration = mcumgr.FirmwareUpgradeConfiguration(
+      estimatedSwapTime: Duration.zero,
+      eraseAppSettings: !isOmiCv1Device(btDevice),
       pipelineDepth: 1,
     );
 
@@ -227,7 +229,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     final mcumgr.FirmwareUpdateManager updateManager;
     final List<mcumgr.Image> images;
     try {
-      updateManager = await managerFactory!.getUpdateManager(btDevice.id);
+      updateManager = await managerFactory!.getUpdateManager('${btDevice.id}#${++_mcuAttemptSerial}');
       _mcuUpdateManager = updateManager;
       // A corrupt download (e.g. a captive-portal page saved as the zip) throws here; it must end in
       // the failed state, not an installing spinner with back blocked.
@@ -381,6 +383,15 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
+  Future<void> reconnectToVerify(BtDevice device) async {
+    if (isVerifying) return;
+    clearFirmwareFailure();
+    final provider = context.read<DeviceProvider>();
+    final verification = _verifyInstallation(device);
+    await provider.scanAndConnectToDevice();
+    await verification;
+  }
+
   Future<void> _verifyInstallation(BtDevice device) async {
     final attempt = _firmwareTelemetry;
     if (attempt == null || !mounted || isVerifying) return;
@@ -448,6 +459,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     required String hardwareRevision,
     required String manufacturerName,
     String? serialNumber,
+    String? deviceId,
     String? bootloaderSha256,
   }) async {
     // Only CV1 reads the server's "nothing newer" answer as an outcome; other devices keep the failed check.
@@ -469,6 +481,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
             hardwareRevision: hardwareRevision,
             manufacturerName: manufacturerName,
             serialNumber: serialNumber,
+            deviceId: deviceId,
             bootloaderSha256: bootloaderSha256,
             noNewerAsUpToDate: noNewerAsUpToDate,
           );
@@ -484,9 +497,10 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
   }
 
   /// Returns false when the check itself failed (no answer).
-  Future<bool> getStableVersion({required String deviceModelNumber, String? bootloaderSha256}) async {
-    final details =
-        await getStableFirmwareVersion(deviceModelNumber: deviceModelNumber, bootloaderSha256: bootloaderSha256);
+  Future<bool> getStableVersion(
+      {required String deviceModelNumber, String? bootloaderSha256, String? serialNumber}) async {
+    final details = await getStableFirmwareVersion(
+        deviceModelNumber: deviceModelNumber, bootloaderSha256: bootloaderSha256, serialNumber: serialNumber);
     latestFirmwareDetails = details ?? {};
     if (details == null) return false;
     if (latestFirmwareDetails['ota_update_steps'] != null) {

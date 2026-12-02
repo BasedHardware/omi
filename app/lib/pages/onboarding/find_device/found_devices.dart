@@ -365,6 +365,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                   child: PairingFailureCard(
                     key: ValueKey(provider.pairingFailureVersion),
                     reason: provider.pairingFailureReason!,
+                    pendantLoss: provider.pairingFailurePendantLoss,
                     onDismiss: provider.dismissPairingFailure,
                     onRetry: widget.onRescan,
                     onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,

@@ -13,6 +13,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "ble_open_mode.h"
 #include "ble_pairing.h"
 #include "ble_perm.h"
 #include "button_gesture.h"
@@ -97,19 +98,21 @@ static int final_button_state[2] = {0, 0};
  * is always readable. */
 static int button_notify(struct bt_conn *conn, const void *data, uint16_t len)
 {
+    ble_dev_button(conn, data, len);
     if (!ble_link_secure(conn)) {
         return -EACCES;
     }
-    return bt_gatt_notify(conn, &button_service.attrs[1], data, len);
+    return bt_gatt_notify(conn, &button_service.attrs[2], data, len);
 }
 
 static inline void notify_press()
 {
     final_button_state[0] = BUTTON_PRESS;
     LOG_INF("Button pressed");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
         button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
@@ -117,9 +120,10 @@ static inline void notify_unpress()
 {
     final_button_state[0] = BUTTON_RELEASE;
     LOG_INF("Button released");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
         button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
@@ -127,9 +131,10 @@ static inline void notify_tap()
 {
     final_button_state[0] = SINGLE_TAP;
     LOG_INF("Button single tap");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
         button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
@@ -281,9 +286,10 @@ static inline void notify_long_tap()
 {
     final_button_state[0] = LONG_TAP; // button press
     LOG_INF("Button long tap");
-    struct bt_conn *conn = get_current_connection();
+    struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
         button_notify(conn, &final_button_state, sizeof(final_button_state));
+        bt_conn_unref(conn);
     }
 }
 
@@ -300,9 +306,9 @@ void check_button_level(struct k_work *work_item)
         switch (r.event) {
         case BUTTON_GESTURE_SINGLE_TAP:
             LOG_INF("single tap detected\n");
-            notify_tap();
-            /* No bond yet: a tap opens the first-setup pairing window. */
-            ble_pairing_single_tap();
+            if (!ble_pairing_single_tap(gesture_state.press_uptime_ms)) {
+                notify_tap();
+            }
             break;
         case BUTTON_GESTURE_DOUBLE_TAP:
             LOG_INF("double tap detected\n");

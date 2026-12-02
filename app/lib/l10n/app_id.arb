@@ -5020,5 +5020,17 @@
     "onDeviceModelLowMemory": "Memori ponsel ini kurang dari 6 GB, jadi ponsel ini menggunakan Whisper base sebagai pengganti model yang lebih besar.",
     "onDeviceModelSwitchTitle": "Ganti model suara?",
     "onDeviceModelSwitchMessage": "Model saat ini akan dihapus dari ponsel ini, lalu {model} ({size}) akan diunduh.",
-    "onDeviceModelSwitch": "Ganti"
+    "onDeviceModelSwitch": "Ganti",
+    "tapYourPendant": "Tap your pendant",
+    "omiFirstPairingStep": "Tap the button on Omi once. When the light blinks blue, continue here and accept the pairing request on your phone.",
+    "pairAnotherDevice": "Pair another device",
+    "confirmAnotherDevice": "Tap Omi once within 60 seconds. Then open Omi on the other device and pair while the light blinks blue.",
+    "addDeviceRequestFailed": "Couldn’t start pairing. Check the pendant connection. If four devices are paired, the bond table is full.",
+    "omiPairingResetMessage": "Tap Omi once for first setup, or triple-tap to add another device. When the light blinks blue, connect again.",
+    "omiPairingStaleMessage": "Your phone and pendant have different pairing keys. Repair the pairing, then tap the pendant and reconnect.",
+    "omiPairingCancelledMessage": "Pairing didn’t finish. Connect again and tap Pair when your phone asks.",
+    "firmwarePostUpgradePairingGuidance": "Tap your pendant to finish the update. When Omi blinks blue, reconnect and accept the pairing request.",
+    "repairPairing": "Repair pairing",
+    "forgetPendantIos": "In Settings → Bluetooth, select Omi and choose Forget This Device. Then tap the pendant and connect again.",
+    "forgetPendantAndroid": "Open Bluetooth settings, forget Omi, then tap the pendant and connect again."
 }

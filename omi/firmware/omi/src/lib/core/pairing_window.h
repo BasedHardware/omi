@@ -121,4 +121,13 @@ static inline bool pairing_window_displaces(pairing_window_t *w, int64_t now_ms,
     return peer_has_bond && pairing_window_is_open(w, now_ms) && w->kind == PAIRING_WINDOW_ADD_DEVICE;
 }
 
+static inline bool pairing_consume_add(int64_t *request, int64_t press, int64_t now)
+{
+    if (*request < 0 || press <= *request)
+        return false;
+    bool valid = now - *request < 60000;
+    *request = -1;
+    return valid;
+}
+
 #endif // PAIRING_WINDOW_H

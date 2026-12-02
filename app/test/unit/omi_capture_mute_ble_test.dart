@@ -107,6 +107,16 @@ OmiDeviceConnection _connection(DeviceTransport transport) {
 }
 
 void main() {
+  test('reads encrypted-link capability on the current link without writing', () async {
+    final transport = _MuteTransport(features: 1 << 12);
+    final connection = _connection(transport);
+    expect(await connection.requiresEncryptedLink(), isTrue);
+    transport.malformedFeatures = true;
+    expect(await connection.requiresEncryptedLink(), isNull);
+    expect(await _connection(_MuteTransport()).requiresEncryptedLink(), isFalse);
+    expect(transport.writes, isEmpty);
+  });
+
   setUp(() => OmiDeviceConnection.captureMuteRetryDelay = Duration.zero);
   test('capture mute owns 19B10015 / feature bit 10, not the device-name slot', () {
     // #13704 allocated 19B10014 / bit 9 for device name first. Mute must not

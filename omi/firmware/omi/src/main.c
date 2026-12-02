@@ -3,6 +3,7 @@
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/shell/shell.h>
 
+#include "lib/core/ble_open_mode.h"
 #include "lib/core/ble_pairing.h"
 #include "lib/core/button.h"
 #include "lib/core/codec.h"
@@ -77,6 +78,14 @@ void set_led_state()
     // If device is off, turn off all LEDs immediately
     if (is_off) {
         led_off();
+        return;
+    }
+
+    if (is_connected && ble_open_mode_enabled()) {
+        set_led_green(false);
+        set_led_blue(blink_toggle);
+        set_led_red(blink_toggle);
+        blink_toggle = !blink_toggle;
         return;
     }
 
@@ -157,7 +166,9 @@ int main(void)
     /* Decide from validated RAM first. Only cold/invalid RAM (or an interrupted
      * DFU commit) needs the isolated bootstate read. Never load app settings in SAFE.
      */
-    safe_mode_restore();
+    if (!safe_mode_sample_charger_hold()) {
+        safe_mode_restore();
+    }
     if (safe_mode_boot()) {
         safe_mode_run();
         return 0;

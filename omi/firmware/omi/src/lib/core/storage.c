@@ -12,6 +12,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 
+#include "ble_pairing.h"
 #include "ble_perm.h"
 #include "custody.h"
 #include "rtc.h"
@@ -268,7 +269,7 @@ static void storage_status_cache_maybe_refresh(bool force)
 
 static bool storage_notify_ready(struct bt_conn *conn)
 {
-    return conn &&
+    return ble_link_secure(conn) &&
            bt_gatt_is_subscribed(conn, &storage_service.attrs[STORAGE_WRITE_NOTIFY_ATTR_IDX], BT_GATT_CCC_NOTIFY);
 }
 

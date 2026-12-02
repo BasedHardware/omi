@@ -35,7 +35,7 @@ void main() {
   test('notifies the pairing-lost callback only for the stable native token', () {
     final bridge = BleBridge.instance;
     var notifications = 0;
-    bridge.pairingLostCallback = () => notifications++;
+    bridge.pairingLostCallback = (_, __) => notifications++;
     addTearDown(() => bridge.pairingLostCallback = null);
 
     bridge.onPeripheralDisconnected('device', 'gatt_status_133');

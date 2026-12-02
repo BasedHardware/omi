@@ -16429,4 +16429,47 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'החלפה';
+
+  @override
+  String get tapYourPendant => 'Tap your pendant';
+
+  @override
+  String get omiFirstPairingStep =>
+      'Tap the button on Omi once. When the light blinks blue, continue here and accept the pairing request on your phone.';
+
+  @override
+  String get pairAnotherDevice => 'Pair another device';
+
+  @override
+  String get confirmAnotherDevice =>
+      'Tap Omi once within 60 seconds. Then open Omi on the other device and pair while the light blinks blue.';
+
+  @override
+  String get addDeviceRequestFailed =>
+      'Couldn’t start pairing. Check the pendant connection. If four devices are paired, the bond table is full.';
+
+  @override
+  String get omiPairingResetMessage =>
+      'Tap Omi once for first setup, or triple-tap to add another device. When the light blinks blue, connect again.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Your phone and pendant have different pairing keys. Repair the pairing, then tap the pendant and reconnect.';
+
+  @override
+  String get omiPairingCancelledMessage => 'Pairing didn’t finish. Connect again and tap Pair when your phone asks.';
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Tap your pendant to finish the update. When Omi blinks blue, reconnect and accept the pairing request.';
+
+  @override
+  String get repairPairing => 'Repair pairing';
+
+  @override
+  String get forgetPendantIos =>
+      'In Settings → Bluetooth, select Omi and choose Forget This Device. Then tap the pendant and connect again.';
+
+  @override
+  String get forgetPendantAndroid => 'Open Bluetooth settings, forget Omi, then tap the pendant and connect again.';
 }

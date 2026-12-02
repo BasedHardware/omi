@@ -236,6 +236,26 @@ void bt_conn_unref(struct bt_conn *conn)
 {
     ARG_UNUSED(conn);
 }
+/* This startup simulation has no Bluetooth host. */
+bool ble_pairing_window_open(void)
+{
+    return false;
+}
+bool ble_pairing_clear_failed(void)
+{
+    return false;
+}
+bool ble_link_secure(struct bt_conn *conn)
+{
+    return conn != NULL;
+}
+bool ble_pairing_single_tap(int64_t press_ms)
+{
+    ARG_UNUSED(press_ms);
+    return false;
+}
+void ble_pairing_add_device(void) {}
+void ble_pairing_reset(void) {}
 bool transport_audio_streaming(struct bt_conn *conn)
 {
     return false;

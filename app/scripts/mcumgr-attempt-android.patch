@@ -1,0 +1,190 @@
+--- a/android/src/main/kotlin/no/nordicsemi/android/mcumgr_flutter/McumgrFlutterPlugin.kt
++++ b/android/src/main/kotlin/no/nordicsemi/android/mcumgr_flutter/McumgrFlutterPlugin.kt
+@@ -132,21 +132,23 @@
+ 	}
+ 
+ 	@Throws(FlutterError::class)
++	/** A manager key is "<address>" or "<address>#<attempt>": each attempt gets its own
++	 * manager, and its events carry the full key. */
+ 	private fun initializeUpdateManager(@NonNull call: MethodCall) {
+-		val address = (call.arguments as? String).guard {
+-			throw WrongArguments("Device address expected")
+-		}
+-		if (managers.containsKey(address)) {
++		val key = (call.arguments as? String).guard {
++			throw WrongArguments("Device address expected")
++		}
++		if (managers.containsKey(key)) {
+ 			throw UpdateManagerExists("Updated manager for provided peripheral already exists")
+ 		}
+-		val device = BluetoothAdapter.getDefaultAdapter().getRemoteDevice(address)
++		val device = BluetoothAdapter.getDefaultAdapter().getRemoteDevice(key.substringBefore('#'))
+ 		val transport = LoggableMcuMgrBleTransport(context, device , logStreamHandler)
+-		val updateManager = UpdateManager(transport,
++		val updateManager = UpdateManager(key, transport,
+ 			updateStateStreamHandler,
+ 			updateProgressStreamHandler,
+ 			logStreamHandler)
+ 
+-		managers[address] = updateManager
++		managers[key] = updateManager
+ 	}
+ 
+ 	@Throws(FlutterError::class)
+@@ -246,14 +248,13 @@
+ 		return updateManager.readAllLogs(clearLogs).encode()
+ 	}
+ 
++	/** Ends the attempt: cancels any upgrade, releases its transport and silences its
++	 * callbacks, so nothing from it reaches a later attempt. */
+ 	private fun kill(@NonNull call: MethodCall) {
+-		val address = (call.arguments as? String).guard {
++		val key = (call.arguments as? String).guard {
+ 			throw WrongArguments("Device Address expected")
+ 		}
+-		if (managers.containsKey(address)) {
+-			managers[address]!!.releaseTransport();
+-		}
+-		managers.remove(address)
++		managers.remove(key)?.close()
+ 	}
+ 
+ 	/** Image Manager */
+--- a/android/src/main/kotlin/no/nordicsemi/android/mcumgr_flutter/UpdateManager.kt
++++ b/android/src/main/kotlin/no/nordicsemi/android/mcumgr_flutter/UpdateManager.kt
+@@ -38,13 +38,16 @@
+ )
+ 
+ class UpdateManager(
++		/** The manager key ("<address>#<attempt>"): every event carries it. */
++		private val key: String,
+ 		transport: McuMgrBleTransport,
+ 		private val updateStateStreamHandler: StreamHandler,
+ 		private val updateProgressStreamHandler: StreamHandler,
+ 		private val logStreamHandler: StreamHandler
+ ): FirmwareUpgradeCallback {
+ 	private val manager: FirmwareUpgradeManager = FirmwareUpgradeManager(transport, this)
+-	private val address: String = transport.bluetoothDevice.address
++	/** Set by close(): a closed attempt reports nothing more. */
++	@Volatile private var closed = false
+ 	private val transport: LoggableMcuMgrBleTransport = transport as LoggableMcuMgrBleTransport
+ 	val imageManager: ImageManager = ImageManager(transport)
+ 
+@@ -130,11 +133,19 @@
+ 		transport.release();
+ 	}
+ 
++	fun close() {
++		if (closed) return
++		closed = true
++		if (manager.isInProgress) manager.cancel()
++		transport.release()
++	}
++
+ 	override fun onUpgradeStarted(controller: FirmwareUpgradeController?) {
+ 		transport.setLoggingEnabled(true)
+ 	}
+ 
+ 	override fun onStateChanged(prevState: FirmwareUpgradeManager.State?, newState: FirmwareUpgradeManager.State?) {
++		if (closed) return
+ 		transport.setLoggingEnabled(newState!!.shouldLog())
+ 		transport.log("State changed: $prevState -> $newState")
+ 
+@@ -143,13 +154,14 @@
+ 			newState = newState!!.toProto(),
+ 		)
+ 		val stateChangesArg = ProtoUpdateStateChangesStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			updateStateChanges = changes,
+ 		)
+ 		updateStateStreamHandler.sink?.success(stateChangesArg.encode())
+ 	}
+ 
+ 	override fun onUpgradeCompleted() {
++		if (closed) return
+ 		transport.setLoggingEnabled(true)
+ 		transport.log("Upgrade completed")
+ 
+@@ -157,31 +169,32 @@
+ 			newState = ProtoUpdateStateChanges.FirmwareUpgradeState.SUCCESS,
+ 		)
+ 		val successStateChanges = ProtoUpdateStateChangesStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			updateStateChanges = changes,
+ 		)
+ 		updateStateStreamHandler.sink?.success(successStateChanges.encode())
+ 
+ 		val stateChangesArg = ProtoUpdateStateChangesStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			done = true,
+ 		)
+ 		updateStateStreamHandler.sink?.success(stateChangesArg.encode())
+ 
+ 		val progressArg = ProtoProgressUpdateStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			done = true,
+ 		)
+ 		updateProgressStreamHandler.sink?.success(progressArg.encode())
+ 
+ 		val logArg = ProtoLogMessageStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			done = true,
+ 		)
+ 		logStreamHandler.sink?.success(logArg.encode())
+ 	}
+ 
+ 	override fun onUpgradeFailed(state: FirmwareUpgradeManager.State?, error: McuMgrException?) {
++		if (closed) return
+ 		transport.setLoggingEnabled(true)
+ 		transport.log("Upgrade failed")
+ 
+@@ -190,7 +203,7 @@
+ 			newState = state.toProto(),
+ 		)
+ 		val stateChangesArg = ProtoUpdateStateChangesStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			updateStateChanges = changes,
+ 			error = ProtoError(
+ 				localizedDescription = error?.message ?: "Unknown error",
+@@ -200,6 +213,7 @@
+ 	}
+ 
+ 	override fun onUpgradeCanceled(state: FirmwareUpgradeManager.State?) {
++		if (closed) return
+ 		transport.setLoggingEnabled(true)
+ 		transport.log("Upgrade canceled")
+ 
+@@ -209,22 +223,23 @@
+ 			canceled = true,
+ 		)
+ 		val stateChangesArg = ProtoUpdateStateChangesStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			updateStateChanges = changes,
+ 		)
+ 		updateStateStreamHandler.sink?.success(stateChangesArg.encode())
+ 	}
+ 
+ 	override fun onUploadProgressChanged(bytesSent: Int, imageSize: Int, timestamp: Long) {
++		if (closed) return
+ 		val progress = ProtoProgressUpdate(
+ 			bytesSent = bytesSent.toLong(),
+ 			imageSize = imageSize.toLong(),
+ 			timestamp = timestamp.toDouble(), // convert to seconds
+ 		)
+ 		val arg = ProtoProgressUpdateStreamArg(
+-			uuid = address,
++			uuid = key,
+ 			progressUpdate = progress,
+ 		)
+ 		updateProgressStreamHandler.sink?.success(arg.encode())
+ 	}
+-}
+\ No newline at end of file
++}

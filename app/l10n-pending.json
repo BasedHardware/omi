@@ -1,0 +1,64 @@
+{
+  "strings": [
+    {
+      "key": "tapYourPendant",
+      "en": "Tap your pendant",
+      "description": "Pendant pairing guidance. Tap your pendant"
+    },
+    {
+      "key": "omiFirstPairingStep",
+      "en": "Tap the button on Omi once. When the light blinks blue, continue here and accept the pairing request on your phone.",
+      "description": "Pendant pairing guidance. Tap the button on Omi once. When the light blinks blue, continue here and accept the pairing request on your phone."
+    },
+    {
+      "key": "pairAnotherDevice",
+      "en": "Pair another device",
+      "description": "Pendant pairing guidance. Pair another device"
+    },
+    {
+      "key": "confirmAnotherDevice",
+      "en": "Tap Omi once within 60 seconds. Then open Omi on the other device and pair while the light blinks blue.",
+      "description": "Pendant pairing guidance. Tap Omi once within 60 seconds. Then open Omi on the other device and pair while the light blinks blue."
+    },
+    {
+      "key": "addDeviceRequestFailed",
+      "en": "Couldn\u2019t start pairing. Check the pendant connection. If four devices are paired, the bond table is full.",
+      "description": "Pendant pairing guidance. Couldn\u2019t start pairing. Check the pendant connection. If four devices are paired, the bond table is full."
+    },
+    {
+      "key": "omiPairingResetMessage",
+      "en": "Tap Omi once for first setup, or triple-tap to add another device. When the light blinks blue, connect again.",
+      "description": "Pendant pairing guidance. Tap Omi once for first setup, or triple-tap to add another device. When the light blinks blue, connect again."
+    },
+    {
+      "key": "omiPairingStaleMessage",
+      "en": "Your phone and pendant have different pairing keys. Repair the pairing, then tap the pendant and reconnect.",
+      "description": "Pendant pairing guidance. Your phone and pendant have different pairing keys. Repair the pairing, then tap the pendant and reconnect."
+    },
+    {
+      "key": "omiPairingCancelledMessage",
+      "en": "Pairing didn\u2019t finish. Connect again and tap Pair when your phone asks.",
+      "description": "Pendant pairing guidance. Pairing didn\u2019t finish. Connect again and tap Pair when your phone asks."
+    },
+    {
+      "key": "firmwarePostUpgradePairingGuidance",
+      "en": "Tap your pendant to finish the update. When Omi blinks blue, reconnect and accept the pairing request.",
+      "description": "Pendant pairing guidance. Tap your pendant to finish the update. When Omi blinks blue, reconnect and accept the pairing request."
+    },
+    {
+      "key": "repairPairing",
+      "en": "Repair pairing",
+      "description": "Pendant pairing guidance. Repair pairing"
+    },
+    {
+      "key": "forgetPendantIos",
+      "en": "In Settings \u2192 Bluetooth, select Omi and choose Forget This Device. Then tap the pendant and connect again.",
+      "description": "Pendant pairing guidance. In Settings \u2192 Bluetooth, select Omi and choose Forget This Device. Then tap the pendant and connect again."
+    },
+    {
+      "key": "forgetPendantAndroid",
+      "en": "Open Bluetooth settings, forget Omi, then tap the pendant and connect again.",
+      "description": "Pendant pairing guidance. Open Bluetooth settings, forget Omi, then tap the pendant and connect again."
+    }
+  ]
+}

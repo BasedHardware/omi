@@ -261,6 +261,19 @@ void main() {
     });
   }
 
+  testWidgets('bonded update guides re-pair after a missed reconnect', (tester) async {
+    await pumpPage(tester, _DeviceProvider(batteryLevel: 80));
+    final dynamic state = tester.state(find.byType(FirmwareUpdate));
+    state.setState(() {
+      state.latestFirmwareDetails = {'version': '3.0.26'};
+      state.updateFailure = FirmwareUpdateFailure.noReconnect;
+    });
+    await tester.pump();
+    expect(find.text(en.firmwarePostUpgradePairingGuidance), findsOneWidget);
+    await capture(tester, '002-mobile-ios-update-pairing.png');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   Future<void> showNotInstalled(WidgetTester tester) async {
     final dynamic state = tester.state(find.byType(FirmwareUpdate));
     state.setState(() {

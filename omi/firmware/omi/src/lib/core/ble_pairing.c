@@ -9,10 +9,8 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 
-#include "pairing_window.h"
-#ifdef CONFIG_OMI_BLE_OPEN_MODE
 #include "ble_open_mode.h"
-#endif
+#include "pairing_window.h"
 
 LOG_MODULE_REGISTER(ble_pairing, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -68,6 +66,8 @@ static bool peer_has_bond(struct bt_conn *conn)
 #define BOND_CLEAR_KEY BOND_CLEAR_SUBTREE "/clear"
 #define BOND_CLEAR_PENDING 1U
 #define BOND_CLEAR_DONE 2U
+#define BOND_RESET_PENDING 3U
+static int64_t add_requested_at = -1;
 
 #define STORED_KEYS_SUBTREE "bt/keys"
 #define STORED_KEY_NAMES 8
@@ -96,11 +96,13 @@ static int marker_visit(const char *key, size_t len, settings_read_cb read_cb, v
 }
 
 /* true only when the marker reads back DONE. */
-static bool marker_done(void)
+static int marker_state(void)
 {
     struct marker_read m = {0};
     int err = settings_load_subtree_direct(BOND_CLEAR_SUBTREE, marker_visit, &m);
-    return err == 0 && m.found && m.err == 0 && m.value == BOND_CLEAR_DONE;
+    if (err || m.err)
+        return err ? err : m.err;
+    return m.found ? (m.value ? m.value : -EBADMSG) : 0;
 }
 
 static int marker_write(uint8_t value)
@@ -178,6 +180,8 @@ static void set_ready(bool ready, bool failed)
 {
     k_spinlock_key_t key = k_spin_lock(&lock);
     pairing_window_set_ready(&window, ready);
+    if (!ready)
+        add_requested_at = -1;
     clear_failed = failed;
     k_spin_unlock(&lock, key);
 }
@@ -185,23 +189,24 @@ static void set_ready(bool ready, bool failed)
 /* PENDING is written before the deletion and DONE only after it is proven.
  * Until DONE reads back, every boot repeats the clear right after the bonds
  * load and before advertising starts, so a key that survived a failed
- * deletion is never usable. Enrollment stays open either way: closing it
- * would lock the owner out of a pendant whose flash misbehaves. The cost of
- * an unproven clear is that a bond made before the retry is removed by it and
- * the owner taps to pair again. */
-static bool run_bond_clear(void)
+ * deletion is never usable. */
+static bool run_bond_clear(uint8_t pending)
 {
     set_ready(false, false);
-    int err = marker_write(BOND_CLEAR_PENDING);
+    int err = marker_write(pending);
     if (err) {
-        LOG_WRN("Bond clear marker write failed (err %d)", err);
+        set_ready(false, true);
+        return false;
     }
-    err = clear_bonds_verified();
+    err = ble_open_mode_disable();
+    if (!err) {
+        err = clear_bonds_verified();
+    }
     if (!err) {
         err = marker_write(BOND_CLEAR_DONE);
     }
-    bool proven = !err && marker_done();
-    set_ready(true, !proven);
+    bool proven = !err && marker_state() == BOND_CLEAR_DONE;
+    set_ready(proven, !proven);
     if (!proven) {
         LOG_ERR("Bond clear not proven (err %d); it is retried at the next boot", err);
     } else {
@@ -266,7 +271,10 @@ bool ble_link_secure(struct bt_conn *conn)
         return false;
     }
 #if defined(CONFIG_OMI_REQUIRE_BLE_ENCRYPTION)
-    return bt_conn_get_security(conn) >= BT_SECURITY_L2;
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    bool ready = window.enrollment_ready;
+    k_spin_unlock(&lock, key);
+    return ready && bt_conn_get_security(conn) >= BT_SECURITY_L2 && peer_has_bond(conn);
 #else
     return true;
 #endif
@@ -278,12 +286,12 @@ bool ble_link_secure(struct bt_conn *conn)
 static void reset_work_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
-#ifdef CONFIG_OMI_BLE_OPEN_MODE
-    ble_open_mode_disable();
-#endif
+    set_ready(false, false);
     /* The old owner's link must not survive the reset. */
     bt_conn_foreach(BT_CONN_TYPE_LE, disconnect_link, NULL);
-    (void) run_bond_clear();
+    if (!run_bond_clear(BOND_RESET_PENDING)) {
+        return;
+    }
     open_window(PAIRING_WINDOW_RESET, PAIRING_WINDOW_NORMAL_MS);
 }
 static K_WORK_DEFINE(reset_work, reset_work_handler);
@@ -293,11 +301,36 @@ void ble_pairing_reset(void)
     k_work_submit(&reset_work);
 }
 
-void ble_pairing_single_tap(void)
+int ble_pairing_request_add(struct bt_conn *conn)
 {
+    if (!ble_link_secure(conn))
+        return -EACCES;
+    if (bonds_in_host() >= CONFIG_BT_MAX_PAIRED)
+        return -ENOSPC;
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    bool ready = window.enrollment_ready;
+    if (ready)
+        add_requested_at = k_uptime_get();
+    k_spin_unlock(&lock, key);
+    return ready ? 0 : -EAGAIN;
+}
+
+bool ble_pairing_single_tap(int64_t press_ms)
+{
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    bool add = pairing_consume_add(&add_requested_at, press_ms, k_uptime_get());
+    k_spin_unlock(&lock, key);
+    if (add) {
+        ble_open_mode_cancel_request();
+        ble_pairing_add_device();
+        return true;
+    }
+    if (ble_open_mode_confirm(press_ms))
+        return true;
     if (bonds_in_host() == 0U) {
         open_window(PAIRING_WINDOW_FIRST_SETUP, PAIRING_WINDOW_NORMAL_MS);
     }
+    return false;
 }
 
 void ble_pairing_add_device(void)
@@ -365,7 +398,10 @@ static struct bt_conn_auth_info_cb auth_info_callbacks = {
 
 static void policy_connected(struct bt_conn *conn, uint8_t err)
 {
-    if (!err && window_displaces(conn)) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    bool ready = window.enrollment_ready;
+    k_spin_unlock(&lock, key);
+    if (!err && (!ready || window_displaces(conn))) {
         LOG_INF("Add-device window: dropping a bonded central to free the slot");
         (void) bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
     }
@@ -402,10 +438,17 @@ int ble_pairing_start(void)
     /* Firmware before this policy did not keep bonds, except 3.0.18, so a
      * stored key may belong to a phone that forgot it long ago. The first
      * boot clears every bond once; a reset that did not finish is retried. */
-    if (marker_done()) {
+    int marker = marker_state();
+    if (marker == BOND_CLEAR_DONE) {
         set_ready(true, false);
     } else {
-        (void) run_bond_clear();
+        if (marker != 0 && marker != BOND_CLEAR_PENDING && marker != BOND_RESET_PENDING)
+            return -EIO;
+        bool migration = marker != BOND_RESET_PENDING;
+        if (!run_bond_clear(migration ? BOND_CLEAR_PENDING : BOND_RESET_PENDING))
+            return -EIO;
+        if (migration)
+            open_window(PAIRING_WINDOW_FIRST_SETUP, PAIRING_WINDOW_NORMAL_MS);
     }
     return 0;
 }

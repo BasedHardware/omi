@@ -31,6 +31,7 @@ typedef struct {
     uint32_t release_time;
     uint32_t last_tap_time;
     bool is_pressed;
+    int64_t press_uptime_ms;
     /* A completed double-tap armed the bond clear and no press has started since. */
     bool unpair_armed;
     int64_t unpair_arm_uptime_ms;
@@ -85,6 +86,7 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
     // Debouncing pressed state
     if (pressed && !s->is_pressed) {
         s->is_pressed = true;
+        s->press_uptime_ms = uptime_ms;
         s->press_start_time = s->current_time;
         /* Expire the arm against uptime before this press can use it, then
          * consume it: no later press may clear the bond. */

@@ -353,6 +353,18 @@ checks:
     triggers: ["scripts/pre-push", "scripts/pre-push-diff-base", "scripts/test-pre-push-diff-base.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "pre-push check selection must use the final PR diff rather than a stale remote feature tip"
+  - id: firmware-ble-link-security
+    command: ["python3", ".github/scripts/check_firmware_ble_permissions.py"]
+    triggers: ["omi/firmware/omi/src/**", "omi/firmware/omi/omi.conf", ".github/scripts/check_firmware_ble_permissions.py"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "Check CV1 attribute permissions and the bonded BLE configuration."
+  - id: firmware-ble-policy-tests
+    command: ["bash", "omi/firmware/omi/tests/run_ble_policy_tests.sh"]
+    triggers: ["omi/firmware/omi/src/**", "omi/firmware/omi/tests/**"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "Exercise physical confirmation, interrupted migration and session-only SAFE settings."
   - id: firmware-safe-mode-host
     command: ["make", "-C", "omi/firmware/tests", "test"]
     triggers: ["omi/firmware/omi/**", "omi/firmware/boards/omi/**", "omi/firmware/tests/**", "omi/firmware/tools/cv1/jig_gestures*", "omi/firmware/tools/cv1/test_jig_gestures.py"]

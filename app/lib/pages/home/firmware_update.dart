@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
+import 'package:version/version.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/home/firmware_mixin.dart';
@@ -85,8 +86,10 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
     if (widget.isRollback) {
       final bootloaderSha256 = await readConnectedBootloaderSha256(device.id);
-      final answered = await _answered(
-          () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
+      final answered = await _answered(() => getStableVersion(
+          deviceModelNumber: device.modelNumber,
+          bootloaderSha256: bootloaderSha256,
+          serialNumber: device.serialNumber));
       if (!answered) return _failCheck();
       final stableVersion = latestFirmwareDetails['version']?.toString();
       final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
@@ -122,6 +125,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
             hardwareRevision: device.hardwareRevision,
             manufacturerName: device.manufacturerName,
             serialNumber: device.serialNumber,
+            deviceId: device.id,
             bootloaderSha256: bootloaderSha256,
           ));
       if (!answered) return _failCheck();
@@ -348,12 +352,22 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   /// A failed update says why, whether the device is safe, and what to do next (onboarding-home #16).
   Widget _buildFailedSection(FirmwareUpdateFailure failure) {
     final batteryWarning = _batteryWarning();
+    final target = DeviceUtils.isValidFirmwareVersion(latestFirmwareDetails['version'])
+        ? Version.parse(latestFirmwareDetails['version'].toString())
+        : null;
+    final before = DeviceUtils.isValidFirmwareVersion(widget.device?.firmwareRevision)
+        ? Version.parse(widget.device!.firmwareRevision)
+        : null;
+    final bonded = Version(3, 0, 26);
+    final needsTap =
+        isOmiCv1Device(widget.device) && before != null && before < bonded && target != null && target >= bonded;
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
       FirmwareUpdateFailure.install => context.l10n.firmwareUpdateFailedMessage,
       FirmwareUpdateFailure.notInstalled =>
         firmwareNotInstalledMessage(context.l10n, widget.device, observedFirmwareVersion ?? ''),
-      FirmwareUpdateFailure.noReconnect => context.l10n.firmwareUpdateUnconfirmedMessage,
+      FirmwareUpdateFailure.noReconnect =>
+        needsTap ? context.l10n.firmwarePostUpgradePairingGuidance : context.l10n.firmwareUpdateUnconfirmedMessage,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -408,12 +422,14 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           label: context.l10n.tryAgain,
           leading: const FaIcon(FontAwesomeIcons.arrowRotateLeft),
           expand: true,
-          onPressed: batteryWarning != null
-              ? null
-              : () {
-                  clearFirmwareFailure();
-                  _startUpdate();
-                },
+          onPressed: needsTap && failure == FirmwareUpdateFailure.noReconnect
+              ? () => reconnectToVerify(widget.device!)
+              : batteryWarning != null
+                  ? null
+                  : () {
+                      clearFirmwareFailure();
+                      _startUpdate();
+                    },
         ),
         const SizedBox(height: OmiSpacing.xs),
         OmiButton.secondary(
@@ -670,7 +686,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
   @override
   Widget build(BuildContext context) {
-    final busy = isDownloading || isInstalling;
+    final busy = isDownloading || isInstalling || isVerifying;
     final failure = updateFailure;
     return PopScope(
       canPop: !busy,

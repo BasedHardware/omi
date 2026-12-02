@@ -2,7 +2,9 @@
 #define BLE_PAIRING_H
 
 #include <stdbool.h>
-#include <zephyr/bluetooth/conn.h>
+#include <stdint.h>
+
+struct bt_conn;
 
 /*
  * Physical consent, not vendor lock.
@@ -16,8 +18,8 @@
  * bonds left by older firmware) is verified: the stored records are counted
  * again after the deletion. Until a removal is proven, a durable marker makes
  * every boot repeat the clear before advertising starts, so a key that
- * survived a failed deletion is never usable. Enrollment stays open, so a
- * misbehaving flash never locks the owner out.
+ * survived a failed deletion is never usable. Charger-hold recovery uses
+ * a session-only bond when the settings partition is unavailable.
  */
 
 /* Normal boot, after settings_load() and before advertising. Registers the
@@ -30,10 +32,12 @@ int ble_pairing_start(void);
  * boot (physical consent). */
 int ble_pairing_start_safe(bool entered_by_hold);
 
+int ble_pairing_request_add(struct bt_conn *conn);
+
 /* Button gestures. */
-void ble_pairing_single_tap(void); /* opens the first-setup window when no bond is stored */
-void ble_pairing_add_device(void); /* triple tap */
-void ble_pairing_reset(void);      /* double tap, then hold: verified clear of every bond */
+bool ble_pairing_single_tap(int64_t press_ms); /* opens the first-setup window when no bond is stored */
+void ble_pairing_add_device(void);             /* triple tap */
+void ble_pairing_reset(void);                  /* double tap, then hold: verified clear of every bond */
 
 /* The link may carry protected data: encrypted (Security Level 2 or above). */
 bool ble_link_secure(struct bt_conn *conn);

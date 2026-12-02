@@ -19,3 +19,12 @@ trap 'rm -rf "$out"' EXIT
 "$out/test_button_gesture"
 "$cc_bin" -std=c11 -Wall -Wextra -Werror -o "$out/test_pairing_window" "$here/test_pairing_window.c"
 "$out/test_pairing_window"
+
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -I"$here/ble_policy_stubs" -o "$out/fallback" "$here/test_settings_fallback.c"
+"$out/fallback"
+
+# Compile the firmware's transaction with an interruptible settings backend.
+awk '/^static bool run_bond_clear\(uint8_t pending\)/{emit=1} emit{print} emit&&/^}/{exit}' "$here/../src/lib/core/ble_pairing.c" > "$out/clear.inc"
+awk '/^int ble_pairing_start\(void\)/{emit=1} emit{print} emit&&/^}/{exit}' "$here/../src/lib/core/ble_pairing.c" >> "$out/clear.inc"
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -I"$out" -o "$out/transaction" "$here/test_consent_transaction.c"
+"$out/transaction"

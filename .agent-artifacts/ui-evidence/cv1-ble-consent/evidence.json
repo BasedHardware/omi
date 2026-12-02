@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-first-enrollment.png",
+      "platform": "mobile-ios",
+      "description": "First enrollment pendant tap",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-update-pairing.png",
+      "platform": "mobile-ios",
+      "description": "Reconnect guidance after a 3.0.26 update",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-pair-another-device.png",
+      "platform": "mobile-ios",
+      "description": "Pair another device in device settings",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-confirm-another-device.png",
+      "platform": "mobile-ios",
+      "description": "Confirm the add-device request with a tap",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-repair-pairing.png",
+      "platform": "mobile-ios",
+      "description": "Repair a stale pairing on iOS",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-forget-this-device.png",
+      "platform": "mobile-ios",
+      "description": "iOS Bluetooth settings fallback",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-android-forget-pendant.png",
+      "platform": "mobile-android",
+      "description": "Android Bluetooth settings fallback",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-android-pairing-guidance.png",
+      "platform": "mobile-android",
+      "description": "Retry a refused enrollment on Android",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
