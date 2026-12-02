@@ -11709,12 +11709,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Select People';
-
-  @override
-  String get cleanUpEllipsis => 'Clean Up…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16270,4 +16264,123 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.';
+
+  @override
+  String get voiceSetupTitle => 'Teach Omi to recognize voices';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total done';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Voice recognition is on';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Voices Omi recognizes: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Your voice';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi knows your voice';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'So Omi never mistakes you for someone else';
+
+  @override
+  String get voiceSetupCloudAudio => 'Cloud audio';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Recordings are saved, so Omi can learn from them';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi learns each voice from saved recordings';
+
+  @override
+  String get voiceSetupRemember => 'Remember voices you name';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi keeps a short sample of each person you name';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi keeps a short sample when you name someone';
+
+  @override
+  String get voiceSetupTurnOn => 'Turn On';
+
+  @override
+  String get voiceSetupTeach => 'Teach Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Turn it on so Omi can recognize $name next time.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Cloud audio is off';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Voice not saved';
+
+  @override
+  String get personVoiceSection => 'Voice';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi recognizes $name\'s voice';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Learning $name\'s voice…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'No voice sample yet';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Label $name in a conversation and Omi will keep a short voice sample.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'About $seconds s more of clear speech from $name will do it.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi also needs a voice sample of $name. Finish voice setup in People first.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi also needs a voice sample of $name. Label them in a conversation.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Couldn\'t delete everyone: $deleted/$total deleted. Try again for the rest.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi is recording a conversation right now. End it and Omi saves it as usual, then listens for your voice.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'End Conversation and Teach';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Couldn\'t end the conversation. Try again.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Name someone in a conversation and Omi will learn their voice';
 }

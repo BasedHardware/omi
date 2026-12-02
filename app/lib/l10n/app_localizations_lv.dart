@@ -11750,12 +11750,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Atlasīt cilvēkus';
-
-  @override
-  String get cleanUpEllipsis => 'Sakopt…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16327,4 +16321,123 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Ierīce nav sarakstā? Ieslēdziet to, turiet tālruņa tuvumā un savienojiet pārī kā jaunu ierīci.';
+
+  @override
+  String get voiceSetupTitle => 'Iemāciet Omi atpazīt balsis';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total pabeigti';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Balss atpazīšana ir ieslēgta';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi atpazīst balsis: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Jūsu balss';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi pazīst jūsu balsi';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Lai Omi nekad nesajauktu jūs ar kādu citu';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio mākonī';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Ieraksti tiek saglabāti, lai Omi varētu no tiem mācīties';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi mācās katru balsi no saglabātajiem ierakstiem';
+
+  @override
+  String get voiceSetupRemember => 'Atcerēties nosaukto cilvēku balsis';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi saglabā īsu katra jūsu nosauktā cilvēka balss paraugu';
+
+  @override
+  String get voiceSetupRememberTodo => 'Kad nosaucat kādu cilvēku, Omi saglabā īsu viņa balss paraugu';
+
+  @override
+  String get voiceSetupTurnOn => 'Ieslēgt';
+
+  @override
+  String get voiceSetupTeach => 'Mācīt Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Ieslēdziet, lai nākamreiz Omi atpazītu $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Audio mākonī ir izslēgts';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi mācās balsis no saglabātajiem ierakstiem. Ieslēdziet audio mākonī, lai Omi varētu atpazīt $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Balss nav saglabāta';
+
+  @override
+  String get personVoiceSection => 'Balss';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi atpazīst $name balsi';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi mācās $name balsi…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Balss parauga vēl nav';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Atzīmējiet $name sarunā, un Omi saglabās īsu viņa balss paraugu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Vajadzēs vēl aptuveni $seconds s skaidras runas no $name.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi ir vajadzīgs arī $name balss paraugs. Vispirms pabeidziet balss iestatīšanu sadaļā “Cilvēki”.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi ir vajadzīgs arī $name balss paraugs. Atzīmējiet šo cilvēku sarunā.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Neizdevās izdzēst visus: izdzēsti $deleted/$total. Mēģiniet vēlreiz, lai izdzēstu pārējos.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi pašlaik ieraksta sarunu. Beidziet to, un Omi to saglabās kā parasti, pēc tam klausīsies jūsu balsi.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Beigt sarunu un mācīt';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Neizdevās beigt sarunu. Mēģiniet vēlreiz.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi';
 }

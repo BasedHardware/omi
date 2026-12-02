@@ -11529,12 +11529,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => '选择人物';
-
-  @override
-  String get cleanUpEllipsis => '清理…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16018,4 +16012,122 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint => '列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。';
+
+  @override
+  String get voiceSetupTitle => '教 Omi 识别声音';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total 已完成';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => '语音识别已开启';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi 能识别的声音：$count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => '你的声音';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi 认识你的声音';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => '这样 Omi 就不会把你误认成别人';
+
+  @override
+  String get voiceSetupCloudAudio => '云端音频';
+
+  @override
+  String get voiceSetupCloudAudioDone => '录音会保存下来，供 Omi 学习';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi 会从已保存的录音中学习每个人的声音';
+
+  @override
+  String get voiceSetupRemember => '记住你提到的人的声音';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi 会为你提到的每个人保存一段简短的声音样本';
+
+  @override
+  String get voiceSetupRememberTodo => '你提到某人时，Omi 会保存一段简短的声音样本';
+
+  @override
+  String get voiceSetupTurnOn => '开启';
+
+  @override
+  String get voiceSetupTeach => '教 Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return '开启此设置，这样 Omi 下次就能识别 $name。';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => '云端音频已关闭';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi 会从已保存的录音中学习声音。开启云端音频，让 Omi 识别 $name。';
+  }
+
+  @override
+  String get voiceNotSaved => '声音未保存';
+
+  @override
+  String get personVoiceSection => '声音';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi 能识别 $name 的声音';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return '正在学习 $name 的声音…';
+  }
+
+  @override
+  String get personVoiceNoSample => '还没有声音样本';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return '在对话中标记 $name，Omi 就会保存一段简短的声音样本。';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return '再有约 $seconds s 的清晰语音，且来自 $name，就够了。';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi 还需要 $name 的声音样本。请先在“人物”中完成声音设置。';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi 还需要 $name 的声音样本。请在对话中标记对方。';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return '无法删除所有人：已删除 $deleted/$total。请重试以删除其余人员。';
+  }
+
+  @override
+  String get voiceProfileEndToTeach => 'Omi 正在录制一段对话。结束对话后，Omi 会照常保存，然后聆听你的声音。';
+
+  @override
+  String get voiceProfileEndAndTeach => '结束对话并教学';
+
+  @override
+  String get voiceProfileCouldNotEnd => '无法结束对话。请重试。';
+
+  @override
+  String get voiceSetupReadyEmpty => '在对话中说出某个人的名字，Omi 就会学习对方的声音';
 }
