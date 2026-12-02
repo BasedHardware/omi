@@ -364,15 +364,13 @@ final class MeetingDetector {
   private func calendarScreenDetection(
     snapshot: CallAudioSnapshot, meetings: [ActiveCalendarMeeting], at timestamp: Date
   ) -> Bool {
-    guard mode == .onlyMeetings, calendarScreenConfirmationEnabled() else {
+    // 14.0-14.3 has no process audio API, so nothing can show the call is live: the rule stays off.
+    guard mode == .onlyMeetings, processInputAPIAvailable, calendarScreenConfirmationEnabled() else {
       calendarCalls = []
       return false
     }
     let audible = MeetingCalendarScreenConfirmation.audioActiveBrowserFamilies(snapshot)
-    // 14.0-14.3 has no process audio API: like the title catalog fallback, the window alone counts.
-    let corroborated = { (families: Set<String>) in
-      !self.processInputAPIAvailable || !families.isDisjoint(with: audible)
-    }
+    let corroborated = { (families: Set<String>) in !families.isDisjoint(with: audible) }
     var matched = false
     for meeting in meetings where MeetingCalendarScreenConfirmation.isInProgress(meeting, at: timestamp) {
       let families = Set(
@@ -389,11 +387,9 @@ final class MeetingDetector {
     if matched { return true }
     guard isMeetingConfirmed else { return false }
     return calendarCalls.contains { call in
-      let onScreen = MeetingCalendarScreenConfirmation.isOnScreen(call.meeting, windows: snapshot.browserWindows)
-      // Without audio evidence a hidden tab proves nothing, so only the visible call sustains.
-      guard processInputAPIAvailable else { return onScreen }
-      return corroborated(call.families)
-        && (onScreen || MeetingCalendarScreenConfirmation.isInProgress(call.meeting, at: timestamp))
+      corroborated(call.families)
+        && (MeetingCalendarScreenConfirmation.isInProgress(call.meeting, at: timestamp)
+          || MeetingCalendarScreenConfirmation.isOnScreen(call.meeting, windows: snapshot.browserWindows))
     }
   }
 

@@ -206,6 +206,20 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
     XCTAssertTrue(detector.isMeetingActive)
   }
 
+  func testRuleIsOffWithoutTheProcessAudioAPI() {
+    let name = "MeetingCalendarScreenConfirmationTests.\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: name) else {
+      preconditionFailure("Could not create isolated meeting test defaults")
+    }
+    addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+    let detector = MeetingDetector(
+      processInputAPIAvailable: false, calendarScreenConfirmationEnabled: { true },
+      now: { [unowned self] in now }, audioLedgerDefaults: defaults, onChange: { _ in },
+      onConfirmedEvidence: { _ in }, onAudioSummaries: { _ in })
+    confirm(detector, [meeting()], screen(["Call abc-defg-hij - Google Chrome"], audio: false))
+    XCTAssertFalse(detector.isMeetingActive, "macOS 14.0-14.3 cannot tell a live call from a lobby")
+  }
+
   func testAlwaysModeIsUnchanged() {
     XCTAssertTrue(MeetingCalendarScreenConfirmation.isEnabled(killSwitchEnabled: false))
     let detector = detector(mode: .always)

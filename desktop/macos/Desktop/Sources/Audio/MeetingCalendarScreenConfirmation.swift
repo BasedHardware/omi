@@ -4,11 +4,12 @@ import Foundation
 ///
 /// An in-progress Google Meet calendar event whose call is visible in an on-screen browser window
 /// is a meeting, even when the call-title catalog and the browser microphone do not fire (a muted
-/// user, or a title shape the catalog misses). On macOS 14.4+ the window's browser must also be
-/// playing or capturing audio, so an unjoined lobby, a "You left the meeting" page or a stale tab
-/// never opens capture. Once confirmed, the call stays detected while that browser keeps its call
-/// audio and the event is in progress or the call is still on screen; when that ends the
-/// detector's ordinary off grace and resume window apply.
+/// user, or a title shape the catalog misses). The window's browser must also be playing or
+/// capturing audio, so an unjoined lobby, a "You left the meeting" page or a stale tab never opens
+/// capture; on macOS 14.0-14.3, which cannot read process audio, the rule is off. Once confirmed,
+/// the call stays detected while that browser keeps its call audio and the event is in progress or
+/// the call is still on screen; when that ends the detector's ordinary off grace and resume window
+/// apply.
 ///
 /// On by default. Arming `meeting_calendar_screen_confirmation_kill` in the Omi flag store
 /// (`/v1/flags`, read through `PostHogManager.isFeatureEnabled`) restores title/microphone-only
