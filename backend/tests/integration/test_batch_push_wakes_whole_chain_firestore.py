@@ -447,10 +447,12 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
             problems.append(f'{kind}: order wait {was:.2f} s in baseline, {now:.2f} s for the cohort')
     assert not problems, '\n'.join(problems)
     # The class exists to prove the skip, not only a median: a median can hide one follower that waited and
-    # one that did not. Every held follower whose head cannot arrive commits without the head wait.
-    followed = report.cell(arms[arm]['rows']['units'], 'held', True, followers=True)
-    assert followed, 'the arm has no held follower'
-    kept = [unit['sid'] for unit in followed if 'gone_head_skip' not in (unit.get('flags') or [])]
+    # one that did not. The follower admitted behind its head commits without the head wait. (Later held
+    # followers are not gated: in the production timings their head's remaining hold can be shorter than its
+    # head wait by the time they are ready, and the skip is then correctly declined.)
+    gated = [unit for unit in report.cell(arms[arm]['rows']['units'], 'held', True, followers=True) if unit['gated']]
+    assert gated, 'the arm has no held follower admitted behind its head'
+    kept = [unit['sid'] for unit in gated if 'gone_head_skip' not in (unit.get('flags') or [])]
     assert not kept, f'{arm}: held followers that kept the head wait: {kept}'
 
 

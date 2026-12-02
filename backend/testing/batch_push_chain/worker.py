@@ -322,7 +322,7 @@ async def main(config: dict) -> None:
             if pause > 0:
                 await asyncio.sleep(pause)
             if unit.get('behind'):
-                waiting.append(asyncio.create_task(wait_then_admit(unit)))
+                waiting.append(asyncio.create_task(wait_then_admit(unit), name=unit['sid']))
             else:
                 await asyncio.to_thread(admit_one, unit, started_wall)
         if waiting:
@@ -330,9 +330,10 @@ async def main(config: dict) -> None:
             for task in waiting:
                 error = None if task.cancelled() else task.exception()
                 if error is not None:
-                    # The plan could not be admitted as written: stop the pump instead of measuring a world
-                    # that is missing a unit (the scenario reports the units that never closed).
-                    progress['load_error'] = f'{type(error).__name__}: {error}'
+                    # The plan could not be admitted as written: the unit never reaches the queue, so the
+                    # run's delivery check reports it; stop the pump rather than time the rest of a world
+                    # that is missing one unit.
+                    logger.error('admission of %s failed: %s: %s', task.get_name(), type(error).__name__, error)
                     halt.set()
         progress['load_done'] = time.time()
 
