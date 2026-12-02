@@ -276,12 +276,13 @@ def test_existing_short_row_notes_survive_user_reprocess(client, auth_headers, m
         assert not stored.get('user_title')
 
 
-def test_transactional_create_exposes_recorded_span_and_preexisting_episode_membership(
+def test_transactional_create_exposes_recorded_span_and_ignores_retired_episode_links(
     client, auth_headers, fake_firestore
 ):
 
     started = datetime(2026, 10, 29, 12, tzinfo=timezone.utc)
     cid = 'recorded-membership-create'
+    # A link left by the retired Episodes engine (SCA-5535) is not adopted.
     fake_firestore.collection('users').document('123').collection('episode_links').document(cid).set(
         {'episode_id': 'recorded-episode'}
     )
@@ -301,7 +302,7 @@ def test_transactional_create_exposes_recorded_span_and_preexisting_episode_memb
     response = client.get(f'/v1/conversations/{cid}', headers=auth_headers)
     assert response.status_code == 200, response.text
     saved = response.json()
-    assert saved['episode_id'] == 'recorded-episode'
+    assert saved.get('episode_id') is None
     assert datetime.fromisoformat(saved['recorded_start'].replace('Z', '+00:00')) == started
     assert datetime.fromisoformat(saved['recorded_end'].replace('Z', '+00:00')) == started.replace(second=2)
     assert saved['arrival_at'] is not None and saved['clock'] is not None

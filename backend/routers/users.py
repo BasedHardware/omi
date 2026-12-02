@@ -35,10 +35,12 @@ from database import (
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
 from database.go_queue_erase import ERASE_LEASE_SECONDS
+from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
 from services.users.data_export_response import DataExportStreamingResponse
+from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
@@ -71,7 +73,7 @@ from database.users import (
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
-from utils import ai_profile_refresh, billing_recovery, screen_vector_entitlements
+from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -184,6 +186,7 @@ from utils.other.daily_recap import delivery_allowed as daily_summary_delivery_a
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
 from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
+from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
 from utils.other.storage import (
     delete_all_conversation_recordings,
@@ -416,10 +419,14 @@ async def run_account_deletion_wipe(
         terminal = task_authentication.retry_count >= max_attempts - 1
         erase_args = (wipe_job_id,) if needs_erase else ()
         with observe_sweep(receipt):
-            ok = await run_deletion_wipe_with_lease(
+            outcome = await run_deletion_wipe_with_lease(
                 uid, task_authentication.retry_count, terminal, lock_token, *erase_args
             )
-        if ok:
+        if outcome == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
+            if receipt is not None:
+                await run_blocking(db_executor, evidence_verification.complete_task, receipt)
+            return JSONResponse(status_code=200, content={'status': outcome})
+        if outcome:
             if receipt is not None:
                 await run_blocking(db_executor, evidence_verification.complete_task, receipt)
             return JSONResponse(status_code=200, content={'status': 'done'})
@@ -781,7 +788,10 @@ def update_person_name(
 
 @router.delete('/v1/users/people/{person_id}', tags=['v1'], status_code=204)
 def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    delete_person(uid, person_id)
+    try:
+        delete_person(uid, person_id)
+    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
+        raise account_gate_busy_http_exception() from error
     delete_user_person_speech_samples(uid, person_id)
 
 
@@ -1325,6 +1335,27 @@ def _byok_unlimited_subscription(
     )
 
 
+def _apply_local_currency_offer(
+    response: UserSubscriptionResponse, uid: str, platform: Optional[str], region: Optional[str]
+) -> None:
+    """A buyer with no paid plan sees price strings in their currency (utils.local_currency)."""
+    if response.subscription.plan != PlanType.basic:
+        return
+    prices = [price for plan in response.available_plans for price in plan.prices]
+    try:
+        offer = local_currency.new_buyer_offer(
+            platform, region, lambda: users_db.get_stripe_customer_id(uid), [price.id for price in prices]
+        )
+    except Exception as e:  # noqa: BLE001 - the strings stay as today
+        logger.warning(f"Local currency price lookup failed: {type(e).__name__}")
+        return
+    if not offer.currency or not offer.amounts or not offer.rows:
+        return
+    for price in prices:
+        interval = offer.rows[price.id]['recurring']['interval']
+        price.price_string = f"{local_currency.display_money(offer.amounts[price.id], offer.currency)}/{interval}"
+
+
 @router.get('/v1/users/me/subscription', tags=['v1'], response_model=UserSubscriptionResponse)
 def get_user_subscription_endpoint(
     request: Request,
@@ -1368,6 +1399,7 @@ def get_user_subscription_endpoint(
         )
         funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
+    _apply_local_currency_offer(response, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
     # Resolve from the real subscription, never the synthetic BYOK response plan.
     try:
         if 'subscription' not in already_read:

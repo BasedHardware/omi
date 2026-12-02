@@ -492,15 +492,39 @@ class StreamSession:
 
         return segments
 
-    async def flush(self) -> List[Dict[str, Any]]:
+    async def flush(self, *, include_short_speech: bool = False) -> List[Dict[str, Any]]:
         if self._streaming_enabled():
             await self._drain_streaming_asr(force=True)
         if not self._pending_audio or self._speech_start_s is None:
             return []
         speech_dur = len(self._pending_audio) / (self._sr * self._bytes_per_sample)
-        if speech_dur < MIN_SPEECH_DURATION_S:
+        if not include_short_speech and speech_dur < MIN_SPEECH_DURATION_S:
             return []
         return await self._transcribe_utterance()
+
+    async def flush_checkpoint(self) -> List[Dict[str, Any]]:
+        # Consume the residual PCM on this side of the cut. Keep the stream clock
+        # and speaker centroids, but give the following utterance a fresh decoder.
+        complete_bytes = len(self._pcm_buf) // self._bytes_per_sample * self._bytes_per_sample
+        if complete_bytes:
+            partial = self._normalize_pcm16(bytes(self._pcm_buf[:complete_bytes]))
+            self._asr_audio_buf.extend(partial)
+            if self._speech_start_s is None and self._run_vad(partial.ljust(self._vad_chunk_bytes, b'\0')):
+                self._speech_start_s = self._stream_offset_s
+            if self._speech_start_s is not None:
+                self._pending_audio.extend(partial)
+            self._stream_offset_s += complete_bytes / (self._sr * self._bytes_per_sample)
+        self._pcm_buf.clear()
+        segments = await self.flush(include_short_speech=True)
+        self._audio_buf.clear()
+        self._asr_audio_buf.clear()
+        self._pending_audio.clear()
+        self._speech_start_s = None
+        self._silence_count = 0
+        self._is_speaking = False
+        self._streaming_decoder = None
+        self._streaming_text = self._last_emitted_text = ''
+        return segments
 
     def cleanup(self) -> None:
         self._pcm_buf.clear()
@@ -595,7 +619,7 @@ class StreamSession:
 
     async def _transcribe_utterance(self, trim_trailing_word: bool = False) -> List[Dict[str, Any]]:
         speech_pcm = bytes(self._pending_audio)
-        speech_start: float = self._speech_start_s or self._stream_offset_s
+        speech_start: float = self._speech_start_s if self._speech_start_s is not None else self._stream_offset_s
 
         if self._streaming_enabled():
             text = self._new_streaming_text_since_last_emit()

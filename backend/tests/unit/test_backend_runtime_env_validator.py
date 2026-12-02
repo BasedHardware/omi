@@ -201,13 +201,6 @@ def render_cloud_run_state(env_config: dict, monkeypatch) -> dict:
 def with_memory_env(payload: str) -> str:
     memory_env = '''\
         {"name": "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSER_CONTEXT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSER_DETAIL_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED", "value": "true"},
-        {"name": "EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED", "value": "false"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
         {"name": "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
@@ -264,7 +257,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT", "value": ""},
         {"name": "BUCKET_BATCH_PIPELINE", "value": ""},
         {"name": "BATCH_PIPELINE_UNIT_SECONDS", "value": "3600"},
-        {"name": "BATCH_PIPELINE_SHARED_LIVE_ENABLED", "value": "false"},
         {"name": "PLAYBACK_ON_DEMAND_ENABLED", "value": "true"},
         {"name": "REPEAT_WORK_LLM_VERSION", "value": "2026-10-16-v1"},
         {"name": "SYNC_RECORD_COVERAGE_WAIT_MEMO", "value": "true"},
@@ -274,12 +266,10 @@ def with_memory_env(payload: str) -> str:
         {"name": "OMI_EXTERNAL_LIST_POLLING_CACHE_PERCENT", "value": "100"},
         {"name": "AUDIO_ARCHIVE_LIVE_ENABLED", "value": "true"},
         {"name": "AUDIO_ARCHIVE_READ_ENABLED", "value": "true"},
-        {"name": "AUDIO_ARCHIVE_STOP_PCM_ENABLED", "value": "false"},
         {"name": "AUDIO_ARCHIVE_SYNC_ENABLED", "value": "false"},
         {"name": "AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED", "value": "false"},
         {"name": "AUDIO_ARCHIVE_COALESCE_ENABLED", "value": "true"},
         {"name": "AUDIO_ARCHIVE_PERCENT", "value": "0"},
-        {"name": "AUDIO_ARCHIVE_STOP_PCM_PERCENT", "value": "0"},
         {"name": "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT", "value": "0"},
         {"name": "AUDIO_ARCHIVE_UID_ALLOWLIST", "value": "vi7SA9ckQCe4ccobWNxlbdcNdC23"},
         {"name": "BUCKET_AUDIO_DERIVED", "value": ""},
@@ -542,7 +532,7 @@ def with_conversations_v3_env(payload: str) -> str:
     for service in ('backend', 'backend-sync', 'backend-integration'):
         payload = re.sub(
             rf'("{service}":\s*\{{.*?"env":\s*\[)',
-            r'\1\n        {"name": "CONVERSATIONS_V3_STAGE", "value": "beta"},'
+            r'\1\n        {"name": "CONVERSATIONS_V3_STAGE", "value": "all"},'
             r'\n        {"name": "CONVERSATIONS_V3_FIRST_APP_BUILD", "value": ""},'
             r'\n        {"name": "CONVERSATIONS_V3_TASKS_QUEUE", "value": "conversations-v3"},'
             r'\n        {"name": "CONVERSATIONS_V3_BACKFILL_QUEUE", "value": "conversations-v3-backfill"},',
@@ -657,7 +647,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
         r'\1\n        {"name": "ACTION_ITEM_REFRESH_PRESERVE_ENABLED", "value": "true"},'
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
-        r'\n        {"name": "HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
@@ -676,7 +665,9 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     payload = re.sub(
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "shadow"},',
+        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},'
+        r'\n        {"name": "NOTES_PACKET_V2_MODE", "value": "off"},'
+        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},',
         payload,
         flags=re.DOTALL,
     )
@@ -3861,6 +3852,8 @@ def read_lever_sources():
 def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources():
     generated = read_lever_manifest.build_manifest()
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
+    assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
+    assert all(surface['effective']['bpp_late_erasure_execute'] == 0 for surface in generated['surfaces'].values())
     notes = '\n'.join(generated['notes'])
     assert 'RESOLVED: prod chart-vs-CR batch_timeliness_leader is 100' in notes
     assert 'UNRESOLVED: README-vs-base triple' in notes

@@ -117,22 +117,18 @@ INFRASTRUCTURE: tuple[str, ...] = (
 # The staging overlay records them as "prod live-service residue"; they are
 # logic, so the local stack takes them.
 LIVE_RESIDUE = ("SUBSCRIPTION_LAUNCH_DATE", "SYNC_DISPATCH_MODE", "ACCOUNT_DELETION_DISPATCH_MODE")
-# Operated on the live services and declared in no tracked file. Production's
-# value is inferred, and each inference is stated here.
-OPERATED_OUTSIDE_GIT = {
-    # Code default is closed, which defers every recording's batch admission. Production
-    # transcribes phone recordings through batch, so it runs open. The repo's own
-    # batch-path stack makes the same assumption (testing/listen_pusher_stack/recording_batch_path.py).
-    "BATCH_PIPELINE_RECORD_PROTOCOL_READY": "true",
-}
 
 BLACKHOLE = "http://127.0.0.1:9"
+# The diarizer's speaker-embedding route. The stack serves it on CPU when the model
+# runtime is installed (dev_harness/voice_embedding.py); otherwise it is unreachable
+# like the other hosted model services.
+VOICE_EMBEDDING_ENV = "HOSTED_SPEAKER_EMBEDDING_API_URL"
 # Hosted GPU and model services with no local counterpart. Staging points the
 # same names at a closed port so the callers take their production fallback.
 HOSTED_WITHOUT_LOCAL_COUNTERPART = (
     "HOSTED_PARAKEET_API_URL",
     "HOSTED_DIARIZATION_API_URL",
-    "HOSTED_SPEAKER_EMBEDDING_API_URL",
+    VOICE_EMBEDDING_ENV,
     "HOSTED_LID_API_URL",
     "HOSTED_VAD_API_URL",
 )
@@ -160,6 +156,8 @@ class Topology:
     llm_gateway_url: str
     redis_host: str
     redis_port: int
+    # Local speaker-embedding service, when this stack runs one; empty leaves the address unreachable.
+    voice_embedding_url: str = ""
 
     def url(self, service: str) -> str:
         # Cloud Run services are HTTPS-only and the code checks it for several
@@ -325,6 +323,8 @@ def _localize(name: str, value: str, topology: Topology) -> str | None:
         return "off"
     if name.endswith("_TOKEN") or name.endswith("_API_KEY"):
         return ""  # telemetry write keys: a harness stack reports nowhere
+    if name == VOICE_EMBEDDING_ENV and value and topology.voice_embedding_url:
+        return topology.voice_embedding_url
     if name in HOSTED_WITHOUT_LOCAL_COUNTERPART:
         return BLACKHOLE if value else ""
     if name == "OMI_LLM_GATEWAY_URL":
@@ -399,9 +399,6 @@ def compose(repo_root: Path, topology: Topology) -> dict[str, dict[str, str]]:
             # resolution only fills what production binds from a secret.
             if name in prod.bound or (not live and (is_infrastructure(name) or name in LIVE_RESIDUE)):
                 env[name] = buckets.get(name, value) if name.startswith("BUCKET_") and value else value
-        if not live:
-            for name, value in OPERATED_OUTSIDE_GIT.items():
-                env.setdefault(name, value)
         out[service] = localized(env, topology)
     # 3. Infrastructure a service binds from a config map or secret that the tracked
     #    files do not resolve for it (listen and pusher are outside the staging
@@ -521,8 +518,6 @@ def logic_differences(repo_root: Path, composed: Mapping[str, Mapping[str, str]]
                 problems.append((service, name, "differs from production"))
         for name in env:
             if is_infrastructure(name) or name in prod or name in LIVE_RESIDUE or name in declared[service].bound:
-                continue
-            if name in OPERATED_OUTSIDE_GIT and prod_snapshot.active_directory() is None:
                 continue
             problems.append((service, name, "not declared by production"))
     return problems

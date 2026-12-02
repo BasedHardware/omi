@@ -41,24 +41,93 @@ enum LivePreviewSelection {
         return LivePreviewChoice(engine: "none", reason: reason, bundledInstalled: bundledInstalled)
     }
 
-    /// The language the app asked for, as a bare code. "multi"/empty use the device language.
-    static func languageCode(_ language: String, deviceLanguage: String?) -> String {
-        if language.isEmpty || language == "multi" { return deviceLanguage ?? "en" }
-        let separators = CharacterSet(charactersIn: "-_")
-        return language.components(separatedBy: separators).first?.lowercased() ?? language
+    private static func normalized(_ identifier: String) -> String {
+        identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-").lowercased()
     }
 
-    /// Picks an installed locale for `code` (preferring the device locale), or
-    /// reports whether it is merely supported (asset missing) or unsupported.
-    /// Never triggers an asset download.
-    static func pickLocale(code: String, installed: [String], supported: [String], device: String) -> (locale: String?, reason: String) {
-        func matching(_ identifiers: [String]) -> [String] {
-            identifiers.filter { languageCode($0, deviceLanguage: nil) == code }.sorted()
-        }
-        let ready = matching(installed)
-        if let chosen = ready.first(where: { $0 == device }) ?? ready.first { return (chosen, "ok") }
-        return (nil, matching(supported).isEmpty ? "locale_unsupported" : "locale_asset_missing")
+    private static func isAutomatic(_ language: String) -> Bool {
+        ["", "auto", "multi"].contains(normalized(language))
     }
+
+    private struct Tag {
+        let value: String
+        let code: String
+        let script: String?
+        let region: String?
+
+        init(_ identifier: String) {
+            value = LivePreviewSelection.normalized(identifier)
+            let parts = value.split(separator: "-").map(String.init)
+            code = parts.first ?? ""
+            let qualifiers = Array(parts.dropFirst().prefix { $0.count > 1 })
+            let explicit = qualifiers.first { $0.count == 4 && $0.allSatisfy(\.isLetter) }
+            region = qualifiers.first { $0.count == 2 || ($0.count == 3 && $0.allSatisfy(\.isNumber)) }
+            if let explicit {
+                script = explicit
+            } else if code == "zh" || code == "yue" {
+                // Apple's inventory often uses regions where the app uses a script.
+                switch region {
+                case "cn", "sg": script = "hans"
+                case "tw", "hk", "mo": script = "hant"
+                default: script = nil
+                }
+            } else {
+                script = nil
+            }
+        }
+
+        func matches(_ other: Tag) -> Bool {
+            code == other.code && (script == nil || script == other.script)
+        }
+    }
+
+    /// Deterministic candidates for the requested language. Exact region wins,
+    /// then the device locale, then the remaining compatible locales.
+    private static func preferredLocales(language: String, available: [String], device: String) -> [String] {
+        let requested = Tag(isAutomatic(language) ? device : language)
+        let deviceTag = Tag(device)
+        func priority(_ locale: String) -> Int {
+            let tag = Tag(locale)
+            if tag.value == requested.value { return 0 }
+            if let region = requested.region, tag.region == region { return 1 }
+            if tag.value == deviceTag.value { return 2 }
+            return 3
+        }
+        return available.filter { requested.matches(Tag($0)) }.sorted {
+            let first = priority($0)
+            let second = priority($1)
+            return first == second ? $0 < $1 : first < second
+        }
+    }
+
+    private static func automaticEnglish(language: String, available: [String]) -> String? {
+        guard isAutomatic(language) else { return nil }
+        return available.first { normalized($0) == "en-us" }
+    }
+
+    /// Used by the legacy engine to try each locale with existing on-device support.
+    static func recognizerLocales(language: String, available: [String], device: String) -> [String] {
+        var candidates = preferredLocales(language: language, available: available, device: device)
+        if let english = automaticEnglish(language: language, available: available), !candidates.contains(english) {
+            candidates.append(english)
+        }
+        return candidates
+    }
+
+    /// Installed assets decide what can start. Setup can still prepare the
+    /// preferred model while an automatic session uses the installed English fallback.
+    static func pickLocale(language: String, installed: [String], supported: [String], device: String)
+        -> (locale: String?, assetLocale: String?, reason: String) {
+        let installedPreference = preferredLocales(language: language, available: installed, device: device).first
+        let assetLocale = installedPreference == nil
+            ? preferredLocales(language: language, available: supported, device: device).first
+            : nil
+        let active = installedPreference ?? automaticEnglish(language: language, available: installed)
+        if let active { return (active, assetLocale, "ok") }
+        return (nil, assetLocale, assetLocale == nil ? "locale_unsupported" : "locale_asset_missing")
+    }
+
 }
 
 /// Segment ids for one preview session: volatile hypotheses share the open

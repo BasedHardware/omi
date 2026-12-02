@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 /// Routing owner for pendant Standard capture. No server capability, model,
@@ -21,12 +24,14 @@ class MobileStandardBatch {
     required this.ownerUid,
     required this.now,
     this.onSpeech,
+    this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
     bool Function()? sealOnOpen,
   })  : custody = custody ?? PendantRingCustody.shared,
         _sealOnOpen = sealOnOpen ?? (() => ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app'));
 
   final MobileBatchBuffer buffer;
+  final bool Function(Wal)? hasCommittedIndexedEndPrefix;
   final PendantRingCustody custody;
   final Future<MobileBatchVad> Function() loadVad;
   final Future<int?> Function() freeDiskBytes;
@@ -38,7 +43,7 @@ class MobileStandardBatch {
   /// Told of every frame the VAD scores as speech, with its capture time and
   /// recording. Feeds the end-of-recording clock, which the chunk seal below
   /// never clears.
-  void Function(String? recordingSessionId, DateTime at)? onSpeech;
+  void Function(String? recordingSessionId, DateTime at, int? windowRevision)? onSpeech;
   MobileBatchVad? _vad;
   bool _serverAllowed = false;
   String? _authorizedUid;
@@ -97,9 +102,21 @@ class MobileStandardBatch {
   /// file being written, so the audio up to the End is published and uploads in the normal order
   /// instead of waiting for two seconds without speech or the 60 s cap. Frames after this open the
   /// next file. Nothing to seal is a no-op.
-  void sealForEnd() {
-    if (_closed || !_bufferReady || buffer.failed) return;
+  ///
+  /// With [endId] (experiment `end_checkpoint`), the sealed file is tagged so its upload names the End
+  /// it closes and the server can finalize that conversation once the file is transcribed.
+  bool sealForEnd({String? endId, String? recordingId}) {
+    if (_closed || !_bufferReady || buffer.failed) return false;
+    final closing = buffer.closingWal(recordingId);
+    final file = closing?.filePath;
+    final tagged = endId != null &&
+        closing != null &&
+        file != null &&
+        hasCommittedEndPrefix(closing, buffer.pendingSeals) &&
+        (hasCommittedIndexedEndPrefix?.call(closing) ?? true) &&
+        EndCheckpointUploads.tag(file, endId);
     buffer.seal();
+    return tagged && !buffer.failed;
   }
 
   /// The client stopped honouring a local-preview grant (a per-session gate
@@ -144,7 +161,7 @@ class MobileStandardBatch {
     }
   }
 
-  bool get eligible =>
+  bool _eligible(bool? sessionBatchOnly) =>
       !_closed &&
       _ready &&
       _serverAllowed &&
@@ -153,23 +170,26 @@ class MobileStandardBatch {
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
       now().difference(_authorizedAt!) < const Duration(minutes: 2) &&
-      // Ordinary Standard batch hands visible audio back to live STT. A
-      // local-preview session never does: the preview is on-device.
-      (_localPreview || !visibility.value.transcriptVisible);
+      // Under one_capture_transport the current connection decides, even with a legacy server grant.
+      (sessionBatchOnly ?? (_localPreview || !visibility.value.transcriptVisible));
 
   /// Called at the actual packet routing boundary, before ordinary safety WAL
   /// and WS delivery. A true return suppresses BOTH for exactly this packet.
+  /// A true [sessionBatchOnly] allows journaling across screen changes. False bypasses the
+  /// journal for live or unconfirmed sessions. Null uses the legacy preview and visibility rule.
   bool route(
     List<int> payload, {
     required BleAudioCodec codec,
     required bool realtimeConsumer,
+    bool? sessionBatchOnly,
     Geolocation? geolocation,
     String? recordingSessionId,
+    int? windowRevision,
     String? deviceId,
     int? packetCounter,
     int? fragmentIndex,
   }) {
-    if (!eligible || realtimeConsumer || !codec.isOpusSupported()) {
+    if (!_eligible(sessionBatchOnly) || realtimeConsumer || !codec.isOpusSupported()) {
       buffer.seal();
       return false;
     }
@@ -208,7 +228,7 @@ class MobileStandardBatch {
           vadAudioSamples += samples;
           if (probability >= 0.35) {
             _lastSpeech = clock;
-            onSpeech?.call(recordingSessionId, clock);
+            onSpeech?.call(recordingSessionId, clock, windowRevision);
           }
           if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
             buffer.seal();

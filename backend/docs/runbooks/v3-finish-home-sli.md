@@ -52,8 +52,8 @@ the cut.
 
 The Home response is validation only. When v3 is active, TestFlight Home uses
 `GET /v1/conversations` and suppresses the compact `/v1/home/feed` reader. A
-`summary` event is logged from the actual Home response, after ownership and
-acknowledged-episode projection, list filtering and redaction, for the same
+`summary` event is logged from the actual Home response, after Home projection,
+list filtering and redaction, for the same
 qualifying cards. When the app happens to fetch Home does not change the score:
 an eligible summary that is fetched late or never fetched is still scored at
 eligibility. The reconcile mapping uses the cut that actually closed the

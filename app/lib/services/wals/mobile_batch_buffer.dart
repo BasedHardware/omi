@@ -22,8 +22,10 @@ class MobileBatchBuffer {
       this.onPublishFailed,
       this.maxBytes = 256 * 1024 * 1024,
       this.maxFiles = 4096,
+      DateTime Function()? now,
       RandomAccessFile Function(File)? openWriter})
-      : _openWriter = openWriter ?? _openAppend;
+      : _now = now ?? DateTime.now,
+        _openWriter = openWriter ?? _openAppend;
 
   static RandomAccessFile _openAppend(File file) => file.openSync(mode: FileMode.append);
 
@@ -53,6 +55,7 @@ class MobileBatchBuffer {
   final void Function(Wal)? onPublishFailed;
   final int maxBytes;
   final int maxFiles;
+  final DateTime Function() _now;
   final RandomAccessFile Function(File) _openWriter;
   RandomAccessFile? _writer;
   Wal? _wal;
@@ -252,6 +255,15 @@ class MobileBatchBuffer {
     });
   }
 
+  final _pendingSeals = <Wal>[];
+
+  Iterable<Wal> get pendingSeals => _pendingSeals;
+
+  Wal? closingWal(String? recordingId) {
+    final candidate = _wal ?? (_pendingSeals.isEmpty ? null : _pendingSeals.last);
+    return candidate?.recordingSessionId == recordingId ? candidate : null;
+  }
+
   void seal() {
     final writer = _writer, wal = _wal, journal = _journal;
     if (writer == null || wal == null || journal == null) return;
@@ -272,6 +284,8 @@ class MobileBatchBuffer {
     _writer = null;
     _wal = null;
     _journal = null;
+    wal.sealedAtMs = _now().millisecondsSinceEpoch;
+    _pendingSeals.add(wal);
     onSealed?.call(wal);
     var published = false;
     _pending = _pending.then((_) async {
@@ -294,6 +308,8 @@ class MobileBatchBuffer {
       // Keep journal + bytes for recovery, and return to the live path.
       failed = true;
       if (!published) onPublishFailed?.call(wal);
+    }).whenComplete(() {
+      _pendingSeals.removeAt(0);
     });
   }
 

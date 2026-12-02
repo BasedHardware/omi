@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 from unittest.mock import patch
 import subprocess
@@ -355,13 +356,24 @@ def test_rendered_key_union_includes_removed_and_added_keys():
     assert ('ADDED', 'added') in {(r['key'], r['effect']) for r in result['env']}
 
 
-@pytest.mark.parametrize('references', [False, True, 'image-only', 'digest'])
+@pytest.mark.parametrize('references', [False, True, 'image-only', 'digest', 'observed'])
 @pytest.mark.parametrize(
-    'fault', [None, 'live-movement', 'wrong-source', 'wrong-image', 'wrong-attempt', 'helm-movement', 'missing-runtime']
+    'fault',
+    [
+        None,
+        'live-movement',
+        'wrong-source',
+        'wrong-image',
+        'wrong-attempt',
+        'helm-movement',
+        'missing-runtime',
+        'foreign-image-reference',
+    ],
 )
 def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(tmp_path, fault, references):
     digest_only = references == 'digest'
-    image_only = references in {'image-only', 'digest'}
+    observed = references == 'observed'
+    image_only = references in {'image-only', 'digest', 'observed'}
     private_file = tmp_path / 'private.yaml'
     private_file.write_text('privateEnv:\n  PRIVATE_TOKEN: "never-publish-this-value"\n')
     event_file = tmp_path / 'event.json'
@@ -433,6 +445,9 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
                 event_file.write_text(json.dumps({'inputs': {**inputs, 'evidence_request_id': 'a' * 32}}))
             else:
                 req['image_only_from'] = primary['image']
+                if observed:
+                    # Ordinary request from a caller that cannot read Helm release state.
+                    del req['reference_helm_revision']
         for row in primary['env']:
             key = row['name']
             row.clear()
@@ -513,8 +528,18 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
     )
     if image_only:
         req['helm_args'] = ['helm', '-n', evidence.NS, 'get', 'manifest', evidence.TARGET, '--revision', '1']
+    if observed:
+        req['helm_args'] = ['helm', '-n', evidence.NS, 'get', 'manifest', evidence.TARGET]
     if fault == 'missing-runtime':
         del req['bindings']['runtime_manifest_sha256']
+    # The digest input is not one of the bound dispatch inputs: it may only repeat the request's image.
+    event = json.loads(event_file.read_text())
+    event['inputs']['image_reference'] = (
+        'gcr.io/based-hardware/backend@sha256:' + '9' * 64
+        if fault == 'foreign-image-reference'
+        else req['image'] if digest_only else ''
+    )
+    event_file.write_text(json.dumps(event))
     values = tmp_path / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml'
     values.parent.mkdir(parents=True)
     values.write_text(
@@ -549,6 +574,12 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
                         assert any(cmd[-3:] == ['--is-ancestor', required, 'b' * 40] for cmd in reader.commands)
                 else:
                     assert result['image_diff']['before'] == req['image_only_from']
+                    # Forward to the admitted digest the apply path patches in, not the tag.
+                    assert result['image_diff']['after'] == req['image']
+                    assert result['inverse'] == [req['image'], req['image_only_from']]
+                    assert result['helm_revision'] == 1
+                    assert ('reference_helm_revision' in result) is not observed
+                    assert result['read_count'] <= 32
             elif references:
                 assert pods.call_count == 2
                 assert result['inverse'] == [
@@ -820,6 +851,231 @@ def test_protected_digest_apply_rechecks_proof_and_patches_only_the_pinned_image
             assert evidence.verify_image_only(reader, env) == {'image': expected, 'ready_pods': 40}
 
 
+@pytest.mark.parametrize(
+    'fault',
+    [
+        None,
+        'proof',
+        'peak',
+        'rollback',
+        'wrong-source',
+        'image-label',
+        'mixed-intent',
+        'stored-forward',
+        'missing-ancestor',
+        'tag-forward',
+        'revision-moved',
+    ],
+)
+def test_ordinary_image_only_apply_binds_observed_revision_and_digests(fault):
+    """SCA-4091: an ordinary image_only_from deploy, no attestation, no caller Helm read."""
+    old = 'gcr.io/based-hardware/backend@sha256:' + '1' * 64
+    image = 'gcr.io/based-hardware/backend@sha256:' + 'e' * 64
+    source, candidate, control = 'a' * 40, 'b' * 40, 'd' * 40
+    initial = deployment()
+    initial['spec']['template']['spec']['containers'][0].update(name='backend-listen', image=old)
+    stored = copy.deepcopy(initial)
+    target = next(iter(indexed(initial)))
+
+    class Fake:
+        def __init__(self):
+            self.live = copy.deepcopy(initial)
+            self.writes = []
+            self.commands = []
+
+        def run(self, args):
+            self.commands.append(args)
+            if args[0] == 'helm':
+                return yaml.safe_dump(stored).encode()
+            if args[:2] == ['kubectl', 'config']:
+                return b'gke_based-hardware_us-central1_prod-omi-gke'
+            if args[0] == 'git':
+                if 'cat-file' in args:
+                    return b'commit'
+                if fault == 'missing-ancestor' and evidence.REQUIRED_LISTEN_ANCESTORS[-1] in args:
+                    raise evidence.Refused('read_failed')
+                return b''
+            if args[0] == 'docker':
+                assert args[4] == image
+                return (('0' * 40) if fault == 'image-label' else source).encode()
+            if args[0] == 'gcloud':
+                assert args[4] == old
+                return old.split('@')[1].encode()
+            assert args[:5] == ['kubectl', '-n', evidence.NS, 'patch', 'deployment']
+            patch_ = json.loads(args[8])
+            before, after = (entry['value'] for entry in patch_[-2:])
+            assert self.live['spec']['template']['spec']['containers'][0]['image'] == before
+            updated = copy.deepcopy(self.live)
+            updated['spec']['template']['spec']['containers'][0]['image'] = after
+            if args[-1] != '--dry-run=server':
+                self.live = updated
+                self.writes.append(after)
+            return json.dumps(updated).encode()
+
+        def reference_objects(self, keys):
+            assert keys == [target]
+            return {target: self.live}
+
+        def obj(self, kind, name, namespace):
+            return self.live
+
+    reader = Fake()
+    revisions = iter([936] * 3 + [937 if fault == 'revision-moved' else 936] * 8)
+    with patch.object(evidence, 'release_revision', side_effect=lambda _reader: next(revisions)), patch.object(
+        evidence, 'serving_pods', return_value={f'listen-{n}': {} for n in range(40)}
+    ), patch.object(evidence.time, 'gmtime') as clock:
+        clock.return_value.tm_hour = 14 if fault == 'peak' else 22
+        # The evidence receipt's proof, produced by the same plan.
+        _, _, _, _, proof = evidence.image_only_plan(reader, 936, old, image)
+        assert set(proof) == evidence.ORDINARY_PROOF and (proof['before'], proof['after']) == (old, image)
+        if fault == 'proof':
+            proof['after_manifest_sha256'] = '0' * 64
+        if fault == 'stored-forward':
+            stored['spec']['template']['spec']['containers'][0]['image'] = image
+        intent = {
+            'revision': 936,
+            'image_diff': proof,
+            'image': image,
+            'source_sha': source,
+            'candidate_sha': candidate,
+            'control_sha': control,
+            'operation': 'rollback' if fault == 'rollback' else 'deploy',
+        }
+        if fault == 'mixed-intent':
+            intent['image_only'] = mixed_baseline()
+        if fault == 'tag-forward':
+            intent['image'] = proof['after'] = 'gcr.io/based-hardware/backend:' + source[:7]
+        env = {
+            'IMAGE_ONLY_PROOF': json.dumps(intent),
+            'GITHUB_REPOSITORY': 'BasedHardware/omi',
+            'GITHUB_EVENT_NAME': 'workflow_dispatch',
+            'GITHUB_REF': 'refs/heads/main',
+            'GITHUB_RUN_ATTEMPT': '1',
+            'GITHUB_SHA': control,
+            'EXPECTED_SHA': 'c' * 40 if fault == 'wrong-source' else source,
+            'BACKEND_LISTEN_SOURCE_SHA': source,
+        }
+        if fault:
+            with pytest.raises(evidence.Refused):
+                evidence.apply_image_only(reader, env)
+            assert not reader.writes
+            return
+        assert evidence.apply_image_only(reader, env) == {'image_diff': proof, 'operation': 'deploy', 'revision': 936}
+        assert reader.writes == [image]
+        assert evidence.verify_image_only(reader, env) == {'image': image, 'ready_pods': 40}
+    git = [args[3:] for args in reader.commands if args[0] == 'git']
+    assert ['merge-base', '--is-ancestor', source, candidate] in git
+    assert ['merge-base', '--is-ancestor', candidate, control] in git
+    for required in evidence.REQUIRED_LISTEN_ANCESTORS:
+        assert ['merge-base', '--is-ancestor', required, source] in git
+
+
+def test_ordinary_image_only_request_needs_no_pinned_revision():
+    request = {
+        'schema': 1,
+        'request_id': 'a' * 32,
+        'created': 100,
+        'expires': 1000,
+        'state': 'requested',
+        'consumer_sha256': 'f' * 64,
+        'candidate_sha': 'b' * 40,
+        'control_sha': 'c' * 40,
+        'target': evidence.TARGET,
+        'namespace': evidence.NS,
+        'bindings': {
+            k: (
+                'b' * 40
+                if k == 'chart_tree'
+                else (
+                    'gke_based-hardware_us-central1_prod-omi-gke'
+                    if k == 'cluster_context'
+                    else '3.1.0' if k.endswith('version') else 'd' * 64
+                )
+            )
+            for k in evidence.BINDING_FIELDS
+        },
+        'dispatch_inputs': dict(evidence.DISPATCH_DEFAULTS, expected_sha='b' * 40, image_tag='b' * 7),
+        'image': 'gcr.io/based-hardware/backend@sha256:' + 'e' * 64,
+        'image_tag': 'b' * 7,
+        'helm_args': list(evidence.OBSERVED_HELM_ARGS),
+        'overlay_updated_at': '',
+        'overlay_state': 'references',
+        'release_actor': 'release-owner',
+        'approvers': ['release-owner'],
+        'image_only_from': 'gcr.io/based-hardware/backend@sha256:' + '1' * 64,
+    }
+    evidence.validate_request(request, 200)
+    assert evidence.observed_revision(request) and not evidence.chart_baseline(request)
+    for change in (
+        {'overlay_state': 'empty', 'overlay_updated_at': '2026-11-15T15:00:00Z'},
+        {'image_only_from': request['image']},
+        {'image_only_from': 'gcr.io/other/backend:abcdef1'},
+    ):
+        with pytest.raises(evidence.Refused):
+            evidence.validate_request({**request, **change}, 200)
+
+
+@pytest.mark.parametrize(
+    'reference,pin',
+    [
+        ('gcr.io/based-hardware/backend:abcdef1', 'abcdef1'),
+        ('gcr.io/based-hardware/backend@sha256:' + 'a' * 64, 'sha256:' + 'a' * 64),
+    ],
+)
+def test_image_reference_argv_equals_the_pin_argv(tmp_path, reference, pin):
+    def argv(*image):
+        out = tmp_path / f'{len(list(tmp_path.iterdir()))}.argv'
+        subprocess.run(
+            [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out), *image],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+        return out.read_text()
+
+    assert argv('--image-reference', reference) == argv('--image-tag', pin)
+    assert evidence.image_pin(reference, 'based-hardware') == pin
+
+
+@pytest.mark.parametrize(
+    'reference',
+    [
+        '',
+        'abcdef1',
+        'sha256:' + 'a' * 64,
+        'gcr.io/other-project/backend@sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/pusher@sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/backend:latest',
+        'gcr.io/based-hardware/backend:sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/backend@abcdef1',
+        'gcr.io/based-hardware/backend@sha256:' + 'a' * 63,
+        'gcr.io/based-hardware/backend@sha256:' + 'a' * 64 + '\n',
+    ],
+)
+def test_image_reference_refuses_anything_but_one_listen_reference(tmp_path, reference):
+    with pytest.raises(evidence.Refused, match='image_invalid'):
+        evidence.image_pin(reference, 'based-hardware')
+    out = tmp_path / 'listen.argv'
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
+        + ['--image-reference', reference],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not out.exists()
+
+
+def test_image_reference_and_image_tag_are_never_combined(tmp_path):
+    out = tmp_path / 'listen.argv'
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
+        + ['--image-tag', 'abcdef1', '--image-reference', 'gcr.io/based-hardware/backend:abcdef1'],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not out.exists()
+
+
 def test_chart_only_argv_keeps_backend_digest():
     digest = 'sha256:' + 'a' * 64
     argv = evidence.helm_args('chart', 'values', digest, 'based-hardware', 'based-hardware', [])
@@ -867,7 +1123,7 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
     git('add', '.')
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'reviewed')
     reviewed = git('rev-parse', 'HEAD:.github/scripts')
-    command = guard['run'].replace('c9cc79160418038884fc99286730784297d61793', reviewed)
+    command = re.sub(r'(?<=reviewed_scripts_tree=)[0-9a-f]{40}', reviewed, guard['run'])
     assert command != guard['run']
 
     def run_guard():
@@ -886,3 +1142,280 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
     git('add', '.')
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'added module')
     assert run_guard() != 0
+
+
+@pytest.mark.parametrize(
+    'replicas,fault',
+    [
+        (1, None),
+        (35, None),
+        (2, 'helm'),
+        (2, 'helm-revision'),
+        (2, 'deployment'),
+        (2, 'replicaset'),
+        (2, 'extra-active'),
+        (2, 'owner'),
+        (2, 'revision'),
+        (2, 'hash'),
+        (2, 'digest'),
+        (2, 'tag-moved'),
+        (2, 'scope'),
+        (2, 'snapshot'),
+        (2, 'annotation'),
+        (2, 'env-order'),
+    ],
+)
+def test_r27_proof_is_read_only_and_checks_full_owner_templates(replicas, fault):
+    old = 'gcr.io/based-hardware/backend:96f0631'
+    inverse = 'gcr.io/based-hardware/backend@sha256:' + '1' * 64
+    rendered = deployment('a-private-sentinel')
+    expected = rendered['spec']
+    expected.pop('replicas')  # Let the HPA choose the opening scope.
+    expected['selector'] = {'matchLabels': {'app': 'listen'}}
+    template = expected['template']
+    template['metadata'] = {'labels': {'app': 'listen'}}
+    primary = template['spec']['containers'][0]
+    primary.update(
+        name='backend-listen',
+        image=old,
+        resources={'requests': {'cpu': 1, 'memory': '1.5Gi'}},
+        readinessProbe={'httpGet': {'path': '/health', 'port': 8080}},
+        ports=[{'containerPort': 8080}],
+    )
+    primary['env'] = [
+        {'name': 'EMPTY', 'value': ''},
+        {'name': 'PRIVATE_TOKEN', 'value': 'a-private-sentinel'},
+        {'name': 'HASH', 'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
+        {
+            'name': 'STT_CAP_DISPATCH_ENFORCEMENT',
+            'valueFrom': {
+                'secretKeyRef': {'name': 'private-secret', 'key': 'STT_CAP_DISPATCH_ENFORCEMENT', 'optional': False}
+            },
+        },
+    ]
+    template['spec']['initContainers'][0]['image'] = 'example.com/init:v1'
+    template['spec']['serviceAccountName'] = 'listen'
+    live = copy.deepcopy(rendered)
+    live['metadata'].update(
+        labels={'app.kubernetes.io/managed-by': 'Helm'},
+        annotations={
+            'meta.helm.sh/release-name': evidence.TARGET,
+            'meta.helm.sh/release-namespace': evidence.NS,
+            'deployment.kubernetes.io/revision': '52',
+        },
+    )
+    live['spec']['replicas'] = replicas
+    live['status'] = {
+        'observedGeneration': 3,
+        **dict.fromkeys(('replicas', 'updatedReplicas', 'readyReplicas', 'availableReplicas'), replicas),
+    }
+    live_template = live['spec']['template']
+    live_template['metadata']['creationTimestamp'] = None
+    pod_spec = live_template['spec']
+    pod_spec.update(
+        serviceAccount='listen',
+        restartPolicy='Always',
+        dnsPolicy='ClusterFirst',
+        securityContext={},
+        terminationGracePeriodSeconds=30,
+        schedulerName='default-scheduler',
+    )
+    live_primary = pod_spec['containers'][0]
+    live_primary.update(
+        imagePullPolicy='IfNotPresent', terminationMessagePath='/dev/termination-log', terminationMessagePolicy='File'
+    )
+    live_primary['resources']['requests'] = {'cpu': '1000m', 'memory': '1536Mi'}
+    live_primary['ports'][0]['protocol'] = 'TCP'
+    live_primary['env'][0].pop('value')
+    live_primary['env'][2]['valueFrom']['fieldRef']['apiVersion'] = 'v1'
+    live_primary['readinessProbe'].update(timeoutSeconds=1, periodSeconds=10, successThreshold=1, failureThreshold=3)
+    live_primary['readinessProbe']['httpGet']['scheme'] = 'HTTP'
+
+    rs_name = evidence.TARGET + '-aa123'
+    rs_template = copy.deepcopy(live_template)
+    rs_template['metadata']['labels']['pod-template-hash'] = 'aa123'
+    rs = {
+        'apiVersion': 'apps/v1',
+        'kind': 'ReplicaSet',
+        'metadata': {
+            'name': rs_name,
+            'namespace': evidence.NS,
+            'uid': 'rs-uid',
+            'generation': 4,
+            'resourceVersion': '12',
+            'labels': {'pod-template-hash': 'aa123'},
+            'annotations': {'deployment.kubernetes.io/revision': '52'},
+            'ownerReferences': [
+                {
+                    'apiVersion': 'apps/v1',
+                    'kind': 'Deployment',
+                    'name': evidence.TARGET,
+                    'uid': 'uid',
+                    'controller': True,
+                }
+            ],
+        },
+        'spec': {
+            'replicas': replicas,
+            'selector': {'matchLabels': {'app': 'listen', 'pod-template-hash': 'aa123'}},
+            'template': rs_template,
+        },
+        'status': {
+            'observedGeneration': 4,
+            **dict.fromkeys(('replicas', 'readyReplicas', 'availableReplicas'), replicas),
+        },
+    }
+    rs_items = [rs]
+    pods, endpoints = [], []
+    for i in range(replicas):
+        name = 'pod-' + str(i)
+        pods.append(
+            {
+                'metadata': {
+                    'name': name,
+                    'namespace': evidence.NS,
+                    'uid': name,
+                    'resourceVersion': '17',
+                    'labels': {'pod-template-hash': 'aa123'},
+                    'ownerReferences': [
+                        {
+                            'kind': 'ReplicaSet',
+                            'name': rs_name,
+                            'uid': 'rs-uid',
+                            'apiVersion': 'apps/v1',
+                            'controller': True,
+                        }
+                    ],
+                },
+                'status': {
+                    'conditions': [{'type': 'Ready', 'status': 'True'}],
+                    'containerStatuses': [{'name': 'backend-listen', 'ready': True, 'imageID': inverse}],
+                },
+            }
+        )
+        endpoints.append(
+            {
+                'conditions': {'ready': True},
+                'targetRef': {'kind': 'Pod', 'namespace': evidence.NS, 'name': name, 'uid': name},
+            }
+        )
+
+    installed = copy.deepcopy(rendered)
+    if fault == 'helm':
+        installed['spec']['template']['spec']['containers'][0]['command'] = ['changed']
+    if fault == 'deployment':
+        live_primary['readinessProbe']['httpGet']['scheme'] = 'HTTPS'
+    if fault == 'replicaset':
+        rs_template['spec']['terminationGracePeriodSeconds'] = 60
+    if fault == 'extra-active':
+        rs_items.append(copy.deepcopy(rs))
+    if fault == 'owner':
+        rs['metadata']['ownerReferences'].append({'controller': True, 'uid': 'another'})
+    if fault == 'revision':
+        rs['metadata']['annotations']['deployment.kubernetes.io/revision'] = '51'
+    if fault == 'hash':
+        rs_template['metadata']['labels']['pod-template-hash'] = 'injected'
+    if fault == 'digest':
+        pods[0]['status']['containerStatuses'][0]['imageID'] = inverse.replace('1', '2')
+    if fault == 'scope':
+        live['spec']['replicas'] += 1
+    if fault == 'annotation':
+        rs_template['metadata']['annotations'] = {'unexpected': 'changed'}
+    if fault == 'env-order':
+        live_primary['env'].reverse()
+
+    request = dict.fromkeys(
+        (
+            'schema',
+            'request_id',
+            'expires',
+            'candidate_sha',
+            'control_sha',
+            'target',
+            'namespace',
+            'bindings',
+            'dispatch_inputs',
+            'image',
+        )
+    )
+    request['image_only'] = {'from': old, 'inverse': inverse, 'baseline': {inverse: replicas}}
+    request['helm_args'] = evidence.baseline_helm_args('<candidate>', old)
+    root = Path('/reviewed')
+    history = ['helm', '-n', evidence.NS, 'history', evidence.TARGET, '--max', '1', '--output', 'json']
+    allowed = {
+        tuple(evidence.baseline_helm_args(root, old)): yaml.safe_dump(rendered).encode(),
+        ('helm', '-n', evidence.NS, 'get', 'manifest', evidence.TARGET, '--revision', '73'): yaml.safe_dump(
+            installed
+        ).encode(),
+        (
+            'kubectl',
+            'get',
+            'Deployment',
+            evidence.TARGET,
+            '--ignore-not-found=true',
+            '-o',
+            'json',
+            '-n',
+            evidence.NS,
+        ): evidence.canonical(live),
+        ('kubectl', '-n', evidence.NS, 'get', 'pods', '--selector', 'app=listen', '-o', 'json'): evidence.canonical(
+            {'items': pods}
+        ),
+        (
+            'kubectl',
+            '-n',
+            evidence.NS,
+            'get',
+            'replicasets',
+            '--selector',
+            'app=listen',
+            '-o',
+            'json',
+        ): evidence.canonical({'items': rs_items}),
+        (
+            'kubectl',
+            '-n',
+            evidence.NS,
+            'get',
+            'endpointslices',
+            '-l',
+            'kubernetes.io/service-name=' + evidence.TARGET,
+            '-o',
+            'json',
+        ): evidence.canonical({'items': [{'endpoints': endpoints}]}),
+        ('gcloud', 'container', 'images', 'describe', old, '--format=value(image_summary.digest)'): inverse.split('@')[
+            1
+        ].encode(),
+    }
+    calls = []
+
+    def run(argv):
+        calls.append(tuple(argv))
+        if argv == history:
+            revision = 74 if fault == 'helm-revision' and calls.count(tuple(argv)) > 1 else 73
+            return evidence.canonical([{'status': 'deployed', 'revision': revision}])
+        assert tuple(argv) in allowed, f'unexpected command: {argv}'
+        if calls.count(tuple(argv)) > 1:
+            if fault == 'snapshot' and argv[:3] == ['kubectl', 'get', 'Deployment']:
+                changed = copy.deepcopy(live)
+                changed['metadata']['resourceVersion'] = '99'
+                return evidence.canonical(changed)
+            if fault == 'tag-moved' and argv[0] == 'gcloud':
+                return b'sha256:' + b'2' * 64
+        return allowed[tuple(argv)]
+
+    env = {'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1'}
+    spec = {'keys': ['STT_CAP_DISPATCH_ENFORCEMENT'], 'secretName': 'private-secret'}
+    reader = evidence.Reader()
+    with patch.object(reader, 'run', side_effect=run):
+        if fault:
+            with pytest.raises(evidence.Refused):
+                evidence.produce_chart_baseline(request, reader, env, root, spec, 100)
+            return
+        receipt = evidence.produce_chart_baseline(request, reader, env, root, spec, 100)
+    assert receipt['helm_revision'] == 73
+    assert receipt['baseline']['image_digest'] == inverse
+    assert receipt['baseline']['deployment_template_matches'] is True
+    assert receipt['baseline']['replica_set_template_matches'] is True
+    for private in (b'a-private-sentinel', b'private-secret', b'readinessProbe', b'96f0631'):
+        assert private not in evidence.canonical(receipt)

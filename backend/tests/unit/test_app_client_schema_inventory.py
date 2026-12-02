@@ -362,6 +362,11 @@ String? syncUploadErrorReason(Response response) {
   if (value is String) return value.length > 200 ? value.substring(0, 200) : value;
   return null;
 }
+bool isRetryableConversationProcessingResponse(Response response) {
+  final decoded = jsonDecode(response.body);
+  final detail = decoded['detail'];
+  return detail is Map && detail['code'] == 'conversation_processing_retryable';
+}
 dynamic decodeOrdinaryResponse(Response response) {
   return jsonDecode(response.body);
 }
@@ -392,6 +397,9 @@ dynamic syncUploadErrorReason(Response response) {
 
     assert [(site.path.name, site.kind, site.context) for site in sites] == [
         ('conversations.dart', 'jsonDecode', 'error_discriminator'),
+        ('conversations.dart', 'field_access', 'error_discriminator'),
+        ('conversations.dart', 'jsonDecode', 'error_discriminator'),
+        ('conversations.dart', 'field_access', 'error_discriminator'),
         ('conversations.dart', 'field_access', 'error_discriminator'),
         ('conversations.dart', 'jsonDecode', 'response_decode'),
         ('other.dart', 'jsonDecode', 'response_decode'),

@@ -25,6 +25,7 @@ import 'package:omi/pages/conversation_detail/widgets/live_summary_section.dart'
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/pages/conversations/widgets/day_summary_link.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -92,6 +93,21 @@ void main() {
       await tester.pump();
     }
 
+    testWidgets('the tile is 36pt, and 44pt with a larger emoji in the experimental design', (tester) async {
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      final done = _conversation(state: ConversationTileState.done);
+      ExperimentalDesign.debugOverride = false;
+      await pumpTile(tester, done);
+      expect(tester.getSize(find.byType(ConversationStateTile)), const Size(36, 36));
+      final before = tester.widget<Text>(find.byKey(const Key('conversation_tile_emoji'))).style!.fontSize;
+      ExperimentalDesign.debugOverride = true;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpTile(tester, done);
+      expect(tester.getSize(find.byType(ConversationStateTile)), const Size(44, 44));
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_tile_emoji'))).style!.fontSize, 24);
+      expect(before, lessThan(24));
+    });
+
     testWidgets('a conversation in progress breathes', (tester) async {
       await pumpTile(tester, _conversation(state: ConversationTileState.live));
       expect(find.byKey(const Key('conversation_tile_live')), findsOneWidget);
@@ -108,12 +124,6 @@ void main() {
       await pumpTile(tester, _conversation(state: ConversationTileState.writing));
       expect(find.byKey(const Key('conversation_tile_writing')), findsOneWidget);
       expect(find.byIcon(Icons.edit_rounded), findsOneWidget);
-    });
-
-    testWidgets('an account not on v3 shows the emoji, whatever an old document says', (tester) async {
-      await pumpTile(tester, _conversation(state: ConversationTileState.writing), v3: _v3(false));
-      expect(find.text('🚀'), findsOneWidget);
-      expect(find.byType(ConversationWritingPen), findsNothing);
     });
 
     testWidgets('failed shows a warning mark, never the emoji', (tester) async {

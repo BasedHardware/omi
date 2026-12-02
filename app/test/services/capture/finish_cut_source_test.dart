@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
-import 'package:omi/gen/phone_mic_pigeon.g.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/services/capture/capture_system_surface.dart';
 import 'package:omi/services/telemetry/client_telemetry_schema.dart';
 import 'package:omi/services/telemetry/finish_home_sli_telemetry.dart';
@@ -70,10 +70,24 @@ void main() {
     final presentation = CaptureSystemSurface(world.controller, sink, now: world.clock.now);
     await presentation.start();
     addTearDown(presentation.close);
-    await world.startLiveCapture();
-    world.emitNativeState(PhoneMicCaptureState.running);
-    world.injectAudioFrames(20, sessionId: world.hostApi.lastStartSessionId!);
+    world.deviceConnection = ScriptedDeviceConnection();
+    await world.controller.streamDeviceRecording(
+      device: BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40),
+    );
     await world.settle();
+    world.controller.segments = [
+      TranscriptSegment(
+        id: 'pendant-segment',
+        text: 'Words the pendant heard',
+        speaker: 'SPEAKER_00',
+        speakerId: 0,
+        isUser: false,
+        personId: null,
+        start: 0,
+        end: 1,
+        translations: const [],
+      ),
+    ];
     final processCallsBefore = world.processCalls;
 
     await sink.action({

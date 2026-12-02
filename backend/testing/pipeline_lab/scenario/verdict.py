@@ -61,11 +61,19 @@ def scenario_verdict(name: str, result: Mapping[str, Any], scenario: Any = None)
     """One ``verdict.json`` scenario row from a ``result.json`` and the scenario it ran (``spec.Scenario``)."""
     checks = []
     rows = list(result.get('checks') or [])
+    # The end-of-run facts ``scenario/run.py`` evaluated against, rebuilt from what it wrote: every key
+    # ``checks.actual_of`` reads, or a passing check shows an empty or ``None`` actual.
     facts = {
         'ops': result.get('ops'),
         'fast_finish': result.get('fast_finish') or {},
         'finish_taps': result.get('finish_taps') or [],
         'paging': result.get('paging'),
+        'queues': result.get('queues') or {},
+        'stt_routes': {
+            row['label']: row['route']
+            for row in (result.get('audio') or {}).get('recordings') or []
+            if isinstance(row, Mapping) and isinstance(row.get('route'), Mapping)
+        },
     }
     if scenario is not None and len(rows) == len(scenario.checks):
         for index, (check, row) in enumerate(zip(scenario.checks, rows)):

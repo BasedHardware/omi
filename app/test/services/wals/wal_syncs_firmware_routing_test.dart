@@ -61,7 +61,7 @@ class _RingSync extends RingStorageSyncImpl {
   Future<List<Wal>> getMissingWals() async => pending.status == WalStatus.miss ? [pending] : [];
 
   @override
-  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress, bool manual = false}) async {
     events.add(independentDiscovery ? 'independent-ring' : 'legacy-ring');
     pending.status = WalStatus.synced;
     return null;

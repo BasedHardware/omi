@@ -774,7 +774,7 @@ rates with fewer than 30 covered days or `inputs_complete=false` are omitted
 rather than publishing an undercount as measured/settled. Annual-history
 caveats stay in `note`.
 
-Ledger SaaS rates filter Anthropic, Replicate, xAI and OpenRouter before cadence
+Ledger SaaS rates filter Anthropic, Replicate, xAI, OpenRouter, Pinecone and PostHog before cadence
 detection, including retained annual history. Those vendors have separate cash
 rows with their own basis flags and never enter `saas_tooling` or all-in through
 that aggregate. The existing sibling `mercury_saas_daily` calculation is unchanged.
@@ -796,72 +796,127 @@ fake zeros (notably Modulate). Every spend transaction also deletes
 contract. Producer source replacement never matches `meter_live`. The only
 cross-writer deletion is this stale-provisional housekeeping. Mercury's 90-day
 refresh is independently scoped; it cannot delete older GCP/vendor rows.
-Modulate cash all-in preference is recomputed against stored modelled rows in
-the transaction, including dates outside the current modelled pull window.
 SKU detail commits in the billing-source transaction. Different source families
 remain independently refreshed; readers must use the main ledger for totals
 and must not assume an atomic snapshot across source families.
 
 The discoverable `unit_cost_daily` total is published after spend and the
-other sibling loads. Gap-fill discovery requires billing spend with the same
-run ID as that total, so a failed ledger load cannot be hidden by an already
-published unit-cost total. On the first deployment, discovery may find no spend
+other sibling loads. Gap-fill discovery requires billing spend from the same
+run as that total, or from a spend-only run (run_id `spend-only_…`, which never writes
+unit cost), so a failed or partial ledger load cannot be hidden by an already published
+unit-cost total. On the first deployment, discovery may find no spend
 table and load the frontier only; use the explicit backfill below for history.
 
-### Basis and taxonomy
+### Basis and taxonomy (2026-11-28.1, SCA-5490)
+
+David's margin rulings of 2026-11-28 (a)–(i) (anx `card:goal-margin`; omi-workspace
+`leads/cost/decisions.md`) define basis **2026-11-28.1**. The flags now mean:
+
+- `in_margin_basis` = **variable cost** (the variable-margin numerator); it implies `in_all_in`.
+- `in_all_in` = all-in cost.
+- neither = **memo**: kept for transparency, never in a margin total (`basis_class = memo`).
 
 The KB `projects/admin-omi-tv-dashboard/margin-basis.json` is authoritative.
 After a ruling: bump its version, run
 `python3 backend/scripts/finops/sync_spend_basis.py /path/to/margin-basis.json`,
 commit the deterministic `spend_basis.json` projection, redeploy, and rerun
-affected dates. Every row carries the projection version. Unit tests check
-internal consistency and taxonomy coverage without requiring the external KB.
+affected dates (`FINOPS_SPEND_BACKFILL_FROM`, below). Every row carries the
+projection version; readers must not mix versions within a day.
 
-| Line | Source / status | All-in | Margin | Class |
+| Line | Source / status | All-in | Variable | Class |
 | --- | --- | --- | --- | --- |
-| `gcp:<service_slug>` | billing_export / billed | yes | yes | fixed (unsplit fallback) |
-| `gcp_vertex_provisioned_throughput` | billing_export / billed | yes | no | excluded |
+| `gcp:{firestore,gcs,cloud_run,compute}:usage` | billing_export / billed | yes | yes | variable |
+| `gcp:<service_slug>` (service minus its usage SKUs) | billing_export / billed | yes | no | fixed |
 | `gcp_vertex_ai`, `gcp_gemini_api` | billing_export / billed | yes | yes | variable |
-| `gcp_dev` | billing_export / billed | no | no | excluded |
+| `gcp_vertex_provisioned_throughput` | billing_export / billed | no | no | memo (a) |
+| `gcp_dev` | billing_export / billed | no | no | memo |
 | `llm_openai` | openai_admin_api / measured | yes | yes | variable |
-| `llm_anthropic_api` | anthropic_admin_api / measured | yes | yes | variable |
-| `stt_soniox` | soniox_usage_api / measured | yes | yes | variable |
-| `stt_deepgram` | deepgram_billing_api / measured | yes | yes | variable |
-| `stt_modulate_modelled` | prometheus / estimate | yes when present | no | variable |
-| `stt_modulate_cash` | mercury / measured | only without modelled | yes | variable |
-| `saas_tooling` | mercury / measured | yes | no | fixed |
-| `saas_anthropic_seats` | mercury / measured | no | no | fixed |
-| `infra_non_gcp` | mercury / measured | yes | yes | fixed |
-| `stripe_fees` | stripe_api / measured | yes | no | variable |
-| `stripe_fees_subscription` | stripe_api / estimate | no | yes | variable |
-| `pinecone` | rate_card / estimate | no | yes | variable |
-| `agent_tooling_claude_code` | mercury / estimate | no | no | excluded |
-| `openrouter`, `xai`, `replicate` | mercury / measured | no | yes | variable |
+| `llm_anthropic_api` | anthropic_admin_api / measured | yes | yes | variable (b) |
+| `openrouter_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
+| `stt_soniox`, `stt_deepgram` | usage/billing API / measured | yes | yes | variable |
+| `stt_modulate_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
+| `stripe_fees_subscription` | stripe_api / measured | yes | yes | variable (g) |
+| `pinecone` | mercury / estimate (invoice ÷ days) | yes | yes | variable (i) |
+| `saas_product_runtime`, `saas_engineering_tooling`, `saas_unknown`, `saas_posthog` | mercury / run rate × class share (PostHog bank rate) | yes | no | fixed |
+| `infra_non_gcp` | mercury / measured run rate | yes | no | fixed |
+| `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, transferred from engineering tooling | no | no | memo |
+| `saas_company_overhead`, `saas_one_time` | mercury / run rate × class share; listed one-time charges | no | no | memo (ruling 18) |
+| `stripe_fees_other` | stripe_api / measured | no | no | memo (g) |
+| `saas_anthropic_seats`, `xai`, `replicate` | mercury / measured cash | no | no | memo (b, c) |
+| `stt_modulate_modelled` | prometheus / estimate | no | no | crosscheck (f): never a cost |
 
-GCP totals use the **full** service/SKU extract and `net` (cost + credits),
-not the truncated resource extract. Non-`based-hardware` projects follow the
-existing job's dev classification. Service totals mix fixed and variable SKUs;
-the projection explicitly selects the KB's fixed unsplit fallback for ordinary
-GCP services. This preserves billed totals but does not claim the finer
-GPU-utilization/Cloud Run/Firestore variable split. SKU detail is preserved.
-The reservation match is service `Vertex AI` and SKU prefix
-`Vertex AI: Provisioned Throughput`; the remainder and Gemini API stay variable.
+**SaaS classes (ruling 18, R4).** The Mercury SaaS run rate (`saas_tooling`, no longer a
+ledger line; PostHog filtered out before cadence detection) is split as the margin
+producer's `method.saas_split`: PostHog added once at its bank run rate (trailing 30
+posted days / 30.4375), the listed one-time charges (memo; a list above the run rate
+makes that day's split unavailable), and the recurring remainder by
+the dated class shares projected from the KB `all_in.saas_class_shares` (product
+runtime, engineering tooling and unknown in all-in; company overhead memo).
 
-Current Mercury classification includes Anthropic in SaaS. Preserve that
-aggregate for parity; `saas_anthropic_seats` is a cash-detail row excluded from
-both flags, not a second all-in charge. Do not blindly sum all ledger rows:
-measured fees and subscription estimates, cash and modelled Modulate, and
-excluded detail intentionally coexist. Sum the membership flags instead.
+Retired in 2026-11-28.1: `saas_tooling` (now its class lines), `agent_tooling_claude_code` (the $80 cap), `stripe_fees`
+(all fees), the rate × MRR `stripe_fees_subscription` estimate, payment-day
+`openrouter` / `stt_modulate_cash` cash, and the `rate_card` Pinecone row. Each
+run owns its sources' windows (including `rate_card` and `stripe_api`), so the
+retired rows are replaced by nothing on rerun.
 
-Stripe subscription estimate requires all seven fee/volume days and a Stripe
-MRR snapshot: `sum(fee)/sum(volume) * sum(mapped MRR)/30.44`. Its note records
-that the snapshot is not historical MRR. Pinecone and the agent-tooling cap
-come from the projected basis. No availability fallback invents vendor dollars.
+**GCP usage split.** `pull_gcp.py` writes `gcp_day_margin_class.json` with
+`MARGIN_CLASS_SQL`: Firestore read/write/delete ops, GCS Class A/B ops, Cloud Run
+`backend`/`backend-integration`/`backend-sync`, and CPU/RAM SKUs of the audio GKE
+node pools (`batch-pipeline|parakeet|nllb|engine-|diarizer|vad-|backend-listen|pusher`)
+are variable; GPU SKUs stay fixed (the busy share is not in billing). Its prod
+total must match the service/SKU extract within $0.05 per day or assembly fails.
+
+**Prepaid vendors (f).** OpenRouter and Modulate have no usage feed, so they use the
+trailing 30-day Mercury cash ÷ 30, never the payment day's cash. Soniox and
+Deepgram keep their usage APIs.
+
+**Pinecone (i).** Pinecone bills usage in arrears early the next month. A day is
+priced at the covering invoice (Pinecone cash in the following calendar month) ÷
+the days of its month; until that invoice posts, the latest earlier invoice ÷ the
+days of the month it covered (labelled interim in `note`). Pinecone is filtered
+out of the SaaS run rate so it is never counted twice. Real usage × contract rate
+replaces this when a usage feed exists.
+
+**Stripe (g).** `pull_stripe.py` classifies each balance transaction: fees on
+charges that paid an invoice (Stripe Billing collects every subscription period
+through one) plus Stripe Billing fees are `subscription_fee_usd`; everything
+else is the non-software memo. Standalone fee rows (`stripe_fee`, `stripe_fx_fee`,
+`tax_fee`, with `fee` 0) count by their balance debit. The fee leg pins `Stripe-Version:
+2024-10-28.acacia` so `invoice.charge` keeps its meaning. It tries paid-invoice
+charge ids (Billing read), then expanded source charges (Charges read); with
+neither permission the artifact has `split=unavailable` and both Stripe ledger
+lines are absent (unavailable), never estimated.
+
+**margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
+(`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, all-in and
+memo totals of the newest run per source (NULL for a day mixing basis versions),
+`complete` (billing export, OpenAI, the SaaS class lines and the Stripe subscription line
+present), `current_basis`, MRR from `plan_revenue_daily` and revenue =
+MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, and 7-day means and
+margins (NULL unless all 7 days are complete and current). The TV wall, the KB
+daily series and the hourly meter read this view or the rows under it.
+
 A successful Anthropic report, including an empty zero report, writes measured
 zero days. A failed required pull aborts before load, leaving no new run rows.
 OpenAI 429 retries once per page, honoring numeric or HTTP-date `Retry-After`
 (default 20 seconds), then fails normally. Optional-pull `WARNING:` lines reach
 Cloud Logging through both subprocess layers.
+
+### Spend-only backfill (SCA-5490)
+
+`FINOPS_SPEND_BACKFILL_FROM=YYYY-MM-DD` on one job execution runs
+`run_unit_cost.py --spend-only --backfill-from <date> --date <frontier> --load`
+once for the whole window (at most 60 days: the fixed 90-day Mercury and Stripe
+windows ending at the frontier must cover 30 posted days before the first date; one
+`spend-backfill` lease, released even on timeout). It pulls only gcp (service/SKU and
+the usage split; no allocation scans), prom/modulate, providers (OpenAI, Anthropic,
+Soniox, Deepgram), mercury and stripe — never `stt` (pull_hourly_usage.py, a Firestore
+collection-group scan) — assembles the spend
+ledger, and loads only Mercury, Stripe fee, Modulate modelled, `spend_daily`,
+`spend_daily_gcp_sku` and the `margin_daily` view. It never pulls the users
+snapshot, the gateway ledger, Firestore or PostHog, and never writes
+`unit_cost_*` or `plan_revenue_daily` (a backfill must not restate historical MRR
+with today's book). Remove the override after the run.
 
 ### Deploy-owner checklist (not executed by this PR)
 
@@ -896,39 +951,10 @@ Cloud Logging through both subprocess layers.
 4. Remove `FINOPS_BACKFILL_FROM` / `FINOPS_DATE` and restore any temporary timeout
    before resuming the unchanged daily scheduler. Check all dates are present,
    partition/cluster schema, optional skips, and reconciliation output.
-5. Run the **read-only** parity gate as ro-prod (no user rows):
-
-   ```bash
-   source ~/.local/bin/gcp-agent-env.sh ro-prod
-   export CLOUDSDK_CORE_ACCOUNT=read-only-bot-account@based-hardware.iam.gserviceaccount.com
-   python3 backend/scripts/finops/verify_spend_parity.py
-   python3 backend/scripts/finops/verify_spend_parity.py --print-query
-   bq show --format=prettyjson based-hardware:omi_finops.spend_daily
-   ```
-
-The checker SELECT groups only the ledger's 2026-11-04 aggregate rows. It
-asserts duplicate keys and unsettled rows are absent, component totals agree
-to $1, and `stt_modulate_modelled` has **no row**. Expected figures are in
-`verify_spend_parity.EXPECTED`: GCP ex-Vertex 1680.85; Vertex/Gemini 328.68;
-OpenAI 295.68; Soniox 8.25; Modulate cash 200; SaaS 750.50; fees 281.84;
-infra 3.41. These sum to **3549.21**, not the plan's screenshot-derived 3543;
-the all-in gate uses the explicit component sum +/- $2. A nonzero actual
-Anthropic cost_report can legitimately fail this fixed historical total and
-must be reconciled against the real pull, never changed to zero to pass.
-
-Offline replay, with no credentials:
-
-```bash
-python3 backend/scripts/finops/assemble_spend_daily.py \
-  backend/tests/unit/fixtures/finops/spend_2026_11_04 /path/on/scratch/spend-replay \
-  2026-11-04 2026-11-04 --settled-through 2026-11-04
-python3 backend/scripts/finops/verify_spend_parity.py \
-  --fixture /path/on/scratch/spend-replay/spend_daily.json
-```
-
-The fixture README distinguishes reported aggregates from synthetic daily
-coverage/rate inputs. This is offline arithmetic parity, not production
-backfill acceptance. No meter or Omi TV reader ships in PR1.
+5. The 2026-11-04 parity gate (`verify_spend_parity.py`) checked basis
+   2026-11-06.1 and is retired with basis 2026-11-28.1 (SCA-5490). The
+   readback is now `omi_finops.margin_daily` against each surface (TV chart and
+   tile, KB daily series, meter) for one settled day, within $1/day.
 
 Rollback: redeploy the previous job image (or revert the producer integration
 and matching gap-fill discovery join). Existing readers and sibling-table

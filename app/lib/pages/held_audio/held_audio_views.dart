@@ -14,7 +14,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// Same eligibility as the on-device overflow offer: this phone can run the engine.
 bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
-  if (!controller.isActive || !controller.model.engineResolved || controller.model.detectionFailed) return false;
+  if (!controller.storefrontActive || !controller.model.engineResolved || controller.model.detectionFailed) {
+    return false;
+  }
   return controller.model.status.isSupported;
 }
 
@@ -40,6 +42,14 @@ int? heldRecordingUpgradeLimitMinutes(ServerConversation conversation, UsageProv
 List<HeldAudioRecording> lockedHeldRecordings(HeldAudioSummary? held, ProcessingBacklog? backlog) {
   if (held == null || held.seconds <= 0 || backlog?.isProcessing == true) return const [];
   return held.recordings;
+}
+
+/// Waiting recordings the server counted but did not list, under the same gate as
+/// [lockedHeldRecordings]: a running release shows none of them either.
+int lockedHeldMore(HeldAudioSummary? held, ProcessingBacklog? backlog) {
+  if (held == null || held.seconds <= 0 || backlog?.isProcessing == true) return 0;
+  final more = held.count - held.recordings.length;
+  return more > 0 ? more : 0;
 }
 
 class HeldRecordingLockedRow extends StatelessWidget {

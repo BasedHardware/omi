@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import hashlib
+from fractions import Fraction
 import json
 import os
 from pathlib import Path
@@ -117,6 +118,14 @@ def helm_args(chart, values, image, project, runtime_project, overrides, environ
     return ['helm', '-n', namespace, 'upgrade', '--install', target, str(chart), '-f', str(values),
             '--set', f'image.repository=gcr.io/{project}/backend', '--set', f'gcpProjectId={project}',
             '--set', f'runtimeGcpProjectId={runtime_project}', '--set-string', pin, *overrides]
+
+
+def image_pin(reference, project):
+    """The tag or digest of one full Listen reference in the deploy's own repository."""
+    match = re.fullmatch(r'gcr\.io/([a-z][a-z0-9-]+)/backend(?::([0-9a-f]{7,40})|@(sha256:[0-9a-f]{64}))',
+                         reference or '')
+    require(match is not None and match.group(1) == project, 'image_invalid')
+    return match.group(2) or match.group(3)
 
 
 class Reader:
@@ -393,7 +402,7 @@ def image_only_patch(live, old_image, new_image):
     ]
 
 
-def image_only_plan(reader, revision, old_image, new_image, *, attestation=None, rollback=False):
+def image_only_plan(reader, revision, old_image, new_image, *, attestation=None, rollback=False, forward_only=False):
     require(release_revision(reader) == revision, 'reference_revision_mismatch')
     previous = reader.run(['helm', '-n', NS, 'get', 'manifest', TARGET, '--revision', str(revision)]).decode()
     installed = documents(previous)
@@ -416,7 +425,7 @@ def image_only_plan(reader, revision, old_image, new_image, *, attestation=None,
         rendered, desired, _ = image_only_manifest(previous, old_image, new_image)
     else:
         # A rollback restores the stored image; Helm history did not move.
-        require(installed_image == new_image, 'image_only_predecessor')
+        require(not forward_only and installed_image == new_image, 'image_only_predecessor')
         rolled, _, _ = image_only_manifest(previous, new_image, old_image)
         previous, rendered, desired = rolled, previous, installed
     live = reader.reference_objects(sorted(desired))
@@ -500,15 +509,54 @@ def admit_image_only_digest(reader, image, attestation, control_sha, root, *, ro
             'image_only_inverse_missing')
 
 
+ATTESTED_INTENT = {'revision', 'image_diff', 'image', 'image_only', 'control_sha', 'operation'}
+# An ordinary image_only_from deploy: the verified receipt's from->to digest proof,
+# its observed Helm revision, and the candidate, image source and control commits.
+ORDINARY_INTENT = {'revision', 'image_diff', 'image', 'source_sha', 'candidate_sha', 'control_sha', 'operation'}
+ORDINARY_PROOF = {'path', 'before', 'after', 'before_manifest_sha256', 'after_manifest_sha256'}
+
+
 def image_only_intent(environ):
     intent = json_read(environ['IMAGE_ONLY_PROOF'].encode())
-    require(set(intent) == {'revision', 'image_diff', 'image', 'image_only', 'control_sha', 'operation'}
+    require(isinstance(intent, dict) and set(intent) in (ATTESTED_INTENT, ORDINARY_INTENT)
             and type(intent['revision']) is int and intent['revision'] > 0
             and intent['control_sha'] == environ['GITHUB_SHA']
             and intent['operation'] in {'deploy', 'rollback'}, 'image_only_proof')
+    if 'image_only' not in intent:
+        proof, image = intent['image_diff'], intent['image']
+        require(intent['operation'] == 'deploy' and isinstance(proof, dict) and set(proof) == ORDINARY_PROOF
+                and proof['path'] == IMAGE_PATH and isinstance(image, str) and BACKEND_IMAGE_DIGEST.fullmatch(image)
+                and proof['after'] == image and isinstance(proof['before'], str) and proof['before'] != image
+                and (BACKEND_IMAGE_TAG.fullmatch(proof['before']) or BACKEND_IMAGE_DIGEST.fullmatch(proof['before']))
+                and all(isinstance(proof[key], str) and HASH.fullmatch(proof[key])
+                        for key in ('before_manifest_sha256', 'after_manifest_sha256')), 'image_only_proof')
+        require(all(isinstance(intent[key], str) and SHA.fullmatch(intent[key]) and intent[key] != '0' * 40
+                    for key in ('source_sha', 'candidate_sha'))
+                and intent['source_sha'] == environ['EXPECTED_SHA'], 'image_only_source')
+        return intent
     validate_image_only(intent['image_only'], intent['image'])
     require(intent['image_only']['source_sha'] == environ['EXPECTED_SHA'], 'image_only_source')
     return intent
+
+
+def admit_ordinary_digest(reader, intent, root):
+    """The forward digest is built from the image source, which the reviewed control contains."""
+    source, candidate, control = (intent[key] for key in ('source_sha', 'candidate_sha', 'control_sha'))
+    git = ['git', '-C', str(root)]
+    require(reader.run([*git, 'cat-file', '-t', source]).strip() == b'commit', 'image_only_source')
+    reader.run([*git, 'merge-base', '--is-ancestor', source, candidate])
+    reader.run([*git, 'merge-base', '--is-ancestor', candidate, control])
+    for revision in REQUIRED_LISTEN_ANCESTORS:
+        reader.run([*git, 'merge-base', '--is-ancestor', revision, source])
+    observed = reader.run(['docker', 'buildx', 'imagetools', 'inspect', intent['image'],
+                           '--format', '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}'])
+    require(observed.decode().strip() == source, 'image_only_image_source')
+    # The inverse stays pullable: the predecessor reference still names a registry digest.
+    before = intent['image_diff']['before']
+    digest = reader.run(['gcloud', 'container', 'images', 'describe', before,
+                         '--format=value(image_summary.digest)']).decode().strip()
+    require(re.fullmatch(r'sha256:[0-9a-f]{64}', digest)
+            and (BACKEND_IMAGE_TAG.fullmatch(before) or before.endswith('@' + digest)), 'image_only_inverse_missing')
 
 
 def apply_image_only(reader, environ):
@@ -518,9 +566,11 @@ def apply_image_only(reader, environ):
             and environ.get('GITHUB_RUN_ATTEMPT') == '1', 'image_only_workflow')
     require(not 13 <= time.gmtime().tm_hour < 22, 'image_only_peak')
     intent = image_only_intent(environ)
-    attestation, image, proof = (intent[key] for key in ('image_only', 'image', 'image_diff'))
     require(reader.run(['kubectl', 'config', 'current-context']).decode().strip() ==
             'gke_based-hardware_us-central1_prod-omi-gke', 'cluster_binding')
+    if 'image_only' not in intent:
+        return apply_ordinary_image_only(reader, environ, intent)
+    attestation, image, proof = (intent[key] for key in ('image_only', 'image', 'image_diff'))
     rollback = intent['operation'] == 'rollback'
     if not rollback:
         require(attestation['source_sha'] == environ['BACKEND_LISTEN_SOURCE_SHA'], 'image_only_source')
@@ -535,6 +585,19 @@ def apply_image_only(reader, environ):
     return {'image_diff': proof, 'image_only': attestation, 'operation': intent['operation']}
 
 
+def apply_ordinary_image_only(reader, environ, intent):
+    image, proof = intent['image'], intent['image_diff']
+    require(intent['source_sha'] == environ['BACKEND_LISTEN_SOURCE_SHA'], 'image_only_source')
+    admit_ordinary_digest(reader, intent, Path('.'))
+    command, expected, _, _, observed_proof = image_only_plan(
+        reader, intent['revision'], proof['before'], image, forward_only=True)
+    require(proof == observed_proof, 'image_only_proof_changed')
+    require(not 13 <= time.gmtime().tm_hour < 22, 'image_only_peak')
+    observed = json_read(reader.run(command))
+    require(body(observed) == body(expected), 'image_only_live_diff')
+    return {'image_diff': proof, 'operation': 'deploy', 'revision': intent['revision']}
+
+
 def verify_image_only(reader, environ):
     intent = image_only_intent(environ)
     deployment = reader.obj('Deployment', TARGET, NS)
@@ -546,7 +609,7 @@ def verify_image_only(reader, environ):
     return {'ready_pods': len(pods), 'image': image}
 
 
-def serving_pods(reader, deployment, primary, image, *, check_endpoints=False):
+def serving_pods(reader, deployment, primary, image, *, check_endpoints=False, strict_owner=False):
     """Read only the selected Ready pods and bind the running image digest."""
     meta, spec, status = deployment['metadata'], deployment['spec'], deployment['status']
     replicas = spec['replicas']
@@ -577,12 +640,27 @@ def serving_pods(reader, deployment, primary, image, *, check_endpoints=False):
         owner = [row for row in pod_meta['ownerReferences']
                  if row.get('kind') == 'ReplicaSet' and row.get('controller') is True]
         require(len(owner) == 1, 'reference_pod_owner')
+        if strict_owner:
+            label = pod_meta.get('labels', {}).get('pod-template-hash')
+            require(pod_meta['namespace'] == NS and isinstance(label, str)
+                    and owner[0]['name'] == TARGET + '-' + label, 'image_only_pod_identity')
+            strict_controller(pod_meta, 'apps/v1', 'ReplicaSet', owner[0]['name'], owner[0]['uid'])
         owners.add((owner[0]['name'], owner[0]['uid']))
         versions[pod_meta['name']] = version(pod)
     require(len(owners) == 1 and len(versions) == replicas, 'reference_pod_owner')
     name, uid = owners.pop()
     require(isinstance(name, str) and NAME.fullmatch(name), 'reference_pod_owner')
-    replica_set = json_read(reader.run(['kubectl', '-n', NS, 'get', 'replicaset', name, '-o', 'json']))
+    if strict_owner:
+        replica_sets = json_read(reader.run(
+            ['kubectl', '-n', NS, 'get', 'replicasets', '--selector', selected, '-o', 'json']))['items']
+        active = [rs for rs in replica_sets if rs['spec']['replicas'] > 0 or rs['status'].get('replicas', 0) > 0]
+        require(len(active) == 1, 'image_only_replicaset_ambiguous')
+        replica_set = active[0]
+        require(replica_set.get('apiVersion') == 'apps/v1' and replica_set.get('kind') == 'ReplicaSet'
+                and replica_set['metadata']['name'] == name, 'image_only_replicaset_identity')
+        strict_controller(replica_set['metadata'], 'apps/v1', 'Deployment', TARGET, meta['uid'])
+    else:
+        replica_set = json_read(reader.run(['kubectl', '-n', NS, 'get', 'replicaset', name, '-o', 'json']))
     require(replica_set and replica_set['metadata']['uid'] == uid and any(
         owner.get('kind') == 'Deployment' and owner.get('uid') == meta['uid'] and owner.get('controller') is True
         for owner in replica_set['metadata'].get('ownerReferences', [])), 'reference_replicaset_owner')
@@ -602,7 +680,201 @@ def serving_pods(reader, deployment, primary, image, *, check_endpoints=False):
                         'image_only_endpoint_owner')
                 ready.add((ref['name'], ref['uid']))
         require(ready == {(name, meta['uid']) for name, meta in versions.items()}, 'image_only_endpoint_coverage')
-    return versions
+    return (versions, replica_set) if strict_owner else versions
+
+
+def chart_baseline(request):
+    return 'image_only' in request and 'reference_helm_revision' not in request
+
+
+def observed_revision(request):
+    """Ordinary image-only evidence: the protected run observes the deployed Helm revision itself."""
+    return 'image_only_from' in request and 'reference_helm_revision' not in request
+
+
+def reference_scope(request):
+    return 'reference_helm_revision' in request or chart_baseline(request) or observed_revision(request)
+
+
+# The caller cannot read Helm release state, so it binds the current revision, not a number.
+OBSERVED_HELM_ARGS = ['helm', '-n', NS, 'get', 'manifest', TARGET]
+
+
+def baseline_helm_args(root, reference):
+    chart = Path(root) / 'backend/charts/backend-listen'
+    repository, separator, image = reference.rpartition('@' if '@' in reference else ':')
+    pin = 'image.digest' if separator == '@' else 'image.tag'
+    return ['helm', 'template', TARGET, str(chart), '-n', NS,
+            '-f', str(chart / 'prod_omi_backend_listen_values.yaml'),
+            '--set', f'image.repository={repository}', '--set', 'gcpProjectId=based-hardware',
+            '--set', 'runtimeGcpProjectId=based-hardware', '--set-string', f'{pin}={image}']
+
+
+def quantity(value):
+    # The chart uses decimal CPU and binary memory. API serialization can
+    # change the spelling (1.5Gi -> 1536Mi) while retaining the exact value.
+    match = re.fullmatch(r'([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))([munkKMGTPE]i?|[eE][+-]?[0-9]{1,2})?',
+                         str(value))
+    require(match is not None, 'image_only_quantity')
+    number, suffix = match.groups()
+    if not suffix:
+        return str(Fraction(number))
+    if suffix.endswith('i'):
+        require(suffix[0] in 'KMGTPE', 'image_only_quantity')
+        multiplier = 1024 ** ('KMGTPE'.index(suffix[0]) + 1)
+    else:
+        exponents = {'n': -9, 'u': -6, 'm': -3, 'k': 3, 'M': 6, 'G': 9, 'T': 12, 'P': 15, 'E': 18}
+        exponent = int(suffix[1:]) if len(suffix) > 1 else exponents.get(suffix)
+        require(exponent is not None, 'image_only_quantity')
+        multiplier = Fraction(10) ** exponent
+    return str(Fraction(number) * multiplier)
+
+
+def normalized_template(template):
+    """Apply the apps/v1 PodTemplate defaults used by this chart, preserving all other fields."""
+    result = copy.deepcopy(template)
+    metadata = result.setdefault('metadata', {})
+    if metadata.get('creationTimestamp') is None:
+        metadata.pop('creationTimestamp', None)
+    pod = result['spec']
+    for key, value in {'dnsPolicy': 'ClusterFirst', 'restartPolicy': 'Always',
+                       'schedulerName': 'default-scheduler', 'terminationGracePeriodSeconds': 30,
+                       'securityContext': {}}.items():
+        pod.setdefault(key, value)
+    # API conversion serializes the deprecated alias alongside the canonical field.
+    if 'serviceAccount' in pod:
+        require(pod.pop('serviceAccount') == pod.get('serviceAccountName'), 'image_only_service_account')
+    for category in ('containers', 'initContainers'):
+        for container in pod.get(category, []):
+            image = container['image']
+            tag = image.rsplit('/', 1)[-1].rsplit(':', 1)
+            container.setdefault('imagePullPolicy', 'Always' if '@' not in image and
+                                 (len(tag) == 1 or tag[-1] == 'latest') else 'IfNotPresent')
+            container.setdefault('terminationMessagePath', '/dev/termination-log')
+            container.setdefault('terminationMessagePolicy', 'File')
+            for limits in container.setdefault('resources', {}).values():
+                for key, value in limits.items():
+                    limits[key] = quantity(value)
+            for port in container.get('ports', []):
+                port.setdefault('protocol', 'TCP')
+            env(container)  # Reject duplicate/invalid entries without changing list order.
+            for entry in container.get('env', []):
+                if 'valueFrom' not in entry:
+                    entry.setdefault('value', '')
+                elif 'fieldRef' in entry['valueFrom']:
+                    entry['valueFrom']['fieldRef'].setdefault('apiVersion', 'v1')
+            for key in ('livenessProbe', 'readinessProbe', 'startupProbe'):
+                if key in container:
+                    probe = container[key]
+                    for field, value in {'timeoutSeconds': 1, 'periodSeconds': 10,
+                                         'successThreshold': 1, 'failureThreshold': 3}.items():
+                        probe.setdefault(field, value)
+                    if 'httpGet' in probe:
+                        probe['httpGet'].setdefault('scheme', 'HTTP')
+                        probe['httpGet'].setdefault('path', '/')
+            for hook in container.get('lifecycle', {}).values():
+                if 'httpGet' in hook:
+                    hook['httpGet'].setdefault('scheme', 'HTTP')
+                    hook['httpGet'].setdefault('path', '/')
+    for volume in pod.get('volumes', []):
+        for key in ('configMap', 'secret', 'projected', 'downwardAPI'):
+            if key in volume:
+                volume[key].setdefault('defaultMode', 0o644)
+    return canonical(result)
+
+
+def deployment_spec(render):
+    target = ('apps/v1', 'Deployment', NS, TARGET)
+    require([key for key in render if key[1] == 'Deployment'] == [target], 'deployment_coverage')
+    return render[target]['spec']
+
+
+def strict_controller(meta, api, kind, name, uid):
+    controllers = [owner for owner in meta.get('ownerReferences', []) if owner.get('controller') is True]
+    require(len(controllers) == 1 and all(controllers[0].get(key) == value for key, value in
+            {'apiVersion': api, 'kind': kind, 'name': name, 'uid': uid}.items()), 'image_only_controller')
+
+
+def compare_live_baseline(reader, expected, inverse, count):
+    deployment = reader.obj('Deployment', TARGET, NS)
+    require(deployment is not None, 'image_only_deployment_missing')
+    meta, spec = deployment['metadata'], deployment['spec']
+    require(deployment.get('apiVersion') == 'apps/v1' and deployment.get('kind') == 'Deployment'
+            and (meta['name'], meta['namespace']) == (TARGET, NS) and not meta.get('deletionTimestamp')
+            and meta.get('labels', {}).get('app.kubernetes.io/managed-by') == 'Helm'
+            and meta.get('annotations', {}).get('meta.helm.sh/release-name') == TARGET
+            and meta.get('annotations', {}).get('meta.helm.sh/release-namespace') == NS,
+            'image_only_release_owner')
+    revision = meta['annotations'].get('deployment.kubernetes.io/revision')
+    require(isinstance(revision, str) and re.fullmatch('[1-9][0-9]*', revision), 'image_only_deployment_revision')
+    require(spec['selector'] == expected['selector'] and spec['replicas'] == count
+            and expected.get('replicas', count) == count, 'image_only_deployment_scope')
+    want = normalized_template(expected['template'])
+    require(normalized_template(spec['template']) == want, 'image_only_deployment_template')
+
+    pods, replica_set = serving_pods(reader, deployment, 'backend-listen', inverse, check_endpoints=True,
+                                     strict_owner=True)
+    rs_meta, rs_spec, rs_status = (replica_set[key] for key in ('metadata', 'spec', 'status'))
+    template = copy.deepcopy(rs_spec['template'])
+    pod_hash = template['metadata']['labels'].pop('pod-template-hash', None)
+    require(isinstance(pod_hash, str) and re.fullmatch('[a-z0-9]{1,32}', pod_hash)
+            and rs_meta['name'] == TARGET + '-' + pod_hash
+            and rs_meta.get('labels', {}).get('pod-template-hash') == pod_hash
+            and not rs_meta.get('deletionTimestamp') and rs_meta['namespace'] == NS
+            and rs_meta.get('annotations', {}).get('deployment.kubernetes.io/revision') == revision,
+            'image_only_replicaset_revision')
+    selector = {'matchLabels': dict(spec['selector']['matchLabels'], **{'pod-template-hash': pod_hash})}
+    require(rs_spec['selector'] == selector and rs_spec['replicas'] == count
+            and rs_status.get('observedGeneration') == rs_meta['generation']
+            and all(rs_status.get(key) == count for key in ('replicas', 'readyReplicas', 'availableReplicas')),
+            'image_only_replicaset_scope')
+    require(normalized_template(template) == want, 'image_only_replicaset_template')
+    return version(deployment), rs_meta['name'], version(replica_set), pods
+
+
+def produce_chart_baseline(request, reader, environ, root, private_spec, now):
+    attestation = request['image_only']
+    reference, inverse = attestation['from'], attestation['inverse']
+    require(set(attestation['baseline']) == {inverse}, 'image_only_ambiguous_digest')
+    count = attestation['baseline'][inverse]
+    require(request['helm_args'] == baseline_helm_args('<candidate>', reference), 'request_argv_mismatch')
+    if BACKEND_IMAGE_TAG.fullmatch(reference):
+        digest = reader.run(['gcloud', 'container', 'images', 'describe', reference,
+                             '--format=value(image_summary.digest)']).decode().strip()
+        require(inverse == 'gcr.io/based-hardware/backend@' + digest, 'image_only_predecessor_digest')
+    else:
+        require(reference == inverse, 'image_only_predecessor_digest')
+
+    revision = release_revision(reader)
+    rendered = deployment_spec(documents(reader.run(baseline_helm_args(root, reference)).decode()))
+    deployed = deployment_spec(documents(reader.run(
+        ['helm', '-n', NS, 'get', 'manifest', TARGET, '--revision', str(revision)]).decode()))
+    primary = rendered['template']['spec']['containers'][0]
+    require(primary['name'] == 'backend-listen' and primary['image'] == reference, 'image_only_predecessor')
+    require('STT_CAP_DISPATCH_ENFORCEMENT' in private_spec['keys'], 'required_policy_changed')
+    require_private_references(primary, private_spec['keys'], private_spec['secretName'])
+    require(deployed['selector'] == rendered['selector']
+            and normalized_template(deployed['template']) == normalized_template(rendered['template']),
+            'image_only_helm_template')
+    snapshot = compare_live_baseline(reader, rendered, inverse, count)
+    require(compare_live_baseline(reader, rendered, inverse, count) == snapshot, 'image_only_snapshot_moved')
+    require(release_revision(reader) == revision, 'release_revision_moved')
+    if BACKEND_IMAGE_TAG.fullmatch(reference):
+        digest = reader.run(['gcloud', 'container', 'images', 'describe', reference,
+                             '--format=value(image_summary.digest)']).decode().strip()
+        require(inverse == 'gcr.io/based-hardware/backend@' + digest, 'image_only_predecessor_digest')
+
+    deployment, replica_set_name, replica_set, _ = snapshot
+    receipt = {key: request[key] for key in ('schema', 'request_id', 'expires', 'candidate_sha', 'control_sha',
+                                           'target', 'namespace', 'bindings', 'dispatch_inputs', 'image')}
+    receipt.update(created=now, run_id=environ['GITHUB_RUN_ID'], run_attempt=environ['GITHUB_RUN_ATTEMPT'],
+                   request_sha256=sha(canonical(request)), helm_revision=revision,
+                   baseline={'image_digest': inverse, 'deployment_template_matches': True,
+                             'replica_set_template_matches': True, 'deployment_version': deployment,
+                             'replica_set_name': replica_set_name, 'replica_set_version': replica_set},
+                   read_count=reader.calls, read_bytes=reader.bytes)
+    require(len(canonical(receipt)) <= MAX_RECEIPT, 'receipt_bound')
+    return receipt
 
 
 def changed_paths(old, new, prefix=''):
@@ -632,11 +904,14 @@ def validate_request(request, now):
         require(type(reference_revision) is int and reference_revision > 0, 'reference_revision_unknown')
     if 'image_only' in request:
         fields.add('image_only')
-        require(reference_revision and 'image_only_from' not in request, 'image_only_attestation')
+        require('image_only_from' not in request, 'image_only_attestation')
         validate_image_only(request['image_only'], request['image'])
     if 'image_only_from' in request:
         fields.add('image_only_from')
-        require(reference_revision and BACKEND_IMAGE_TAG.fullmatch(request['image_only_from']),
+        # Without a caller-pinned revision the protected run binds the one it observes.
+        predecessor = request['image_only_from']
+        require(isinstance(predecessor, str) and predecessor != request.get('image')
+                and (BACKEND_IMAGE_TAG.fullmatch(predecessor) or BACKEND_IMAGE_DIGEST.fullmatch(predecessor)),
                 'image_only_predecessor')
     if 'ledger_binding' in request:
         fields.add('ledger_binding')
@@ -659,7 +934,7 @@ def validate_request(request, now):
             and (request['image_tag'] == '' if 'image_only' in request
                  else re.fullmatch(r'[0-9a-f]{7,40}', request['image_tag'])), 'overlay_image_binding')
     require((request['overlay_state'] == 'references' and request['overlay_updated_at'] == '')
-            if reference_revision else
+            if reference_scope(request) else
             (request['overlay_state'] in {'present', 'empty'}
              and isinstance(request['overlay_updated_at'], str) and bool(request['overlay_updated_at'])),
             'overlay_version_unknown')
@@ -739,7 +1014,7 @@ def produce(request, reader, environ, root, private_file, overrides, now):
     candidate = load_values(root / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml')
     reference_revision = request.get('reference_helm_revision')
     private_spec = candidate.get('privateSecretEnv') or {}
-    if reference_revision:
+    if reference_scope(request):
         require(private_spec.get('keys') and not candidate.get('privateEnv') and '-f' not in overrides,
                 'reference_inventory')
     else:
@@ -763,19 +1038,35 @@ def produce(request, reader, environ, root, private_file, overrides, now):
             and inputs.get('image_tag') == request['image_tag']
             and not inputs.get('listen_edge_image_digest') and not inputs.get('helm_revision'), 'dispatch_binding')
     require(inputs.get('control_sha', '') == ''
-            and {k: v for k, v in inputs.items() if not k.startswith('evidence_') and k != 'control_sha'}
+            and {k: v for k, v in inputs.items()
+                 if not k.startswith('evidence_') and k not in ('control_sha', 'image_reference')}
             == request['dispatch_inputs'],
             'dispatch_binding')
+    # The digest input rides beside the bound inputs: blank, or exactly the image this request names.
+    require(inputs.get('image_reference', '') in ('', request['image']), 'dispatch_binding')
+    if chart_baseline(request):
+        require(json_read(inputs['evidence_request'].encode()) == request, 'dispatch_request_binding')
     raw = private_file.read_bytes()
     require(len(raw) <= MAX_BYTES, 'overlay_bound')
     # Import the trusted existing validator, not candidate code.
     from listen_helm_env_overrides import load_private_env
     private = load_private_env(private_file) if raw else {}
-    require(request['overlay_state'] == ('present' if raw else 'references' if reference_revision else 'empty'),
+    require(request['overlay_state'] == ('present' if raw else 'references' if reference_scope(request) else 'empty'),
             'overlay_state_mismatch')
     image_tag = request['image_tag']
     attestation = request.get('image_only')
     if attestation is not None:
+        if chart_baseline(request):
+            require(not overrides and not raw, 'reference_overlay_injected')
+            # The installed chart may predate the forward image. Both must be
+            # on the reviewed control history, with their own exact bindings.
+            reader.run(['git', '-C', str(root), 'merge-base', '--is-ancestor',
+                        request['candidate_sha'], request['control_sha']])
+            admit_image_only_digest(reader, request['image'], attestation, request['control_sha'], root)
+            changes = reader.run(['git', '-C', str(root), 'status', '--porcelain=v1',
+                                  '--untracked-files=all', '--ignored', '--', 'backend/charts/backend-listen'])
+            require(not changes, 'image_only_chart_moved')
+            return produce_chart_baseline(request, reader, environ, root, private_spec, now)
         admit_image_only_digest(reader, request['image'], attestation, request['candidate_sha'], root)
     else:
         require(re.fullmatch(r'[0-9a-f]{7,40}', image_tag), 'image_invalid')
@@ -788,10 +1079,14 @@ def produce(request, reader, environ, root, private_file, overrides, now):
         require(request['image'] == 'gcr.io/based-hardware/backend@' + image_digest, 'image_digest_mismatch')
     overlay = {'state': request['overlay_state'], 'updatedAt': request['overlay_updated_at'], 'sha256': sha(raw)}
     if 'image_only_from' in request or attestation is not None:
-        reference_args = ['helm', '-n', NS, 'get', 'manifest', TARGET, '--revision', str(reference_revision)]
+        reference_args = (OBSERVED_HELM_ARGS if observed_revision(request) else
+                          [*OBSERVED_HELM_ARGS, '--revision', str(reference_revision)])
         require(request['helm_args'] == reference_args and not overrides, 'request_argv_mismatch')
+        if observed_revision(request):
+            reference_revision = release_revision(reader)
+        # Forward to the admitted digest, the same reference the apply path patches in.
         before, after = ((attestation['from'], request['image']) if attestation is not None else
-                         (request['image_only_from'], 'gcr.io/based-hardware/backend:' + image_tag))
+                         (request['image_only_from'], request['image']))
         _, _, desired, live, proof = image_only_plan(
             reader, reference_revision, before, after, attestation=attestation)
         deployment = next(live[key] for key in live if key[1] == 'Deployment')
@@ -800,7 +1095,9 @@ def produce(request, reader, environ, root, private_file, overrides, now):
         if attestation is None:
             prior_digest = reader.run(['gcloud', 'container', 'images', 'describe', request['image_only_from'],
                                        '--format=value(image_summary.digest)']).decode().strip()
-            require(re.fullmatch(r'sha256:[0-9a-f]{64}', prior_digest), 'image_digest_mismatch')
+            require(re.fullmatch(r'sha256:[0-9a-f]{64}', prior_digest)
+                    and (BACKEND_IMAGE_TAG.fullmatch(request['image_only_from'])
+                         or request['image_only_from'].endswith('@' + prior_digest)), 'image_digest_mismatch')
             serving_pods(reader, deployment, 'backend-listen', 'gcr.io/based-hardware/backend@' + prior_digest)
         coverage = compare(desired, live, desired, set(private_spec['keys']), references=True)
         for doc in coverage['documents']:
@@ -813,6 +1110,9 @@ def produce(request, reader, environ, root, private_file, overrides, now):
                        run_attempt=environ['GITHUB_RUN_ATTEMPT'], coverage=coverage, helm_revision=reference_revision,
                        reference_helm_revision=reference_revision, image_diff=proof,
                        inverse=[proof['after'], proof['before']], read_count=reader.calls, read_bytes=reader.bytes)
+        if observed_revision(request):
+            # Only the observed revision is bound; the request never named one.
+            receipt.pop('reference_helm_revision')
         if attestation is not None:
             receipt.update(image_only=attestation, inverse=[proof['after'], attestation['inverse']])
         require(len(canonical(receipt)) <= MAX_RECEIPT, 'receipt_bound')
@@ -890,6 +1190,7 @@ def main():
     p.add_argument('--request', type=Path)
     p.add_argument('--private-file', type=Path)
     p.add_argument('--image-tag')
+    p.add_argument('--image-reference')
     p.add_argument('--project', default='based-hardware')
     p.add_argument('--runtime-project', default='based-hardware')
     p.add_argument('--environment', default='prod')
@@ -909,11 +1210,16 @@ def main():
             print(canonical(verify_image_only(Reader(), os.environ)).decode())
             return 0
         require(a.output is not None, 'output_required')
+        if a.image_reference is not None:
+            # The deploy passes one full reference; helm_args sets the repository and takes the pin.
+            require(a.mode == 'argv' and a.image_tag is None, 'image_invalid')
+            a.image_tag = image_pin(a.image_reference, a.project)
         overrides = a.overrides_file.read_text().splitlines() if a.overrides_file else []
         if a.mode == 'job':
             from listen_helm_env_overrides import (check_private_env_against_chart, check_translation_endpoint,
                                                  load_private_env, load_values, resolve_env_override_argv)
-            request = json_read(os.environ['EVIDENCE_REQUEST'].encode())
+            event = json_read(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
+            request = json_read(event['inputs']['evidence_request'].encode())
             validate_request(request, int(time.time()))
             os.umask(0o077)
             private_root = Path(os.environ['RUNNER_TEMP']) / 'listen-overlay-evidence'
@@ -921,7 +1227,7 @@ def main():
             with tempfile.TemporaryDirectory(prefix='private-', dir=private_root) as tmp:
                 private_file = Path(tmp) / 'overlay.yaml'
                 overlay_text = os.environ.pop('LISTEN_PRIVATE_VALUES_YAML', '')
-                require(not request.get('reference_helm_revision') or not overlay_text, 'reference_overlay_injected')
+                require(request['overlay_state'] != 'references' or not overlay_text, 'reference_overlay_injected')
                 private_file.write_text(overlay_text)
                 values = load_values(a.root / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml')
                 names = {'gateway_feature_mode': 'OMI_LLM_GATEWAY_FEATURE_MODE',

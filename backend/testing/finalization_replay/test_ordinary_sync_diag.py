@@ -15,7 +15,7 @@ from testing.finalization_replay.ordinary_sync_diag_report import enrich, family
 
 class OrdinarySyncDiagnosticTests(unittest.TestCase):
     def test_pinned_replay_bindings_have_no_function_local_imports(self):
-        for module in ('ordinary_sync_diag', 'ordinary_sync_runtime', 'ordinary_sync_retry', 'memo_bindings', 'state'):
+        for module in ('ordinary_sync_diag', 'ordinary_sync_runtime', 'ordinary_sync_retry', 'state'):
             source = Path(__file__).with_name(f'{module}.py')
             for node in ast.walk(ast.parse(source.read_text(encoding='utf-8'))):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -58,7 +58,7 @@ class OrdinarySyncDiagnosticTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(json.loads(path.read_text(encoding='utf-8')), report)
 
-    def test_memo_probe_suspends_only_its_own_meter(self):
+    def test_suspended_meter_scopes_only_its_own_thread(self):
         state = SimpleNamespace(cost_measured=False)
         with measure(state), ThreadPoolExecutor(max_workers=1) as executor:
             with suspend_meter():
