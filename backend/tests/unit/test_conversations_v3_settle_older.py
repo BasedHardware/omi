@@ -32,8 +32,11 @@ ARRIVAL = T0 + timedelta(hours=2)  # the phone uploads the older talk two hours 
 
 @pytest.fixture(autouse=True)
 def settle_older_owners(monkeypatch):
-    """Every owner is on the allowlist here (CONVERSATIONS_V3_SETTLE_OLDER_OWNERS); the flag-off tests clear it."""
+    """Every owner is on the allowlist here (CONVERSATIONS_V3_SETTLE_OLDER_OWNERS); the flag-off tests clear it. The
+    hold mechanics are replayed with the sync window at the lock delay (#26771's wait); the 10-minute window is covered
+    in test_conversations_v3_settle_sync_window.py."""
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')
+    monkeypatch.setattr(policy, 'SETTLE_OLDER_SYNC_WINDOW', LOCK)
 
 
 DEVICE, OTHER_DEVICE = 'ios_0123abcd', 'android_89abcdef'

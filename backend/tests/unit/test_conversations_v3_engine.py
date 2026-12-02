@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+from utils.conversations import home_step
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
@@ -646,8 +647,6 @@ def test_only_final_fragment_of_manual_end_bypasses_classification():
 
 @pytest.mark.parametrize('native', [False, True])
 def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native, monkeypatch):
-    from utils.conversations import home_step
-
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     end = NOW + timedelta(seconds=10)
     fields = native_ready_fields(end) if native else dict(status='completed', finished_at=end, v3_manual_end=True)

@@ -11728,12 +11728,6 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Pilih orang';
-
-  @override
-  String get cleanUpEllipsis => 'Bersihkan…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -13270,6 +13264,9 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get paywallTrialFeatureModels => 'Model AI terbaru';
+
+  @override
+  String get paywallTrialProofLabel => 'Kata mereka';
 
   @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
@@ -15709,17 +15706,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get storageNotUploadedTitle => 'Belum diunggah';
 
   @override
-  String get storageOnThisPhone => 'Di ponsel ini';
-
-  @override
-  String get storageOnYourOmi => 'Di Omi Anda';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Di ponsel ini $phone · Di Omi Anda $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Menghapus akan menghilangkan audio ini secara permanen.';
 
   @override
@@ -15733,11 +15719,6 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Menghapus salinan audio yang sudah ditranskripsi dari ponsel ini. Percakapan Anda tetap ada.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Hapus $duration audio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16250,4 +16231,327 @@ class AppLocalizationsId extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Jika mulai hari ini, tagihan pertama sekitar $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Hapus dari ponsel ini';
+
+  @override
+  String get storageDeleteFromOmi => 'Hapus dari Omi Anda';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Hapus $duration dari ponsel ini?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Hapus $duration dari Omi Anda?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Perangkat Anda';
+
+  @override
+  String get pairingYourDevicesHint => 'Ketuk perangkat yang ingin Anda hubungkan.';
+
+  @override
+  String get pairingDeviceNearby => 'Dekat';
+
+  @override
+  String get pairingDeviceNotNearby => 'Tidak dekat';
+
+  @override
+  String get pairingDeviceChecking => 'Memeriksa…';
+
+  @override
+  String get pairingDeviceCurrent => 'Perangkat saat ini';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Tidak dapat terhubung';
+
+  @override
+  String get pairingDeviceOptions => 'Opsi perangkat';
+
+  @override
+  String get pairingRemoveDevice => 'Hapus dari Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Tidak dapat menghapus perangkat ini. Coba lagi, atau hapus melalui Setelan > Omi > Aksesori.';
+
+  @override
+  String get pairingPairNewDevice => 'Pasangkan Perangkat Baru';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru.';
+
+  @override
+  String get voiceSetupTitle => 'Ajari Omi mengenali suara';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total selesai';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Pengenalan suara aktif';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Suara yang dikenali Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Suara Anda';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi mengenali suara Anda';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Agar Omi tidak salah mengira Anda sebagai orang lain';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio cloud';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Rekaman disimpan agar Omi bisa mempelajarinya';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi mempelajari setiap suara dari rekaman yang disimpan';
+
+  @override
+  String get voiceSetupRemember => 'Ingat suara orang yang Anda sebutkan';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi menyimpan sampel singkat suara setiap orang yang Anda sebutkan';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi menyimpan sampel singkat saat Anda menyebutkan seseorang';
+
+  @override
+  String get voiceSetupTurnOn => 'Aktifkan';
+
+  @override
+  String get voiceSetupTeach => 'Ajari Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Aktifkan agar Omi dapat mengenali $name lain kali.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Audio cloud nonaktif';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi mempelajari suara dari rekaman yang disimpan. Aktifkan audio cloud agar Omi dapat mengenali $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Suara tidak disimpan';
+
+  @override
+  String get personVoiceSection => 'Suara';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi mengenali suara $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi sedang mempelajari suara $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Belum ada sampel suara';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Tandai $name dalam percakapan dan Omi akan menyimpan sampel suaranya yang singkat.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Sekitar $seconds s lagi ucapan jelas dari $name sudah cukup.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi juga memerlukan sampel suara $name. Selesaikan penyiapan suara di Orang terlebih dahulu.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi juga memerlukan sampel suara $name. Tandai orang tersebut dalam percakapan.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Tidak dapat menghapus semua: $deleted/$total dihapus. Coba lagi untuk sisanya.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi sedang merekam percakapan. Akhiri percakapan dan Omi akan menyimpannya seperti biasa, lalu mendengarkan suara Anda.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Akhiri Percakapan dan Ajari';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Percakapan tidak dapat diakhiri. Coba lagi.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya';
+
+  @override
+  String get storageOnThisPhone => 'Di ponsel ini';
+
+  @override
+  String get storageOnYourOmi => 'Di Omi Anda';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Di ponsel ini $phone · Di Omi Anda $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Hapus $duration audio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration di ponsel Anda';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Melebihi menit cloud bulan ini. Ponsel Anda akan mentranskripsikannya gratis saat mengisi daya.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Mentranskripsikan di ponsel ini…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Menyiapkan transkripsi di ponsel';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Hubungkan ke Wi-Fi untuk menyiapkan transkripsi di ponsel';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ponsel ini tidak bisa mentranskripsikannya. Gunakan menit bulan ini atau tingkatkan paket.';
+
+  @override
+  String get processOnPhoneNow => 'Transkripsikan Sekarang di Ponsel';
+
+  @override
+  String get useThisMonthsMinutes => 'Gunakan Menit Bulan Ini';
+
+  @override
+  String get phoneKeptUploadStarted => 'Mengunggah dengan menit bulan ini';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration menunggu';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Proses Sekarang menggunakan menit bulan ini, dimulai dari rekaman terbaru.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Memproses';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Memproses $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Memproses $processed. $left tidak tercakup oleh menit bulan ini.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Tidak ada menit tersisa bulan ini';
+
+  @override
+  String get heldProcessNothingWaiting => 'Tidak ada yang menunggu untuk diproses';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Menunggu menit Anda diperbarui';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Diproses gratis setelah $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date. Proses sekarang dengan menit bulan ini, atau tingkatkan paket.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Diproses gratis setelah $date, atau tingkatkan paket untuk memprosesnya sekarang';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Unduh hanya saat mengisi daya';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Setiap model mendukung bahasa yang berbeda. Hanya model yang digunakan yang akan diunduh.';
+
+  @override
+  String get onDeviceModelAuto => 'Otomatis';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Otomatis ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Memilih model sesuai bahasa transkripsi Anda. Model yang digunakan adalah $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 bahasa Eropa, termasuk Inggris, Spanyol, Prancis, Jerman, Italia, Portugis, Polandia, Belanda, Rusia, dan Ukraina.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Mandarin, Kanton, Jepang, Korea, dan Inggris.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Hampir 100 bahasa. Gunakan model ini jika model lain tidak mendukung bahasa Anda.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Hampir 100 bahasa. Lebih kecil dan cepat, tetapi kurang akurat.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Memori ponsel ini kurang dari 6 GB, jadi ponsel ini menggunakan Whisper base sebagai pengganti model yang lebih besar.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Ganti model suara?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Model saat ini akan dihapus dari ponsel ini, lalu $model ($size) akan diunduh.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Ganti';
 }

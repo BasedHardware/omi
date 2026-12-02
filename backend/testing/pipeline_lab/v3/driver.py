@@ -8,8 +8,8 @@ Events, earliest first (ties: arrival, then task, then sweep):
 - **task**: a named Cloud Task the product enqueued (``LoopbackTasks``) comes due: the
   reconcile route's handler body (``service.reconcile(uid)``) runs: outline, plan, commit,
   notes drain (``process_conversation`` per finished window), conversation-created delivery.
-  A task of a split builder stage (a reconcile payload with ``stage`` or ``lane``, or the memory
-  route) runs through ``ops.stage_task``, the product's own route handler. With a queue model
+  A task of a split builder stage (a reconcile payload with ``stage`` or ``lane``, a landing wake
+  with ``finish_landed_at``, or the memory route) runs through ``ops.stage_task``, the product's own route handler. With a queue model
   (``v3/tasks.py``) a task starts when its queue has a free slot, holds it for the run's task and
   model-call cost, and is delivered again after a failure or a "retry" answer.
 - **sweep**: Cloud Scheduler's ``*/5`` UTC sweep (``service.sweep()``), simulated only while
@@ -68,9 +68,10 @@ class V3Ops(Protocol):
 
 
 def staged(task: Task) -> bool:
-    """A task of a split builder stage: the memory route, or a reconcile payload naming a stage or a lane."""
+    """The memory route, or a reconcile payload naming a stage, a lane or a landing wake (``finish_landed_at``)."""
     return task.path == MEMORY_PATH or (
-        task.path == RECONCILE_PATH and bool(task.payload.get('stage') or task.payload.get('lane'))
+        task.path == RECONCILE_PATH
+        and bool(task.payload.get('stage') or task.payload.get('lane') or task.payload.get('finish_landed_at'))
     )
 
 

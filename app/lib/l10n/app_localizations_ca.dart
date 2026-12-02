@@ -11786,12 +11786,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Selecciona persones';
-
-  @override
-  String get cleanUpEllipsis => 'Neteja…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -13328,6 +13322,9 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get paywallTrialFeatureModels => 'Els últims models d\'IA';
+
+  @override
+  String get paywallTrialProofLabel => 'Què en diu la gent';
 
   @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
@@ -15774,17 +15771,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get storageNotUploadedTitle => 'Encara no està pujat';
 
   @override
-  String get storageOnThisPhone => 'En aquest telèfon';
-
-  @override
-  String get storageOnYourOmi => 'Al vostre Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'En aquest telèfon $phone · Al vostre Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Si s\'elimina, aquest àudio es perd per sempre.';
 
   @override
@@ -15798,11 +15784,6 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Elimina la còpia de l\'àudio ja transcrit que hi ha en aquest telèfon. Les converses es mantenen.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Eliminar $duration d\'àudio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16317,4 +16298,326 @@ class AppLocalizationsCa extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Si comences avui, primer càrrec cap al $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Elimina d\'aquest telèfon';
+
+  @override
+  String get storageDeleteFromOmi => 'Elimina del teu Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Eliminar $duration d\'aquest telèfon?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Eliminar $duration del teu Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Els teus dispositius';
+
+  @override
+  String get pairingYourDevicesHint => 'Toca el dispositiu que vols connectar.';
+
+  @override
+  String get pairingDeviceNearby => 'A prop';
+
+  @override
+  String get pairingDeviceNotNearby => 'No és a prop';
+
+  @override
+  String get pairingDeviceChecking => 'Comprovant…';
+
+  @override
+  String get pairingDeviceCurrent => 'Dispositiu actual';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'No s\'ha pogut connectar';
+
+  @override
+  String get pairingDeviceOptions => 'Opcions del dispositiu';
+
+  @override
+  String get pairingRemoveDevice => 'Elimina d\'Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'No s\'ha pogut eliminar aquest dispositiu. Torna-ho a provar o elimina\'l a Configuració > Omi > Accessoris.';
+
+  @override
+  String get pairingPairNewDevice => 'Vincula un dispositiu nou';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula\'l com a dispositiu nou.';
+
+  @override
+  String get voiceSetupTitle => 'Ensenya a Omi a reconèixer les veus';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return 'Completat: $done/$total';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'El reconeixement de veu està activat';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Veus que Omi reconeix: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'La teva veu';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi reconeix la teva veu';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Perquè Omi no et confongui amb una altra persona';
+
+  @override
+  String get voiceSetupCloudAudio => 'Àudio al núvol';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Els enregistraments es desen perquè Omi pugui aprendre’n';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi aprèn cada veu dels enregistraments desats';
+
+  @override
+  String get voiceSetupRemember => 'Recorda les veus de les persones que anomenes';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi conserva una mostra breu de cada persona que anomenes';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi conserva una mostra breu quan anomenes algú';
+
+  @override
+  String get voiceSetupTurnOn => 'Activa';
+
+  @override
+  String get voiceSetupTeach => 'Ensenya a Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Activa-ho perquè Omi pugui reconèixer $name la pròxima vegada.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'L’àudio al núvol està desactivat';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi aprèn les veus dels enregistraments desats. Activa l’àudio al núvol perquè pugui reconèixer $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'La veu no s’ha desat';
+
+  @override
+  String get personVoiceSection => 'Veu';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi reconeix la veu de $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi està aprenent la veu de $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Encara no hi ha cap mostra de veu';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Etiqueta $name en una conversa i Omi en conservarà una mostra breu de veu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Amb uns $seconds s més de parla clara de $name, n\'hi haurà prou.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi també necessita una mostra de veu de $name. Primer, acaba la configuració de veu a Persones.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi també necessita una mostra de veu de $name. Etiqueta aquesta persona en una conversa.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'No s\'ha pogut eliminar tothom: se n\'han eliminat $deleted/$total. Torna-ho a provar amb la resta.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi està enregistrant una conversa. Acaba-la i Omi la desarà com sempre; després escoltarà la teva veu.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Acaba la conversa i ensenya';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'No s’ha pogut acabar la conversa. Torna-ho a provar.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Digues el nom d\'algú en una conversa i Omi n\'aprendrà la veu';
+
+  @override
+  String get storageOnThisPhone => 'En aquest telèfon';
+
+  @override
+  String get storageOnYourOmi => 'Al vostre Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'En aquest telèfon $phone · Al vostre Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Eliminar $duration d\'àudio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration al teu telèfon';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Aquesta gravació supera els minuts mensuals al núvol. El teu telèfon la transcriu gratis mentre es carrega.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'S\'està transcrivint en aquest telèfon…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'S\'està preparant la transcripció al telèfon';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Connecta\'t a la Wi-Fi per configurar la transcripció al telèfon';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Aquest telèfon no la pot transcriure. Fes servir els minuts d\'aquest mes o actualitza el pla.';
+
+  @override
+  String get processOnPhoneNow => 'Processa-ho ara al telèfon';
+
+  @override
+  String get useThisMonthsMinutes => 'Fes servir els minuts d\'aquest mes';
+
+  @override
+  String get phoneKeptUploadStarted => 'S\'està pujant amb els minuts d\'aquest mes';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration en espera';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Processar ara fa servir els minuts d\'aquest mes, començant per les gravacions més recents.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'S\'està processant';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'S\'està processant $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'S\'està processant $processed. Els minuts d\'aquest mes no han arribat per a $left.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'No queden minuts aquest mes';
+
+  @override
+  String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Esperant que es renovin els teus minuts';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Es processarà gratis després que es renovin els teus minuts el $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Es processarà gratis després del $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Es processarà gratis després que es renovin els teus minuts el $date. Processa-ho ara amb els minuts d\'aquest mes o actualitza el pla.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Es processarà gratis després del $date, o actualitza el pla per processar-ho ara';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Baixa només mentre es carrega';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Cada model admet idiomes diferents. Només es baixa el que fas servir.';
+
+  @override
+  String get onDeviceModelAuto => 'Automàtic';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automàtic ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Tria el model per a l\'idioma de transcripció. En el teu cas, fa servir $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 idiomes europeus, com ara l\'anglès, el castellà, el francès, l\'alemany, l\'italià, el portuguès, el polonès, el neerlandès, el rus i l\'ucraïnès.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Xinès, cantonès, japonès, coreà i anglès.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Prop de 100 idiomes. Fes-lo servir si els altres models no admeten el teu idioma.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Prop de 100 idiomes. Més petit i ràpid, però menys precís.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Aquest telèfon té menys de 6 GB de memòria, per això fa servir Whisper base en lloc dels models més grans.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Vols canviar el model de reconeixement de veu?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'S\'eliminarà el model actual d\'aquest telèfon i es baixarà $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Canvia';
 }

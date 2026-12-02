@@ -1,0 +1,81 @@
+{
+  "name": "end_before_stored_text_waits",
+  "description": "The same story as end_before_stored_text_live_words for an End whose live words do not reach the server (end_open_conversation alone, live_words_cascade off, so live_tail is dropped unread): the baseline. The End is stored and nothing is written until the stored transcript lands 150 s later; then the builder writes the ended conversation from it. The pair shows what the live words change (the wait) and what they must not change (one conversation, the same stored words, notes written).",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        130
+      ],
+      "transcript_at": 160,
+      "speech": [
+        {
+          "fill": [
+            1,
+            9
+          ],
+          "every": 2,
+          "words": 6,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "end": {
+    "at": 10,
+    "live_words": {
+      "from": 1,
+      "to": 9,
+      "words": 20
+    }
+  },
+  "expect": [
+    {
+      "at": 40,
+      "label": "nothing_before_stored_text",
+      "conversation_of": "@end",
+      "holders": 0
+    },
+    {
+      "at": 40,
+      "label": "no_other_conversation_yet",
+      "conversation_of": "A",
+      "holders": 0
+    },
+    {
+      "label": "conversation_written_from_stored_text",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "min_words": 20,
+      "memory_final": true
+    },
+    {
+      "label": "one_conversation_holds_the_recording",
+      "conversation_of": "A",
+      "holders": 1
+    }
+  ]
+}

@@ -530,7 +530,6 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     ? context.l10n.speakerLabelLinesLabeled(provider.lastSpeakerAppliedCount)
                     : context.l10n.speakerRecordingCoverage('saved', provider.lastSpeakerAppliedCount));
           }
-          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
           if (mounted && resolvedId != 'user' && provider.conversationOrNull?.id == conversationId) {
             if (provider.speakerLabelingSessionActive) {
               _deferredOutcome = (personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
@@ -538,6 +537,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
               _outcome.follow(personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
             }
           }
+          // Last: the outcome card above must not depend on analytics succeeding.
+          PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
         }
       }),
     );

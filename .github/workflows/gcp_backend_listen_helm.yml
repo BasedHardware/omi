@@ -366,19 +366,28 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: .github/listen-evidence-control
           persist-credentials: false
+          # Only the files evidence mode runs or hashes. Python puts .github/scripts first on sys.path, so
+          # nothing else from that directory may reach the runner (the guard below checks the listing).
           sparse-checkout: |
-            .github/scripts
-            .github/workflows/gcp_backend_listen_helm.yml
+            /.github/scripts/listen_helm_env_overrides.py
+            /.github/scripts/listen_overlay_evidence.py
+            /.github/scripts/listen_runtime.py
+            /.github/scripts/listen_runtime_manifest.json
+            /.github/workflows/gcp_backend_listen_helm.yml
+          sparse-checkout-cone-mode: false
 
       - name: Verify staged evidence scripts before Python
-        if: ${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).image_only != null }}
+        if: ${{ inputs.mode == 'evidence' }}
         working-directory: .github/listen-evidence-control
         shell: bash
         run: |
           set -euo pipefail
-          reviewed_scripts_tree=ce7b8b73c5991e18ce520f3189ca8af64631177f
+          # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
+          reviewed_listen_scripts=624d778fa07058fce68daa5f56d116615ff6a4bc
+          listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
-          test "$(git rev-parse HEAD:.github/scripts)" = "$reviewed_scripts_tree"
+          test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"
+          test "$(LC_ALL=C ls -A .github/scripts | tr '\n' ' ')" = 'listen_helm_env_overrides.py listen_overlay_evidence.py listen_runtime.py listen_runtime_manifest.json '
           changed=$(git status --porcelain=v1 --untracked-files=all --ignored -- .github/scripts)
           test -z "$changed"
 
@@ -434,7 +443,9 @@ jobs:
       - name: Produce private-overlay effect receipt without mutation
         if: ${{ inputs.mode == 'evidence' }}
         env:
-          LISTEN_PRIVATE_VALUES_YAML: ${{ fromJSON(inputs.evidence_request).overlay_state != 'references' && secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}
+          # Step env is evaluated even when the step is skipped: guard fromJSON, or every deploy and rollback
+          # dispatch with the default empty evidence_request fails template validation before any job runs.
+          LISTEN_PRIVATE_VALUES_YAML: ${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' && secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}
         run: |
           set -euo pipefail
           umask 077

@@ -145,7 +145,8 @@ class World:
         index = len(self.instances)
         name = f'instance-{index}'
         files = {
-            key: str(self.dir / f'{name}.fault-{key}') for key in ('newest_fail', 'stall_followups', 'pause_passes')
+            key: str(self.dir / f'{name}.fault-{key}')
+            for key in ('newest_fail', 'stall_followups', 'pause_passes', 'fail_first_close')
         }
         config = {
             'world': self.spec,
@@ -153,7 +154,10 @@ class World:
             'port': port or free_port(),
             'tick': self.tick,
             'out': str(self.dir / f'{name}.json'),
-            'faults': {**files, **{key: value for key, value in (faults or {}).items() if key == 'wake_settle'}},
+            'faults': {
+                **files,
+                **{key: value for key, value in (faults or {}).items() if key in ('wake_settle', 'backoff_base')},
+            },
         }
         for key in files:
             if (faults or {}).get(key):
@@ -394,9 +398,12 @@ class Stack:
         made.dir = self.root / name
         made.dir.mkdir(parents=True, exist_ok=True)
         for left in made.dir.iterdir():
-            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run.
+            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run,
+            # and no once-per-upload fault markers.
             if left.is_file():
                 left.unlink()
+            elif left.is_dir() and left.name.endswith('.d'):
+                shutil.rmtree(left, ignore_errors=True)
         with self._lock:
             made.redis_db = len(self.worlds) + 1
             self.worlds.append(made)
