@@ -244,13 +244,8 @@ def test_client_allows_staging_db_only_for_staging_in_dev_project(monkeypatch):
 
 
 def _set_prod_env(monkeypatch, database: str) -> None:
-    import os
-
-    for name in list(os.environ):
-        if staging_violations({**_clean_env(), name: os.environ[name]}):
-            monkeypatch.delenv(name)
+    _set_env(monkeypatch, {'FIRESTORE_DATABASE_ID': database})
     monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
-    monkeypatch.setenv('FIRESTORE_DATABASE_ID', database)
     staging_fence.reset_for_tests()
 
 
@@ -277,11 +272,22 @@ def test_client_keeps_default_db_when_unset(monkeypatch):
     staging_fence.reset_for_tests()
 
 
-def test_staging_refuses_prod_named_db(monkeypatch):
+def test_staging_fence_refuses_prod_named_db(monkeypatch):
     env = _clean_env()
     env['FIRESTORE_DATABASE_ID'] = 'omi-uc1'
     _set_env(monkeypatch, env)
-    with pytest.raises((RuntimeError, StagingFenceError)):
+    with pytest.raises(StagingFenceError):
+        _client._firestore_database_id('based-hardware')
+    staging_fence.reset_for_tests()
+
+
+def test_staging_process_cannot_select_prod_named_db_even_past_the_fence(monkeypatch):
+    """The client's own is_staging() guard, independent of the (cached) isolation fence."""
+    env = _clean_env()
+    env['FIRESTORE_DATABASE_ID'] = 'omi-uc1'
+    _set_env(monkeypatch, env)
+    monkeypatch.setattr(staging_fence, 'assert_staging_isolation', lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match='restricted'):
         _client._firestore_database_id('based-hardware')
     staging_fence.reset_for_tests()
 

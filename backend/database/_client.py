@@ -172,14 +172,6 @@ _customer_firestore_client = None
 _customer_firestore_client_lock = Lock()
 
 
-PROD_FIRESTORE_PROJECT = "based-hardware"
-
-# Named production databases a process may select with FIRESTORE_DATABASE_ID, and only
-# against the production project. ``omi-uc1`` is the us-central1 single-region target
-# of the nam5 move (SCA-6184); unset (or ``(default)``) keeps every client on nam5.
-PROD_NAMED_DATABASES = frozenset({"omi-uc1"})
-
-
 def _firestore_database_id(project: str | None = None) -> str | None:
     """Reject named database overrides outside the emulator, except the listed ones.
 
@@ -194,7 +186,14 @@ def _firestore_database_id(project: str | None = None) -> str | None:
     other name is refused, so a stray or misspelled value fails at client build
     instead of reading an empty database.
     """
-    from utils.staging_fence import STAGING_DATABASE, STAGING_PROJECT, assert_staging_isolation, is_staging
+    from utils.staging_fence import (
+        PROD_FIRESTORE_PROJECT,
+        PROD_NAMED_DATABASES,
+        STAGING_DATABASE,
+        STAGING_PROJECT,
+        assert_staging_isolation,
+        is_staging,
+    )
 
     assert_staging_isolation()
     database = (os.getenv("FIRESTORE_DATABASE_ID") or "").strip()
