@@ -13187,6 +13187,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'أحدث نماذج الذكاء الاصطناعي';
 
   @override
+  String get paywallTrialProofLabel => 'ماذا يقول الناس';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

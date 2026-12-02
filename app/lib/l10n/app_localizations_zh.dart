@@ -13055,6 +13055,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialFeatureModels => '最新 AI 模型';
 
   @override
+  String get paywallTrialProofLabel => '用户评价';
+
+  @override
   String get paywallTrialFeatureAsk => '无限 Ask Omi';
 
   @override

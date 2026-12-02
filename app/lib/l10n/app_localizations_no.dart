@@ -13262,6 +13262,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De nyeste AI-modellene';
 
   @override
+  String get paywallTrialProofLabel => 'Dette sier folk';
+
+  @override
   String get paywallTrialFeatureAsk => 'Ubegrenset Ask Omi';
 
   @override

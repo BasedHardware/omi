@@ -13298,6 +13298,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De nieuwste AI-modellen';
 
   @override
+  String get paywallTrialProofLabel => 'Wat mensen zeggen';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

@@ -13331,6 +13331,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Gli ultimi modelli di IA';
 
   @override
+  String get paywallTrialProofLabel => 'Cosa dice la gente';
+
+  @override
   String get paywallTrialFeatureAsk => 'Ask Omi Unlimited';
 
   @override

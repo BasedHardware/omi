@@ -13264,6 +13264,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Nejnovější modely AI';
 
   @override
+  String get paywallTrialProofLabel => 'Co říkají lidé';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

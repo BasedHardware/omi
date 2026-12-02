@@ -13302,6 +13302,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Los últimos modelos de IA';
 
   @override
+  String get paywallTrialProofLabel => 'Lo que dice la gente';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

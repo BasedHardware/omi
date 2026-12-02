@@ -13369,6 +13369,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Ang pinakabagong mga modelo ng AI';
 
   @override
+  String get paywallTrialProofLabel => 'Ang sinasabi ng mga tao';
+
+  @override
   String get paywallTrialFeatureAsk => 'Walang limitasyong Ask Omi';
 
   @override
