@@ -11762,12 +11762,6 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Wybierz osoby';
-
-  @override
-  String get cleanUpEllipsis => 'Uporządkuj…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16283,4 +16277,161 @@ class AppLocalizationsPl extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Usunąć $duration ze swojego Omi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Twoje urządzenia';
+
+  @override
+  String get pairingYourDevicesHint => 'Dotknij urządzenia, które chcesz połączyć.';
+
+  @override
+  String get pairingDeviceNearby => 'W pobliżu';
+
+  @override
+  String get pairingDeviceNotNearby => 'Poza zasięgiem';
+
+  @override
+  String get pairingDeviceChecking => 'Sprawdzanie…';
+
+  @override
+  String get pairingDeviceCurrent => 'Bieżące urządzenie';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nie udało się połączyć';
+
+  @override
+  String get pairingDeviceOptions => 'Opcje urządzenia';
+
+  @override
+  String get pairingRemoveDevice => 'Usuń z Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nie udało się usunąć tego urządzenia. Spróbuj ponownie lub usuń je w Ustawieniach > Omi > Akcesoria.';
+
+  @override
+  String get pairingPairNewDevice => 'Sparuj nowe urządzenie';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj jako nowe urządzenie.';
+
+  @override
+  String get voiceSetupTitle => 'Naucz Omi rozpoznawać głosy';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total ukończono';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Rozpoznawanie głosu jest włączone';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Głosy rozpoznawane przez Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Twój głos';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi rozpoznaje Twój głos';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Dzięki temu Omi nigdy nie pomyli Cię z kimś innym';
+
+  @override
+  String get voiceSetupCloudAudio => 'Dźwięk w chmurze';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Nagrania są zapisywane, aby Omi mogła się z nich uczyć';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi uczy się głosów z zapisanych nagrań';
+
+  @override
+  String get voiceSetupRemember => 'Zapamiętuj głosy osób, które nazywasz';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi zachowuje krótką próbkę głosu każdej nazwanej przez Ciebie osoby';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi zachowuje krótką próbkę głosu, gdy kogoś nazwiesz';
+
+  @override
+  String get voiceSetupTurnOn => 'Włącz';
+
+  @override
+  String get voiceSetupTeach => 'Naucz Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Włącz zapisywanie głosów, aby Omi mogła następnym razem rozpoznać $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Dźwięk w chmurze jest wyłączony';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi uczy się głosów z zapisanych nagrań. Włącz dźwięk w chmurze, aby mogła rozpoznać $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Głos nie został zapisany';
+
+  @override
+  String get personVoiceSection => 'Głos';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi rozpoznaje głos osoby $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi uczy się głosu osoby $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Brak próbki głosu';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Oznacz $name w rozmowie, a Omi zachowa krótką próbkę głosu tej osoby.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Jeszcze około $seconds s wyraźnej mowy od $name wystarczy.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi potrzebuje też próbki głosu osoby $name. Najpierw dokończ konfigurację głosu w sekcji Osoby.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi potrzebuje też próbki głosu osoby $name. Oznacz ją w rozmowie.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nie udało się usunąć wszystkich: usunięto $deleted/$total. Spróbuj ponownie usunąć resztę.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi właśnie nagrywa rozmowę. Zakończ ją, a Omi zapisze ją jak zwykle, a potem zacznie nasłuchiwać Twojego głosu.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Zakończ rozmowę i naucz Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Nie udało się zakończyć rozmowy. Spróbuj ponownie.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Wypowiedz w rozmowie imię jakiejś osoby, a Omi nauczy się rozpoznawać jej głos';
 }

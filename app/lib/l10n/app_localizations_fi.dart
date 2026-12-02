@@ -11725,12 +11725,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Valitse ihmisiä';
-
-  @override
-  String get cleanUpEllipsis => 'Siivoa…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16239,4 +16233,161 @@ class AppLocalizationsFi extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Poista $duration Omi-laitteeltasi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Laitteesi';
+
+  @override
+  String get pairingYourDevicesHint => 'Napauta laitetta, jonka haluat yhdistää.';
+
+  @override
+  String get pairingDeviceNearby => 'Lähellä';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ei lähellä';
+
+  @override
+  String get pairingDeviceChecking => 'Tarkistetaan…';
+
+  @override
+  String get pairingDeviceCurrent => 'Nykyinen laite';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Yhdistäminen epäonnistui';
+
+  @override
+  String get pairingDeviceOptions => 'Laitteen valinnat';
+
+  @override
+  String get pairingRemoveDevice => 'Poista Omi-sovelluksesta';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Laitteen poistaminen epäonnistui. Yritä uudelleen tai poista se kohdassa Asetukset > Omi > Lisälaitteet.';
+
+  @override
+  String get pairingPairNewDevice => 'Parita uusi laite';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Eikö laite näy luettelossa? Käynnistä se, pidä sitä lähellä puhelinta ja parita se uutena laitteena.';
+
+  @override
+  String get voiceSetupTitle => 'Opeta Omi tunnistamaan äänet';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total tehty';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Äänentunnistus on käytössä';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Äänet, jotka Omi tunnistaa: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Oma ääni';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi tunnistaa äänesi';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Näin Omi ei sekoita sinua muihin';
+
+  @override
+  String get voiceSetupCloudAudio => 'Äänen tallennus pilveen';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Tallenteet tallennetaan, jotta Omi voi oppia niistä';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi oppii jokaisen äänen tallennetuista keskusteluista';
+
+  @override
+  String get voiceSetupRemember => 'Muista nimeämäsi äänet';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi säilyttää lyhyen näytteen jokaisen nimeämäsi henkilön äänestä';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi säilyttää lyhyen näytteen, kun nimeät jonkun';
+
+  @override
+  String get voiceSetupTurnOn => 'Ota käyttöön';
+
+  @override
+  String get voiceSetupTeach => 'Opeta Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Ota tämä käyttöön, jotta Omi tunnistaa henkilön $name ensi kerralla.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Äänen tallennus pilveen ei ole käytössä';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi oppii äänet tallennetuista keskusteluista. Ota äänen tallennus pilveen käyttöön, jotta se tunnistaa henkilön $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Ääntä ei tallennettu';
+
+  @override
+  String get personVoiceSection => 'Ääni';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi tunnistaa henkilön $name äänen';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi oppii parhaillaan henkilön $name ääntä…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Ääninäytettä ei vielä ole';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Nimeä $name keskustelussa, niin Omi tallentaa lyhyen ääninäytteen.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Noin $seconds s lisää selkeää puhetta henkilöltä $name riittää.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi tarvitsee myös ääninäytteen henkilöltä $name. Viimeistele ensin äänen määritys Ihmiset-sivulla.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi tarvitsee myös ääninäytteen henkilöltä $name. Nimeä hänet keskustelussa.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Kaikkien poistaminen ei onnistunut: $deleted/$total poistettu. Yritä uudelleen muiden kohdalla.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi tallentaa parhaillaan keskustelua. Lopeta se, niin Omi tallentaa sen tavalliseen tapaan ja kuuntelee sitten ääntäsi.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Lopeta keskustelu ja opeta';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Keskustelua ei voitu lopettaa. Yritä uudelleen.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Mainitse jonkun nimi keskustelussa, niin Omi oppii tunnistamaan hänen äänensä';
 }

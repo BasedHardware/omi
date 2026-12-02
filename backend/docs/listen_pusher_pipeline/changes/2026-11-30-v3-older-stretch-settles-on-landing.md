@@ -1,5 +1,11 @@
 # 2026-11-30: an older stretch of late-landing speech settles on landing too
 
+> **Superseded in part (2026-12-01, #26998).** The 32-document and 10-second ceiling below still holds for main's
+> sibling lookups and for every owner off the settle-older allowlist. For an allowlisted owner the widened lookup of the
+> ten-minute window has a scope of its own (16 documents and 3 seconds a pass), so a pass reads at most 32 documents
+> through an ordinary load ladder, at most 48 on a commit-time batch-cap re-entry, and spends at most 13 seconds on
+> lookups. See `2026-12-01-v3-older-sync-window-ten-minutes.md` and the pipeline contract.
+
 ## What changed
 
 Everything below runs only for owners `config.conversations_v3.settle_older_enabled` admits: on

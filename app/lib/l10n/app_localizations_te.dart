@@ -11773,12 +11773,6 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'వ్యక్తులను ఎంచుకోండి';
-
-  @override
-  String get cleanUpEllipsis => 'శుభ్రం చేయి…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16297,4 +16291,160 @@ class AppLocalizationsTe extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'మీ Omi నుండి $duration తొలగించాలా?';
   }
+
+  @override
+  String get pairingYourDevices => 'మీ పరికరాలు';
+
+  @override
+  String get pairingYourDevicesHint => 'కనెక్ట్ చేయాలనుకునే పరికరాన్ని నొక్కండి.';
+
+  @override
+  String get pairingDeviceNearby => 'దగ్గరలో ఉంది';
+
+  @override
+  String get pairingDeviceNotNearby => 'దగ్గరలో లేదు';
+
+  @override
+  String get pairingDeviceChecking => 'తనిఖీ చేస్తోంది…';
+
+  @override
+  String get pairingDeviceCurrent => 'ప్రస్తుత పరికరం';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'కనెక్ట్ కాలేదు';
+
+  @override
+  String get pairingDeviceOptions => 'పరికర ఎంపికలు';
+
+  @override
+  String get pairingRemoveDevice => 'Omi నుంచి తీసివేయండి';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'ఈ పరికరాన్ని తీసివేయడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి లేదా సెట్టింగ్‌లు > Omi > యాక్సెసరీస్‌లో తీసివేయండి.';
+
+  @override
+  String get pairingPairNewDevice => 'కొత్త పరికరాన్ని జత చేయండి';
+
+  @override
+  String get pairingNewDeviceHint => 'జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర ఉంచి, కొత్త పరికరంగా జత చేయండి.';
+
+  @override
+  String get voiceSetupTitle => 'Omiకి స్వరాలను గుర్తించడం నేర్పండి';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total పూర్తయ్యాయి';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'స్వర గుర్తింపు ఆన్‌లో ఉంది';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi గుర్తించే స్వరాలు: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'మీ స్వరం';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi మీ స్వరాన్ని గుర్తిస్తుంది';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Omi మిమ్మల్ని మరొకరితో ఎప్పుడూ పొరబడకుండా ఉండేందుకు';
+
+  @override
+  String get voiceSetupCloudAudio => 'క్లౌడ్ ఆడియో';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Omi వాటి నుంచి నేర్చుకునేలా రికార్డింగ్‌లు సేవ్ అవుతాయి';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi సేవ్ చేసిన రికార్డింగ్‌ల నుంచి ప్రతి స్వరాన్ని నేర్చుకుంటుంది';
+
+  @override
+  String get voiceSetupRemember => 'మీరు పేరు పెట్టే వ్యక్తుల స్వరాలను గుర్తుంచుకోండి';
+
+  @override
+  String get voiceSetupRememberDone => 'మీరు పేరు పెట్టే ప్రతి వ్యక్తి స్వరం నుంచి చిన్న నమూనాను Omi భద్రపరుస్తుంది';
+
+  @override
+  String get voiceSetupRememberTodo => 'మీరు ఎవరికైనా పేరు పెట్టినప్పుడు Omi చిన్న స్వర నమూనాను భద్రపరుస్తుంది';
+
+  @override
+  String get voiceSetupTurnOn => 'ఆన్ చేయండి';
+
+  @override
+  String get voiceSetupTeach => 'Omiకి నేర్పండి';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'దీన్ని ఆన్ చేయండి, తద్వారా Omi తదుపరిసారి $nameను గుర్తించగలదు.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'క్లౌడ్ ఆడియో ఆఫ్‌లో ఉంది';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi సేవ్ చేసిన రికార్డింగ్‌ల నుంచి స్వరాలను నేర్చుకుంటుంది. $nameను గుర్తించేందుకు క్లౌడ్ ఆడియోను ఆన్ చేయండి.';
+  }
+
+  @override
+  String get voiceNotSaved => 'స్వరం సేవ్ కాలేదు';
+
+  @override
+  String get personVoiceSection => 'స్వరం';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi $name స్వరాన్ని గుర్తిస్తుంది';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi $name స్వరాన్ని నేర్చుకుంటోంది…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'ఇంకా స్వర నమూనా లేదు';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'సంభాషణలో $nameకు లేబుల్ పెట్టండి; Omi వారి స్వరం నుంచి చిన్న నమూనాను భద్రపరుస్తుంది.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'ఇంకా $seconds s స్పష్టమైన మాటలు $name నుంచి వస్తే సరిపోతుంది.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omiకి $name స్వర నమూనా కూడా అవసరం. ముందుగా వ్యక్తులు పేజీలో స్వర సెటప్‌ను పూర్తి చేయండి.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omiకి $name స్వర నమూనా కూడా అవసరం. సంభాషణలో వారికి లేబుల్ పెట్టండి.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'అందరినీ తొలగించలేకపోయాం: $deleted/$total తొలగించారు. మిగిలినవారి కోసం మళ్లీ ప్రయత్నించండి.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi ప్రస్తుతం ఒక సంభాషణను రికార్డ్ చేస్తోంది. దాన్ని ముగించండి; Omi ఎప్పటిలాగే సేవ్ చేసి, ఆ తర్వాత మీ స్వరం కోసం వింటుంది.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'సంభాషణను ముగించి Omiకి నేర్పండి';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'సంభాషణను ముగించలేకపోయింది. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'సంభాషణలో ఎవరి పేరైనా చెప్పండి, Omi వారి స్వరాన్ని నేర్చుకుంటుంది';
 }

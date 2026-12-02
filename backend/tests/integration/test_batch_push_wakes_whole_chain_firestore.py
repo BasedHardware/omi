@@ -1,7 +1,8 @@
 """Batch pipeline, polling to push: the whole chain, today's behaviour against the two rules.
 
-Rule ``commit_wake`` is per account: the commit wake, the head-wait timer and the gone-head skip. Rule
-``batch_scan_pace`` is one switch for every account: it paces both serving scans.
+Rule ``commit_wake`` is per account: the commit wake, the head-wait timer, the gone-head skip and the
+in-process retry of a failed closing attempt. Rule ``batch_scan_pace`` is one switch for every account:
+it paces both serving scans, at the interval its payload names.
 
 The claim under test: every push is only a hint. The database row stays the truth and the timed scans
 still deliver everything, so nothing is lost, written twice or left with an upload that never closes,
@@ -38,17 +39,19 @@ that never finish; a unit that fails once and returns on the scheduler's retry w
 behind it; a unit refused by a policy hold that returns after the head wait with a follower behind it.
 Each arm also holds old uploads that can never close, which every scan keeps reading.
 
-Six delivery scenarios, each in a world of its own with both rules on (``commit_wake`` for the ``on``
+Seven delivery scenarios, each in a world of its own with both rules on (``commit_wake`` for the ``on``
 accounts, the scans paced): the wake
 endpoint unreachable; a writing instance killed with wakes and owed follow-ups in memory; the worker
 killed with head-wait timers pending; no writing instance up while units commit; the newest-commits read
-failing; duplicate, early and late wakes.
+failing; duplicate, early and late wakes; the closing step of every upload failing once.
 
 Time. The default mode compresses what has a setting so the run fits the emulator-proofs job
 (``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 30 s,
 serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
-values (about 6 minutes). In both modes the pump runs one flight and one publication at a time, because
+values (about 6 minutes). A paced world's interval travels on the rule's payload, as an operator would
+set it; a production-timing world names none and gets the product's 300 s, except scenario 7, which
+names 120 s (the pace the rule is meant to start at). In both modes the pump runs one flight and one publication at a time, because
 the emulator locks a whole collection for any transaction that queries it (see ``plans.py``).
 
 Other switches: ``PUSH_CHAIN_DIR`` keeps logs, ``results.json`` and ``report.txt`` there;
@@ -64,6 +67,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import threading
 import time
 import traceback
 
@@ -74,6 +78,7 @@ from testing.batch_push_chain.common import RULES
 from testing.batch_push_chain.plans import CLASSES, COMPRESSED, PRODUCTION
 from testing.batch_push_chain.scenarios import QUIET, SCENARIOS, run_arms
 from testing.batch_push_chain.stack import Stack
+from utils.batch_pipeline.projection_closing_retry import RETRY_DELAYS, RETRY_JITTER
 
 pytestmark = pytest.mark.integration
 
@@ -85,6 +90,13 @@ TOLERANCE = PASS + 3.0
 # Fixed product durations no setting scales.
 WORKER_LEASE_SECONDS = 30.0
 PUMP_MAINTENANCE_SECONDS = 5.0
+# The emulator's lock timeout: what one contended transaction costs there.
+EMULATOR_LOCK_SECONDS = 2.0
+# A scenario that starts only once another one's world has stopped. Every world is a handful of processes
+# on one machine and the arms are compared on their timings, so a scenario added later takes a finished
+# one's place instead of adding to the peak load (a CI runner had none to spare: a harness call of another
+# scenario timed out when scenario 7 first ran beside all the others).
+STARTS_AFTER = {'closing_fails': 'unreachable'}
 
 
 @pytest.fixture(scope='module')
@@ -100,12 +112,18 @@ def runs(tmp_path_factory):
     started = time.monotonic()
     stack = Stack(root, fork=os.getenv('PUSH_CHAIN_SPAWN', 'fork') != 'exec').start()
     results: dict = {}
+    stopped = {name: threading.Event() for name in jobs}
 
     def one(name: str) -> None:
         try:
+            earlier = STARTS_AFTER.get(name)
+            if earlier in stopped:  # not selected (PUSH_CHAIN_ONLY): nothing to wait for
+                stopped[earlier].wait()
             results[name] = jobs[name](stack, TIMING)
         except Exception:
             results[name] = {'error': traceback.format_exc()}
+        finally:
+            stopped[name].set()
 
     try:
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
@@ -255,6 +273,22 @@ def test_each_arm_runs_the_rules_it_is_named_for(runs):
     assert instance_counter(accounts, followups, outcome='discovery_paced') == 0
     assert instance_counter(new, paced, outcome='paced') > 0
     assert instance_counter(new, followups, outcome='discovery_paced') > 0
+
+
+def test_every_row_a_sweep_wrote_is_counted_with_the_read_that_found_it(runs):
+    """The sweep-read counter is fed by the projector's own write hook, in real sweeps of every world:
+    it moves exactly once per row written on path ``sweep``, and only a paced read's rows can carry
+    ``main`` or ``finish``."""
+    problems = []
+    for name, world in worlds(runs).items():
+        by_sweep = sum(count for path, count in report.paths(world).items() if path.startswith('sweep/'))
+        counted = instance_counter(world, 'omi_batch_pipeline_sweep_writes_total')
+        if counted != by_sweep:
+            problems.append(f'{name}: {by_sweep:.0f} rows written by a sweep, {counted:.0f} counted with a read')
+    assert not problems, '\n'.join(problems)
+    assert sum(
+        instance_counter(world, 'omi_batch_pipeline_sweep_writes_total') for world in worlds(runs).values()
+    ), 'no sweep wrote a row in any world'
 
 
 # --- arms ------------------------------------------------------------------------------------------
@@ -536,3 +570,55 @@ def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
     assert wake_outcomes(result, 'walk_empty') > 0, 'no wake found its row already written'
     # The late wakes changed nothing: the same lines, the same content revision of every conversation.
     assert result['text_before_late_wakes'] == result['rows']['text']
+
+
+def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_paced(runs):
+    """Each upload's first closing attempt fails (an injected fault in the closing step, after the text
+    is written). One writing instance, so only its own next attempt can close the upload.
+
+    Bound, accounts rule commit_wake admits: closed within the first retry delay stretched by its whole
+    jitter, plus three contended transactions on the emulator, two serving passes of a loaded machine and
+    three seconds. That is below the scan pace in both timing modes: no paced read is involved, which the
+    attempt counts by source below state exactly.
+
+    Bound, the other accounts: closed by the follow-up discovery read, as before the retry existed: within
+    the scan's first backoff step for a failed row plus one pace interval, two passes and five seconds."""
+    result = got(runs, 'closing_fails')
+    assert_delivered(result)
+    units = result['rows']['units']
+    on, off = [unit for unit in units if unit['cohort']], [unit for unit in units if not unit['cohort']]
+    assert len(on) == len(off) == 4
+    assert len(result['instances']) == 1
+    assert result['instances'][0]['state']['closings_failed'] == len(units), 'the fault did not bite every upload'
+    retries = lambda outcome: instance_counter(
+        result, 'omi_batch_pipeline_projection_closing_retry_total', outcome=outcome
+    )
+    attempts = lambda outcome, source: instance_counter(
+        result, 'omi_batch_pipeline_projection_followup_outcomes_by_source_total', outcome=outcome, source=source
+    )
+    closed = lambda source: instance_counter(result, 'omi_batch_pipeline_text_to_closed_seconds_count', source=source)
+    # Every first attempt was one a walk asked for, and failed.
+    assert attempts('retry', 'owed') + attempts('retry', 'targeted') >= len(units)
+    # The cohort's uploads got a retry, which closed them; a failure of any other account set none
+    # (``scheduled`` counts admitted owners only, ``rule_off`` the rest).
+    assert retries('scheduled') >= len(on) and retries('fired') >= len(on)
+    assert retries('rule_off') >= len(off)
+    assert attempts('completed', 'retried') == closed('retried') == len(on)
+    assert not retries('exhausted') and not retries('dropped_full') and not retries('owner_unknown')
+    # The others: left to the paced discovery read, which closed them.
+    assert attempts('completed', 'discovered') == closed('discovered') == len(off)
+    assert closed('owed') == closed('targeted') == 0
+    assert instance_counter(result, 'omi_batch_pipeline_projection_followup_outcomes_total', outcome='discovery_paced')
+    pace, backoff = result['pace_seconds'], result['backoff_seconds']
+    quick = RETRY_DELAYS[0] * (1 + RETRY_JITTER) + 3 * EMULATOR_LOCK_SECONDS + 2 * PASS + 3
+    assert quick < pace
+    waited_on, waited_off = spans(on, 'written_at', 'closed_at'), spans(off, 'written_at', 'closed_at')
+    assert max(waited_on) <= quick, f'a retried upload closed after {max(waited_on):.1f} s'
+    assert max(waited_off) <= backoff + pace + 2 * PASS + 5, f'an upload closed after {max(waited_off):.1f} s'
+    # Every row the sweep wrote itself was found by the read the pace leaves alone. (How many it writes
+    # varies: no wake is sent for the other accounts, and an owner the sweep handed to the drain is the
+    # drain's from then on.)
+    writes = lambda **labels: instance_counter(result, 'omi_batch_pipeline_sweep_writes_total', **labels)
+    by_sweep = sum(count for path, count in report.paths(result).items() if path.startswith('sweep/'))
+    assert writes(read='newest') == by_sweep
+    assert writes(read='main') == writes(read='finish') == 0

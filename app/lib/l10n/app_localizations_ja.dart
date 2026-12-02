@@ -11548,12 +11548,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => '人を選択';
-
-  @override
-  String get cleanUpEllipsis => '整理…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15986,4 +15980,158 @@ class AppLocalizationsJa extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Omiから$durationを削除しますか？';
   }
+
+  @override
+  String get pairingYourDevices => 'お使いのデバイス';
+
+  @override
+  String get pairingYourDevicesHint => '接続するデバイスをタップしてください。';
+
+  @override
+  String get pairingDeviceNearby => '近くにあります';
+
+  @override
+  String get pairingDeviceNotNearby => '近くにありません';
+
+  @override
+  String get pairingDeviceChecking => '確認中…';
+
+  @override
+  String get pairingDeviceCurrent => '現在のデバイス';
+
+  @override
+  String get pairingDeviceCouldNotConnect => '接続できませんでした';
+
+  @override
+  String get pairingDeviceOptions => 'デバイスのオプション';
+
+  @override
+  String get pairingRemoveDevice => 'Omiから削除';
+
+  @override
+  String get pairingRemoveDeviceFailed => 'このデバイスを削除できませんでした。もう一度お試しいただくか、「設定」>「Omi」>「アクセサリ」から削除してください。';
+
+  @override
+  String get pairingPairNewDevice => '新しいデバイスをペアリング';
+
+  @override
+  String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
+
+  @override
+  String get voiceSetupTitle => 'Omiに声を覚えさせる';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total 完了';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => '音声認識が有効です';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omiが認識する声: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'あなたの声';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omiはあなたの声を覚えています';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Omiがあなたを他の人と間違えないようにします';
+
+  @override
+  String get voiceSetupCloudAudio => 'クラウド音声';
+
+  @override
+  String get voiceSetupCloudAudioDone => '録音が保存されるので、Omiがそこから学習できます';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omiは保存された録音からそれぞれの声を学習します';
+
+  @override
+  String get voiceSetupRemember => '名前を付けた人の声を記憶する';
+
+  @override
+  String get voiceSetupRememberDone => 'Omiは名前を付けた人の短い音声サンプルを保存します';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omiは誰かに名前を付けると、その人の短い音声サンプルを保存します';
+
+  @override
+  String get voiceSetupTurnOn => 'オンにする';
+
+  @override
+  String get voiceSetupTeach => 'Omiに教える';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'オンにすると、次回Omiが$nameの声を認識できます。';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'クラウド音声がオフです';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omiは保存された録音から声を学習します。クラウド音声をオンにすると、Omiが$nameを認識できます。';
+  }
+
+  @override
+  String get voiceNotSaved => '音声を保存できませんでした';
+
+  @override
+  String get personVoiceSection => '声';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omiは$nameの声を認識しています';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omiは$nameの声を学習中…';
+  }
+
+  @override
+  String get personVoiceNoSample => '音声サンプルがまだありません';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return '会話で$nameにラベルを付けると、Omiが短い音声サンプルを保存します。';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'あと約$seconds s、$nameのはっきりした発話があれば十分です。';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omiには$nameの音声サンプルも必要です。まず「ピープル」で音声設定を完了してください。';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omiには$nameの音声サンプルも必要です。会話でその人にラベルを付けてください。';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return '全員を削除できませんでした: $deleted/$total 人を削除しました。残りはもう一度お試しください。';
+  }
+
+  @override
+  String get voiceProfileEndToTeach => 'Omiは現在会話を録音中です。会話を終了すると、Omiはいつもどおり保存してからあなたの声を聞き取ります。';
+
+  @override
+  String get voiceProfileEndAndTeach => '会話を終了して教える';
+
+  @override
+  String get voiceProfileCouldNotEnd => '会話を終了できませんでした。もう一度お試しください。';
+
+  @override
+  String get voiceSetupReadyEmpty => '会話の中で誰かの名前を言うと、Omiがその人の声を学習します';
 }
