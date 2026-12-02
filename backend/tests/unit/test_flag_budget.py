@@ -1,4 +1,4 @@
-"""Flag budget: the transcription pipeline's env surface may not grow unowned (ADR 0006).
+"""Flag budget: the transcription pipeline's env surface may not grow unowned (ADR 0009, which supersedes 0006).
 
 The pipeline-architecture review (2026-10-25, section 07) found 308 pipeline env
 names and 52 default-off gates, accumulated without owners or expiry. This test
@@ -196,14 +196,14 @@ def _load() -> dict:
 @pytest.mark.parametrize('pattern', SCOPE)
 def test_scoped_env_reads_are_in_the_budget(pattern):
     found = unlisted(scan(patterns=(pattern,)), _load()['names'])
-    assert not found, 'Flag budget (backend/docs/adr/0006-pipeline-flag-budget.md):\n' + '\n'.join(found)
+    assert not found, 'Flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md):\n' + '\n'.join(found)
 
 
 def test_pipeline_env_surface_holds_its_budget():
     # Runs after the per-pattern tests, so scan() reuses their cached parses. No clock: a ``review_by`` that
     # lapsed overnight is reported by the daily deadline workflow, not by every branch's unit suite.
     found = problems(scan(), _load())
-    assert not found, 'Flag budget (backend/docs/adr/0006-pipeline-flag-budget.md):\n' + '\n'.join(found)
+    assert not found, 'Flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md):\n' + '\n'.join(found)
 
 
 def test_budget_file_declares_scope_and_retired_ledger():

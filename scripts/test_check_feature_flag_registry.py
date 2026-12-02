@@ -1168,7 +1168,7 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("LEGACY_ENABLED: rollout row decided keep; relabel config_switch or ops_kill", warnings)
 
     def test_flag_budget_review_dates_are_reported_and_never_fail(self) -> None:
-        # ADR 0006 rows: a passed review_by is listed for its owner on the tracking issue, not turned into an error.
+        # ADR 0009 rows: a passed review_by is listed for its owner on the tracking issue, not turned into an error.
         self.write_flags([flag(review_by="2027-01-01")])
         names = {
             "SEEDED_NAME": {"seeded": "2026-10-25"},

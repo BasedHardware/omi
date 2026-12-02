@@ -232,8 +232,10 @@ host speed, so they are kept apart in `wall_clock_reads`: shown, never totalled,
 profile refresh (`utils/ai_profile_refresh.py`, `racy_ops`): its write is fenced against concurrent effects on
 its source conversation, and whether it lands depends on thread timing inside one event. A scenario run does not leave that refresh detached: it runs where
 the product schedules it, on the calling thread (`scenario/run.py` `run_profile_refresh_at_trigger`), because the
-race also moved counted results: the conversations the refresh reads and, through the profile text in the outline
-context, the number of outline calls. To find where a count comes from, run with `OMI_PIPELINE_LAB_WRITE_SITES=1`: `ops.write_sites` then names the
+race also moved counted results: the conversation and tombstone reads of the refresh and, through the profile text
+in the outline context, the number of outline calls. Those are what the fixed order makes repeatable. The refresh's
+account-document reads and writes stay in `racy_ops` all the same: still shown, still left out of totals, budgets
+and the comparison between repeats. To find where a count comes from, run with `OMI_PIPELINE_LAB_WRITE_SITES=1`: `ops.write_sites` then names the
 call site of every write (it walks the stack on each commit, so it is off by default). The counts are in `result.json` and the verdict row
 (`ops`), a column of `scenario summary`, a line of the text report and a table under the verdict in the web
 view, and they are compared between `--repeat` runs like every other result field. A scenario's `budget`

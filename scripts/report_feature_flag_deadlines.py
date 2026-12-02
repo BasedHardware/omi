@@ -74,7 +74,7 @@ def render_deadlines(output: str, registry_url: str) -> tuple[str, bool]:
                 "",
                 "## Pipeline flag budget reviews",
                 "",
-                "Rows of `backend/config/flag_budget.json` (ADR 0006). Owners, please renew `review_by` with a "
+                "Rows of `backend/config/flag_budget.json` (ADR 0009). Owners, please renew `review_by` with a "
                 "reason or delete the flag. These rows are reported here and do not fail CI.",
                 "",
                 *budget,

@@ -49,7 +49,8 @@ OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {}
 REGISTRY_PATH = "config/feature-flags.yaml"
 BASELINE_PATH = "config/feature-flag-registry-baseline.json"
 RULINGS_PATH = "config/feature-flag-registry-rulings.json"
-# Pipeline flag budget (backend/docs/adr/0006-pipeline-flag-budget.md): owned exceptions carry a review_by date.
+# Pipeline flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md): owned exceptions carry a
+# review_by date.
 BUDGET_PATH = "backend/config/flag_budget.json"
 # Allow the reviewed seed once, when the merge-base predates the baseline file.
 BASELINE_SEED_SHA256 = "7758f495bb0461a7060bf90cb091b260332d609ceda5ced922975ce7afcf1ea0"
