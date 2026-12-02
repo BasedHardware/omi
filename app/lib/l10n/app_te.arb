@@ -12256,14 +12256,10 @@
     "storageUploadedSubtitle": "ట్రాన్‌స్క్రిప్ట్ చేయబడింది. ఫోన్‌లోని కాపీని తొలగించినా ఏమీ పోదు.",
     "storageFreeUpSpace": "స్పేస్ ఖాళీ చేయండి",
     "storageNotUploadedTitle": "ఇంకా అప్‌లోడ్ చేయబడలేదు",
-    "storageOnThisPhone": "ఈ ఫోన్‌లో",
-    "storageOnYourOmi": "మీ Omiలో",
-    "storageOnPhoneAndOmi": "ఈ ఫోన్‌లో {phone} · మీ Omiలో {device}",
     "storageNotUploadedWarning": "తొలగిస్తే ఈ ఆడియో శాశ్వతంగా పోతుంది.",
     "storageDeleteEverything": "అన్నీ తొలగించు",
     "storageFreeUpTitle": "{duration} స్పేస్ ఖాళీ చేయాలా?",
     "storageFreeUpMessage": "ఇప్పటికే ట్రాన్‌స్క్రిప్ట్ చేయబడిన ఆడియో యొక్క ఈ ఫోన్ కాపీని తొలగిస్తుంది. మీ సంభాషణలు అలాగే ఉంటాయి.",
-    "storageDeletePendingTitle": "{duration} ఆడియోను తొలగించాలా?",
     "storageDeletePendingMessage": "ఈ ఆడియో ఇంకా అప్‌లోడ్ చేయబడలేదు కాబట్టి దీన్ని తిరిగి పొందలేం. తొలగించే సమయంలో సింకింగ్ ఆగి ఉంటుంది.",
     "storageDeleteAllTitle": "మొత్తం {duration} ఆడియోను తొలగించాలా?",
     "storageDeleteAllMessage": "ఇంకా అప్‌లోడ్ చేయబడని, తిరిగి పొందలేని {duration} కూడా ఇందులో ఉంది. తొలగించే సమయంలో సింకింగ్ ఆగి ఉంటుంది.",
@@ -12407,5 +12403,9 @@
     "recapNotifyBody": "Omi మీ రోజును సంగ్రహిస్తుంది: ముఖ్యాంశాలు, నిర్ణయాలు, పనులు. ప్రతి సంగ్రహం సిద్ధమైన వెంటనే పొందడానికి నోటిఫికేషన్‌లను ఆన్ చేయండి.",
     "recapNotifyAllow": "నోటిఫికేషన్‌లను ఆన్ చేయండి",
     "livePreviewLiveTextReason": "మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి.",
-    "paywallTrialFirstChargeOn": "ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు {date}"
+    "paywallTrialFirstChargeOn": "ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు {date}",
+    "storageDeleteFromPhone": "ఈ ఫోన్ నుండి తొలగించు",
+    "storageDeleteFromOmi": "మీ Omi నుండి తొలగించు",
+    "storageDeletePhoneTitle": "ఈ ఫోన్ నుండి {duration} తొలగించాలా?",
+    "storageDeleteOmiTitle": "మీ Omi నుండి {duration} తొలగించాలా?"
 }

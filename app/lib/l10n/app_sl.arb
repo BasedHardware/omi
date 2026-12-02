@@ -12256,14 +12256,10 @@
     "storageUploadedSubtitle": "Prepisano. Z odstranitvijo kopije na telefonu ne izgubite ničesar.",
     "storageFreeUpSpace": "Sprosti prostor",
     "storageNotUploadedTitle": "Še ni naloženo",
-    "storageOnThisPhone": "Na tem telefonu",
-    "storageOnYourOmi": "Na vašem Omi",
-    "storageOnPhoneAndOmi": "Na tem telefonu {phone} · Na vašem Omi {device}",
     "storageNotUploadedWarning": "Z brisanjem se ta zvok trajno izgubi.",
     "storageDeleteEverything": "Izbriši vse",
     "storageFreeUpTitle": "Sprosti {duration}?",
     "storageFreeUpMessage": "Odstrani kopijo že prepisanega zvoka na tem telefonu. Vaši pogovori ostanejo ohranjeni.",
-    "storageDeletePendingTitle": "Izbriši {duration} zvoka?",
     "storageDeletePendingMessage": "Ta zvok ni naložen, zato ga ni mogoče obnoviti. Med brisanjem se sinhronizacija zaustavi.",
     "storageDeleteAllTitle": "Izbriši vseh {duration} zvoka?",
     "storageDeleteAllMessage": "Vključuje {duration} zvoka, ki ni naložen in ga ni mogoče obnoviti. Med brisanjem se sinhronizacija zaustavi.",
@@ -12407,5 +12403,9 @@
     "recapNotifyBody": "Omi povzame tvoj dan: najpomembnejše trenutke, odločitve in naloge. Vklopi obvestila, da boš vsak povzetek dobil takoj, ko bo pripravljen.",
     "recapNotifyAllow": "Vklopi obvestila",
     "livePreviewLiveTextReason": "Poglejte, kako se vaše besede prikazujejo, medtem ko govorite.",
-    "paywallTrialFirstChargeOn": "Če začnete danes, prva bremenitev okoli {date}"
+    "paywallTrialFirstChargeOn": "Če začnete danes, prva bremenitev okoli {date}",
+    "storageDeleteFromPhone": "Izbriši s tega telefona",
+    "storageDeleteFromOmi": "Izbriši z vašega Omi",
+    "storageDeletePhoneTitle": "Izbriši {duration} s tega telefona?",
+    "storageDeleteOmiTitle": "Izbriši {duration} z vašega Omi?"
 }

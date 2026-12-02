@@ -12256,14 +12256,10 @@
     "storageUploadedSubtitle": "প্রতিলিপি তৈরি হয়েছে। ফোনের কপি মুছে ফেললে কিছুই হারাবেন না।",
     "storageFreeUpSpace": "জায়গা খালি করুন",
     "storageNotUploadedTitle": "এখনও আপলোড হয়নি",
-    "storageOnThisPhone": "এই ফোনে",
-    "storageOnYourOmi": "আপনার Omi-তে",
-    "storageOnPhoneAndOmi": "এই ফোনে {phone} · আপনার Omi-তে {device}",
     "storageNotUploadedWarning": "মুছে ফেললে এই অডিও চিরতরে হারিয়ে যাবে।",
     "storageDeleteEverything": "সব মুছে ফেলুন",
     "storageFreeUpTitle": "{duration} জায়গা খালি করবেন?",
     "storageFreeUpMessage": "ইতিমধ্যে প্রতিলিপি হওয়া অডিওর এই ফোনের কপি মুছে ফেলা হবে। আপনার কথোপকথনগুলো থেকে যাবে।",
-    "storageDeletePendingTitle": "{duration} অডিও মুছে ফেলুন?",
     "storageDeletePendingMessage": "এই অডিও এখনও আপলোড হয়নি, তাই এটি পুনরুদ্ধার করা যাবে না। মোছার সময় সিঙ্ক থেমে যাবে।",
     "storageDeleteAllTitle": "মোট {duration} অডিও মুছে ফেলুন?",
     "storageDeleteAllMessage": "এর মধ্যে {duration} আছে যা এখনও আপলোড হয়নি এবং পুনরুদ্ধার করা যাবে না। মোছার সময় সিঙ্ক থেমে যাবে।",
@@ -12407,5 +12403,9 @@
     "recapNotifyBody": "Omi আপনার দিনের সারাংশ দেয়: গুরুত্বপূর্ণ মুহূর্ত, সিদ্ধান্ত ও কাজ। প্রতিটি সারাংশ তৈরি হলেই পেতে বিজ্ঞপ্তি চালু করুন।",
     "recapNotifyAllow": "বিজ্ঞপ্তি চালু করুন",
     "livePreviewLiveTextReason": "কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।",
-    "paywallTrialFirstChargeOn": "আজ শুরু করলে, প্রথম চার্জ আনুমানিক {date}"
+    "paywallTrialFirstChargeOn": "আজ শুরু করলে, প্রথম চার্জ আনুমানিক {date}",
+    "storageDeleteFromPhone": "এই ফোন থেকে মুছুন",
+    "storageDeleteFromOmi": "আপনার Omi থেকে মুছুন",
+    "storageDeletePhoneTitle": "এই ফোন থেকে {duration} মুছে ফেলুন?",
+    "storageDeleteOmiTitle": "আপনার Omi থেকে {duration} মুছে ফেলুন?"
 }

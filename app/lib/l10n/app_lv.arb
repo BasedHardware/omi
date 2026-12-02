@@ -4750,14 +4750,10 @@
     "storageUploadedSubtitle": "Transkribēts. Dzēšot tālruņa kopiju, nekas nepazudīs.",
     "storageFreeUpSpace": "Atbrīvot vietu",
     "storageNotUploadedTitle": "Vēl nav augšupielādēts",
-    "storageOnThisPhone": "Šajā tālrunī",
-    "storageOnYourOmi": "Jūsu Omi ierīcē",
-    "storageOnPhoneAndOmi": "Šajā tālrunī {phone} · Jūsu Omi ierīcē {device}",
     "storageNotUploadedWarning": "Dzēšot, šis audio tiks zaudēts uz visiem laikiem.",
     "storageDeleteEverything": "Dzēst visu",
     "storageFreeUpTitle": "Atbrīvot {duration} vietas?",
     "storageFreeUpMessage": "Noņem šī tālruņa jau transkribētā audio kopiju. Jūsu sarunas paliek.",
-    "storageDeletePendingTitle": "Dzēst {duration} audio?",
     "storageDeletePendingMessage": "Šis audio nav augšupielādēts, tāpēc to nevar atjaunot. Dzēšanas laikā sinhronizācija tiek apturēta.",
     "storageDeleteAllTitle": "Dzēst visu {duration} audio?",
     "storageDeleteAllMessage": "Ietver {duration}, kas nav augšupielādēts un ko nevar atjaunot. Dzēšanas laikā sinhronizācija tiek apturēta.",
@@ -4901,5 +4897,9 @@
     "recapNotifyBody": "Omi apkopo jūsu dienu: svarīgākos notikumus, lēmumus un uzdevumus. Ieslēdziet paziņojumus, lai saņemtu katru kopsavilkumu, tiklīdz tas ir gatavs.",
     "recapNotifyAllow": "Ieslēgt paziņojumus",
     "livePreviewLiveTextReason": "Vērojiet, kā jūsu vārdi parādās, kamēr runājat.",
-    "paywallTrialFirstChargeOn": "Ja sāksiet šodien, pirmais maksājums ap {date}"
+    "paywallTrialFirstChargeOn": "Ja sāksiet šodien, pirmais maksājums ap {date}",
+    "storageDeleteFromPhone": "Dzēst no šī telefona",
+    "storageDeleteFromOmi": "Dzēst no jūsu Omi",
+    "storageDeletePhoneTitle": "Dzēst {duration} no šī telefona?",
+    "storageDeleteOmiTitle": "Dzēst {duration} no jūsu Omi?"
 }

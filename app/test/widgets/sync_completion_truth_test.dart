@@ -225,11 +225,11 @@ Future<void> _capture(WidgetTester tester, String name) async {
   });
 }
 
-Future<AppLocalizations> _clearPending(WidgetTester tester) async {
+Future<AppLocalizations> _clearPending(WidgetTester tester, {bool onOmi = false}) async {
   final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
   await tester.tap(find.byTooltip(l.manageStorage));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(l.delete));
+  await tester.tap(find.text(onOmi ? l.storageDeleteFromOmi : l.storageDeleteFromPhone));
   await tester.pumpAndSettle();
   expect(find.text(l.storageDeletePendingMessage), findsOneWidget);
   await tester.tap(find.text(l.delete).last);
@@ -437,7 +437,7 @@ void main() {
     sync.discoveredWals = [rediscovered];
     expect(rediscovered.id, isNot(original.id));
 
-    final l = await _clearPending(tester);
+    final l = await _clearPending(tester, onOmi: true);
 
     expect(sync.allWals, [rediscovered]);
     expect(find.text(l.storageClearOmiUnreachable('2m')), findsOneWidget);

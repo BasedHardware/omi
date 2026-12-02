@@ -169,8 +169,10 @@ class LiveWordsCoordinator {
   Map<String, Object?>? onEnd(DateTime endedAt) {
     if (!_started || !_enabled() || !_cascade()) return null;
     try {
+      // Only the streaming recogniser's words leave the phone with the End: the server writes the ended
+      // conversation and its first summary from them, so the phone's own draft is not part of it.
       final tail =
-          capture.allowsLiveWordsOverlay ? LiveTail.payload(preview.wordsUntil(endedAt), endedAt: endedAt) : null;
+          capture.allowsLiveWordsOverlay ? LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt) : null;
       // Experimental design: the words stay on screen until the server has accepted this End
       // ([onEndAccepted]); an End that fails or never answers hides nothing.
       if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);
