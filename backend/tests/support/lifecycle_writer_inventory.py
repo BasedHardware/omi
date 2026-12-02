@@ -1958,13 +1958,6 @@ FIELD_SITES = {
         ('claim_conversation_status_in_txn', 'status', 'claimed_status', ('status',)),
         ('claim_conversation_status_in_txn', 'terminal_family', 'terminal_family', ('terminal_family',)),
         ('claim_conversation_status_in_txn', 'terminal_family_at', 'terminal_family_at', ('terminal_family_at',)),
-        (
-            'complete_sync_processing_hold.finish',
-            'summary_due_at',
-            "existing.get('summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing))",
-            ('summary_due_at',),
-        ),
-        ('complete_sync_processing_hold.finish', 'summary_first_pending_at', 'accepted', ('summary_first_pending_at',)),
         ('get_conversations_finished_after', 'status', 'status', ('finished_after', 'status')),
         ('persist_processing_result_with_lifecycle._persist', 'finalization_status', 'None', ('finalization_status',)),
         (
@@ -4629,6 +4622,15 @@ FIELD_SITES = {
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
+    ],
+    'utils/sync/processing_hold.py': [
+        (
+            'settlement_patch',
+            'summary_due_at',
+            "existing.get('summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing))",
+            ('summary_due_at',),
+        ),
+        ('settlement_patch', 'summary_first_pending_at', 'accepted', ('summary_first_pending_at',)),
     ],
     'utils/sync/retired_handle_ack.py': [
         (
