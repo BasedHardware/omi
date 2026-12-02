@@ -16284,22 +16284,6 @@ class AppLocalizationsUr extends AppLocalizations {
       'فہرست میں نہیں؟ ڈیوائس آن کریں، اسے فون کے قریب رکھیں، پھر نئی ڈیوائس کے طور پر جوڑیں۔';
 
   @override
-  String get storageOnThisPhone => 'اس فون پر';
-
-  @override
-  String get storageOnYourOmi => 'آپ کے Omi پر';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'اس فون پر $phone · آپ کے Omi پر $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration آڈیو حذف کریں؟';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'صرف چارجنگ کے دوران ڈاؤن لوڈ کریں';
 
   @override

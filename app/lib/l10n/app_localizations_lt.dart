@@ -16299,22 +16299,6 @@ class AppLocalizationsLt extends AppLocalizations {
       'Nerandate sąraše? Įjunkite įrenginį, laikykite jį šalia telefono ir susiekite kaip naują įrenginį.';
 
   @override
-  String get storageOnThisPhone => 'Šiame telefone';
-
-  @override
-  String get storageOnYourOmi => 'Jūsų Omi įrenginyje';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Šiame telefone $phone · Jūsų Omi įrenginyje $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Ištrinti $duration garso?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Atsisiųsti tik kraunant';
 
   @override

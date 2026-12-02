@@ -16267,22 +16267,6 @@ class AppLocalizationsFa extends AppLocalizations {
       'در فهرست نیست؟ آن را روشن کنید، نزدیک تلفن نگه دارید و سپس به‌عنوان دستگاهی جدید جفت‌سازی کنید.';
 
   @override
-  String get storageOnThisPhone => 'روی این گوشی';
-
-  @override
-  String get storageOnYourOmi => 'روی Omi شما';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'روی این گوشی $phone · روی Omi شما $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'حذف $duration فایل صوتی؟';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'فقط هنگام شارژ دانلود شود';
 
   @override

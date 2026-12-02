@@ -16251,22 +16251,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.';
 
   @override
-  String get storageOnThisPhone => 'On this phone';
-
-  @override
-  String get storageOnYourOmi => 'On your Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'On this phone $phone · On your Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Delete $duration of audio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Download only while charging';
 
   @override

@@ -16308,22 +16308,6 @@ class AppLocalizationsLv extends AppLocalizations {
       'Ierīce nav sarakstā? Ieslēdziet to, turiet tālruņa tuvumā un savienojiet pārī kā jaunu ierīci.';
 
   @override
-  String get storageOnThisPhone => 'Šajā tālrunī';
-
-  @override
-  String get storageOnYourOmi => 'Jūsu Omi ierīcē';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Šajā tālrunī $phone · Jūsu Omi ierīcē $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Dzēst $duration audio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Lejupielādēt tikai uzlādes laikā';
 
   @override

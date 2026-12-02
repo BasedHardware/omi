@@ -16311,22 +16311,6 @@ class AppLocalizationsBe extends AppLocalizations {
       'Не бачыце ў спісе? Уключыце яе, паднясіце бліжэй да тэлефона, а потым спалучыце як новую прыладу.';
 
   @override
-  String get storageOnThisPhone => 'На гэтым тэлефоне';
-
-  @override
-  String get storageOnYourOmi => 'На вашым Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На гэтым тэлефоне $phone · На вашым Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Выдаліць $duration аўдыё?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Спампоўваць толькі падчас зарадкі';
 
   @override

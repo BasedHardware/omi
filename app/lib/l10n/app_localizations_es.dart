@@ -16325,22 +16325,6 @@ class AppLocalizationsEs extends AppLocalizations {
       '¿No aparece? Enciéndelo, mantenlo cerca del teléfono y emparéjalo como un dispositivo nuevo.';
 
   @override
-  String get storageOnThisPhone => 'En este teléfono';
-
-  @override
-  String get storageOnYourOmi => 'En tu Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'En este teléfono $phone · En tu Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '¿Eliminar $duration de audio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Descargar solo mientras se carga';
 
   @override

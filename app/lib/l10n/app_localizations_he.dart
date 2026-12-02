@@ -16150,22 +16150,6 @@ class AppLocalizationsHe extends AppLocalizations {
       'המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש.';
 
   @override
-  String get storageOnThisPhone => 'בטלפון הזה';
-
-  @override
-  String get storageOnYourOmi => 'ב-Omi שלך';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'בטלפון הזה $phone · ב-Omi שלך $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'מחיקת $duration של אודיו?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'להוריד רק בזמן טעינה';
 
   @override

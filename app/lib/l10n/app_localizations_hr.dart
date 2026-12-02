@@ -16310,22 +16310,6 @@ class AppLocalizationsHr extends AppLocalizations {
       'Nije na popisu? Uključi uređaj, približi ga telefonu pa ga upari kao novi uređaj.';
 
   @override
-  String get storageOnThisPhone => 'Na ovom telefonu';
-
-  @override
-  String get storageOnYourOmi => 'Na vašem Omi uređaju';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Na ovom telefonu $phone · Na vašem Omi uređaju $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Obrisati $duration audia?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Preuzimaj samo tijekom punjenja';
 
   @override

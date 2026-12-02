@@ -20056,35 +20056,6 @@
     "@pairingNewDeviceHint": {
         "description": "Connect page: hint under the Pair a New Device button"
     },
-    "storageOnThisPhone": "On this phone",
-    "@storageOnThisPhone": {
-        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."
-    },
-    "storageOnYourOmi": "On your Omi",
-    "@storageOnYourOmi": {
-        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name."
-    },
-    "storageOnPhoneAndOmi": "On this phone {phone} · On your Omi {device}",
-    "@storageOnPhoneAndOmi": {
-        "description": "Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.",
-        "placeholders": {
-            "phone": {
-                "type": "String"
-            },
-            "device": {
-                "type": "String"
-            }
-        }
-    },
-    "storageDeletePendingTitle": "Delete {duration} of audio?",
-    "@storageDeletePendingTitle": {
-        "description": "Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.",
-        "placeholders": {
-            "duration": {
-                "type": "String"
-            }
-        }
-    },
     "onDeviceChargingOnly": "Download only while charging",
     "@onDeviceChargingOnly": {
         "description": "Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging."

@@ -28671,30 +28671,6 @@ abstract class AppLocalizations {
   /// **'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.'**
   String get pairingNewDeviceHint;
 
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone'**
-  String get storageOnThisPhone;
-
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On your Omi'**
-  String get storageOnYourOmi;
-
-  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone {phone} · On your Omi {device}'**
-  String storageOnPhoneAndOmi(String phone, String device);
-
-  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete {duration} of audio?'**
-  String storageDeletePendingTitle(String duration);
-
   /// Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging.
   ///
   /// In en, this message translates to:

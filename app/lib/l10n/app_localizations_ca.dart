@@ -16357,22 +16357,6 @@ class AppLocalizationsCa extends AppLocalizations {
       'No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula\'l com a dispositiu nou.';
 
   @override
-  String get storageOnThisPhone => 'En aquest telèfon';
-
-  @override
-  String get storageOnYourOmi => 'Al vostre Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'En aquest telèfon $phone · Al vostre Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Eliminar $duration d\'àudio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Baixa només mentre es carrega';
 
   @override

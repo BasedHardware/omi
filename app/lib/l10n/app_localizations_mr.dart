@@ -16278,22 +16278,6 @@ class AppLocalizationsMr extends AppLocalizations {
       'यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा.';
 
   @override
-  String get storageOnThisPhone => 'या फोनवर';
-
-  @override
-  String get storageOnYourOmi => 'तुमच्या Omi वर';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'या फोनवर $phone · तुमच्या Omi वर $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ऑडिओ हटवायचे?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'चार्जिंग सुरू असतानाच डाउनलोड करा';
 
   @override

@@ -16270,22 +16270,6 @@ class AppLocalizationsCs extends AppLocalizations {
       'Není v seznamu? Zapněte ho, přidržte ho blízko telefonu a spárujte ho jako nové zařízení.';
 
   @override
-  String get storageOnThisPhone => 'V tomto telefonu';
-
-  @override
-  String get storageOnYourOmi => 'Na vašem Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'V tomto telefonu $phone · Na vašem Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Smazat $duration zvuku?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Stahovat jen při nabíjení';
 
   @override

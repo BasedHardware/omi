@@ -16344,22 +16344,6 @@ class AppLocalizationsRo extends AppLocalizations {
       'Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.';
 
   @override
-  String get storageOnThisPhone => 'Pe acest telefon';
-
-  @override
-  String get storageOnYourOmi => 'Pe Omi-ul tău';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Pe acest telefon $phone · Pe Omi-ul tău $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Ștergi $duration de audio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Descarcă doar în timpul încărcării';
 
   @override

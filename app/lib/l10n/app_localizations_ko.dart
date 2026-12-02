@@ -16032,22 +16032,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingNewDeviceHint => '목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 다음 새 기기로 페어링하세요.';
 
   @override
-  String get storageOnThisPhone => '이 휴대전화에 있음';
-
-  @override
-  String get storageOnYourOmi => '내 Omi에 있음';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return '이 휴대전화에 있음 $phone · 내 Omi에 있음 $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration의 오디오를 삭제할까요?';
-  }
-
-  @override
   String get onDeviceChargingOnly => '충전 중에만 다운로드';
 
   @override

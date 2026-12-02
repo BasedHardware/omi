@@ -16316,22 +16316,6 @@ class AppLocalizationsNl extends AppLocalizations {
       'Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat.';
 
   @override
-  String get storageOnThisPhone => 'Op deze telefoon';
-
-  @override
-  String get storageOnYourOmi => 'Op je Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Op deze telefoon $phone · Op je Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration audio verwijderen?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Alleen downloaden tijdens het opladen';
 
   @override

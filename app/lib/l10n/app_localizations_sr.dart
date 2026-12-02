@@ -16281,22 +16281,6 @@ class AppLocalizationsSr extends AppLocalizations {
       'Није на списку? Укључите га, држите га близу телефона, па га упарите као нови уређај.';
 
   @override
-  String get storageOnThisPhone => 'На овом телефону';
-
-  @override
-  String get storageOnYourOmi => 'На вашем Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На овом телефону $phone · На вашем Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Обрисати $duration аудио записа?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Преузимај само док се телефон пуни';
 
   @override

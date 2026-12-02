@@ -16277,22 +16277,6 @@ class AppLocalizationsNo extends AppLocalizations {
       'Ikke på listen? Slå den på, hold den nær telefonen, og par den deretter som en ny enhet.';
 
   @override
-  String get storageOnThisPhone => 'På denne telefonen';
-
-  @override
-  String get storageOnYourOmi => 'På Omi-en din';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'På denne telefonen $phone · På Omi-en din $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Slette $duration med lyd?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Last ned bare mens telefonen lader';
 
   @override

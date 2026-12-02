@@ -16276,22 +16276,6 @@ class AppLocalizationsVi extends AppLocalizations {
       'Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.';
 
   @override
-  String get storageOnThisPhone => 'Trên điện thoại này';
-
-  @override
-  String get storageOnYourOmi => 'Trên Omi của bạn';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Xóa $duration âm thanh?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Chỉ tải xuống khi đang sạc';
 
   @override

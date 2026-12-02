@@ -16341,22 +16341,6 @@ class AppLocalizationsMk extends AppLocalizations {
       'Не е на списокот? Вклучете го уредот, држете го блиску до телефонот и спарете го како нов уред.';
 
   @override
-  String get storageOnThisPhone => 'На овој телефон';
-
-  @override
-  String get storageOnYourOmi => 'На вашиот Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На овој телефон $phone · На вашиот Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Избриши $duration аудио?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Преземај само додека се полни';
 
   @override

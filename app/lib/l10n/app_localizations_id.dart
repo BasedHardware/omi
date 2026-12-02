@@ -16290,22 +16290,6 @@ class AppLocalizationsId extends AppLocalizations {
       'Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru.';
 
   @override
-  String get storageOnThisPhone => 'Di ponsel ini';
-
-  @override
-  String get storageOnYourOmi => 'Di Omi Anda';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Di ponsel ini $phone · Di Omi Anda $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Hapus $duration audio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Unduh hanya saat mengisi daya';
 
   @override

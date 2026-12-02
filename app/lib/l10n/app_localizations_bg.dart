@@ -16330,22 +16330,6 @@ class AppLocalizationsBg extends AppLocalizations {
       'Не е в списъка? Включете го, дръжте го близо до телефона си и го сдвоете като ново устройство.';
 
   @override
-  String get storageOnThisPhone => 'На този телефон';
-
-  @override
-  String get storageOnYourOmi => 'На вашия Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На този телефон $phone · На вашия Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Изтриване на $duration аудио?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Изтегляй само при зареждане';
 
   @override

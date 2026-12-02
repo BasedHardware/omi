@@ -16308,22 +16308,6 @@ class AppLocalizationsPt extends AppLocalizations {
       'Não está na lista? Ligue-o, mantenha-o perto do celular e emparelhe-o como um novo dispositivo.';
 
   @override
-  String get storageOnThisPhone => 'Neste celular';
-
-  @override
-  String get storageOnYourOmi => 'No seu Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Neste celular $phone · No seu Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Excluir $duration de áudio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Baixar apenas durante o carregamento';
 
   @override

@@ -16325,22 +16325,6 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಪಟ್ಟಿಯಲ್ಲಿ ಕಾಣಿಸದಿದ್ದರೆ, ಸಾಧನವನ್ನು ಆನ್ ಮಾಡಿ, ನಿಮ್ಮ ಫೋನ್‌ನ ಹತ್ತಿರ ಹಿಡಿದು, ಹೊಸ ಸಾಧನವಾಗಿ ಜೋಡಿಸಿ.';
 
   @override
-  String get storageOnThisPhone => 'ಈ ಫೋನ್‌ನಲ್ಲಿ';
-
-  @override
-  String get storageOnYourOmi => 'ನಿಮ್ಮ Omi ನಲ್ಲಿ';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'ಈ ಫೋನ್‌ನಲ್ಲಿ $phone · ನಿಮ್ಮ Omi ನಲ್ಲಿ $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ಆಡಿಯೊ ಅಳಿಸಬೇಕೆ?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'ಚಾರ್ಜ್ ಮಾಡುವಾಗ ಮಾತ್ರ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ';
 
   @override

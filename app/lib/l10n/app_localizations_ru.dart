@@ -16327,22 +16327,6 @@ class AppLocalizationsRu extends AppLocalizations {
       'Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство.';
 
   @override
-  String get storageOnThisPhone => 'На этом телефоне';
-
-  @override
-  String get storageOnYourOmi => 'На вашем Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На этом телефоне $phone · На вашем Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Удалить $duration аудио?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Скачивать только во время зарядки';
 
   @override

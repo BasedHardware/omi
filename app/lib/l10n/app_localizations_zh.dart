@@ -15999,22 +15999,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingNewDeviceHint => '列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。';
 
   @override
-  String get storageOnThisPhone => '在此手机上';
-
-  @override
-  String get storageOnYourOmi => '在你的 Omi 上';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return '在此手机上 $phone · 在你的 Omi 上 $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '删除 $duration 的音频？';
-  }
-
-  @override
   String get onDeviceChargingOnly => '仅在充电时下载';
 
   @override

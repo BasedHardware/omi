@@ -16284,22 +16284,6 @@ class AppLocalizationsTr extends AppLocalizations {
       'Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin.';
 
   @override
-  String get storageOnThisPhone => 'Bu telefonda';
-
-  @override
-  String get storageOnYourOmi => 'Omi\'nizde';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Bu telefonda $phone · Omi\'nizde $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ses kaydı silinsin mi?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Yalnızca şarj olurken indir';
 
   @override

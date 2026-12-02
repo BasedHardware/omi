@@ -16334,22 +16334,6 @@ class AppLocalizationsHu extends AppLocalizations {
       'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
 
   @override
-  String get storageOnThisPhone => 'Ezen a telefonon';
-
-  @override
-  String get storageOnYourOmi => 'Az Omi eszközödön';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration hanganyag törlése?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Letöltés csak töltés közben';
 
   @override

@@ -16024,22 +16024,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
 
   @override
-  String get storageOnThisPhone => 'このスマホ上';
-
-  @override
-  String get storageOnYourOmi => 'お使いのOmi上';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'このスマホ上 $phone · お使いのOmi上 $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$durationの音声を削除しますか？';
-  }
-
-  @override
   String get onDeviceChargingOnly => '充電中のみダウンロード';
 
   @override

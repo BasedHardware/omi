@@ -16414,22 +16414,6 @@ class AppLocalizationsFr extends AppLocalizations {
       'Il n\'apparaît pas dans la liste ? Allumez-le, gardez-le près de votre téléphone, puis associez-le comme nouvel appareil.';
 
   @override
-  String get storageOnThisPhone => 'Sur ce téléphone';
-
-  @override
-  String get storageOnYourOmi => 'Sur votre Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Sur ce téléphone $phone · Sur votre Omi $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Supprimer $duration d\'audio ?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Télécharger uniquement pendant la recharge';
 
   @override

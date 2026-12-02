@@ -16253,22 +16253,6 @@ class AppLocalizationsHi extends AppLocalizations {
       'सूची में नहीं है? इसे चालू करें, फ़ोन के पास रखें, फिर नए डिवाइस के रूप में पेयर करें।';
 
   @override
-  String get storageOnThisPhone => 'इस फ़ोन पर';
-
-  @override
-  String get storageOnYourOmi => 'आपके Omi पर';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'इस फ़ोन पर $phone · आपके Omi पर $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration का ऑडियो हटाएं?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'सिर्फ़ चार्ज करते समय डाउनलोड करें';
 
   @override

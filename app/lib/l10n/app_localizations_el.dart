@@ -16389,22 +16389,6 @@ class AppLocalizationsEl extends AppLocalizations {
       'Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε την, κρατήστε την κοντά στο τηλέφωνό σας και, στη συνέχεια, συζεύξτε την ως νέα συσκευή.';
 
   @override
-  String get storageOnThisPhone => 'Σε αυτό το τηλέφωνο';
-
-  @override
-  String get storageOnYourOmi => 'Στο Omi σας';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Σε αυτό το τηλέφωνο $phone · Στο Omi σας $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Διαγραφή $duration ήχου;';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Λήψη μόνο κατά τη φόρτιση';
 
   @override

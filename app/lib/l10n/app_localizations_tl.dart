@@ -16409,22 +16409,6 @@ class AppLocalizationsTl extends AppLocalizations {
       'Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device.';
 
   @override
-  String get storageOnThisPhone => 'Sa teleponong ito';
-
-  @override
-  String get storageOnYourOmi => 'Sa Omi mo';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Sa teleponong ito $phone · Sa Omi mo $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Tanggalin ang $duration na audio?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'Mag-download lang habang nagcha-charge';
 
   @override

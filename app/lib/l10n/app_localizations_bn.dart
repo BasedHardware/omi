@@ -16264,22 +16264,6 @@ class AppLocalizationsBn extends AppLocalizations {
       'তালিকায় নেই? এটি চালু করুন, ফোনের কাছে রাখুন, তারপর নতুন ডিভাইস হিসেবে পেয়ার করুন।';
 
   @override
-  String get storageOnThisPhone => 'এই ফোনে';
-
-  @override
-  String get storageOnYourOmi => 'আপনার Omi-তে';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'এই ফোনে $phone · আপনার Omi-তে $device';
-  }
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration অডিও মুছে ফেলুন?';
-  }
-
-  @override
   String get onDeviceChargingOnly => 'শুধু চার্জ দেওয়ার সময় ডাউনলোড করুন';
 
   @override
