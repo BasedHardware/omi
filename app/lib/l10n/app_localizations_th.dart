@@ -15620,17 +15620,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get storageNotUploadedTitle => 'ยังไม่ได้อัปโหลด';
 
   @override
-  String get storageOnThisPhone => 'ในโทรศัพท์เครื่องนี้';
-
-  @override
-  String get storageOnYourOmi => 'ใน Omi ของคุณ';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'ในโทรศัพท์เครื่องนี้ $phone · ใน Omi ของคุณ $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'การลบจะทำให้เสียงนี้หายถาวร';
 
   @override
@@ -15643,11 +15632,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'จะลบสำเนาเสียงที่ถอดความแล้วในโทรศัพท์เครื่องนี้ บทสนทนาของคุณจะยังอยู่';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'ลบเสียง $duration?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16153,6 +16137,22 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'หากเริ่มวันนี้ เรียกเก็บเงินครั้งแรกราว $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'ลบจากโทรศัพท์เครื่องนี้';
+
+  @override
+  String get storageDeleteFromOmi => 'ลบจาก Omi ของคุณ';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'ลบ $duration จากโทรศัพท์เครื่องนี้?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'ลบ $duration จาก Omi ของคุณ?';
   }
 
   @override

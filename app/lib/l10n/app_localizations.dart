@@ -27687,24 +27687,6 @@ abstract class AppLocalizations {
   /// **'Not uploaded yet'**
   String get storageNotUploadedTitle;
 
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone'**
-  String get storageOnThisPhone;
-
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On your Omi'**
-  String get storageOnYourOmi;
-
-  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone {phone} · On your Omi {device}'**
-  String storageOnPhoneAndOmi(String phone, String device);
-
   /// Manage Storage sheet: warning under 'Not uploaded yet' that deleting it cannot be undone and the audio is never transcribed.
   ///
   /// In en, this message translates to:
@@ -27728,12 +27710,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Removes this phone\'s copy of audio that\'s already transcribed. Your conversations stay.'**
   String get storageFreeUpMessage;
-
-  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete {duration} of audio?'**
-  String storageDeletePendingTitle(String duration);
 
   /// Confirm dialog body before deleting not-yet-uploaded audio.
   ///
@@ -28598,6 +28574,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'If you start today, first charge around {date}'**
   String paywallTrialFirstChargeOn(String date);
+
+  /// Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio stored on this phone (not the audio still on the Omi pendant).
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from this phone'**
+  String get storageDeleteFromPhone;
+
+  /// Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio still stored on the user's Omi pendant (wearable device), not the audio on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from your Omi'**
+  String get storageDeleteFromOmi;
+
+  /// Confirm dialog title before deleting not-yet-uploaded audio stored on this phone. {duration} is an amount of audio like '24h' or '53m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} from this phone?'**
+  String storageDeletePhoneTitle(String duration);
+
+  /// Confirm dialog title before deleting not-yet-uploaded audio still on the user's Omi pendant (wearable device). {duration} is an amount of audio like '24h' or '53m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} from your Omi?'**
+  String storageDeleteOmiTitle(String duration);
 
   /// Connect page: heading over the list of devices already set up for this app
   ///

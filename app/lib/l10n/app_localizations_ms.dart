@@ -15732,17 +15732,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get storageNotUploadedTitle => 'Belum dimuat naik';
 
   @override
-  String get storageOnThisPhone => 'Pada telefon ini';
-
-  @override
-  String get storageOnYourOmi => 'Pada Omi anda';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Pada telefon ini $phone · Pada Omi anda $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Jika dipadam, audio ini hilang buat selamanya.';
 
   @override
@@ -15756,11 +15745,6 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Membuang salinan telefon bagi audio yang telah ditranskrip. Perbualan anda kekal.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Padam audio $duration?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16272,6 +16256,22 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Jika mula hari ini, caj pertama sekitar $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Padam dari telefon ini';
+
+  @override
+  String get storageDeleteFromOmi => 'Padam dari Omi anda';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Padam $duration dari telefon ini?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Padam $duration dari Omi anda?';
   }
 
   @override

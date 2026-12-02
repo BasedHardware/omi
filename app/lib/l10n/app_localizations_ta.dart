@@ -15804,17 +15804,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get storageNotUploadedTitle => 'இன்னும் பதிவேற்றப்படவில்லை';
 
   @override
-  String get storageOnThisPhone => 'இந்த ஃபோனில்';
-
-  @override
-  String get storageOnYourOmi => 'உங்கள் Omi இல்';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'இந்த ஃபோனில் $phone · உங்கள் Omi இல் $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'நீக்கினால் இந்த ஆடியோ நிரந்தரமாக இழக்கப்படும்.';
 
   @override
@@ -15828,11 +15817,6 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'ஏற்கனவே எழுத்துப்பெயர்ப்பு செய்யப்பட்ட ஆடியோவின் இந்த ஃபோன் நகலை அகற்றும். உங்கள் உரையாடல்கள் அப்படியே இருக்கும்.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ஆடியோவை நீக்கவா?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16354,6 +16338,22 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'இன்று தொடங்கினால், முதல் கட்டணம் சுமார் $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'இந்த மொபைலிலிருந்து நீக்கு';
+
+  @override
+  String get storageDeleteFromOmi => 'உங்கள் Omi இலிருந்து நீக்கு';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'இந்த மொபைலிலிருந்து $duration நீக்கவா?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'உங்கள் Omi இலிருந்து $duration நீக்கவா?';
   }
 
   @override

@@ -15706,17 +15706,6 @@ class AppLocalizationsUr extends AppLocalizations {
   String get storageNotUploadedTitle => 'ابھی اپ لوڈ نہیں ہوا';
 
   @override
-  String get storageOnThisPhone => 'اس فون پر';
-
-  @override
-  String get storageOnYourOmi => 'آپ کے Omi پر';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'اس فون پر $phone · آپ کے Omi پر $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'حذف کرنے سے یہ آڈیو ہمیشہ کے لیے ختم ہو جائے گا۔';
 
   @override
@@ -15730,11 +15719,6 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'جو آڈیو پہلے ہی ٹرانسکرپٹ ہو چکا ہے اس کی اس فون والی کاپی حذف ہو جائے گی۔ آپ کی بات چیتیں باقی رہیں گی۔';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration آڈیو حذف کریں؟';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16243,6 +16227,22 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'آج شروع کرنے پر، پہلی ادائیگی تقریباً $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'اس فون سے حذف کریں';
+
+  @override
+  String get storageDeleteFromOmi => 'اپنے Omi سے حذف کریں';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'اس فون سے $duration حذف کریں؟';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'اپنے Omi سے $duration حذف کریں؟';
   }
 
   @override

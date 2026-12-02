@@ -15812,17 +15812,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get storageNotUploadedTitle => 'Noch nicht hochgeladen';
 
   @override
-  String get storageOnThisPhone => 'Auf diesem Telefon';
-
-  @override
-  String get storageOnYourOmi => 'Auf deinem Omi-Gerät';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Auf diesem Telefon $phone · Auf deinem Omi-Gerät $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Beim Löschen geht dieses Audio dauerhaft verloren.';
 
   @override
@@ -15836,11 +15825,6 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Entfernt die Kopie bereits transkribierten Audios von diesem Telefon. Deine Unterhaltungen bleiben erhalten.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration Audio löschen?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16358,6 +16342,22 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Wenn du heute startest, erste Abbuchung um den $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Von diesem Telefon löschen';
+
+  @override
+  String get storageDeleteFromOmi => 'Von Ihrem Omi-Gerät löschen';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '$duration von diesem Telefon löschen?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '$duration von Ihrem Omi-Gerät löschen?';
   }
 
   @override

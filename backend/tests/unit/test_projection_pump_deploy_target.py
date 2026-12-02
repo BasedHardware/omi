@@ -239,6 +239,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
             'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
             'BATCH_PIPELINE_SERVING_TICK_SECONDS',
             'BATCH_VENDOR_ROUTE_TABLE',
+            'BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH',
             live_title_key,
             fast_finish_key,
         }
@@ -248,6 +249,9 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     assert set(pump['env']) - set(integration['env']) <= overridden
     for name in set(integration['env']) - overridden:
         assert pump['env'][name] == integration['env'][name], name
+    # SCA-6173: integration drains at catch-up depth 16; the pump stays pinned at 1.
+    assert integration['env']['BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH']['value'] == '16'
+    assert pump['env']['BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH']['value'] == '1'
     # SCA-4928: the pump retains its prior tick and full vendor route table.
     assert pump['env']['BATCH_PIPELINE_SERVING_TICK_SECONDS'] == {'value': '10', 'category': 'rollout'}
     route_table = pump['env']['BATCH_VENDOR_ROUTE_TABLE']

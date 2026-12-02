@@ -202,21 +202,90 @@ async function latestStatus(github, repo, sha) {
 // Status creation is append-only, with no compare-and-set. Serialize the
 // read/write pair with request admission, without putting PR jobs in the
 // worker's cancellable queue. GitHub creates a named ref at most once.
+//
+// A holder's job is killed at its timeout-minutes (5 at most here), and the
+// lock is taken within 45 s of its tag being stamped, so a live lock is under
+// about 6 minutes old. A lock older than 10 minutes has no live holder. Its
+// age comes from the tagger date written into the lock's annotated tag object
+// at creation. GitHub exposes no server-side time for ref or tag creation, so
+// that stamp is the holder runner's clock, NTP-synced like the waiter's. A lock
+// without a readable stamp (for example a legacy commit-target ref) is never
+// broken: its age is unknown, so it keeps the 45 s wait and times out.
+const LOCK_WAIT_MS = 45_000;
+const LOCK_STALE_MS = 10 * 60_000;
+const LOCK_TAGGER = {name:'ui-author-approval',email:'ui-author-approval@users.noreply.github.com'};
+
+const createLockTag = async (github, context, sha) => (await github.rest.git.createTag({
+  ...context.repo,
+  tag:`ui-author-approval-lock-${sha}`,
+  message:`UI author approval lock for ${sha}`,
+  object:context.sha,
+  type:'commit',
+  tagger:{...LOCK_TAGGER,date:new Date().toISOString()},
+})).data.sha;
+
+// Missing ref is a normal outcome: a holder may have released since our create.
+const lockRef = async (github, repo, ref) => {
+  try {
+    return (await github.rest.git.getRef({...repo,ref})).data;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+};
+
+// Deleting an already released or broken lock is success.
+const releaseLockRef = async (github, repo, ref) => {
+  try {
+    await github.rest.git.deleteRef({...repo,ref});
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+};
+
+// Break a lock only if it is a stale annotated tag. GitHub has no compare-and-
+// delete, so two waiters that both read the same stale tag could each delete
+// the other's fresh lock. Creating a claim ref named after that stale tag object
+// is atomic: only one waiter wins it and may delete the lock it inspected. Claim
+// refs are kept, one per broken lock, because deleting them could let a late
+// waiter claim again and remove a newer lock.
+async function breakStaleLock(github, context, sha, held) {
+  const repo = context.repo;
+  if (held.object?.type !== 'tag') return false;
+  const staleTag = held.object.sha;
+  const {data: tag} = await github.rest.git.getTag({...repo,tag_sha:staleTag});
+  const takenAt = Date.parse(tag.tagger?.date);
+  if (!Number.isFinite(takenAt)) return false;
+  const age = Date.now() - takenAt;
+  if (age <= LOCK_STALE_MS) return false;
+  try {
+    await github.rest.git.createRef({...repo,ref:`refs/tags/ui-author-approval-break/${staleTag}`,sha:staleTag});
+  } catch (error) {
+    if (![409,422].includes(error.status)) throw error;
+    return false;
+  }
+  // Another waiter may have broken and re-created the lock since our read.
+  if ((await lockRef(github,repo,`tags/ui-author-approval-lock/${sha}`))?.object?.sha !== staleTag) return false;
+  await releaseLockRef(github,repo,`tags/ui-author-approval-lock/${sha}`);
+  console.warn(`Broke stale UI approval status lock for ${sha}: age ${Math.round(age / 1000)} s, lock tag ${staleTag}`);
+  return true;
+}
+
 async function withStatusLock(github, context, sha, operation) {
   const ref = `tags/ui-author-approval-lock/${sha}`;
   const args = {...context.repo,ref};
-  const deadline = Date.now() + 45_000;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let lock = await createLockTag(github,context,sha);
   for (;;) {
     try {
-      await github.rest.git.createRef({...args,ref:`refs/${ref}`,sha:context.sha});
+      await github.rest.git.createRef({...args,ref:`refs/${ref}`,sha:lock});
       break;
     } catch (error) {
       if (![409,422].includes(error.status)) throw error;
-      try {
-        await github.rest.git.getRef(args);
-      } catch (lookupError) {
-        // A previous holder may have released between create and lookup.
-        if (lookupError.status !== 404) throw lookupError;
+      const held = await lockRef(github,context.repo,ref);
+      if (held && await breakStaleLock(github,context,sha,held)) {
+        lock = await createLockTag(github,context,sha);
+        continue;
       }
       if (Date.now() >= deadline) {
         await publishStatus(github,context.repo,sha,'failure','UI approval status lock timed out; see workflow logs');
@@ -228,7 +297,7 @@ async function withStatusLock(github, context, sha, operation) {
   try {
     return await operation();
   } finally {
-    await github.rest.git.deleteRef(args);
+    await releaseLockRef(github,context.repo,ref);
   }
 }
 
@@ -402,3 +471,4 @@ module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;
 module.exports.sameUIChange = sameUIChange;
 module.exports.swiftUI = swiftUI;
+module.exports.withStatusLock = withStatusLock;
