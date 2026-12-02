@@ -898,7 +898,7 @@ def _hold_for_pending_siblings(
 
     Pending order is ``v3_pending_since``, not capture order: on a full page, a held sync file's neighbouring file
     of the same talk can sit off the page, and its stretch would settle without it. Seeds are unplaced device-sync
-    files with a known device whose old speech landed within the lock delay, or that store a settlement deadline.
+    files with a known device whose old speech landed within the sync wait, or that store a settlement deadline.
     Each cluster reads pending captures that start within ``margin`` of its capture span (never ``finished_at``,
     which can be a late upload's arrival), on the existing ``conversations_v3_pending_capture_continuation`` index.
     Only one of its device's captures found there that the span reaches within the silence gap marks the cluster's
@@ -955,7 +955,7 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         if start is None or end is None:
             continue
         if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
-            landed is not None and now - landed < lock_delay and landed - end >= lock_delay
+            landed is not None and now - landed < policy.settle_older_wait(lock_delay) and landed - end >= lock_delay
         ):
             seeds.append((device, start, end, row))
     clusters = []

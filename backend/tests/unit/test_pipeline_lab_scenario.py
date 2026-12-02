@@ -205,6 +205,17 @@ def test_malformed_scenarios_are_refused(mutate, message):
         parse_scenario(raw)
 
 
+def test_a_sync_fragment_can_land_on_an_earlier_fragments_recording():
+    later = {'id': 'F2', 'origin': 'O', 'audio': [2, 3], 'arrives_at': 52, 'appends_to': 'F'}
+    later['speech'] = [{'at': 2, 'end': 3, 'text': 'More.'}]
+    parsed = scenario(sync=[*BASE['sync'], later])
+    assert parsed.recording('F2').doc_id == parsed.recording('F').doc_id
+    assert parsed.label_of(parsed.recording('F2').doc_id) == 'F'
+    for bad in ({'appends_to': 'A'}, {'appends_to': 'F2'}, {'appends_to': 'Nope'}, {'arrives_at': 49}):
+        with pytest.raises(ScenarioError, match='appends_to'):
+            scenario(sync=[*BASE['sync'], {**later, **bad}])
+
+
 def test_finish_alias_needs_a_finish():
     raw = copy.deepcopy(BASE)
     raw.pop('finish')

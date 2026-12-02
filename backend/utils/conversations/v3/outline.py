@@ -792,7 +792,8 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     stretch then finished on arrival, and the next file of the same talk, landing a minute later, became a card of
     its own. A stretch of device-sync files from one device, followed by newer speech from that same device, that is
     old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed, is
-    left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
+    left out until ``policy.settle_older_wait`` (10 minutes, never less than its lock delay) has passed after its last
+    landing, with its
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
     decision when the newer speech leaves the loaded page. A stretch with a pending sibling the loader could not
     load (UNLOADED_PENDING_SIBLING) also waits, bounded by ``policy.TRANSCRIPT_WAIT``, so a saturated page boundary
@@ -836,7 +837,8 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             if eligible
             else []
         )
-        landing_deadline = shifted(max([end, *landings]), lock_delay) if end is not None else None
+        wait = policy.settle_older_wait(lock_delay)
+        landing_deadline = shifted(max([end, *landings]), wait) if end is not None else None
         cover_until = shifted(end, silence_gap)
         if end is None or landing_deadline is None or cover_until is None or now - end < lock_delay:
             kept.append(group)

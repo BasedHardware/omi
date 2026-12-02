@@ -18,7 +18,8 @@ A scenario is one JSON object. Times are seconds from ``t0`` (a synthetic UTC in
                      {"fill": [4, 40], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]} ]}
       ],
       "gaps": [{"origin": "O", "between": ["A", "B"], "reason": "reconnect"}],   # stream gaps (checked)
-      "sync": [{"id": "F", "origin": "O", "audio": [1.5, 2.7], "arrives_at": 162, "speech": [...]}],
+      "sync": [{"id": "F", "origin": "O", "audio": [1.5, 2.7], "arrives_at": 162, "speech": [...]},
+               {"id": "F2", ..., "appends_to": "F"}],    # optional: lands on F's recording, as sync appends a file
       "stt": {"provider": "...", "model": "...", "language": "en", "vocabulary": []},   # audio_file only
       "finish": {"at": 38, "fast_finish": true, "provisional_latency": 15,
                  "again_at": [38.4]},                    # optional: more taps of the same Finish button
@@ -268,11 +269,12 @@ class Recording:
     sealed_at: Optional[float] = None  # batch
     transcript_at: Optional[float] = None  # batch; None = never lands
     arrives_at: Optional[float] = None  # sync
+    appends_to: Optional[str] = None  # sync: the earlier fragment whose recording this file lands on
     audio_file: Optional[str] = None  # absolute path; ``lines`` are filled from its cassette at run time
 
     @property
     def doc_id(self) -> str:
-        return 'scn-' + self.label.lower()
+        return 'scn-' + (self.appends_to or self.label).lower()
 
     @property
     def sealed(self) -> float:
@@ -597,7 +599,7 @@ def _recording(
     if not isinstance(raw, Mapping):
         raise ScenarioError(f'{where}: expected an object')
     allowed = ('id', 'origin', 'audio', 'speech', 'audio_file', 'session')
-    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at',)
+    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at', 'appends_to')
     _keys(raw, allowed, where)
     label = _label(raw.get('id'), where + '.id')
     origin = raw.get('origin')
@@ -627,7 +629,15 @@ def _recording(
         if arrives < audio[1]:
             raise ScenarioError(f'{where}: a sync fragment arrives after its audio ends')
         return Recording(
-            label, origin, lane, audio, lines, session=raw.get('session'), arrives_at=arrives, audio_file=audio_file
+            label,
+            origin,
+            lane,
+            audio,
+            lines,
+            session=raw.get('session'),
+            arrives_at=arrives,
+            audio_file=audio_file,
+            appends_to=raw.get('appends_to'),
         )
     sealed = _number(raw['sealed_at'], where + '.sealed_at') if raw.get('sealed_at') is not None else audio[1]
     if sealed < audio[1]:
@@ -1074,8 +1084,23 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
     if not any(r.lane == 'batch' for r in recordings):
         raise ScenarioError('recordings: at least one')
     labels = [r.label for r in recordings]
-    if len({r.doc_id for r in recordings}) != len(recordings):
+    if len({r.label.lower() for r in recordings}) != len(recordings):
         raise ScenarioError('recording ids must be unique across recordings and sync, ignoring case')
+    for rec in recordings:
+        target = next((r for r in recordings if r.label == rec.appends_to), None)
+        if rec.appends_to is not None and not (
+            target is not None
+            and target.lane == 'sync'
+            and target.appends_to is None
+            and target.origin == rec.origin
+            and not (target.audio_file or rec.audio_file)
+            and target.arrives_at <= rec.arrives_at
+            and target.audio[0] <= rec.audio[0]
+        ):
+            raise ScenarioError(
+                f'sync {rec.label}: appends_to names an earlier scripted sync fragment of the same origin '
+                'that appends to nothing itself'
+            )
     finish = None
     if raw.get('finish') is not None:
         item = raw['finish']
