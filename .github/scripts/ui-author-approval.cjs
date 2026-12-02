@@ -258,8 +258,11 @@ function l10nMembers(f) {
   return members;
 }
 const exactKey = f => JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]);
+// A string table whose member is out of view keeps its hunk positions: generated
+// methods can have byte-identical bodies, so the text alone does not name one.
+const tableKey = f => l10nMembers(f) || JSON.stringify([f.status, f.previous_filename || null, f.patch]);
 const uiChange = files => new Map(uiFiles(files).map(f => [f.filename, typeof f.patch !== 'string' ? null
-  : (L10N_TABLE.test(f.filename) && !f.previous_filename && l10nMembers(f)) || exactKey(f)]));
+  : L10N_TABLE.test(f.filename) && !f.previous_filename ? tableKey(f) : exactKey(f)]));
 // Code must match exactly, context included: it pins where a hunk sits. In a string
 // table every member the PR changes now must have exactly its approved change;
 // members that left the PR's diff because main took them need nothing new.

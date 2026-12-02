@@ -1015,8 +1015,9 @@ test('strings that reached main leave the PR without a new approval; new or edit
     ['patchless', [arb(undefined)]],
   ]) {
     const f = contentFixture({approvedFiles:approved, headFiles});
-    await run(f).catch(() => {});
+    await run(f);  // a refusal is a decision, never an error
     assert.equal(f.statuses.at(-1).state,'failure',label);
+    assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
   }
 });
 test('reordering the supported locales after approval requires approval again', async () => {
@@ -1092,11 +1093,17 @@ test('a string-table carry binds each change to its key or method', async () => 
       [dartOut("@@ -40,4 +40,4 @@\n  String itemsSelected(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")], 'failure'],
     ['plural edit, same method after main moved it', [dartOut("@@ -10,4 +10,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")],
       [dartOut("@@ -40,4 +40,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")], 'success'],
+    // Panel F3: generated plural methods can be byte-identical below their signature.
+    ['identical body, member out of view, moved', [dartOut("@@ -120,6 +120,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")],
+      [dartOut("@@ -480,6 +480,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")], 'failure'],
+    ['identical body, member out of view, same place', [dartOut("@@ -120,6 +120,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")],
+      [dartOut("@@ -120,6 +120,6 @@\n       other: '$countString tasks',\n     );\n \n-    return '$_temp0';\n+    return '$_temp0!';\n   }")], 'success'],
     ['lines reordered inside a method', [dartOut("@@ -1,4 +1,4 @@\n   String m() {\n+    a();\n+    b();\n   }")],
       [dartOut("@@ -1,4 +1,4 @@\n   String m() {\n+    b();\n+    a();\n   }")], 'failure'],
   ]) {
     const f = contentFixture({approvedFiles, headFiles});
-    await run(f).catch(() => {});
+    await run(f);  // a refusal is a decision, never an error
     assert.equal(f.statuses.at(-1).state,state,label);
+    if (state === 'failure') assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
   }
 });
