@@ -31,6 +31,12 @@ def _run_scripts(workflow: dict) -> str:
 
 
 MAIN_DEPLOY_CONDITION = "github.ref == 'refs/heads/main' && inputs.pager_only != true"
+FULL_SCOPE_CONDITION = "inputs.scope != 'sync-exporter'"
+SCOPED_DEPLOY_CONDITION = (
+    f"!cancelled() && {MAIN_DEPLOY_CONDITION} "
+    f"&& ({FULL_SCOPE_CONDITION} || needs.validate-scope.result == 'success')"
+)
+PROD_FULL_SCOPE_CONDITION = f"github.event.inputs.environment == 'prod' && {FULL_SCOPE_CONDITION}"
 
 
 def test_workflow_owns_dev_auto_deploy_and_manual_production() -> None:
@@ -57,7 +63,7 @@ def test_workflow_owns_dev_auto_deploy_and_manual_production() -> None:
         'cancel-in-progress': 'false',
     }
     assert workflow['jobs']['deploy']['steps'][0]['with']['ref'] == '${{ github.sha }}'
-    assert workflow['jobs']['deploy']['if'] == MAIN_DEPLOY_CONDITION
+    assert workflow['jobs']['deploy']['if'] == SCOPED_DEPLOY_CONDITION
     assert workflow['jobs']['deploy']['environment'] == (
         "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
     )
@@ -112,7 +118,7 @@ def test_stack_upgrade_keeps_the_parent_applied_stats_proxy_annotation() -> None
     dev_branch = resolve[resolve.index('dev)') : resolve.index(';;', resolve.index('dev)'))]
     assert 'sha256sum' not in dev_branch
 
-    for name in ('Render Cloud Run metrics egress releases', 'Deploy Prometheus scrape configuration'):
+    for name in ('Render remaining Cloud Run metrics egress releases', 'Deploy Prometheus scrape configuration'):
         run = by_name[name]['run']
         stack_command = run[run.index('"$STACK_RELEASE" prometheus-community/kube-prometheus-stack') :]
         assert STATS_PROXY_FLAG in run, name
@@ -161,7 +167,7 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
     step = next(
         step for step in workflow['jobs']['deploy']['steps'] if step['name'] == 'Verify production GMP query path'
     )
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == PROD_FULL_SCOPE_CONDITION
     assert 'provision_monitoring_alerts.py --probe-datasources' in step['run']
     assert '--context gke_based-hardware_us-central1_prod-omi-gke' in step['run']
     assert step['env']['MONITOR_GRAFANA_TOKEN'] == '${{ secrets.MONITOR_GRAFANA_TOKEN }}'
@@ -195,7 +201,7 @@ def test_workflow_provisions_live_stt_alerts_independently_of_helm() -> None:
     assert 'Import allowlisted live-STT Grafana alerts' not in deploy_names
     assert 'Verify imported live-STT Grafana alert coverage' not in deploy_names
 
-    assert provision['if'] == f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
+    assert provision['if'] == f"{MAIN_DEPLOY_CONDITION} && {FULL_SCOPE_CONDITION} && github.event.inputs.import_grafana != 'false'"
     assert provision['environment'] == deploy['environment']
     assert provision['permissions'] == {'contents': 'read'}
     assert 'needs' not in provision
@@ -242,15 +248,15 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert pager_input['default'] == 'false'
 
     jobs = workflow['jobs']
-    assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt'}
-    assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
+    assert set(jobs) == {'validate-scope', 'deploy', 'provision-live-alerts', 'batch-pager-receipt'}
+    assert jobs['deploy']['if'] == SCOPED_DEPLOY_CONDITION
     assert jobs['provision-live-alerts']['if'] == (
-        f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
+        f"{MAIN_DEPLOY_CONDITION} && {FULL_SCOPE_CONDITION} && github.event.inputs.import_grafana != 'false'"
     )
     pager = jobs['batch-pager-receipt']
     assert pager['if'] == (
         "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
-        " && inputs.pager_only && inputs.environment == 'prod'"
+        f" && inputs.pager_only && {FULL_SCOPE_CONDITION} && inputs.environment == 'prod'"
     )
     assert pager['environment'] == 'prod'
     assert pager['permissions'] == {'contents': 'read'}
@@ -274,6 +280,33 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert '--batch-pager-receipt' in script
 
 
+
+def test_sync_exporter_scope_gates_only_the_reviewed_production_release() -> None:
+    workflow = _workflow()
+    inputs = workflow['on']['workflow_dispatch']['inputs']
+    assert inputs['scope']['default'] == 'all'
+    assert inputs['scope']['options'] == ['all', 'sync-exporter']
+    validate = workflow['jobs']['validate-scope']
+    assert validate['if'] == "inputs.scope == 'sync-exporter'"
+    assert 'environment' not in validate
+    assert validate['steps'][0]['env']['SOURCE_SHA'] == '${{ inputs.source_sha }}'
+
+    deploy = workflow['jobs']['deploy']
+    assert deploy['needs'] == 'validate-scope'
+    steps = {step['name']: step for step in deploy['steps']}
+    for name in (
+        'Render remaining Cloud Run metrics egress releases',
+        'Deploy isolated Cloud Run metrics exporter',
+        'Deploy Prometheus scrape configuration',
+        'Verify deployed egress resources',
+    ):
+        assert steps[name]['if'] == FULL_SCOPE_CONDITION
+    sync = steps['Deploy isolated Cloud Run sync metrics exporter']
+    assert 'if' not in sync
+    assert 'helm upgrade --install "$SYNC_EXPORTER_RELEASE"' in sync['run']
+    assert steps['Verify deployed sync exporter']['if'] == "inputs.scope == 'sync-exporter'"
+
+
 def test_workflow_values_exist_for_every_environment() -> None:
     for environment in ('dev', 'prod'):
         assert (EXPORTER_VALUES / f'{environment}_omi_cloud_run_metrics_exporter.yaml').is_file()
@@ -287,7 +320,7 @@ def test_deadman_is_prod_only_and_cannot_block_the_helm_rollout() -> None:
     validate = steps[names.index('Validate prod dead-man notification channels')]
     ensure = steps[names.index('Ensure external prod Grafana dead-man')]
     for step in (validate, ensure):
-        assert step['if'] == "github.event.inputs.environment == 'prod'"
+        assert step['if'] == PROD_FULL_SCOPE_CONDITION
         assert step['env']['ALERT_CHANNELS'] == '${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}'
     assert 'exit 1' in validate['run']
     assert 'must be created' in validate['run']
@@ -310,7 +343,7 @@ def test_production_verifies_operator_created_replicas_before_egress_success() -
         < names.index('Verify deployed egress resources')
     )
     step = steps[names.index(name)]
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == PROD_FULL_SCOPE_CONDITION
     script = step['run']
     assert script.index("wait --for=jsonpath='{.spec.replicas}'=2") < script.index('rollout status')
     assert 'gke_based-hardware_us-central1_prod-omi-gke' in script
