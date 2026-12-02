@@ -11755,12 +11755,6 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Mensen selecteren';
-
-  @override
-  String get cleanUpEllipsis => 'Opruimen…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16314,6 +16308,131 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat.';
+
+  @override
+  String get voiceSetupTitle => 'Leer Omi stemmen herkennen';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total voltooid';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Stemherkenning staat aan';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Stemmen die Omi herkent: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Je stem';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi kent je stem';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Zo verwart Omi je nooit met iemand anders';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio in de cloud';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Opnamen worden opgeslagen, zodat Omi ervan kan leren';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi leert elke stem van opgeslagen opnamen';
+
+  @override
+  String get voiceSetupRemember => 'Stemmen onthouden van mensen die je een naam geeft';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi bewaart een kort stemfragment van iedereen die je een naam geeft';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi bewaart een kort stemfragment wanneer je iemand een naam geeft';
+
+  @override
+  String get voiceSetupTurnOn => 'Aanzetten';
+
+  @override
+  String get voiceSetupTeach => 'Leer Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Zet dit aan, zodat Omi $name de volgende keer kan herkennen.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Audio in de cloud staat uit';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi leert stemmen van opgeslagen opnamen. Zet audio in de cloud aan, zodat Omi $name kan herkennen.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Stem niet opgeslagen';
+
+  @override
+  String get personVoiceSection => 'Stem';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi herkent de stem van $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi leert de stem van $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Nog geen stemfragment';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Label $name in een gesprek en Omi bewaart een kort stemfragment.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Nog ongeveer $seconds s duidelijke spraak van $name is genoeg.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi heeft ook een stemfragment van $name nodig. Rond eerst de steminstellingen bij Mensen af.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi heeft ook een stemfragment van $name nodig. Label die persoon in een gesprek.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Niet iedereen kon worden verwijderd: $deleted/$total verwijderd. Probeer het opnieuw voor de rest.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi neemt nu een gesprek op. Beëindig het; Omi slaat het zoals gewoonlijk op en luistert daarna naar je stem.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Gesprek beëindigen en leren';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Het gesprek kon niet worden beëindigd. Probeer het opnieuw.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Noem iemand in een gesprek, dan leert Omi de stem van die persoon herkennen';
+
+  @override
+  String get selectPeople => 'Mensen selecteren';
+
+  @override
+  String get cleanUpEllipsis => 'Opruimen…';
 
   @override
   String get storageOnThisPhone => 'Op deze telefoon';

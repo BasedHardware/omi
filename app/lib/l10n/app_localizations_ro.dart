@@ -11778,12 +11778,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Selectează persoane';
-
-  @override
-  String get cleanUpEllipsis => 'Curățare…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16342,6 +16336,132 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.';
+
+  @override
+  String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total gata';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Recunoașterea vocală este activată';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Voci recunoscute de Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Vocea ta';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi îți recunoaște vocea';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Astfel, Omi nu te va confunda niciodată cu altcineva';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio în cloud';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Înregistrările sunt salvate, ca Omi să poată învăța din ele';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi învață vocile din înregistrările salvate';
+
+  @override
+  String get voiceSetupRemember => 'Ține minte vocile persoanelor etichetate';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi păstrează o mostră scurtă din vocea fiecărei persoane pe care o etichetezi';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi păstrează o mostră scurtă când etichetezi pe cineva';
+
+  @override
+  String get voiceSetupTurnOn => 'Activează';
+
+  @override
+  String get voiceSetupTeach => 'Învață-o pe Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Activează salvarea vocilor, ca Omi să îl poată recunoaște pe $name data viitoare.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Audio în cloud este dezactivat';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi învață vocile din înregistrările salvate. Activează audio în cloud pentru ca Omi să îl poată recunoaște pe $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Vocea nu a fost salvată';
+
+  @override
+  String get personVoiceSection => 'Voce';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi recunoaște vocea lui $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi învață vocea lui $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Încă nu există nicio mostră vocală';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Etichetează-l pe $name într-o conversație, iar Omi va păstra o mostră scurtă din vocea lui.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Încă aproximativ $seconds s de vorbire clară de la $name vor fi suficiente.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi are nevoie și de o mostră vocală de la $name. Mai întâi finalizează configurarea vocii în Persoane.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi are nevoie și de o mostră vocală de la $name. Etichetează persoana într-o conversație.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nu s-au putut șterge toate persoanele: $deleted/$total șterse. Încearcă din nou pentru restul.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi înregistrează o conversație chiar acum. Încheie-o, iar Omi o va salva ca de obicei, apoi îți va asculta vocea.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Încheie conversația și învață-o pe Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Conversația nu a putut fi încheiată. Încearcă din nou.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Spune numele cuiva în timpul unei conversații, iar Omi va învăța să-i recunoască vocea';
+
+  @override
+  String get selectPeople => 'Selectează persoane';
+
+  @override
+  String get cleanUpEllipsis => 'Curățare…';
 
   @override
   String get storageOnThisPhone => 'Pe acest telefon';

@@ -11769,12 +11769,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Személyek kiválasztása';
-
-  @override
-  String get cleanUpEllipsis => 'Takarítás…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16332,6 +16326,131 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
+
+  @override
+  String get voiceSetupTitle => 'Tanítsd meg Ominek a hangok felismerését';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total kész';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'A hangfelismerés be van kapcsolva';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Az Omi által felismert hangok: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'A hangod';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi felismeri a hangodat';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Így Omi nem téveszt össze senki mással';
+
+  @override
+  String get voiceSetupCloudAudio => 'Felhőbeli hang';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'A felvételek mentésre kerülnek, hogy Omi tanulhasson belőlük';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi a mentett felvételekből tanulja meg az egyes hangokat';
+
+  @override
+  String get voiceSetupRemember => 'Jegyezd meg azoknak a hangját, akiket megnevezel';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi rövid hangmintát őriz meg minden megnevezett személyről';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi rövid hangmintát őriz meg, amikor megnevezel valakit';
+
+  @override
+  String get voiceSetupTurnOn => 'Bekapcsolás';
+
+  @override
+  String get voiceSetupTeach => 'Tanítsd Omit';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Kapcsold be, hogy Omi legközelebb felismerje $name hangját.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'A felhőbeli hang ki van kapcsolva';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi a mentett felvételekből tanulja meg a hangokat. Kapcsold be a felhőbeli hangot, hogy felismerje $name hangját.';
+  }
+
+  @override
+  String get voiceNotSaved => 'A hang nem lett mentve';
+
+  @override
+  String get personVoiceSection => 'Hang';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi felismeri $name hangját';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi éppen $name hangját tanulja…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Még nincs hangminta';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Jelöld meg a $name nevű személyt egy beszélgetésben, és Omi megőriz róla egy rövid hangmintát.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Még körülbelül $seconds s tiszta beszéd $name részéről elég lesz.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Ominak $name hangmintájára is szüksége van. Előbb fejezd be a hang beállítását a Személyek oldalon.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Ominak $name hangmintájára is szüksége van. Nevezd meg egy beszélgetésben.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nem sikerült mindenkit törölni: $deleted/$total törölve. Próbáld újra a többivel.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi éppen egy beszélgetést rögzít. Fejezd be, és Omi a szokásos módon menti, majd figyelni kezdi a hangodat.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Beszélgetés befejezése és tanítás';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Nem sikerült befejezni a beszélgetést. Próbáld újra.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját';
+
+  @override
+  String get selectPeople => 'Személyek kiválasztása';
+
+  @override
+  String get cleanUpEllipsis => 'Takarítás…';
 
   @override
   String get storageOnThisPhone => 'Ezen a telefonon';

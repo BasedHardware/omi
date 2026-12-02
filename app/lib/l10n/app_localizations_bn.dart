@@ -11722,12 +11722,6 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'মানুষ বেছে নিন';
-
-  @override
-  String get cleanUpEllipsis => 'পরিষ্কার করুন…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16262,6 +16256,131 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'তালিকায় নেই? এটি চালু করুন, ফোনের কাছে রাখুন, তারপর নতুন ডিভাইস হিসেবে পেয়ার করুন।';
+
+  @override
+  String get voiceSetupTitle => 'কণ্ঠস্বর চিনতে Omi-কে শেখান';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return 'সম্পন্ন: $done/$total';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'কণ্ঠস্বর শনাক্তকরণ চালু আছে';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi যে কণ্ঠগুলো চিনতে পারে: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'আপনার কণ্ঠস্বর';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi আপনার কণ্ঠস্বর চেনে';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'যাতে Omi আপনাকে অন্য কারও সঙ্গে গুলিয়ে না ফেলে';
+
+  @override
+  String get voiceSetupCloudAudio => 'ক্লাউড অডিও';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'রেকর্ডিং সংরক্ষিত হয়, তাই Omi সেগুলো থেকে শিখতে পারে';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi সংরক্ষিত রেকর্ডিং থেকে প্রতিটি কণ্ঠস্বর শেখে';
+
+  @override
+  String get voiceSetupRemember => 'যাদের নাম বলবেন, তাদের কণ্ঠস্বর মনে রাখুন';
+
+  @override
+  String get voiceSetupRememberDone => 'আপনি যাদের নাম বলেন, Omi তাদের প্রত্যেকের কণ্ঠস্বরের একটি ছোট নমুনা রাখে';
+
+  @override
+  String get voiceSetupRememberTodo => 'আপনি কারও নাম বললে Omi তার কণ্ঠস্বরের একটি ছোট নমুনা রাখে';
+
+  @override
+  String get voiceSetupTurnOn => 'চালু করুন';
+
+  @override
+  String get voiceSetupTeach => 'Omi-কে শেখান';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'এটি চালু করুন, তাহলে পরের বার Omi $name-কে চিনতে পারবে।';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'ক্লাউড অডিও বন্ধ আছে';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi সংরক্ষিত রেকর্ডিং থেকে কণ্ঠস্বর শেখে। $name-কে চিনতে ক্লাউড অডিও চালু করুন।';
+  }
+
+  @override
+  String get voiceNotSaved => 'কণ্ঠস্বর সংরক্ষিত হয়নি';
+
+  @override
+  String get personVoiceSection => 'কণ্ঠস্বর';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi $name-এর কণ্ঠস্বর চিনতে পারে';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi $name-এর কণ্ঠস্বর শিখছে…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'এখনও কোনো কণ্ঠস্বরের নমুনা নেই';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'কথোপকথনে $name-কে চিহ্নিত করুন, Omi তার কণ্ঠস্বরের একটি ছোট নমুনা রেখে দেবে।';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'আরও প্রায় $seconds s $name-এর স্পষ্ট কথা হলেই হবে।';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi-এর $name-এর কণ্ঠস্বরের একটি নমুনাও দরকার। আগে মানুষ-এ কণ্ঠস্বর সেটআপ সম্পন্ন করুন।';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi-এর $name-এর কণ্ঠস্বরের একটি নমুনাও দরকার। কথোপকথনে তাকে চিহ্নিত করুন।';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'সবাইকে মুছতে পারেনি: মুছে ফেলা হয়েছে $deleted/$total। বাকিদের জন্য আবার চেষ্টা করুন।';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi এখন একটি কথোপকথন রেকর্ড করছে। এটি শেষ করুন; Omi যথারীতি সেটি সংরক্ষণ করবে, তারপর আপনার কণ্ঠস্বর শুনবে।';
+
+  @override
+  String get voiceProfileEndAndTeach => 'কথোপকথন শেষ করে শেখান';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'কথোপকথন শেষ করা যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get voiceSetupReadyEmpty => 'কথোপকথনে কারও নাম বলুন, Omi কণ্ঠ চিনে নেবে';
+
+  @override
+  String get selectPeople => 'মানুষ বেছে নিন';
+
+  @override
+  String get cleanUpEllipsis => 'পরিষ্কার করুন…';
 
   @override
   String get storageOnThisPhone => 'এই ফোনে';

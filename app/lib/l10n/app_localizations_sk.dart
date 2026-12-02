@@ -11716,12 +11716,6 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Vybrať osoby';
-
-  @override
-  String get cleanUpEllipsis => 'Vyčistiť…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16268,6 +16262,132 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Nie je v zozname? Zapnite ho, podržte ho blízko telefónu a potom ho spárujte ako nové zariadenie.';
+
+  @override
+  String get voiceSetupTitle => 'Naučte Omi rozpoznávať hlasy';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total hotovo';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Rozpoznávanie hlasu je zapnuté';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Hlasy, ktoré Omi rozpoznáva: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Váš hlas';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi rozpozná váš hlas';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Aby si vás Omi nikdy nepomýlila s niekým iným';
+
+  @override
+  String get voiceSetupCloudAudio => 'Zvuk v cloude';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Nahrávky sa ukladajú, aby sa z nich Omi mohla učiť';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi sa učí hlasy z uložených nahrávok';
+
+  @override
+  String get voiceSetupRemember => 'Zapamätať si označené hlasy';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi uchováva krátku vzorku hlasu každej osoby, ktorú označíte';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi uchováva krátku vzorku hlasu, keď niekoho označíte';
+
+  @override
+  String get voiceSetupTurnOn => 'Zapnúť';
+
+  @override
+  String get voiceSetupTeach => 'Naučiť Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Zapnite ukladanie hlasov, aby Omi nabudúce rozpoznala osobu $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Zvuk v cloude je vypnutý';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi sa učí hlasy z uložených nahrávok. Zapnite zvuk v cloude, aby Omi rozpoznala osobu $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Hlas sa neuložil';
+
+  @override
+  String get personVoiceSection => 'Hlas';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi rozpozná hlas osoby $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi sa učí hlas osoby $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Zatiaľ žiadna hlasová vzorka';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Označte osobu $name v konverzácii a Omi uloží krátku vzorku jej hlasu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Ešte približne $seconds s zreteľnej reči od $name bude stačiť.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi potrebuje aj hlasovú vzorku osoby $name. Najprv dokončite nastavenie hlasu v časti Ľudia.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi potrebuje aj hlasovú vzorku osoby $name. Označte ju v konverzácii.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nepodarilo sa odstrániť všetkých: odstránené $deleted/$total. Skúste to znova a odstráňte zvyšok.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi práve nahráva konverzáciu. Ukončite ju a Omi ju uloží ako zvyčajne, potom začne počúvať váš hlas.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Ukončiť konverzáciu a naučiť Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Konverzáciu sa nepodarilo ukončiť. Skúste to znova.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Vyslovte meno niekoho počas rozhovoru a Omi sa naučí rozpoznávať hlas tejto osoby';
+
+  @override
+  String get selectPeople => 'Vybrať osoby';
+
+  @override
+  String get cleanUpEllipsis => 'Vyčistiť…';
 
   @override
   String get storageOnThisPhone => 'V tomto telefóne';

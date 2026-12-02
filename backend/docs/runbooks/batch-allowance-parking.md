@@ -2,7 +2,11 @@
 
 Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
-policy snapshot and obligation remains. No expiry or deletion is added. A
+policy snapshot and obligation remains. Parking deletes nothing, but the staged
+input still sits in the 60-day staging bucket. A hold that is still unreleased at
+day 59 enters the `input_expiring` backstop described in
+[held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop);
+under David's 2026-12-01 ruling the idle backlog lane releases it long before then. A
 previous sticky hold without a current decision never qualifies. Provider-STT,
 fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.
@@ -71,11 +75,16 @@ Changed query membership:
 Deliberately unchanged: projection assignment/finish/follow-up and privacy
 projection walks query **result receipts**, which an allowance-held job has
 never produced; no held job enters those indexes. Quarantine/dead-letter,
-provider/vendor, record-pending, input-retention and artifact-cleanup sweeps
-retain their own state predicates. Explicit privacy erasure still visits all
-an owner's recordings, including policy holds; parking never hides data from
-deletion requested by the user. No fresh-picker or metered-provider-release
-branch is changed.
+provider/vendor, record-pending, and artifact-cleanup sweeps retain their own
+state predicates. Staging-input source-age monitoring (`timeliness_sample`),
+pre-expiry operator recovery (`redrive_staging_inputs.py --scope allowance`), and
+day-59 terminal disposition (`input_expiring` with `input_expiring_leg=allowance`,
+decrementing `allowance_holds.held_count`) cover both `allowance_held` and
+exhausted-allowance `retry` staging inputs so source expiry is detected before
+day-60 bucket deletion while preserving privacy and entitlement fences. Explicit
+privacy erasure still visits all an owner's recordings, including policy holds;
+parking never hides data from deletion requested by the user. No fresh-picker or
+metered-provider-release branch is changed.
 
 ## Migration and mixed versions
 

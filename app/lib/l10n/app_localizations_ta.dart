@@ -11806,12 +11806,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'நபர்களைத் தேர்ந்தெடு';
-
-  @override
-  String get cleanUpEllipsis => 'சுத்தம் செய்…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16393,6 +16387,134 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் தொலைபேசிக்கு அருகில் வைத்திருந்து, புதிய சாதனமாக இணைக்கவும்.';
+
+  @override
+  String get voiceSetupTitle => 'குரல்களை அடையாளம் காண Omi-க்குப் பயிற்சி அளிக்கவும்';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total முடிந்தது';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'குரல் அடையாளம் இயக்கத்தில் உள்ளது';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi அடையாளம் காணும் குரல்கள்: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'உங்கள் குரல்';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi உங்கள் குரலை அடையாளம் காண்கிறது';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'இதனால் Omi உங்களை வேறொருவராக ஒருபோதும் தவறாக நினைக்காது';
+
+  @override
+  String get voiceSetupCloudAudio => 'கிளவுட் ஆடியோ';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Omi அவற்றிலிருந்து கற்றுக்கொள்ள பதிவுகள் சேமிக்கப்படுகின்றன';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'சேமிக்கப்பட்ட பதிவுகளிலிருந்து Omi குரல்களைக் கற்றுக்கொள்கிறது';
+
+  @override
+  String get voiceSetupRemember => 'நீங்கள் பெயரிடும் குரல்களை நினைவில் வைத்துக்கொள்';
+
+  @override
+  String get voiceSetupRememberDone =>
+      'நீங்கள் பெயரிடும் ஒவ்வொருவரின் குரலிலிருந்தும் ஒரு சிறிய மாதிரியை Omi வைத்திருக்கும்';
+
+  @override
+  String get voiceSetupRememberTodo =>
+      'நீங்கள் ஒருவரைப் பெயரிடும்போது, அவரது குரலின் சிறிய மாதிரியை Omi வைத்திருக்கும்';
+
+  @override
+  String get voiceSetupTurnOn => 'இயக்கு';
+
+  @override
+  String get voiceSetupTeach => 'Omi-க்குப் பயிற்சி அளி';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'அடுத்த முறை $name-ஐ Omi அடையாளம் காண, குரல் சேமிப்பை இயக்கவும்.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'கிளவுட் ஆடியோ முடக்கப்பட்டுள்ளது';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'சேமிக்கப்பட்ட பதிவுகளிலிருந்து Omi குரல்களைக் கற்றுக்கொள்கிறது. $name-ஐ அடையாளம் காண கிளவுட் ஆடியோவை இயக்கவும்.';
+  }
+
+  @override
+  String get voiceNotSaved => 'குரல் சேமிக்கப்படவில்லை';
+
+  @override
+  String get personVoiceSection => 'குரல்';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return '$name-ன் குரலை Omi அடையாளம் காண்கிறது';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return '$name-ன் குரலை Omi கற்றுக்கொள்கிறது…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'இன்னும் குரல் மாதிரி இல்லை';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'உரையாடலில் $name-ஐக் குறியிடுங்கள்; Omi அவரது குரலின் சிறிய மாதிரியைச் சேமிக்கும்.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'இன்னும் சுமார் $seconds s தெளிவான பேச்சு $name மூலம் கிடைத்தால் போதும்.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return '$name-ன் குரல் மாதிரியும் Omi-க்குத் தேவை. முதலில் மக்கள்-இல் குரல் அமைப்பை முடிக்கவும்.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return '$name-ன் குரல் மாதிரியும் Omi-க்குத் தேவை. உரையாடலில் அவரைக் குறியிடவும்.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'அனைவரையும் நீக்க முடியவில்லை: $deleted/$total நீக்கப்பட்டனர். மீதமுள்ளவர்களை நீக்க மீண்டும் முயற்சிக்கவும்.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. அதை முடித்தால், Omi வழக்கம்போல் சேமித்துவிட்டு உங்கள் குரலைக் கேட்கத் தொடங்கும்.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'உரையாடலை முடித்து Omi-க்குப் பயிற்சி அளி';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'உரையாடலை முடிக்க முடியவில்லை. மீண்டும் முயலவும்.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'உரையாடலில் ஒருவரின் பெயரைக் குறிப்பிடுங்கள்; Omi அந்தக் குரலை அடையாளம் காணக் கற்றுக்கொள்ளும்';
+
+  @override
+  String get selectPeople => 'நபர்களைத் தேர்ந்தெடு';
+
+  @override
+  String get cleanUpEllipsis => 'சுத்தம் செய்…';
 
   @override
   String get storageOnThisPhone => 'இந்த ஃபோனில்';
