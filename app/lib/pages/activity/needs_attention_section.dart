@@ -86,8 +86,10 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
     final monitor = widget.captureMonitor ?? CaptureWedgeMonitor.instance;
     final store = widget.store;
     final failedConversations = widget.failedConversations;
-    final usage = context.watch<UsageProvider?>();
-    if (failedConversations.any((c) => heldRecordingUpgradeLimitMinutes(c, usage) != null)) {
+    final hasEligibleHeld = context.select<UsageProvider?, bool>(
+      (usage) => failedConversations.any((c) => heldRecordingUpgradeLimitMinutes(c, usage) != null),
+    );
+    if (hasEligibleHeld) {
       _heldAllowancePresentation ??= AllowanceBlockPresentation();
     } else {
       _heldAllowancePresentation = null;
@@ -95,8 +97,9 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
     return ListenableBuilder(
       listenable: Listenable.merge([store, monitor]),
       builder: (context, _) {
-        if (!NeedsAttentionSection.hasContent(store, sync, monitor, failedConversations))
+        if (!NeedsAttentionSection.hasContent(store, sync, monitor, failedConversations)) {
           return const SizedBox.shrink();
+        }
         final l = context.l10n;
         final dates = OmiDateFormat.of(context);
         final recordings = NeedsAttentionSection._recordingCount(sync);

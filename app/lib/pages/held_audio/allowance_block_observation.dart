@@ -1,3 +1,5 @@
+// Observe exhausted allowance UI after composition. Eligibility comes from the
+// existing subscription snapshot, and rows can share a latch per presentation.
 import 'package:flutter/widgets.dart';
 
 import 'package:omi/models/subscription.dart';

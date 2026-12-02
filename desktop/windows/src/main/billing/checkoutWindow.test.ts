@@ -1,3 +1,4 @@
+// Check the shown receipt independently of the outcome that resolves at close.
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { openCheckoutWindow } from './checkoutWindow'
