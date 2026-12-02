@@ -86,10 +86,14 @@ import sys
 head, repo, base = sys.argv[1:]
 payload = json.load(sys.stdin)
 entries = payload["data"]["repository"]["mergeQueue"]["entries"]["nodes"]
+if payload["data"]["repository"]["mergeQueue"]["entries"]["pageInfo"].get("hasNextPage"):
+    raise SystemExit("merge-group queue entries exceed the inspected page")
 matches = [entry for entry in entries if entry["headCommit"]["oid"] == head]
 if len(matches) != 1:
     raise SystemExit("merge-group head did not match one queue entry")
-by_head = {entry["headCommit"]["oid"]: entry for entry in entries}
+by_head = {}
+for entry in entries:
+    by_head.setdefault(entry["headCommit"]["oid"], []).append(entry)
 group_entries = []
 current = matches[0]
 seen = set()
@@ -102,10 +106,10 @@ while True:
     base_oid = (current.get("baseCommit") or {}).get("oid")
     if base_oid == base:
         break
-    predecessor = by_head.get(base_oid)
-    if not base_oid or not predecessor:
+    predecessors = by_head.get(base_oid, [])
+    if not base_oid or len(predecessors) != 1:
         raise SystemExit("merge-group queue entries do not resolve back to its base SHA")
-    current = predecessor
+    current = predecessors[0]
 
 ci_full = False
 full_ci = False

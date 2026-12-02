@@ -76,6 +76,7 @@ class PlanTests(unittest.TestCase):
         head_repo="BasedHardware/omi",
         labels=(),
         page_has_next=False,
+        queue_page_has_next=False,
         base=SHA,
         previous=(),
     ):
@@ -118,7 +119,7 @@ class PlanTests(unittest.TestCase):
                         "mergeQueue": {
                             "entries": {
                                 "nodes": entries,
-                                "pageInfo": {"hasNextPage": False},
+                                "pageInfo": {"hasNextPage": queue_page_has_next},
                             }
                         }
                     }
@@ -188,6 +189,7 @@ class PlanTests(unittest.TestCase):
             {"gh_fail": True},
             {"gh_stdout": self.merge_group_queue(head="c" * 40)},
             {"gh_stdout": self.merge_group_queue(page_has_next=True)},
+            {"gh_stdout": self.merge_group_queue(queue_page_has_next=True)},
         )
         for kwargs in cases:
             with self.subTest(kwargs=kwargs):
@@ -209,6 +211,26 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(values["mode"], "all")
         self.assertEqual(values["group_full_ci"], "true")
         self.assertEqual(calls, [])
+
+    def test_merge_group_duplicate_predecessor_fails_closed(self):
+        prior_head = "c" * 40
+        queue = self.merge_group_queue(
+            head_repo="contributor/fork",
+            base=prior_head,
+            previous=(
+                (455, SHA, prior_head, "contributor/one", ()),
+                (457, SHA, prior_head, "contributor/two", ()),
+            ),
+        )
+        values, _ = self.plan(
+            gh_stdout=queue,
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA=SHA,
+            MERGE_GROUP_HEAD_SHA=GROUP_HEAD,
+            MERGE_GROUP_BASE_REF="refs/heads/main",
+        )
+        self.assertEqual(values["mode"], "all")
+        self.assertEqual(values["group_full_ci"], "true")
 
     def test_main_push_diffs_from_last_green_run_with_rotation(self):
         values, calls = self.plan(gh_stdout=f"1203 {SHA}", EVENT_NAME="push", REF="refs/heads/main")

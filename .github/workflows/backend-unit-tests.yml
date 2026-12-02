@@ -116,6 +116,7 @@ jobs:
       - id: merge-group-diff
         if: github.event_name == 'merge_group'
         name: Read merge-group changed paths
+        timeout-minutes: 3
         env:
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
@@ -125,9 +126,9 @@ jobs:
             echo "::error::merge-group base/head must be full commit SHAs"
             exit 1
           fi
-          git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA"
-          changed_files="$RUNNER_TEMP/backend-unit-merge-group-files.txt"
-          scripts/changed-files "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
+          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+          changed_files="$RUNNER_TEMP/backend-unit-merge-group-files.nul"
+          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
           printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
       - id: resolve
         uses: ./.github/actions/ci-tier

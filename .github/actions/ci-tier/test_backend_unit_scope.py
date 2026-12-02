@@ -69,6 +69,43 @@ class Scope(unittest.TestCase):
         self.assertTrue(self.decide([], event="merge_group", group_files=None)[0])  # missing diff fails closed
         self.assertTrue(self.decide([], event="merge_group", group_files=["README.md"] * scope.FILE_LIMIT)[0])
 
+    def test_merge_group_file_reader_preserves_unicode_and_newline_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            changed_files = Path(temp) / "changed.nul"
+            changed_files.write_bytes(b"README.md\0backend/tests/unit/caf\xc3\xa9\ncontract.py\0")
+            output = Path(temp) / "output"
+            env = dict(os.environ, EVENT_NAME="merge_group", CHANGED_FILES_FILE=str(changed_files),
+                       GITHUB_OUTPUT=str(output))
+            done = subprocess.run(
+                [os.sys.executable, str(HERE / "backend_unit_scope.py"), "--workflow", str(WORKFLOW)],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("applies=true\n", output.read_text())
+
+    def test_changed_files_null_mode_preserves_special_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "repo"
+            repo.mkdir()
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Workflow test"], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "workflow-test@example.invalid"], check=True, env=env)
+            (repo / "README.md").write_text("base\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True, env=env)
+            special_name = "backend/tests/unit/caf\u00e9\ncontract.py"
+            special_path = repo / special_name
+            special_path.parent.mkdir(parents=True)
+            special_path.write_text("test\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "--", special_name], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "special path"], check=True, env=env)
+            done = subprocess.run(
+                ["bash", str(WORKFLOW.parents[2] / "scripts" / "changed-files"), "--null", "HEAD^", "HEAD"],
+                cwd=repo, env=env, capture_output=True, check=True,
+            )
+            self.assertEqual(done.stdout.split(b"\0"), [special_name.encode(), b""])
+
     def test_any_doubt_applies(self):
         self.assertTrue(self.decide(["README.md"], code=1)[0])                      # gh failed
         self.assertTrue(self.decide([])[0])                                         # empty listing
@@ -111,6 +148,13 @@ class Workflow(unittest.TestCase):
     def test_every_pull_request_starts_the_workflow(self):
         block = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertNotIn("paths", block.replace("push paths", ""))
+
+    def test_merge_group_trigger_full_ci_and_base_diff_are_pinned(self):
+        block = TEXT[TEXT.index("\n  merge_group:"):TEXT.index("\n  workflow_dispatch:")]
+        self.assertIn("types: [checks_requested]", block)
+        self.assertIn("github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci", TEXT)
+        self.assertIn('scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', TEXT)
+        self.assertIn('scripts/changed-files "$UNIT_GROUP_BASE" HEAD', TEXT)
 
     def test_the_scope_step_may_read_pull_request_files(self):
         permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]

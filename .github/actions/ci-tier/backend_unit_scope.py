@@ -57,7 +57,7 @@ def glob_regex(pattern):
         else:
             out.append(re.escape(pattern[i]))
             i += 1
-    return re.compile("".join(out))
+    return re.compile("".join(out), re.DOTALL)
 
 
 def covers(patterns, files):
@@ -131,8 +131,8 @@ def main(argv=None):
     merge_group_files = None
     if args.event == "merge_group" and args.changed_files_file:
         try:
-            with open(args.changed_files_file, encoding="utf-8") as stream:
-                merge_group_files = [line.rstrip("\n") for line in stream if line.rstrip("\n")]
+            with open(args.changed_files_file, "rb") as stream:
+                merge_group_files = [os.fsdecode(path) for path in stream.read().split(b"\0") if path]
         except OSError:
             pass
     applies, reason = decide(args.event, text, args.repo, args.pr, merge_group_files=merge_group_files)
