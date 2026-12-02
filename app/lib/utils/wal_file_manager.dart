@@ -177,7 +177,23 @@ class WalFileManager {
     final cached = _retirementBindings[file.path];
     if (cached != null) return cached;
     final revision = _indexRevision;
-    final bindings = await LiveWalReceipt.readIndexBindings(file);
+    RetirementBindings bindings;
+    if (file.path == _walFile?.path) {
+      // A cold retirement pass can also warm custody, but only its normal
+      // reader may quarantine/repair. Invalid schemas have no bindings.
+      try {
+        final read = await _readIndexFile(file.path, CustodyIndex.new, includeBindings: true);
+        bindings = read.bindings!;
+        if (read.repair == null && revision == _indexRevision) {
+          _custody = (revision: revision, index: read.value);
+        }
+      } on FormatException catch (error) {
+        if (error.message != 'invalid_schema') rethrow;
+        bindings = {};
+      }
+    } else {
+      bindings = await LiveWalReceipt.readIndexBindings(file);
+    }
     if (_indexRevision == revision) _retirementBindings[file.path] = bindings;
     return bindings;
   }
@@ -192,7 +208,7 @@ class WalFileManager {
         final cached = _custody;
         if (cached != null && cached.revision == revision) return cached;
         custodyLoads++;
-        final index = await _readIndexed(CustodyIndex.new);
+        final index = await _readIndexed(CustodyIndex.new, includeBindings: _publishIndexProjections);
         final result = (revision: revision, index: index);
         if (revision == _indexRevision) {
           _custody = result;
@@ -204,34 +220,46 @@ class WalFileManager {
         return (revision: _indexRevision, index: index);
       });
 
-  static Future<T> _readIndexed<T>(T Function(List<Wal>) project) async {
+  static Future<T> _readIndexed<T>(T Function(List<Wal>) project, {bool includeBindings = false}) async {
     if (_walFile == null) await _initLocked();
     final main = _walFile!;
-    final loaded = await main.exists() ? await _loadIndex(main, project) : null;
+    final loaded = await main.exists() ? await _loadIndex(main, project, includeBindings: includeBindings) : null;
     if (loaded != null) return loaded;
     final backup = _walBackupFile!;
     if (await backup.exists()) {
-      final recovered = await _loadIndex(backup, project);
+      final recovered = await _loadIndex(backup, project, includeBindings: includeBindings);
       if (recovered != null) return recovered;
     }
     return project([]);
   }
 
   // Capture only sendable inputs in the isolate closure.
-  static Future<({T value, List<Wal>? repair})> _readIndexFile<T>(String path, T Function(List<Wal>) project) =>
-      offUiIsolate(() {
-        // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
-        final result = _decodeIndex(File(path).readAsStringSync(), path);
-        return (value: project(result.wals), repair: result.invalid ? result.wals : null);
-      }, size: 1, threshold: 0, debugName: 'wal_index_decode');
+  static Future<({T value, List<Wal>? repair, RetirementBindings? bindings})> _readIndexFile<T>(
+      String path, T Function(List<Wal>) project,
+      {required bool includeBindings}) {
+    indexReadsForTesting++;
+    return offUiIsolate(() {
+      // omi-perf-allow: sync-file-io -- runs inside wal_index_decode with a zero threshold.
+      final envelope = jsonDecode(File(path).readAsStringSync());
+      final result = _decodeIndex(envelope, path);
+      final entries = envelope['wals'] as List;
+      final bindings = includeBindings
+          ? LiveWalReceipt.retirementBindings(
+              entries.map((entry) => LiveWalReceipt.retirementCandidate(entry, readable: result.invalid ? null : true)))
+          : null;
+      return (value: project(result.wals), repair: result.invalid ? result.wals : null, bindings: bindings);
+    }, size: 1, threshold: 0, debugName: 'wal_index_decode');
+  }
 
   @visibleForTesting
   static int indexReadsForTesting = 0;
 
-  static Future<T?> _loadIndex<T>(File file, T Function(List<Wal>) project) async {
+  static Future<T?> _loadIndex<T>(File file, T Function(List<Wal>) project, {required bool includeBindings}) async {
     try {
-      indexReadsForTesting++;
-      final result = await _readIndexFile(file.path, project);
+      final revision = _indexRevision;
+      final result = await _readIndexFile(file.path, project, includeBindings: includeBindings);
+      final bindings = result.bindings;
+      if (bindings != null && revision == _indexRevision) _retirementBindings[file.path] = bindings;
       final loaded = result.repair;
       if (loaded != null) {
         await _quarantineIndex(file, 'invalid_entry');
@@ -280,8 +308,7 @@ class WalFileManager {
         });
       });
 
-  static ({List<Wal> wals, bool invalid}) _decodeIndex(String content, String path) {
-    final decoded = jsonDecode(content);
+  static ({List<Wal> wals, bool invalid}) _decodeIndex(Object? decoded, String path) {
     if (decoded is! Map<String, dynamic> || decoded['wals'] is! List) {
       throw const FormatException('invalid_schema');
     }

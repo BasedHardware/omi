@@ -158,7 +158,7 @@ void main() {
     final before = LiveWalReceipt.indexBindingReadsForTesting;
     await WalFileManager.retireCommittedLiveWalReceipts();
     expect(await receipt.exists(), isTrue);
-    expect(LiveWalReceipt.indexBindingReadsForTesting, before + 2);
+    expect(LiveWalReceipt.indexBindingReadsForTesting, before + 1);
   });
 
   test('publication switch selects the expected source for both generations', () async {
@@ -176,6 +176,19 @@ void main() {
     expect(LiveWalReceipt.indexBindingReadsForTesting - bindingReads, enabled ? 0 : 2);
   });
 
+  test('a cold receipt pass supplies custody from its one read of main', () async {
+    await WalFileManager.saveWals([wal]);
+    await WalFileManager.saveWals([wal]);
+    await WalFileManager.init();
+    final reads = WalFileManager.indexReadsForTesting;
+    final backupReads = LiveWalReceipt.indexBindingReadsForTesting;
+    await WalFileManager.retireCommittedLiveWalReceipts();
+    expect(await receipt.exists(), isFalse);
+    expect(await custody(true), (true, true));
+    expect(WalFileManager.indexReadsForTesting, reads + 1);
+    expect(LiveWalReceipt.indexBindingReadsForTesting, backupReads + 1);
+  });
+
   test('main write failure after backup publishes neither generation', () async {
     final worker = await WalFileManager.createIndexWorker();
     addTearDown(worker.close);
@@ -187,7 +200,7 @@ void main() {
     expect(await custody(true), (true, true));
     await WalFileManager.retireCommittedLiveWalReceipts();
     expect(WalFileManager.indexReadsForTesting, reads + 1);
-    expect(LiveWalReceipt.indexBindingReadsForTesting, bindingReads + 2);
+    expect(LiveWalReceipt.indexBindingReadsForTesting, bindingReads + 1);
     expect(await receipt.exists(), isFalse);
   });
 
