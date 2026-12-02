@@ -346,9 +346,28 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         triggers = parsed.get("on", parsed.get(True, {}))
         self.assertNotIn("push", triggers)
         self.assertTrue({"pull_request", "merge_group", "schedule", "workflow_call", "workflow_dispatch"}.issubset(triggers))
-        self.assertIn("merge_group", parsed["jobs"]["journeys-hermetic"]["if"])
-        for job_id in ("android-compile-smoke", "android-unit-tests", "android-emulator-checks", "dart-tests-kiritimati", "dart-tests-pago-pago"):
-            self.assertIn("merge_group", parsed["jobs"][job_id]["if"])
+        for job_id in (
+            "journeys-hermetic",
+            "android-compile-smoke",
+            "android-unit-tests",
+            "dart-tests-kiritimati",
+            "dart-tests-pago-pago",
+        ):
+            with self.subTest(job_id=job_id):
+                condition = parsed["jobs"][job_id]["if"]
+                self.assertIn("merge_group", condition)
+                self.assertIn("workflow_dispatch", condition)
+        aggregate_env = parsed["jobs"]["mobile-release-eligibility"]["steps"][0]["env"]
+        for key in (
+            "JOURNEYS_EXPECTED",
+            "ANDROID_COMPILE_EXPECTED",
+            "ANDROID_UNIT_EXPECTED",
+            "DART_TIMEZONE_EXPECTED",
+        ):
+            with self.subTest(expected=key):
+                self.assertIn("merge_group", aggregate_env[key])
+                self.assertIn("workflow_dispatch", aggregate_env[key])
+        self.assertIn("workflow_dispatch", parsed["jobs"]["android-emulator-checks"]["if"])
         self.assertIn("always()", parsed["jobs"]["mobile-release-eligibility"]["if"])
         self.assertIn("github.event_name == 'schedule'", parsed["jobs"]["post-merge-failure-issues"]["if"])
         self.assertNotIn("github.event_name == 'push'", parsed["jobs"]["post-merge-failure-issues"]["if"])

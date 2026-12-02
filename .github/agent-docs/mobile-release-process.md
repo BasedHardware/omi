@@ -25,12 +25,21 @@ build.
 The release source must have both of these successful checks on the exact SHA:
 
 1. the first-attempt `Release Eligibility` push run on `main`;
-2. the `Mobile Release Eligibility` aggregate from `Mobile App Checks`.
+2. the first-attempt `Mobile Release Eligibility` aggregate from `Mobile App Checks`,
+   from a canonical `main` push, a `workflow_dispatch` on `main`, or a
+   `merge_group` run whose ref is `gh-readonly-queue/main/...` and whose head
+   repository is `BasedHardware/omi`.
 
 The aggregate deliberately treats conditionally inapplicable mobile jobs as
 `skipped`, while failures, cancellations, pending results, wrong repositories,
 wrong workflows, reruns, and wrong SHAs fail admission. The offline contract
 and fixture tests live in `.github/scripts/verify_mobile_release_admission.py`.
+The source SHA must also be an ancestor of current `main`. The merge-group run
+must be the first successful attempt on the exact source SHA; a later push of
+that same queued commit is not required. Android tags additionally require a
+successful exact-SHA **Android Emulator Acceptance** job. Manual re-minting on
+current `main` keeps the app-path coverage used for push admission; it cannot
+retroactively prove an older commit.
 
 ## Store and distribution behavior
 
