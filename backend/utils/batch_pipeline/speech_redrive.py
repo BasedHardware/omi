@@ -23,7 +23,6 @@ from config.batch_language_recovery import (
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import normalized_binding
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
-from database.batch_pipeline_legacy_period import legacy_period
 from database.batch_pipeline_speech_redrive import (
     SpeechRedriveStore,
     independent_redrive,
@@ -56,7 +55,11 @@ from utils.stt.vendor_guard import breaker_refuses, ENDPOINT_STT
 
 
 def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now, expected_recovery):
-    """All local refusals precede creating or renewing a paid intent."""
+    """All local refusals precede creating or renewing a paid intent.
+
+    The result carries the legacy month decided here (SCA-6157), so the intent records
+    the same month the waiver used even if the switch flips before ``protocol.start``.
+    """
     protocol.observe_preflight(job['segment_id'], uid, expected_recovery, now, None)
     item = WorkItem(**{f.name: job[f.name] for f in fields(WorkItem) if f.name in job})
     audio = artifacts.fetch_audio(item)
@@ -72,9 +75,10 @@ def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now,
     provider = 'soniox' if independent else 'modulate'
     if not independent and breaker_refuses(ENDPOINT_STT):
         return 'provider_held', None
+    waiver = LegacyWaiver(job, DispatchPath.SPEECH_REDRIVE)  # the month is decided once, here
     if admitted_as_byok(job) and not independent and not repair:
         record_decision(DispatchPath.SPEECH_REDRIVE, True, DispatchReason.BYOK)
-    elif LegacyWaiver(job, DispatchPath.SPEECH_REDRIVE)():
+    elif waiver():
         pass  # Pre-rollover stock bills its capture month (SCA-6157).
     elif not sync_allowed(
         uid,
@@ -85,7 +89,7 @@ def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now,
     ):
         return 'allowance_held', None
     require_provider_environment(provider)
-    return None, (audio, duration, spans, worker)
+    return None, (audio, duration, spans, worker, waiver.period)
 
 
 def redrive_one(
@@ -234,13 +238,13 @@ def redrive_one(
             return refused
     if preflight is None:
         return 'fenced'
-    audio, duration, spans, worker = preflight
+    audio, duration, spans, worker, legacy_usage_period = preflight
     measured = sum(span['end'] - span['start'] for span in spans)
     # The same bound acoustic proof applies to ordinary worker failures. This
     # changes neither the explicit paid epoch nor its ownership/privacy fences.
     if independent and not protocol.observe_vad(sid, token, plan_digest, measured):
         return 'fenced'
-    if not protocol.start(sid, token, plan_digest, clock(), legacy_usage_period=legacy_period(job)):
+    if not protocol.start(sid, token, plan_digest, clock(), legacy_usage_period=legacy_usage_period):
         return 'fenced'
     record_fallback(component='stt_selection', from_mode='batch', to_mode=provider, reason='other', outcome='degraded')
     payload, billable_independent = None, False

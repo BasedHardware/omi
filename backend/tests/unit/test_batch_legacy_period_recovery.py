@@ -17,6 +17,7 @@ from utils.batch_pipeline import quarantine_recovery
 from tests.unit.test_batch_pipeline_prepared_independent import duration_limited_unit, prepared_setup
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
 from database.batch_pipeline_legacy_period import FIELD, SWITCH, unit_period
+from utils.batch_pipeline.admission import LegacyWaiver
 from utils.batch_pipeline.speech_redrive import prepared_independent_one, redrive_one
 
 # 2026-11-20T08:00Z, before the 2026-12-01 rollover. The fixtures' capture clock is
@@ -182,3 +183,84 @@ def test_guarded_takeover_waives_legacy_stock(setup, monkeypatch, legacy_depende
     )
     assert result == outcome
     assert soniox.call_count == (1 if outcome == 'recovered' else 0)
+
+
+# --- F2 follow-up: the intent records the month the waiver used, never a recomputed one ------------
+
+
+@pytest.fixture
+def off_after_waive(monkeypatch):
+    """Turn the switch off the moment a waiver is granted, before the paid intent starts."""
+    granted = LegacyWaiver.__call__
+
+    def waive_then_flip(self):
+        waived = granted(self)
+        if waived:
+            monkeypatch.setenv(SWITCH, 'off')
+        return waived
+
+    monkeypatch.setattr(LegacyWaiver, '__call__', waive_then_flip)
+
+
+def test_speech_redrive_intent_keeps_the_waived_month_after_a_switch_flip(
+    setup, monkeypatch, legacy_dependencies, off_after_waive
+):
+    client, store, binding, artifacts, _, _, old = enabled(setup, monkeypatch, legacy_dependencies)
+    funding = Mock(return_value=False)
+    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', funding)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    outcome = redrive_one(
+        store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, clock=lambda: 100
+    )
+    assert outcome == 'recovered'
+    funding.assert_not_called()
+    assert row(client)[FIELD] == LEGACY_MONTH
+
+
+def test_quarantine_intent_keeps_the_waived_month_after_a_switch_flip(setup, monkeypatch, off_after_waive):
+    client, _, binding, _, stt, recovery = setup
+    funding = Mock(return_value=False)
+    monkeypatch.setattr(quarantine_recovery, 'sync_allowed', funding)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    recovery.recover('bad', binding.owner_id)
+    stt.assert_called_once()
+    funding.assert_not_called()
+    assert row(client)[FIELD] == LEGACY_MONTH
+
+
+def test_guarded_takeover_intent_keeps_the_waived_month_after_a_switch_flip(
+    setup, monkeypatch, legacy_dependencies, off_after_waive
+):
+    client, store, binding, artifacts, _, _, soniox = prepared_setup(
+        setup, monkeypatch, legacy_dependencies, speech=30.0
+    )
+    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', lambda *a, **k: False)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    outcome = prepared_independent_one(
+        store, artifacts, 'bad', binding.owner_id, 190, server_flags=SERVING_ENV, clock=lambda: 100
+    )
+    assert outcome == 'recovered'
+    soniox.assert_called_once()
+    assert row(client)[FIELD] == LEGACY_MONTH
+
+
+def test_guarded_takeover_retry_keeps_the_waived_month_after_a_switch_flip(
+    setup, monkeypatch, legacy_dependencies, off_after_waive
+):
+    client, store, binding, artifacts, _, _, soniox = prepared_setup(
+        setup, monkeypatch, legacy_dependencies, speech=30.0
+    )
+    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', lambda *a, **k: False)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    soniox.side_effect = [TimeoutError('synthetic'), soniox.return_value]
+    first = prepared_independent_one(
+        store, artifacts, 'bad', binding.owner_id, 190, server_flags=SERVING_ENV, clock=lambda: 100
+    )
+    assert first == 'failed_held'
+    row(client).pop(FIELD)  # only the retry's own intent may record it now
+    monkeypatch.delenv(SWITCH)  # the retry pass waives again, then the switch flips again
+    second = prepared_independent_one(
+        store, artifacts, 'bad', binding.owner_id, 190, server_flags=SERVING_ENV, clock=lambda: 101
+    )
+    assert second == 'recovered'
+    assert row(client)[FIELD] == LEGACY_MONTH
