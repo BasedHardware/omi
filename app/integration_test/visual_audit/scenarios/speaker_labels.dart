@@ -225,13 +225,20 @@ final speakerLabelScenarios = <AuditScenario>[
     state: 'An unnamed speaker tagged as Maya; the automatic summary refresh did not go through, so the '
         'summary update is offered as a button',
     run: (a) async {
-      await _pumpTranscript(a, _unnamedConversation('summary'), summaryRefreshFails: true);
+      // Answered locally like the other tag scenarios; the real controller would poll the API.
+      final outcome = SpeakerTagOutcomeController(
+        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'pending')),
+        fetchMatches: (_) async => const ApiSuccess([]),
+        pollInterval: const Duration(seconds: 30),
+      );
+      await _pumpTranscript(a, _unnamedConversation('summary'), outcome: outcome, summaryRefreshFails: true);
       await _tagFirstSpeakerAsMaya(a);
       await a.tester.pump(const Duration(seconds: 5));
       await a.settle();
       expect(find.byKey(const ValueKey('speaker-summary-refresh')), findsOneWidget);
       await _scrollToTop(a);
       await a.shot('The summary update is a button above the transcript');
+      outcome.dismiss();
     },
   ),
   AuditScenario(
