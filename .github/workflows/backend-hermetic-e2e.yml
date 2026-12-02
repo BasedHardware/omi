@@ -10,6 +10,7 @@ on:
         required: false
         default: ''
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: main
   push:
     branches: main
@@ -159,7 +160,10 @@ jobs:
     # so a slow-but-recovering checkout no longer eats the test budget.
     timeout-minutes: 20
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true')
+      }}
 
     steps:
       - name: Checkout code
@@ -213,7 +217,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true')
+      }}
 
     steps:
       - name: Checkout code
@@ -307,7 +314,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true')
+      }}
 
     steps:
       - name: Checkout code
@@ -405,7 +415,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: ${{ !cancelled() }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (!cancelled())
+      }}
     # The lab starts its own Firestore emulator (multi-project, one project per run) and uses this Redis
     # (one leased database per run; scenario/stack.py), so no apt install is needed.
     services:
@@ -665,7 +678,10 @@ jobs:
     # hard red with no code cause (3 of the last 4 re-run-to-green cycles on
     # this workflow were exactly that). A cancelled run's verdict belongs to
     # the superseding run, so the gate must go neutral, not red.
-    if: ${{ !cancelled() }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (!cancelled())
+      }}
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]
     steps:
       - name: Fail closed on selected hermetic checks

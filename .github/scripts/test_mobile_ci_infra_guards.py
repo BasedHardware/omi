@@ -56,6 +56,21 @@ NDK_CACHE_PATH = "/usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}"
 NDK_CACHE_KEY = "${{ runner.os }}-android-ndk-${{ env.NDK_VERSION }}"
 NDK_INSTALL_RUN = 'install_android_ndk.py --ndk-version "$NDK_VERSION"'
 IOS_COLD_PATH_TIMEOUT_MINUTES = 50
+DRAFT_GUARD = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+
+
+def condition_alternatives(condition: str) -> set[str]:
+    """Compare event/path branches after removing the shared draft gate."""
+    condition = condition.replace("${{", "").replace("}}", "").strip()
+    condition = re.sub(
+        r"^\(\s*" + re.escape(DRAFT_GUARD) + r"\s*\)\s*&&\s*",
+        "",
+        condition,
+        flags=re.DOTALL,
+    )
+    if condition.startswith("(") and condition.endswith(")"):
+        condition = condition[1:-1]
+    return {re.sub(r"[\s()]", "", part) for part in condition.split("||")}
 
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
@@ -154,17 +169,15 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                     "elsewhere keeps post-job saves off the compile-smoke wall); a second "
                     "writer also races the shared key",
                 )
-        writer_condition = str(self.jobs[NDK_CACHE_WRITER].get("if", ""))
+        writer_condition = condition_alternatives(str(self.jobs[NDK_CACHE_WRITER].get("if", "")))
         for job_id in NDK_JOBS:
             if job_id == NDK_CACHE_WRITER:
                 continue
             with self.subTest(reader=job_id):
-                reader_condition = str(self.jobs[job_id].get("if", ""))
-                # The reader's whole condition must appear as a disjunct of the
-                # writer's, so any event or path filter that runs a reader also
-                # runs the writer; otherwise a reader's first run per ref would
-                # download unretried while the cache stays unseeded.
-                self.assertIn(
+                reader_condition = condition_alternatives(str(self.jobs[job_id].get("if", "")))
+                # Each reader event/path branch must also run the writer, so a
+                # reader cannot download before the shared cache is seeded.
+                self.assertLessEqual(
                     reader_condition,
                     writer_condition,
                     f"{job_id}: its `if` is no longer contained in {NDK_CACHE_WRITER}'s `if`; "

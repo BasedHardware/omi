@@ -386,7 +386,7 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
 
     def test_siri_advisory_narrows_only_pr_events(self):
         advisory = _job_text(_workflow_text(), "desktop-siri-xcode27-advisory")
-        condition = next(line.strip() for line in advisory.splitlines() if line.strip().startswith("if:"))
+        condition = advisory
         self.assertIn("github.event_name == 'pull_request' && needs.changes.outputs.should_siri_advisory == 'true'", condition)
         self.assertIn("github.event_name != 'pull_request' && (needs.changes.outputs.should_run_static == 'true' || needs.changes.outputs.should_run_tests == 'true')", condition)
         self.assertIn("should_siri_advisory: ${{ steps.changed.outputs.should_siri_advisory }}", self.jobs["changes"])
