@@ -319,7 +319,7 @@ void main() {
       var picks = 0;
       final flow = AccessoryPairingFlow(
         pick: (_) async => _picked('X'),
-        pickNew: () async => picks++ == 0 ? _picked('FRESH') : AccessoryPick(AccessoryPickOutcome.cancelled),
+        pickNew: () async => picks++ == 0 ? _picked('FRESH') : const AccessoryPick(AccessoryPickOutcome.cancelled),
         connect: (_) async => false,
         release: (device) async => released.add(device.id),
         devices: () async => const [],
