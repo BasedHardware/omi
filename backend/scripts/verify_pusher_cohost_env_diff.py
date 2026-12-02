@@ -348,6 +348,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "ACCOUNT_DELETION_TASKS_QUEUE",
             # Conversation purge/erasure dispatch runs in main.py's reconciler; pusher never enqueues it.
             "CONVERSATION_ERASURE_TASKS_QUEUE",
+            # The pendant landing canary binds its account digest on Listen and the Cloud Run writers/builders.
+            "CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256",
             "BETA_PROMOTION_TOKEN",
             "DESKTOP_UPDATE_POINTERS_MODE",
             "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE",
