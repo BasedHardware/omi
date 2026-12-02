@@ -310,6 +310,116 @@ async function sameHeadCandidates(github, repo, sha) {
   return mainTargets.length ? mainTargets : sameHead;
 }
 
+function mergeGroupTailPR(headRef) {
+  const match = String(headRef || '').match(/(?:^|\/)pr-([1-9][0-9]*)(?:-[a-f0-9]{7,40})?$/);
+  if (!match) throw new Error('Unable to identify the tail PR in the merge-group ref');
+  const number = Number(match[1]);
+  if (!Number.isSafeInteger(number)) throw new Error('Invalid tail PR number in the merge-group ref');
+  return number;
+}
+
+async function mergeGroupCommits(github, repo, baseSha, headSha) {
+  const basehead = `${baseSha}...${headSha}`;
+  const first = (await github.rest.repos.compareCommitsWithBasehead({
+    ...repo,basehead,per_page:100,page:1,
+  })).data;
+  if (first.status !== 'ahead' || !Number.isSafeInteger(first.total_commits) || first.total_commits < 1) {
+    throw new Error('Merge-group commit range is not a complete forward comparison');
+  }
+  const commits = [...(first.commits || [])];
+  for (let page = 2; commits.length < first.total_commits; page++) {
+    const next = (await github.rest.repos.compareCommitsWithBasehead({
+      ...repo,basehead,per_page:100,page,
+    })).data;
+    if (!next.commits?.length || next.total_commits !== first.total_commits) {
+      throw new Error('Incomplete merge-group commit evidence');
+    }
+    commits.push(...next.commits);
+  }
+  if (commits.length !== first.total_commits
+      || commits.some(commit => !/^[a-f0-9]{40}$/.test(commit.sha || ''))) {
+    throw new Error('Incomplete merge-group commit evidence');
+  }
+  return new Set(commits.map(commit => commit.sha));
+}
+
+async function mergeGroupCandidates(github, repo, group) {
+  const tailNumber = mergeGroupTailPR(group.head_ref);
+  const tail = (await github.rest.pulls.get({...repo,pull_number:tailNumber})).data;
+  if (tail?.state !== 'open' || tail.base?.ref !== 'main'
+      || !/^[a-f0-9]{40}$/.test(tail.head?.sha || '')) {
+    throw new Error('Merge-group tail PR is not an open main-target PR');
+  }
+  const includedCommits = await mergeGroupCommits(github,repo,group.base_sha,group.head_sha);
+  if (!includedCommits.has(tail.head.sha)) {
+    throw new Error('Merge-group comparison does not contain its tail PR head');
+  }
+  const openMainPRs = await github.paginate(github.rest.pulls.list, {
+    ...repo,state:'open',base:'main',per_page:100,
+  });
+  const candidates = openMainPRs.filter(pr => includedCommits.has(pr.head?.sha));
+  if (!candidates.some(pr => pr.number === tailNumber && pr.head.sha === tail.head.sha)) {
+    throw new Error('Unable to resolve every merge-group PR from its commit range');
+  }
+  return candidates;
+}
+
+async function evaluateMergeGroup({github, context}) {
+  const group = context.payload.merge_group || {};
+  const headSha = group.head_sha;
+  const baseSha = group.base_sha;
+  if (!/^[a-f0-9]{40}$/.test(headSha || '') || !/^[a-f0-9]{40}$/.test(baseSha || '')
+      || !['main','refs/heads/main'].includes(group.base_ref) || context.sha !== headSha) {
+    throw new Error('Invalid merge-group UI approval inputs');
+  }
+  return withStatusLock(github,context,headSha,async () => {
+    await publishStatus(github,context.repo,headSha,'pending','Checking UI approval for merge-group PRs');
+    try {
+      const candidates = await mergeGroupCandidates(github,context.repo,group);
+      let allowed = true;
+      for (const summary of candidates) {
+        const pr = (await github.rest.pulls.get({...context.repo,pull_number:summary.number})).data;
+        if (pr.state !== 'open' || pr.head.sha !== summary.head.sha || pr.base.ref !== 'main') {
+          throw new Error('A merge-group PR changed during UI approval verification');
+        }
+        const {files,commits} = await evidence(github,context.repo,pr);
+        const comments = await github.paginate(github.rest.issues.listComments, {
+          ...context.repo,issue_number:pr.number,per_page:100,
+        });
+        let result = decision(pr,files,commits,comments);
+        const candidate = result.allowed || result.incomplete ? null : carryCandidate(comments,pr.head.sha);
+        if (candidate && (await unchangedUI(github,context.repo,candidate,pr.head.sha)
+          || await sameUIChange(github,context.repo,pr.base.sha,candidate,pr.head.sha))) {
+          result = decision(pr,files,commits,comments,true);
+        }
+        allowed &&= result.allowed;
+        const marker = `${MARKER.slice(0,-4)}:${pr.head.sha} -->`;
+        if (result.required && !result.allowed
+            && !comments.some(comment => comment.user?.type === 'Bot' && comment.body.includes(marker))) {
+          await github.rest.issues.createComment({...context.repo,issue_number:pr.number,body:
+            `${marker}\n@kodjima33 UI changes involving Git-on-my-level require your approval. `
+            + `Review the current diff, then comment \`/approve-ui ${pr.head.sha}\`. `
+            + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
+            + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
+            + 'Non-UI work and unrelated access are unaffected.'});
+        }
+      }
+      for (const summary of candidates) {
+        const current = (await github.rest.pulls.get({...context.repo,pull_number:summary.number})).data;
+        if (current.state !== 'open' || current.head.sha !== summary.head.sha || current.base.ref !== 'main') {
+          throw new Error('A merge-group PR changed during UI approval verification');
+        }
+      }
+      await publishStatus(github,context.repo,headSha,allowed ? 'success' : 'failure',allowed
+        ? 'UI approval satisfied for every PR in the merge group'
+        : 'Waiting for UI approval on one or more merge-group PRs');
+    } catch (error) {
+      await publishStatus(github,context.repo,headSha,'failure','Unable to verify UI approval; see workflow logs');
+      throw error;
+    }
+  });
+}
+
 async function evaluateHead({github, context, headSha, requestId}) {
   const repo = context.repo;
   let sha = headSha;
@@ -466,6 +576,7 @@ async function evaluateDispatch({github, context}) {
 module.exports = evaluateHead;
 module.exports.requestEvaluation = requestEvaluation;
 module.exports.evaluateDispatch = evaluateDispatch;
+module.exports.evaluateMergeGroup = evaluateMergeGroup;
 module.exports.decision = decision;
 module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;

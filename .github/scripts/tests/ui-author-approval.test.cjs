@@ -86,7 +86,11 @@ function fixture() {
         refShas.delete(ref);
       },
     },repos:{createCommitStatus:async s => statuses.push({...s,node_id:String(statuses.length + 1)}),compareCommitsWithBasehead:async args => {
-      calls.push(args);return {data:{files:ui,commits:[{sha:'d'.repeat(40)}],total_commits:1}};
+      calls.push(args);
+      if (args.basehead === `${'b'.repeat(40)}...${'f'.repeat(40)}`) {
+        return {data:{status:'ahead',files:[],commits:prs.map(candidate => ({sha:candidate.head.sha})),total_commits:prs.length}};
+      }
+      return {data:{status:'ahead',files:ui,commits:[{sha:'d'.repeat(40)}],total_commits:1}};
     }}},paginate:async (method,args) => method === 'prs'
       ? prs.filter(p => p.state === args.state).map(p => ({...p})) : comments[args.issue_number],
     graphql:async (query,args) => ({repository:{object:{oid:args.oid,authors:{totalCount:0,nodes:[]}}}})};
@@ -96,6 +100,18 @@ function fixture() {
   const context = {repo:{owner:'test',repo:'test'},sha:p.base.sha,payload:{pull_request:{...p}}};
   return {p,prs,comments,statuses,calls,github,context,refs,refShas,tagObjects};
 }
+function mergeGroupContext(f, tail = 1) {
+  const headSha = 'f'.repeat(40);
+  return {...f.context,sha:headSha,payload:{action:'checks_requested',merge_group:{
+    base_sha:'b'.repeat(40),base_ref:'refs/heads/main',head_sha:headSha,
+    head_ref:`refs/heads/gh-readonly-queue/main/pr-${tail}`,
+  }}};
+}
+test('merge-group resolver can create approval marker comments', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const [resolveJob] = workflow.split('\n  guard:\n');
+  assert.match(resolveJob,/^      issues: write$/m);
+});
 test('over 100 same-head requests coalesce on main and keep the latest decision', async () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const [requestJob, workerJob] = workflow.split('\n  guard:\n');
@@ -351,6 +367,39 @@ test('the dispatched worker rejects invalid routing inputs before writing status
   await assert.rejects(dispatch({pull_number:'1',head_sha:'main'}),/Invalid UI approval evaluation inputs/);
   await assert.rejects(dispatch({pull_number:'0',head_sha:pr.head.sha}),/Invalid UI approval evaluation inputs/);
   assert.deepEqual(statuses,[]);
+});
+test('merge-group status requires UI approval from every PR represented in the group', async () => {
+  const f = fixture();
+  f.p.user = actor;
+  f.comments[1].push(approve);
+  const second = {...f.p,number:2,head:{sha:'e'.repeat(40)}};
+  f.prs.push(second);
+  f.comments[2] = [{...approve,id:2,body:`/approve-ui ${second.head.sha}`}];
+
+  await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f,2)});
+  const groupStatuses = f.statuses.filter(status => status.sha === 'f'.repeat(40));
+  assert.deepEqual(groupStatuses.map(status => status.state),['pending','success']);
+  assert.equal(groupStatuses.at(-1).context,'UI author approval');
+
+  const rejected = fixture();
+  rejected.p.user = actor;
+  const unapproved = {...rejected.p,number:2,head:{sha:'e'.repeat(40)}};
+  rejected.prs.push(unapproved);
+  rejected.comments[2] = [];
+  await run.evaluateMergeGroup({github:rejected.github,context:mergeGroupContext(rejected,2)});
+  const rejectedStatuses = rejected.statuses.filter(status => status.sha === 'f'.repeat(40));
+  assert.deepEqual(rejectedStatuses.map(status => status.state),['pending','failure']);
+  assert.equal(rejected.comments[2].some(comment => comment.user?.type === 'Bot'),true);
+});
+test('merge-group status fails closed when its tail PR cannot be resolved', async () => {
+  const f = fixture();
+  await assert.rejects(
+    run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f,99)}),
+    /open main-target PR/,
+  );
+  assert.deepEqual(f.statuses.filter(status => status.sha === 'f'.repeat(40)).map(status => status.state),[
+    'pending','failure',
+  ]);
 });
 test('synchronize still reconciles both active heads if one dispatch fails', async () => {
   const f = fixture();
