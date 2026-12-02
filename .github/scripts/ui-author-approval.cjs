@@ -211,36 +211,60 @@ async function unchangedUI(github, repo, approvedSha, headSha) {
 // patch against the merge base, with hunk line numbers removed (main moving the
 // file shifts them). A UI file without a readable patch keys as null.
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
-// String tables (.arb and per-locale Dart) are unordered, so they key as the
-// multiset of changed entries with JSON trailing commas dropped. A merge from main
-// that appends a key rewrites the PR's last entry with a comma and moves context;
-// neither changes a string. An entry removed and re-added unchanged nets out.
-// The shared Dart registry contains the ordered supportedLocales list.
-const L10N_TABLE = /^app\/lib\/l10n\/(?:[^/]+\.arb|app_localizations_[A-Za-z0-9_]+\.dart)$/;
-function l10nEntries(patch) {
-  const counts = new Map();
-  for (const line of patch.split('\n')) {
-    if (!/^[+-]/.test(line)) continue;
-    const entry = line[0] + line.slice(1).trim().replace(/,$/, '');
-    counts.set(entry, (counts.get(entry) || 0) + 1);
+// String tables (.arb and per-locale Dart) are maps from a key or member to its
+// text, so they key as member -> that member's changed lines in order. A merge from
+// main that appends a key moves context and rewrites the PR's last entry with a
+// trailing comma; neither changes a member's text. Each changed line is attributed
+// to the member named on that line or above it in the hunk (annotations and doc
+// comments to the member below). A line whose member the hunk does not show makes
+// the whole file fall back to the exact patch key. Dart lines keep their order
+// within a member, so reordering the registry's supportedLocales list is a change.
+const L10N_TABLE = /^app\/lib\/l10n\/[^/]+\.(?:arb|dart)$/;
+const DART_MEMBER = /^\s*(?:static\s+)?(?:const\s+)?(?:[\w<>?,.]+\s+)+(?:get\s+)?(\w+)\s*(?:=>|[=({;])/;
+function l10nMembers(f) {
+  const arb = f.filename.endsWith('.arb');
+  const lines = f.patch.split('\n');
+  // Top-level .arb keys sit at the shallowest key indent; deeper keys are @metadata.
+  const keyIndent = Math.min(...lines.filter(line => /^[ +-]\s*"[^"]+"\s*:/.test(line)).map(line => line.slice(1).search(/\S/)));
+  const members = new Map();
+  const add = (member, entry) => members.set(member, [...(members.get(member) || []), entry]);
+  let current = null, pending = [];
+  for (const line of lines) {
+    if (line.startsWith('@@')) { current = null; pending = []; continue; }
+    const sign = line[0], body = line.slice(1);
+    const name = arb ? (body.search(/\S/) <= keyIndent && body.match(/^\s*"([^"]+)"\s*:/)?.[1]) || null
+      // Members sit at class indent; deeper declarations (plural locals) are body lines.
+      : body.search(/\S/) <= 2 && !/^\s*(?:return|final|var|late)\b/.test(body) && body.match(DART_MEMBER)?.[1] || null;
+    if (name) { current = name; pending.forEach(entry => add(name, entry)); pending = []; }
+    if (sign !== '+' && sign !== '-') continue;
+    // A bare brace or blank line in .arb holds no text; a comma moves with appends.
+    if (arb && /^\s*[{}]?,?\s*$/.test(body)) continue;
+    const entry = sign + body.trim().replace(arb ? /,$/ : /(?!)/, '');
+    if (name) add(name, entry);
+    else if (!arb && /^\s*(?:@override|\/\/.*)?\s*$/.test(body)) pending.push(entry);
+    else if (current) add(current, entry);
+    else return null;
   }
-  for (const [entry, n] of counts) {
-    const removed = `-${entry.slice(1)}`;
-    if (entry[0] !== '+' || !counts.has(removed)) continue;
-    const same = Math.min(n, counts.get(removed));
-    counts.set(entry, n - same);
-    counts.set(removed, counts.get(removed) - same);
+  if (pending.length) return null;
+  for (const [member, entries] of members) {
+    const net = [];
+    for (const entry of entries) {
+      const opposite = `${entry[0] === '+' ? '-' : '+'}${entry.slice(1)}`;
+      const at = net.indexOf(opposite);
+      if (arb && at >= 0) net.splice(at, 1); else net.push(entry);
+    }
+    if (net.length) members.set(member, JSON.stringify(net)); else members.delete(member);
   }
-  return counts;
+  return members;
 }
+const exactKey = f => JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]);
 const uiChange = files => new Map(uiFiles(files).map(f => [f.filename, typeof f.patch !== 'string' ? null
-  : L10N_TABLE.test(f.filename) && !f.previous_filename ? l10nEntries(f.patch)
-    : JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')])]));
-// Code must match exactly, context included: it pins where a hunk sits. A string
-// table is covered when every entry it changes now was changed at the approved
-// head; entries that left the PR's diff because main took them need nothing new.
+  : (L10N_TABLE.test(f.filename) && !f.previous_filename && l10nMembers(f)) || exactKey(f)]));
+// Code must match exactly, context included: it pins where a hunk sits. In a string
+// table every member the PR changes now must have exactly its approved change;
+// members that left the PR's diff because main took them need nothing new.
 const covers = (approved, current) => current instanceof Map
-  ? approved instanceof Map && [...current].every(([entry, n]) => (approved.get(entry) || 0) >= n)
+  ? approved instanceof Map && [...current].every(([member, change]) => approved.get(member) === change)
   : approved === current;
 
 // David 2026-11-28: the approved head's UI change equals the current head's,

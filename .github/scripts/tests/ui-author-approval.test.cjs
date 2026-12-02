@@ -1073,3 +1073,30 @@ test('a line-one hunk that reaches into a multiline string still requires approv
   await run(f);
   assert.equal(f.statuses.at(-1).state, 'failure');
 });
+test('a string-table carry binds each change to its key or method', async () => {
+  const dartOut = patch => arb(patch, 'app/lib/l10n/app_localizations_en.dart');
+  const body = (member, text) => `@@ -10,3 +10,3 @@\n   String ${member}(int count) {\n-    return '$count selected';\n+    return '${text}';\n   }`;
+  for (const [label, approvedFiles, headFiles, state] of [
+    // Codex: the same return line moved to another method is a different string.
+    ['method moved', [dartOut(body('selectedCount', 'Chosen'))], [dartOut(body('itemsSelected', 'Chosen'))], 'failure'],
+    ['same method after main moved it', [dartOut(body('selectedCount', 'Chosen'))],
+      [dartOut(body('selectedCount', 'Chosen').replace('@@ -10,3 +10,3 @@', '@@ -90,3 +90,3 @@'))], 'success'],
+    // Codex: dropping the replacement half of an approved edit deletes the string.
+    ['replacement dropped', [arb('@@ -1 +1 @@\n-  "confirm": "Confirmar",\n+  "confirm": "Sí, confirmar",')],
+      [arb('@@ -1,2 +1 @@\n-  "confirm": "Confirmar",')], 'failure'],
+    // A body line whose method the hunk does not show keys the file exactly.
+    ['member out of view, context moved', [dartOut("@@ -10,3 +10,3 @@\n     final x = 1;\n-    return 'a';\n+    return 'b';")],
+      [dartOut("@@ -10,3 +10,3 @@\n     final y = 2;\n-    return 'a';\n+    return 'b';")], 'failure'],
+    // Plural methods share local names; a local is not a member.
+    ['plural edit moved between methods', [dartOut("@@ -10,4 +10,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")],
+      [dartOut("@@ -40,4 +40,4 @@\n  String itemsSelected(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")], 'failure'],
+    ['plural edit, same method after main moved it', [dartOut("@@ -10,4 +10,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")],
+      [dartOut("@@ -40,4 +40,4 @@\n  String selectedCount(int count) {\n    final String countString = f(count);\n-    return '$countString selected';\n+    return '$countString chosen';")], 'success'],
+    ['lines reordered inside a method', [dartOut("@@ -1,4 +1,4 @@\n   String m() {\n+    a();\n+    b();\n   }")],
+      [dartOut("@@ -1,4 +1,4 @@\n   String m() {\n+    b();\n+    a();\n   }")], 'failure'],
+  ]) {
+    const f = contentFixture({approvedFiles, headFiles});
+    await run(f).catch(() => {});
+    assert.equal(f.statuses.at(-1).state,state,label);
+  }
+});
