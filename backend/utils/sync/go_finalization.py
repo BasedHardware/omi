@@ -67,8 +67,14 @@ def new_source_byok_check(uid: str) -> Callable[[], bool]:
     return can_pin
 
 
-def allow_new_source(uid: str) -> bool:
-    return select_new_source(uid) and not users_db.is_byok_active(uid)
+def allow_new_source(uid: str, *, user_snapshot: firestore.DocumentSnapshot | None = None) -> bool:
+    if not select_new_source(uid):
+        return False
+    if user_snapshot is not None:
+        user_ref = get_data_plane_firestore_client().collection('users').document(uid)
+        if user_snapshot.reference == user_ref:
+            return not users_db.is_byok_active(uid, user_data=user_snapshot.to_dict() or {})
+    return not users_db.is_byok_active(uid)
 
 
 def eligible_new_source(row: dict) -> bool:
@@ -148,7 +154,9 @@ def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
     raise FirstSummaryCallbackPending('Go hold admission declined')
 
 
-def stage_ready_hold(transaction, obligation: dict, source, *, now: float) -> dict | Literal[False] | None:
+def stage_ready_hold(
+    transaction, obligation: dict, source, *, now: float, user_snapshot: firestore.DocumentSnapshot | None
+) -> dict | Literal[False] | None:
     """Stage a fresh pin under the claim's live fences, then POST after commit."""
     from config.firestore_read_levers import lever_enabled
     from database import conversations
@@ -176,7 +184,7 @@ def stage_ready_hold(transaction, obligation: dict, source, *, now: float) -> di
     outcome, due = processing_hold.admission(row, obligation, now=now)
     if due is not None or outcome not in ('ready', 'max_hold'):
         return None
-    if not allow_new_source(uid):
+    if not allow_new_source(uid, user_snapshot=user_snapshot):
         return False
     updates = processing_hold.settlement_patch(
         raw, processing_hold.content_snapshot(row), for_go=True, accepted=obligation['first_pending_at']

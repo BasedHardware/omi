@@ -147,6 +147,7 @@ def assert_batch_write_allowed(
     expected_generation: int | None = None,
     snapshots: dict | None = None,
     live_conversations_out: dict[str, DocumentSnapshot] | None = None,
+    live_user_out: list[DocumentSnapshot] | None = None,
     allow_token_mint: bool = True,
     read_budget=None,
     verified_out: set | None = None,
@@ -163,6 +164,7 @@ def assert_batch_write_allowed(
 
     ``live_conversations_out`` exports conversation snapshots read by the
     authorizing walk. Memo hits may omit entries and do not export cached payloads.
+    ``live_user_out`` receives the user snapshot only when the walk reads it.
 
     ``verified_out`` optionally receives every conversation document id this
     check actually verified, redirect hops included. Callers use it to keep a
@@ -222,6 +224,8 @@ def assert_batch_write_allowed(
     )
     if live_conversations_out is not None:
         kwargs['live_conversations_out'] = live_conversations_out
+    if live_user_out is not None:
+        kwargs['live_user_out'] = live_user_out
     if live_version_out is not None and not shadow:
         kwargs['live_version_out'] = live_version_out
     if enforce:
@@ -355,6 +359,7 @@ def _assert_batch_write_allowed_memo(
     expected_generation: int | None = None,
     snapshots: dict | None = None,
     live_conversations_out: dict[str, DocumentSnapshot] | None = None,
+    live_user_out: list[DocumentSnapshot] | None = None,
     allow_token_mint: bool = True,
     read_budget=None,
     verified_out: set | None = None,
@@ -415,6 +420,7 @@ def _assert_batch_write_allowed_memo(
             expected_generation=expected_generation,
             snapshots=snapshots,
             live_conversations_out=live_conversations_out,
+            live_user_out=live_user_out,
             read_budget=read_budget,
             verified_out=verified_out,
             live_version_out=live_version_out,
@@ -454,6 +460,7 @@ def _assert_batch_write_allowed_memo(
                 expected_generation=expected_generation,
                 snapshots=snapshots,
                 live_conversations_out=live_conversations_out,
+                live_user_out=live_user_out,
                 read_budget=read_budget,
                 verified_out=verified_out,
             )
@@ -558,6 +565,7 @@ def _assert_batch_write_allowed_memo(
             # from the walk it actually paid for.
             snapshots=snapshots,
             live_conversations_out=live_conversations_out,
+            live_user_out=live_user_out,
             privacy_snapshot=snapshot,
             deletion_snapshot=deletion_snapshot,
             read_budget=read_budget,
@@ -782,6 +790,7 @@ def _assert_batch_write_allowed_live(
     expected_generation: int | None = None,
     snapshots: dict | None = None,
     live_conversations_out: dict[str, DocumentSnapshot] | None = None,
+    live_user_out: list[DocumentSnapshot] | None = None,
     read_budget=None,
     privacy_snapshot: Any = None,
     deletion_snapshot: Any = None,
@@ -832,6 +841,8 @@ def _assert_batch_write_allowed_live(
         snapshots['user'] = data
     if not snapshot.exists:
         raise BatchPrivacyBlocked('account_missing')
+    if live_user_out is not None:
+        live_user_out.append(snapshot)
     if data_protection_denies(data):
         raise BatchPrivacyBlocked('data_protection_changed')
     if privacy_snapshot is None:

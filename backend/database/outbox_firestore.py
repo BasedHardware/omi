@@ -432,6 +432,7 @@ class FirestoreEnrichmentOutbox:
 
         held_source = None
         held_go_pin = None
+        live_user = [] if pin_ready_go else None
 
         def claim(old, load_created_at=None, source_snapshot=None, transaction=None):
             nonlocal held_source, held_go_pin
@@ -511,7 +512,9 @@ class FirestoreEnrichmentOutbox:
                     and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
                     and not row.get('record_notes_producers')
                 ):
-                    held_go_pin = stage_ready_hold(transaction, row, source_snapshot, now=now)
+                    held_go_pin = stage_ready_hold(
+                        transaction, row, source_snapshot, now=now, user_snapshot=live_user[0] if live_user else None
+                    )
             row.update(lease_until=now + lease_seconds, owner=owner)
             return row, (None, row)
 
@@ -526,6 +529,7 @@ class FirestoreEnrichmentOutbox:
                 blocked=Outcome.DISCARDED,
                 client=self._bound_client,
                 committed_version=committed_version,
+                live_user_out=live_user,
             )
             if isinstance(result, Outcome):
                 return result

@@ -239,9 +239,9 @@ def drive_admission(state, delivery, origin, connect, connect_ex):
     decisions = []
     allow = go_finalization.allow_new_source
 
-    def observe_candidate(uid):
+    def observe_candidate(uid, **kwargs):
         require(not has_byok_keys(), 'queued callback unexpectedly carries request BYOK keys')
-        permitted = allow(uid)
+        permitted = allow(uid, **kwargs)
         decisions.append(permitted)
         return permitted
 

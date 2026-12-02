@@ -47,6 +47,7 @@ def mutate_with_privacy_fence(
     client: Any = None,
     committed_version: list[tuple[DocumentReference, datetime]] | None = None,
     lease_owner: str | None = None,
+    live_user_out: list[firestore.DocumentSnapshot] | None = None,
 ) -> ResultT | GateResultT:
     """Apply the row update in the same transaction that authorizes it."""
     from utils.enrichment import age_gate, outbox
@@ -57,6 +58,8 @@ def mutate_with_privacy_fence(
 
     @firestore.transactional
     def discard(transaction):
+        if live_user_out is not None:
+            live_user_out.clear()
         row = ref.get(transaction=transaction).to_dict()
         # A superseded push has no authority over the current obligation.
         # The active wake and sweeper still check privacy before acting.
@@ -76,6 +79,7 @@ def mutate_with_privacy_fence(
                     row['uid'],
                     conversation_ids=[row['conversation_id']],
                     live_conversations_out=live_sources,
+                    live_user_out=live_user_out,
                 )
                 source = live_sources.get(row['conversation_id'])
             except BatchPrivacyBlocked as error:

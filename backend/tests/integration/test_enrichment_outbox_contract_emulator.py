@@ -27,6 +27,7 @@ No cloud credentials, accounts or production documents are used.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import math
 import uuid
 from unittest.mock import Mock
@@ -624,7 +625,7 @@ def test_held_delivery_reuses_the_authorized_source_version(outbox, monkeypatch)
     assert len(reads) == 1 and reads[0] is not None
 
 
-@pytest.mark.parametrize('authority', ['active', 'byok', 'account_deletion', 'tombstone'])
+@pytest.mark.parametrize('authority', ['active', 'byok', 'expired_byok', 'account_deletion', 'tombstone'])
 def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, authority):
     import httpx
     from google.cloud.firestore_v1.document import DocumentReference
@@ -656,15 +657,21 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
     reprocess.mark(uid, 'c', 'en', now=1, sync_hold=True)
     key = reprocess.key(uid, 'c')
     original = row(client, uid, 'c')
+    if authority in ('byok', 'expired_byok'):
+        last_seen = datetime.now(timezone.utc) - timedelta(days=8 if authority == 'expired_byok' else 0)
+        user.update({'byok': {'active': True, 'last_seen_at': last_seen}})
     if authority == 'account_deletion':
         marker.set({'wipe_status': 'deletion_started'})
     if authority == 'tombstone':
         tombstone.set({'deleted': True})
 
     reads = []
+    user_transactions = []
     get = DocumentReference.get
 
     def count_get(document, *args, **kwargs):
+        if document == user:
+            user_transactions.append(kwargs.get('transaction'))
         if document in (marker, tombstone):
             reads.append(document)
         return get(document, *args, **kwargs)
@@ -676,11 +683,10 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
         raise httpx.ReadTimeout('fixture lost the admission response')
 
     post = Mock(side_effect=lost_response)
-    allow = Mock(return_value=authority != 'byok')
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
     monkeypatch.setattr(go_finalization, '_post', post)
     monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.invalid', 'fixture'))
-    monkeypatch.setattr(go_finalization, 'allow_new_source', allow)
+    monkeypatch.setattr(go_finalization, 'select_new_source', lambda _uid: True)
     monkeypatch.setattr(DocumentReference, 'get', count_get)
 
     def process(owner, conversation, _language):
@@ -697,22 +703,20 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
         if authority == 'account_deletion':
             marker.delete()
     pending = source.get().to_dict()
-    if authority == 'active':
+    if authority in ('active', 'expired_byok'):
         post.assert_called_once()
-        allow.assert_called_once_with(uid)
         assert result.outcome is Outcome.RETRY
         assert pending['finalization_engine'] == 'pending'
         assert pending[processing_hold.FIELD]['held'] is False
         assert row(client, uid, 'c')['owner'] is None
         assert reads == [marker, tombstone]
+        assert len(user_transactions) == 1 and user_transactions[0] is not None
     else:
         post.assert_not_called()
         assert 'finalization_engine' not in pending
         if authority == 'byok':
-            allow.assert_called_once_with(uid)
             assert result.outcome is Outcome.DONE
         else:
-            allow.assert_not_called()
             assert result.outcome is Outcome.DISCARDED
 
 
