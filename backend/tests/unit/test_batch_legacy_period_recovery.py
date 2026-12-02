@@ -5,11 +5,15 @@ mints the paid intent (panel F2), so a later switch-off cannot move the audio on
 the current month's allowance. Synthetic owners only; Firestore is in memory.
 """
 
+from unittest.mock import Mock
+
 import pytest
 
 from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dependencies, row  # noqa: F401
 from tests.unit.test_batch_pipeline_speech_redrive import enabled
 from tests.unit.test_batch_pipeline_empty_disposition import SERVING_ENV
+from tests.unit.test_batch_pipeline_second_provider import second_setup
+from utils.batch_pipeline import quarantine_recovery
 from tests.unit.test_batch_pipeline_prepared_independent import duration_limited_unit, prepared_setup
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
 from database.batch_pipeline_legacy_period import FIELD, SWITCH, binding_period
@@ -111,3 +115,70 @@ def test_recorded_month_is_never_cleared_by_a_later_intent(setup, monkeypatch):
     recovery.recover('bad', binding.owner_id)
     stt.assert_called_once()
     assert row(client)[FIELD] == '2026-10'
+
+
+# --- F5: each recovery/redrive allowance check waives legacy stock and only legacy stock ----------
+
+
+@pytest.mark.parametrize('switch,held', [(None, False), ('off', True)])
+def test_quarantine_allowance_checks_waive_legacy_stock(setup, monkeypatch, switch, held):
+    """The pre-download and pre-call checks (one pass) refuse new stock and waive legacy stock."""
+    client, _, binding, artifacts, stt, recovery = setup
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    funding = Mock(return_value=False)
+    monkeypatch.setattr(quarantine_recovery, 'sync_allowed', funding)
+    outcome = recovery.recover('bad', binding.owner_id)
+    if held:
+        assert outcome == 'held' and row(client)['recovery_state'] == 'prepared'
+        stt.assert_not_called()
+        funding.assert_called_once()
+    else:
+        stt.assert_called_once()
+        funding.assert_not_called()
+
+
+@pytest.mark.parametrize('switch,second_calls', [(None, 1), ('off', 0)])
+def test_second_provider_allowance_check_waives_legacy_stock(
+    setup, monkeypatch, legacy_dependencies, switch, second_calls
+):
+    client, binding, _, _, second, recovery = second_setup(setup, monkeypatch, legacy_dependencies)
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    # New stock passes the first provider's checks and is refused the extra call.
+    funding = Mock(side_effect=[True, False])
+    monkeypatch.setattr(quarantine_recovery, 'sync_allowed', funding)
+    recovery.recover('bad', binding.owner_id)
+    assert second.call_count == second_calls
+    assert funding.call_count == (0 if second_calls else 2)
+
+
+@pytest.mark.parametrize('switch,outcome', [(None, 'recovered'), ('off', 'allowance_held')])
+def test_speech_redrive_preflight_waives_legacy_stock(setup, monkeypatch, legacy_dependencies, switch, outcome):
+    client, store, binding, artifacts, _, _, old = enabled(setup, monkeypatch, legacy_dependencies)
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', lambda *a, **k: False)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    result = redrive_one(
+        store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, clock=lambda: 100
+    )
+    assert result == outcome
+
+
+@pytest.mark.parametrize('switch,outcome', [(None, 'recovered'), ('off', 'allowance_held')])
+def test_guarded_takeover_waives_legacy_stock(setup, monkeypatch, legacy_dependencies, switch, outcome):
+    client, store, binding, artifacts, _, _, soniox = prepared_setup(
+        setup, monkeypatch, legacy_dependencies, speech=30.0
+    )
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', lambda *a, **k: False)
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    result = prepared_independent_one(
+        store, artifacts, 'bad', binding.owner_id, 190, server_flags=SERVING_ENV, clock=lambda: 100
+    )
+    assert result == outcome
+    assert soniox.call_count == (1 if outcome == 'recovered' else 0)
