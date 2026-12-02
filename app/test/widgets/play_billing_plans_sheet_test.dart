@@ -24,7 +24,6 @@ import 'package:omi/models/user_usage.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
-import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_cards.dart';
 import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
@@ -158,10 +157,10 @@ class _StorefrontHarnessState extends State<_StorefrontHarness> with TickerProvi
       );
 }
 
-Widget _openHosted({String source = 'test'}) => Builder(
+Widget _openHosted() => Builder(
       builder: (context) => TextButton(
         onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => WebPaywallPage(source: source, url: Uri.parse('https://example.invalid/p')))),
+            builder: (_) => WebPaywallPage(source: 'test', url: Uri.parse('https://example.invalid/p')))),
         child: const Text('open'),
       ),
     );
@@ -171,12 +170,9 @@ class _FakeWeb extends w.WebViewPlatform {
   final loaded = <Uri>[];
   late _FakeNavigation navigation;
 
-  /// The page's channel to the app: what the hosted page posts.
-  void Function(String message)? post;
-
   @override
   w.PlatformWebViewController createPlatformWebViewController(w.PlatformWebViewControllerCreationParams params) =>
-      _FakeWebController(params, loaded, (channel) => post = channel);
+      _FakeWebController(params, loaded);
 
   @override
   w.PlatformNavigationDelegate createPlatformNavigationDelegate(w.PlatformNavigationDelegateCreationParams params) =>
@@ -188,16 +184,14 @@ class _FakeWeb extends w.WebViewPlatform {
 }
 
 class _FakeWebController extends w.PlatformWebViewController {
-  _FakeWebController(super.params, this.loaded, this.onChannel) : super.implementation();
+  _FakeWebController(super.params, this.loaded) : super.implementation();
   final List<Uri> loaded;
-  final void Function(void Function(String message) channel) onChannel;
   @override
   Future<void> setJavaScriptMode(w.JavaScriptMode mode) async {}
   @override
   Future<void> setBackgroundColor(Color color) async {}
   @override
-  Future<void> addJavaScriptChannel(w.JavaScriptChannelParams params) async =>
-      onChannel((message) => params.onMessageReceived(w.JavaScriptMessage(message: message)));
+  Future<void> addJavaScriptChannel(w.JavaScriptChannelParams params) async {}
   @override
   Future<void> setPlatformNavigationDelegate(w.PlatformNavigationDelegate handler) async {}
   @override
@@ -797,64 +791,6 @@ void main() {
       expect(
           WebPaywallPage.navigationDecision('http://example.com', buysThroughPlay: false), NavigationDecision.prevent);
     });
-  });
-
-  // Home's free-minutes row makes one offer. A hosted paywall that fails to load used to hand over to
-  // the Usage page, whose own Upgrade was left on screen after an abandoned checkout.
-  testWidgets('hosted paywall opened from the free-minutes row: a page that never loads becomes the plans, over Home',
-      (tester) async {
-    final web = _FakeWeb();
-    w.WebViewPlatform.instance = web;
-    final world = await _pump(tester, [_response(play: null)], child: _openHosted(source: 'free_minutes_warning'));
-    await tester.tap(find.text('open'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(web.loaded.length, 1);
-    final post = web.post!;
-
-    // The page never reports ready.
-    await tester.pump(WebPaywallPage.loadTimeout);
-    for (var i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    expect(find.byType(WebPaywallPage), findsNothing);
-    expect(find.byType(UsagePage), findsNothing);
-    expect(tester.widget<PlansSheet>(find.byType(PlansSheet)).analyticsSource, 'free_minutes_warning');
-    expect(find.text('open', skipOffstage: false), findsOneWidget, reason: 'the page it was opened from is under it');
-
-    // A checkout the hosted page asked for before it closed starts nothing.
-    post('{"type":"checkout","interval":"year"}');
-    post('{"type":"restore"}');
-    await tester.pump();
-    expect(world.usage.checkoutSessions, 0);
-    expect(find.byType(PaymentWebViewPage), findsNothing);
-
-    // Leaving the plans leaves the reader where they started, with no second Upgrade page.
-    Navigator.of(tester.element(find.byType(PlansSheet))).pop();
-    for (var i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    expect(find.byType(PlansSheet), findsNothing);
-    expect(find.byType(UsagePage), findsNothing);
-    expect(find.text('open'), findsOneWidget);
-  });
-
-  testWidgets('hosted paywall: a checkout message that arrives after the reader closed the page starts nothing',
-      (tester) async {
-    final web = _FakeWeb();
-    w.WebViewPlatform.instance = web;
-    final world = await _pump(tester, [_response(play: null)], child: _openHosted());
-    await tester.tap(find.text('open'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    final post = web.post!;
-    post('{"type":"ready"}');
-    await tester.pump();
-    post('{"type":"free"}');
-    post('{"type":"checkout","interval":"year"}');
-    await tester.pumpAndSettle();
-    expect(find.byType(WebPaywallPage), findsNothing);
-    expect(world.usage.checkoutSessions, 0);
   });
 
   // The backend's refusals (#26232): a top-level sentence and code.

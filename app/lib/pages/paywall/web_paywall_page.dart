@@ -17,7 +17,6 @@ import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// Variant `web`: the paywall is a web page, so its layout, copy and order change over the air.
 /// The page only renders; money moves through the same native checkout as every other paywall.
@@ -161,8 +160,7 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
     } on FormatException {
       return;
     }
-    // A message the page queued before it closed (or was replaced) starts nothing.
-    if (decoded is! Map || _closed || !mounted) return;
+    if (decoded is! Map) return;
     switch (decoded['type']) {
       case 'ready':
         _timeout?.cancel();
@@ -198,10 +196,6 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
       if (!mounted) return;
       if (outcome == PaywallCheckoutOutcome.alreadyPaid) {
         _closeForPlay();
-        return;
-      }
-      if (PaywallCheckout.endsOffer(widget.source, outcome)) {
-        _dismiss();
         return;
       }
       await _tell('onCheckout', outcome.name);
@@ -263,14 +257,6 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
     _closed = true;
     _timeout?.cancel();
     const TypedEvents().emit(PaywallVariantFallback(variant: PaywallVariantFallbackVariant.web, reason: reason));
-    if (PaywallCheckout.singleOfferSources.contains(widget.source)) {
-      // One offer: the plans go over the page this paywall was opened from, with no Usage page and
-      // its own Upgrade in between, so a checkout that ends there ends on that page.
-      final navigator = Navigator.of(context);
-      navigator.pop(false);
-      unawaited(showPlansSheetPrompt(navigator.context, source: widget.source, trackOpen: false));
-      return;
-    }
     Navigator.of(context).pushReplacement(
       omiPageRoute(
         builder: (_) => UsagePage(showUpgradeDialog: true, paywallSource: widget.source, forceNativePaywall: true),

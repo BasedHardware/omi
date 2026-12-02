@@ -16,7 +16,6 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
-import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -208,9 +207,8 @@ class FreeMinutesWarning {
 /// "150 of 300 free minutes used", the day they start again, Upgrade and a close X.
 ///
 /// `HomePromptSlot` decides when it shows ([FreeMinutesWarning.of] and [FreeMinutesWarning.due]), so it
-/// never shares Home with another prompt. Upgrade opens the paywall the live arm picks through
-/// [PaywallRouter], else the plans sheet: existing prices only. Both answers put this step away for
-/// the month.
+/// never shares Home with another prompt. Upgrade opens the plans sheet: existing prices only. Both
+/// answers put this step away for the month.
 class FreeMinutesRow extends StatefulWidget {
   const FreeMinutesRow({
     super.key,
@@ -243,11 +241,10 @@ class FreeMinutesRow extends StatefulWidget {
     FreeMinutesWarning.resetSession();
   }
 
-  static Future<void> open(BuildContext context) async {
-    if (await PaywallRouter.openVariant(context, source: source)) return;
-    if (!context.mounted) return;
-    await showPlansSheetPrompt(context, source: source);
-  }
+  /// Always the native plans sheet, never an experiment's paywall page: the sheet has a code entry
+  /// right above its paid button ("Have a code?" with no card where the server offers it, the
+  /// promo code field otherwise), for a reader whose Omi came with a year they have not applied.
+  static Future<void> open(BuildContext context) => showPlansSheetPrompt(context, source: source);
 
   @override
   State<FreeMinutesRow> createState() => _FreeMinutesRowState();

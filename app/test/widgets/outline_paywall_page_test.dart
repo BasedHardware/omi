@@ -18,12 +18,7 @@ const _offer = PaywallOffer(
 
 typedef _Checkout = Future<PaywallCheckoutOutcome> Function(BuildContext context, PaywallPrice price, String tierId);
 
-Future<void> _open(
-  WidgetTester tester, {
-  required _Checkout checkout,
-  required void Function(Object?) onClosed,
-  String source = 'usage_page',
-}) async {
+Future<void> _open(WidgetTester tester, {required _Checkout checkout, required void Function(Object?) onClosed}) async {
   // The provider sits above the navigator: the page is a pushed route, not part of `home`.
   await tester.pumpWidget(
     ChangeNotifierProvider(
@@ -36,7 +31,7 @@ Future<void> _open(
             onPressed: () async {
               final result = await Navigator.of(context).push<Object?>(
                 MaterialPageRoute(
-                  builder: (_) => OutlinePaywallPage(source: source, offer: _offer, checkout: checkout),
+                  builder: (_) => OutlinePaywallPage(source: 'usage_page', offer: _offer, checkout: checkout),
                 ),
               );
               onClosed(result);
@@ -112,23 +107,6 @@ void main() {
     expect(closed, 'unset');
     expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
   });
-
-  for (final outcome in [PaywallCheckoutOutcome.cancelled, PaywallCheckoutOutcome.failed]) {
-    testWidgets('opened from Home\'s free-minutes row, a ${outcome.name} checkout closes the page unpaid',
-        (tester) async {
-      Object? closed = 'unset';
-      await _open(
-        tester,
-        source: 'free_minutes_warning',
-        checkout: (_, __, ___) async => outcome,
-        onClosed: (result) => closed = result,
-      );
-      await tester.tap(find.byKey(const Key('outline_paywall_cta')));
-      await tester.pumpAndSettle();
-      expect(closed, false);
-      expect(find.text('Upgrade to Omi Pro'), findsNothing);
-    });
-  }
 
   testWidgets('Use Free Plan closes without charging', (tester) async {
     var checkouts = 0;

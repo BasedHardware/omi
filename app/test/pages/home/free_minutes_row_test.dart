@@ -23,14 +23,13 @@ import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
-import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
+import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
-import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../../spine/c7_registry_test.dart' show RecordingAdapter;
@@ -81,6 +80,7 @@ UserSubscriptionResponse _response({
   int? counterSeconds,
   int? allowanceLeft,
   HeldAudioSummary? held,
+  bool prepaidCodeRedeem = false,
 }) {
   final used = usedSeconds ?? limit * percent ~/ 100;
   final sends = !noOffer && (offer != null || (used * 2 >= limit && used < limit));
@@ -95,6 +95,7 @@ UserSubscriptionResponse _response({
     showSubscriptionUi: true,
     trialEligible: trialEligible,
     heldAudio: held,
+    prepaidCodeRedeem: prepaidCodeRedeem,
     transcriptionAllowance: used >= limit
         ? const TranscriptionAllowanceSnapshot(
             mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0)
@@ -205,6 +206,29 @@ class _Store extends InMemorySharedPreferencesStore {
     }
     return super.setValue(valueType, key, value);
   }
+}
+
+/// A provider whose plans sheet has prices to show without a server.
+class _PlansUsage extends UsageProvider {
+  _PlansUsage({required super.subscriptionRequest}) {
+    debugSetAvailablePlans({
+      'plans': [
+        for (final (interval, amount, price) in [('year', 26991, r'$269.91/yr'), ('month', 2999, r'$29.99/mo')])
+          {
+            'id': 'price_unlimited_v2_$interval',
+            'plan_id': 'unlimited_v2',
+            'title': 'Omi Pro',
+            'interval': interval,
+            'unit_amount': amount,
+            'price_string': price,
+            'is_active': false,
+          },
+      ],
+    });
+  }
+
+  @override
+  Future<void> loadAvailablePlans() async {}
 }
 
 class _Home {
@@ -683,8 +707,7 @@ void main() {
     });
   });
 
-  test('the paywall it opens is counted under its own source, not unknown', () async {
-    expect(PaywallRouter.sourceWire(FreeMinutesRow.source), PaywallVariantShownSource.freeMinutesWarning);
+  test('the plans it opens are counted under its own source, not unknown', () async {
     PlatformManager.instance.analytics.paywallOpened(FreeMinutesRow.source, currentPlan: 'basic');
     await AnalyticsManager.flushPending(force: true);
     expect(analytics.events.last.$1, 'Paywall Opened');
@@ -855,15 +878,36 @@ void main() {
     expect(_row, findsNothing);
   });
 
-  at('the default Upgrade opens the existing trial page for the reader the row is shown to', (tester) async {
-    await _pump(tester, open: FreeMinutesRow.open);
-    await tester.tap(_upgrade);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
-    final page = tester.widget<TrialPaywallPage>(find.byType(TrialPaywallPage));
-    expect(page.source, 'free_minutes_warning');
-    expect(_row, findsNothing);
-  });
+  // The trial page is the shipped paywall arm. The row does not go through the arms: a reader whose
+  // Omi came with a year they have not applied must meet a code entry before a paid button.
+  for (final redeem in [true, false]) {
+    at(
+        'the default Upgrade opens the native plans with a code action above the paid button '
+        '(${redeem ? 'no-card redemption' : 'promo code field'})', (tester) async {
+      tester.view.physicalSize = const Size(430, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final response = _response(prepaidCodeRedeem: redeem);
+      final usage = _PlansUsage(subscriptionRequest: () async => response)..debugSetSubscription(response);
+      addTearDown(usage.dispose);
+      expect(usage.canRedeemPrepaidCode, redeem);
+      await _pump(tester, usage: usage, open: FreeMinutesRow.open);
+
+      await tester.tap(_upgrade);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(TrialPaywallPage), findsNothing);
+      expect(tester.widget<PlansSheet>(find.byType(PlansSheet)).analyticsSource, 'free_minutes_warning');
+      final code = redeem ? find.byKey(const ValueKey('prepaid_code_entry')) : find.text('Promo code');
+      final paid = find.byKey(const ValueKey('plans_sheet_upgrade_button'));
+      expect(code, findsOneWidget);
+      expect(paid, findsOneWidget);
+      expect(tester.getRect(code).bottom, lessThanOrEqualTo(tester.getRect(paid).top));
+      expect(_row, findsNothing);
+    });
+  }
 
   at('the X opens nothing; Dismissed is counted once the row has left; 70% and next month return', (tester) async {
     final home = await _pump(tester);

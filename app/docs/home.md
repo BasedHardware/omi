@@ -40,7 +40,9 @@ from that object after a successful read. No object, an older server or a failed
   used, recordings waiting in the cloud (`cloud_held_audio`), and Omi ownership: an Omi among the
   wearables saved on this phone, whichever is selected, or a conversation an Omi captured.
 
-Upgrade opens the paywall through `PaywallRouter`; Upgrade or the X puts that step away for the
+Upgrade opens the native plans sheet directly, never an experiment's paywall page, because the
+sheet has a code entry right above its paid button ("Have a code?" with no card where the server
+offers it, the promo code field otherwise). Upgrade or the X puts that step away for the
 month, stored on this phone by account and usage month. Writes run one at a time per account and
 each stores the newest answer, so a slow or failed write never lowers a stored step. It never
 shows within `PaywallPacing.window` of a paywall, leaves when one appears, and waits while the
@@ -48,9 +50,8 @@ automatic Home trial offer is pending. A surface that decides to open a paywall 
 until that paywall appears (`PaywallPacing.present`), so the row and an automatic offer
 (`ValueMomentPaywall`) never open in the same moment. Once the row has been seen, an automatic
 offer waits for a later session, except the offer at the cap. A checkout opened from it that the
-reader leaves, or that fails, closes the paywall back to Home
-(`PaywallCheckout.singleOfferSources`); a hosted paywall that fails to load becomes the plans
-sheet over Home, not the Usage page. At the limit the locked row and the cap offer take over.
+reader leaves, or that fails, closes the plans sheet back to Home
+(`PaywallCheckout.singleOfferSources`). At the limit the locked row and the cap offer take over.
 
 ## Rules
 

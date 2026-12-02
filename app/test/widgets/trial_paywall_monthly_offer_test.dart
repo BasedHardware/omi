@@ -118,13 +118,7 @@ class _Events implements AnalyticsAdapter {
   void reset() {}
 }
 
-Future<void> _open(
-  WidgetTester tester,
-  _Usage usage,
-  _Checkout checkout, {
-  PaywallOffer offer = _offer,
-  String source = 'onboarding',
-}) async {
+Future<void> _open(WidgetTester tester, _Usage usage, _Checkout checkout, {PaywallOffer offer = _offer}) async {
   await tester.pumpWidget(
     ChangeNotifierProvider<UsageProvider>.value(
       value: usage,
@@ -136,7 +130,7 @@ Future<void> _open(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<bool>(
                 builder: (_) => TrialPaywallPage(
-                  source: source,
+                  source: 'onboarding',
                   offer: offer,
                   now: DateTime(2026, 10, 29),
                   checkout: checkout.call,
@@ -216,37 +210,6 @@ void main() {
     final events = await offerEvents(tester);
     expect(events.map((e) => e.$1), ['Paywall Monthly Fallback Shown', 'Paywall Monthly Fallback Dismissed']);
     expect(events.map((e) => e.$2['trial']), [true, true]);
-  });
-
-  // Home's free-minutes row makes one offer. A checkout the reader leaves, or one that fails, goes
-  // back to Home: no "Not ready for a year?" on top, and the page does not stay to ask again.
-  for (final outcome in [PaywallCheckoutOutcome.cancelled, PaywallCheckoutOutcome.failed]) {
-    testWidgets('opened from the free-minutes row, a ${outcome.name} checkout closes the paywall with no second offer',
-        (tester) async {
-      final usage = _Usage(_subscription());
-      final checkout = _Checkout([outcome]);
-      await _open(tester, usage, checkout, source: 'free_minutes_warning');
-
-      await _tapCta(tester);
-      expect(checkout.opened, [_offer.yearly]);
-      expect(find.text(_title), findsNothing);
-      expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.text('open'), findsOneWidget, reason: 'back where the paywall was opened');
-      expect(usage.fetches, 0, reason: 'no monthly offer was prepared');
-      expect(await offerEvents(tester), isEmpty);
-    });
-  }
-
-  testWidgets('opened from the free-minutes row, a purchase still closes as paid and a pending one stays',
-      (tester) async {
-    final usage = _Usage(_subscription());
-    final checkout = _Checkout([PaywallCheckoutOutcome.pending, PaywallCheckoutOutcome.purchased]);
-    await _open(tester, usage, checkout, source: 'free_minutes_warning');
-
-    await _tapCta(tester);
-    expect(find.byType(TrialPaywallPage), findsOneWidget, reason: 'a pending Google Play payment is not a refusal');
-    await _tapCta(tester);
-    expect(find.byType(TrialPaywallPage), findsNothing);
   });
 
   testWidgets('"Try monthly free" opens the Monthly card checkout and reports its outcome', (tester) async {

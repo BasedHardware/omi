@@ -94,11 +94,6 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
               );
       final outcome = await start(context, price, offer.tierId);
       if (!mounted) return;
-      if (PaywallCheckout.endsOffer(widget.source, outcome)) {
-        _dismissed = true;
-        Navigator.of(context).pop(false);
-        return;
-      }
       if (outcome == PaywallCheckoutOutcome.failed && _notice == null) {
         setState(() => _notice = context.l10n.anErrorOccurredTryAgain);
       }

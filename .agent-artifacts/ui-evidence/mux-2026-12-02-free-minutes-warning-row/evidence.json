@@ -25,14 +25,14 @@
     {
       "file": "004-mobile-ios-free-minutes-row-path-paywalls.png",
       "platform": "mobile-ios",
-      "description": "This change: row at 50%, gone after the X, back at 70%, Upgrade opens the existing trial page, Home without the row afterwards, and no row at 70% for a past subscriber (trial_eligible false).",
+      "description": "This change: row at 50%, gone after the X, back at 70%, Upgrade opens the native plans sheet (never an experiment's paywall page), the code entry sits directly above the paid button, Home without the row after Back, and no row at 70% for a past subscriber (trial_eligible false).",
       "captured_by": "agent",
       "source": "screencapture"
     },
     {
       "file": "005-mobile-ios-free-minutes-row-checkout-return.png",
       "platform": "mobile-ios",
-      "description": "This change, checkout opened from the row: leaving the checkout page with Back returns to Home with no row and no monthly offer; a checkout that cannot start (stub answers 402) says so and returns to Home with no row.",
+      "description": "This change, the plans sheet the row opens: 'Have a code?' above the paid button when the server offers no-card redemption, the promo code field otherwise, in dark and at the largest text size (scrolled to the paid button). Checkout opened from the sheet and left with Back returns to Home with no row; a checkout that cannot start (stub answers 402) says so on Home with no row.",
       "captured_by": "agent",
       "source": "screencapture"
     }

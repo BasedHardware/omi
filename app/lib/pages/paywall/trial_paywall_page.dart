@@ -153,17 +153,10 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   /// A free-trial button may only open checkout while the backend still offers that trial.
   bool get _canCheckout => context.read<UsageProvider>().subscription?.trialEligible == true;
 
-  /// The CTA. A reader back from the yearly checkout without buying is offered monthly, once. A
-  /// source that makes one offer ([PaywallCheckout.singleOfferSources]) closes instead.
+  /// The CTA. A reader back from the yearly checkout without buying is offered monthly, once.
   Future<void> _checkout(PaywallOffer offer) async {
     final yearly = _yearly && offer.yearly != null;
     final outcome = await _purchase(offer);
-    if (PaywallCheckout.endsOffer(widget.source, outcome)) {
-      if (!mounted || _dismissed) return;
-      _dismissed = true;
-      Navigator.of(context).pop(false);
-      return;
-    }
     if (yearly && outcome == PaywallCheckoutOutcome.cancelled) await _offerMonthly(offer);
   }
 
