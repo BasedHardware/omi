@@ -14,6 +14,8 @@ import Foundation
 /// On by default. Arming `meeting_calendar_screen_confirmation_kill` in the Omi flag store
 /// (`/v1/flags`, read through `PostHogManager.isFeatureEnabled`) restores title/microphone-only
 /// detection on the first detector poll after the desktop's next flag refresh.
+/// A PostHog feature-flag row alone does nothing here; arm it with
+/// `backend/scripts/omi_flags.py set meeting_calendar_screen_confirmation_kill --rollout 100`.
 enum MeetingCalendarScreenConfirmation {
   static let killSwitchFlagName = "meeting_calendar_screen_confirmation_kill"
 
