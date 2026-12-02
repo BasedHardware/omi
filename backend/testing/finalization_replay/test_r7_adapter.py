@@ -12,7 +12,7 @@ import pytest
 from testing.finalization_replay.gateway_v2 import is_notes_submission, ledger_path
 from testing.finalization_replay.providers import provider_server
 from testing.finalization_replay.r7_adapter import write_stock_observations
-from testing.finalization_replay.r7_assignment import _assignment_row
+from testing.finalization_replay.r7_assignment import PRIVACY_COUNTERS, _assignment_row, privacy_operations
 from testing.finalization_replay.r7_report import (
     ARCHIVED_TOTALS,
     assignment_report,
@@ -53,6 +53,61 @@ def test_assignment_requires_per_case_parity_and_archived_totals():
 def test_pairing_refuses_mismatched_case_order():
     with pytest.raises(ValueError, match='different case names'):
         pair_cases({'python': [{'name': 'one'}], 'go': [{'name': 'two'}]}, [{'case': 'one'}])
+
+
+def test_privacy_comparison_meters_assignment_and_lifecycle_once_per_lane():
+    def cost(reads, writes, deletes):
+        return {'firestore_operations': dict(zip(PRIVACY_COUNTERS.values(), (reads, writes, deletes), strict=True))}
+
+    empty = {'exists': False, 'fields': {}}
+    fresh = {'exists': True, 'fields': {'memo_token': '123e4567e89b42d3a456426614174000'}}
+    sides = {'python': [], 'go': []}
+    assignment = []
+    for index in range(42):
+        name = f'fixture-{index}'
+        counts = {'reads': index + 1, 'writes': 2, 'deletes': 3}
+        phase = {'privacy_operations': counts, 'memo_rotations_observed': 1}
+        assignment.append({'case': name, 'python': phase, 'go': phase})
+        sides['python'].append(
+            {
+                'name': name,
+                'errors': {},
+                'python': {
+                    'cost': cost(5, 6, 7),
+                    'before_erasure': {'cost': cost(2, 3, 4)},
+                    'batch_pipeline_privacy': {'seed': fresh, 'final': fresh},
+                },
+            }
+        )
+        sides['go'].append(
+            {
+                'name': name,
+                'errors': {},
+                'go': {
+                    'cost': cost(index + 6, 8, 10),
+                    'before_erasure': {'cost': cost(index + 3, 5, 7)},
+                    'batch_pipeline_privacy': {'seed': empty, 'final': fresh},
+                },
+            }
+        )
+
+    paired = pair_cases(sides, assignment)
+    assert len(paired) == 42
+    for original, case in zip(sides['python'], paired, strict=True):
+        privacy = case['privacy_document']
+        for checkpoint in ('final', 'before_erasure'):
+            phase = privacy[checkpoint]
+            assert phase['python']['old'] != phase['python']['new']
+            assert phase['go']['old'] == phase['go']['new'] == phase['python']['new']
+            python = case['python'] if checkpoint == 'final' else case['python']['before_erasure']
+            assert privacy_operations(python['cost']['firestore_operations']) == phase['python']['new']
+        assert privacy_operations(original['python']['cost']['firestore_operations']) == {
+            'reads': 5,
+            'writes': 6,
+            'deletes': 7,
+        }
+        assert privacy['memo_witness']['python'] == {'assignment_phase': 1, 'lifecycle_phase': 0}
+        assert privacy['memo_witness']['go'] == {'assignment_phase': 1, 'lifecycle_phase': 1}
 
 
 def test_stock_export_keeps_comparator_evidence_and_drops_frozen_diagnostics(tmp_path):

@@ -310,6 +310,9 @@ def run(args):
                 'corpus_sha256': CORPUS,
                 'bridge_source_sha256': digest_files(work / 'backend' / harness, bridge_files),
                 'candidate_bridge_source_sha256': digest_files(backend / harness, bridge_files),
+                'privacy_accounting_source_sha256': digest_files(
+                    backend / harness, ('r7_assignment.py', 'r7_report.py')
+                ),
                 'held_driver_sha256': sha256((backend / harness / 'r7_held.py').read_bytes()).hexdigest(),
                 'workerd_test_source_sha256': sha256(
                     (repo / 'backend-go/cmd/workerd/ordinary_sync_replay_test.go').read_bytes()
@@ -347,6 +350,19 @@ def run(args):
             f"Gateway measurement {report['measurement_status']} ({len(report['cases'])} cases). "
             f"Entrypoint audit {report['entrypoint_audit']}."
         )
+        print('Privacy-document reads/writes/deletes (old -> new)')
+        for row in report['cases']:
+            for checkpoint, data in row.get('privacy_document', {}).items():
+                if checkpoint == 'memo_witness':
+                    for phase in ('assignment_phase', 'lifecycle_phase'):
+                        evidence = '  '.join(f'{side}: {witness[phase]}' for side, witness in data.items())
+                        print(f"{row['case']} {phase} memo rotations observed  {evidence}")
+                    continue
+                evidence = '  '.join(
+                    f"{side}: {'/'.join(map(str, counts['old'].values()))} -> {'/'.join(map(str, counts['new'].values()))}"
+                    for side, counts in data.items()
+                )
+                print(f"{row['case']} {checkpoint}  {evidence}")
         return (
             0
             if (

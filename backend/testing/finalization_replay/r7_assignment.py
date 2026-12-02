@@ -4,10 +4,31 @@ from contextlib import ExitStack
 from datetime import timedelta
 import importlib
 import json
+import re
 import socket
 from unittest.mock import patch
 from uuid import uuid4
 import zlib
+
+PRIVACY_COUNTERS = {
+    operation: f'batch_pipeline_privacy_document_{operation}' for operation in ('reads', 'writes', 'deletes')
+}
+_MEMO_TOKEN = re.compile(r'[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}')
+
+
+def privacy_operations(counts):
+    return {operation: counts[counter] for operation, counter in PRIVACY_COUNTERS.items()}
+
+
+def memo_rotation(before, after):
+    """Count the fresh token transition witnessed between two snapshots."""
+    token = after['fields'].get('memo_token')
+    return int(
+        after['exists']
+        and isinstance(token, str)
+        and _MEMO_TOKEN.fullmatch(token) is not None
+        and token != before['fields'].get('memo_token')
+    )
 
 
 def _assignment_row(case, state, seed_document, encryption, *, recent_end=None):
@@ -113,8 +134,10 @@ def measure_assignment(cases, side):
                 row['structured'] = minimum.build_deterministic_minimum_structured(
                     conversation.CreateConversation.model_validate(row), uid=state.uid
                 ).model_dump()
+                privacy_before = state.batch_privacy_snapshot()
                 with metrics.measure(state):
                     assigned, revision = _assign(lifecycle.ingest_sync_conversation, state, row)
+                privacy_after = state.batch_privacy_snapshot()
                 stored = state.conversation.get().to_dict()
                 if server.errors or assigned['id'] != state.cid or assigned['sync_content_revision'] != revision:
                     raise RuntimeError(f"invalid assignment observation for {case['name']}")
@@ -128,6 +151,8 @@ def measure_assignment(cases, side):
                         'writes': counts['writes'],
                         'deletes': counts['deletes'],
                         'provider_calls': len(state.provider_calls),
+                        'privacy_operations': privacy_operations(counts),
+                        'memo_rotations_observed': memo_rotation(privacy_before, privacy_after),
                         'hold_pending': bool((stored.get(hold.FIELD) or {}).get('pending_since')),
                         'reads_by_path_and_call_site': state.read_sources.rows(),
                     }

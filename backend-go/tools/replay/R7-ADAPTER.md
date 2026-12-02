@@ -74,6 +74,12 @@ admission or refusal.
   gateway. Go totals include assignment, outbox, settlement and gateway
   from one continuous case. The Go test build overlay adds Firestore RPC
   call-site metadata to the emulator connection.
+  The privacy-document subtotal uses the same phase boundary at final and
+  pre-erasure checkpoints. Its old and new read/write/delete counts appear
+  side by side. The memo witness reports the separate fresh assignment
+  control and the lifecycle snapshot transition. Go's lifecycle already
+  includes its serving assignment. The assignment witness does not replace
+  the frozen Python lifecycle's seeded snapshots in the stock comparator.
 - `observations.json` retains the paired fixture observations, including
   the batch-privacy document's read, write and delete call sites and the
   pre-wipe snapshot. Harness setup and snapshot reads are outside the

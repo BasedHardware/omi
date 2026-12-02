@@ -1,6 +1,7 @@
 """W2's per-case R7 report plus the independent fresh-assignment meter."""
 
 from testing.finalization_replay.read_sources import attributed
+from testing.finalization_replay.r7_assignment import PRIVACY_COUNTERS, memo_rotation, privacy_operations
 
 COUNTS = ('reads', 'writes', 'deletes', 'provider_calls')
 ARCHIVED_TOTALS = dict(zip(COUNTS, (217, 257, 0, 0), strict=True))
@@ -31,15 +32,51 @@ def pair_cases(sides, assignment_cases):
     for python, go, assignment in zip(sides['python'], sides['go'], assignment_cases, strict=True):
         if python['name'] != go['name'] or python['name'] != assignment['case']:
             raise ValueError('R7 phases returned different case names')
-        paired.append(
-            {
-                **python,
-                **go,
-                'errors': {**python['errors'], **go['errors']},
-                'assignment': {side: assignment[side] for side in ('python', 'go')},
-            }
-        )
+        case = {
+            **python,
+            **go,
+            'errors': {**python['errors'], **go['errors']},
+            'assignment': {side: assignment[side] for side in ('python', 'go')},
+        }
+        case['privacy_document'] = align_privacy_boundary(case)
+        paired.append(case)
     return paired
+
+
+def align_privacy_boundary(case):
+    """Give the privacy subtotal the same phase set as the serving total."""
+    checkpoints = {}
+    for side in ('python', 'go'):
+        if side not in case:
+            continue
+        observation = case[side]
+        assignment = case['assignment'][side]
+        views = {'final': observation}
+        if before := observation.get('before_erasure'):
+            views['before_erasure'] = before
+        for checkpoint, view in views.items():
+            cost = view['cost']
+            operations = cost['firestore_operations']
+            old = privacy_operations(operations)
+            if side == 'python':
+                # Frozen Python's lifecycle begins after seeding. Go already
+                # measures its real assignment inside the continuous lifecycle.
+                operations = operations | {
+                    counter: old[operation] + assignment['privacy_operations'][operation]
+                    for operation, counter in PRIVACY_COUNTERS.items()
+                }
+                adjusted = view | {'cost': cost | {'firestore_operations': operations}}
+                if checkpoint == 'final':
+                    case[side] = adjusted
+                else:
+                    case[side]['before_erasure'] = adjusted
+            checkpoints.setdefault(checkpoint, {})[side] = {'old': old, 'new': privacy_operations(operations)}
+        memo = observation['batch_pipeline_privacy']
+        checkpoints.setdefault('memo_witness', {})[side] = {
+            'assignment_phase': assignment['memo_rotations_observed'],
+            'lifecycle_phase': memo_rotation(memo['seed'], memo['final']),
+        }
+    return checkpoints
 
 
 def audit_entrypoints(report, observations, contract):
@@ -104,6 +141,8 @@ def gateway_report(observations, contract):
     rows = []
     for case in observations:
         row = {'case': case['name'], 'assignment': case['assignment'], 'errors': dict(case['errors'])}
+        if privacy := case.get('privacy_document'):
+            row['privacy_document'] = privacy
         for side in ('python', 'go'):
             side_observation = case.get(side, {})
             evidence = side_observation.get('gateway_r7')
