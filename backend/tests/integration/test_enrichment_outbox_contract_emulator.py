@@ -466,6 +466,60 @@ def test_stale_wake_cannot_discard_the_current_obligation(outbox, monkeypatch):
     assert row(client, uid, 'c') is None
 
 
+@pytest.mark.parametrize('change', ['none', 'rotated_wake', 'lost_lease', 'tombstone', 'purge', 'account_deletion'])
+def test_owner_refusal_parks_under_live_privacy_authority(outbox, change):
+    from database.outbox import Claim
+
+    client, uid, _ = outbox
+    user = client.collection('users').document(uid)
+    source = user.collection('conversations').document('c')
+    marker = client.collection('account_deletions').document(uid)
+    tombstone = user.collection('deleted_conversations').document('c')
+    source.set({'id': 'c', 'sync_content_revision': 1})
+    reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
+    key = reprocess.key(uid, 'c')
+    ref = client.collection(reprocess.COLLECTION).document(key)
+    token = ref.get().get('task_token')
+    wake = Mock()
+    store = FirestoreEnrichmentOutbox(client, create_wake=wake)
+    claim = store.claim_key(key, token, 120, now=600)
+    assert isinstance(claim, Claim)
+    source.update({'finalization_engine': 'go'})
+    if change == 'rotated_wake':
+        token = uuid.uuid4().hex
+        ref.update({'task_token': token})
+    elif change == 'lost_lease':
+        ref.update({'owner': 'successor', 'lease_until': 800})
+    elif change == 'tombstone':
+        tombstone.set({'deleted': True})
+    elif change == 'purge':
+        batch_pipeline_privacy.advance_privacy_generation(client, uid, blocked=False)
+    elif change == 'account_deletion':
+        marker.set({'wipe_status': 'pending'})
+
+    try:
+        result = store.defer(claim, 1200, reprocess.FINALIZATION_OWNER_REFUSAL, now=601)
+        saved = ref.get().to_dict()
+        if change in ('none', 'rotated_wake'):
+            assert result == token
+            assert reprocess.ownership_parked(saved)
+            assert saved['task_token'] == token
+            assert saved['owner'] is None
+        elif change == 'lost_lease':
+            assert result is None
+            assert saved['owner'] == 'successor'
+            assert not reprocess.ownership_parked(saved)
+        else:
+            assert result is None
+            assert saved is None
+        wake.assert_not_called()
+    finally:
+        if change == 'account_deletion':
+            marker.delete()
+        elif change == 'tombstone':
+            tombstone.delete()
+
+
 @pytest.mark.parametrize(
     'created_at,exports_source,should_park',
     [(1, True, True), (400_000, True, False), (None, True, False), (1, False, True)],

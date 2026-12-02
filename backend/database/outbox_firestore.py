@@ -676,10 +676,30 @@ class FirestoreEnrichmentOutbox:
 
         from database.conversation_effect_fence import ConversationEffectFenced
 
-        try:
-            pending = self._mutate(claim.row_id, rearm, guard_deletion=True)
-        except ConversationEffectFenced:
-            return None
+        if (
+            reason == outbox.FINALIZATION_OWNER_REFUSAL
+            and claim.payload.get('sync_hold')
+            and self._privacy_blocked is None
+            and (self._bound_client is not None or outbox.owns_runtime())
+        ):
+            from utils.enrichment.custody import mutate_with_privacy_fence
+
+            # The source can change custody while the callback holds a lease.
+            # Park only while the lease and live privacy authority still hold.
+            pending = mutate_with_privacy_fence(
+                claim.row_id,
+                lambda old, _load_created_at, _source: rearm(old),
+                wake_token=None,
+                stale=None,
+                blocked=None,
+                client=self._bound_client,
+                lease_owner=claim.lease_token,
+            )
+        else:
+            try:
+                pending = self._mutate(claim.row_id, rearm, guard_deletion=True)
+            except ConversationEffectFenced:
+                return None
         if pending is None:
             return None
         if reason == outbox.V3_CUSTODY_DEFER_REASON:
