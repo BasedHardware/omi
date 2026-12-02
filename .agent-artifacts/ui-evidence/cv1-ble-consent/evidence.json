@@ -56,6 +56,20 @@
       "description": "Retry a refused enrollment on Android",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-retry-pairing.png",
+      "platform": "mobile-ios",
+      "description": "Retry a cancelled pairing on iOS",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-android-retry-pairing.png",
+      "platform": "mobile-android",
+      "description": "Retry a declined pairing on Android",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

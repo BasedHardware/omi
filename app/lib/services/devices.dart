@@ -148,7 +148,7 @@ class DeviceService {
   /// retries it explicitly. Scoped to that device: other devices reconnect.
   final Map<String, PairingLoss> _pairingRecovery = {};
 
-  bool staleBondRecoveryRequiredFor(String deviceId) => _pairingRecovery.containsKey(deviceId.toUpperCase());
+  bool staleBondRecoveryRequiredFor(String deviceId) => pairingRecoveryFor(deviceId) == PairingLoss.staleKey;
 
   /// Why [deviceId] needs recovery, or null.
   PairingLoss? pairingRecoveryFor(String deviceId) => _pairingRecovery[deviceId.toUpperCase()];
@@ -381,6 +381,7 @@ class DeviceService {
     String deviceId,
     DeviceConnectionState state,
   ) {
+    if (state == DeviceConnectionState.connected) clearStaleBondRecoveryRequirement(deviceId);
     if (state != DeviceConnectionState.connecting) {
       savedReconnect.stateChanged(deviceId, state == DeviceConnectionState.connected);
     }

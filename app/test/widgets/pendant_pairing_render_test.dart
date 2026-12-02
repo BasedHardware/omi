@@ -65,7 +65,9 @@ void main() {
   for (final (platform, file, prompt) in [
     (TargetPlatform.iOS, '001-mobile-ios-first-enrollment.png', PendantPrompt.firstSetup),
     (TargetPlatform.iOS, '004-mobile-ios-confirm-another-device.png', PendantPrompt.addDevice),
-    (TargetPlatform.iOS, '005-mobile-ios-repair-pairing.png', null),
+    (TargetPlatform.iOS, '005-mobile-ios-repair-pairing.png', PairingLoss.staleKey),
+    (TargetPlatform.iOS, '009-mobile-ios-retry-pairing.png', PairingLoss.cancelled),
+    (TargetPlatform.android, '010-mobile-android-retry-pairing.png', PairingLoss.refused),
     (TargetPlatform.iOS, '006-mobile-ios-forget-this-device.png', PendantPrompt.forgetIos),
     (TargetPlatform.android, '007-mobile-android-forget-pendant.png', PendantPrompt.forgetAndroid),
   ]) {
@@ -90,16 +92,23 @@ void main() {
               return const Scaffold();
             }),
           )));
-      if (prompt == null) {
+      var retries = 0;
+      if (prompt is PairingLoss) {
         unawaited(showDialog<void>(
-            context: context, builder: (_) => PendantRecoveryDialog(loss: PairingLoss.staleKey, onRepair: () {})));
+            context: context,
+            builder: (_) => PendantRecoveryDialog(loss: prompt, onRepair: () {}, onRetry: () => retries++)));
       } else {
-        unawaited(showPendantPrompt(context, prompt));
+        unawaited(showPendantPrompt(context, prompt as PendantPrompt));
       }
       await tester.pumpAndSettle();
       expect(find.byType(OmiAlertDialog), findsOneWidget);
       expect(tester.takeException(), isNull);
       await _capture(tester, file);
+      if (prompt == PairingLoss.refused || prompt == PairingLoss.cancelled) {
+        await tester.tap(find.text("Try Again"));
+        await tester.pumpAndSettle();
+        expect(retries, 1);
+      }
       debugDefaultTargetPlatformOverride = null;
     });
   }

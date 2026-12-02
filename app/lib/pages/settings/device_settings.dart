@@ -130,8 +130,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   // Device features: LED dimming and mic gain.
 
-  String? _pairAnotherDeviceId;
-
   Future<void> _pairAnotherDevice(String id) async {
     final connection = ServiceManager.instance().device.connectionFor(id);
     if (connection is! OmiDeviceConnection) return;
@@ -155,7 +153,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final hasMicGain = (features & OmiFeatures.micGain) != 0;
     if (!mounted) return;
     setState(() {
-      _pairAnotherDeviceId = (features & OmiFeatures.encryptedLink) != 0 ? connection.device.id : null;
       _hasDimmingFeature = hasDimming;
       _hasMicGainFeature = hasMicGain;
     });
@@ -542,8 +539,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     return OmiSettingsGroup(
       header: l10n.device,
       children: [
-        if (connected != null &&
-            (connected.id == _pairAnotherDeviceId || BleBridge.instance.isBondedLinkPendant(connected.id)))
+        if (connected != null && BleBridge.instance.isBondedLinkPendant(connected.id))
           OmiSettingsRow(
             leading: const Icon(Icons.bluetooth_searching),
             title: l10n.pairAnotherDevice,

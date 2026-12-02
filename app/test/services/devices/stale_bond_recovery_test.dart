@@ -45,11 +45,11 @@ void main() {
     final service = DeviceService(connectionBuilder: (_) => null);
     service.requireStaleBondRecovery('AA:BB:CC:DD:EE:01', PairingLoss.refused);
 
-    expect(service.staleBondRecoveryRequiredFor('AA:BB:CC:DD:EE:01'), isTrue);
+    expect(service.staleBondRecoveryRequiredFor('AA:BB:CC:DD:EE:01'), isFalse);
     expect(service.pairingRecoveryFor('aa:bb:cc:dd:ee:01'), PairingLoss.refused);
     expect(service.staleBondRecoveryRequiredFor('LIMITLESS-1'), isFalse);
     expect(service.canAutoReconnectDevice('LIMITLESS-1'), isTrue);
-    expect(service.canAutoReconnectDevice('AA:BB:CC:DD:EE:01'), isFalse);
+    expect(service.canAutoReconnectDevice('AA:BB:CC:DD:EE:01'), isTrue);
 
     service.clearStaleBondRecoveryRequirement('AA:BB:CC:DD:EE:01');
     expect(service.staleBondRecoveryRequiredFor('AA:BB:CC:DD:EE:01'), isFalse);

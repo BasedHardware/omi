@@ -25,25 +25,32 @@ Future<void> showPendantPrompt(BuildContext context, PendantPrompt prompt) {
 }
 
 class PendantRecoveryDialog extends StatelessWidget {
-  const PendantRecoveryDialog({super.key, required this.loss, required this.onRepair});
+  const PendantRecoveryDialog({super.key, required this.loss, required this.onRepair, required this.onRetry});
   final PairingLoss? loss;
   final VoidCallback onRepair;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final repair = loss == PairingLoss.staleKey;
+    final retry = loss == PairingLoss.cancelled || loss == PairingLoss.refused;
     return OmiAlertDialog(
       title: l10n.bluetooth,
       message: loss == null ? l10n.deviceUnpairedMessage : pendantPairingMessage(l10n, loss!),
       actions: [
-        if (repair) OmiDialogAction(label: l10n.cancel, onPressed: () => Navigator.pop(context)),
+        if (repair || retry) OmiDialogAction(label: l10n.cancel, onPressed: () => Navigator.pop(context)),
         OmiDialogAction(
-            label: repair ? l10n.repairPairing : l10n.gotIt,
+            label: repair
+                ? l10n.repairPairing
+                : retry
+                    ? l10n.retry
+                    : l10n.gotIt,
             isDefault: true,
             onPressed: () {
               Navigator.pop(context);
               if (repair) onRepair();
+              if (retry) onRetry();
             }),
       ],
     );

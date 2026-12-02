@@ -373,7 +373,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     notifyListeners();
   }
 
-  void _handlePairingLost(String deviceId, PairingLoss loss) {
+  void _handlePairingLost(String deviceId, PairingLoss loss) async {
     final generation = _sessionGeneration;
     ServiceManager.instance().device.requireStaleBondRecovery(deviceId, loss);
     // Recovery belongs to the device that failed. A device still being set up
@@ -382,7 +382,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (pairedDeviceId.isEmpty || pairedDeviceId.toUpperCase() != deviceId.toUpperCase()) return;
     _discoveryTimer?.cancel();
     updateConnectingStatus(false);
-    unawaited(ServiceManager.instance().device.disconnectDevice(pairedDeviceId));
+    await ServiceManager.instance()
+        .device
+        .disconnectDevice(pairedDeviceId, userInitiated: loss != PairingLoss.staleKey);
+    if (!_isCurrent(generation) || SharedPreferencesUtil().btDevice.id != pairedDeviceId) return;
     final saved = SharedPreferencesUtil().btDevice;
     final isOmiCv1SavedDevice =
         saved.type == DeviceType.omi && DeviceUtils.isOmiCv1(modelNumber: saved.modelNumber, deviceName: saved.name);
@@ -411,6 +414,12 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         barrierDismissible: false,
         builder: (_) => PendantRecoveryDialog(
             loss: pendantLoss,
+            onRetry: () {
+              if (_isCurrent(generation) &&
+                  SharedPreferencesUtil().btDevice.id.toUpperCase() == deviceId.toUpperCase()) {
+                unawaited(scanAndConnectToDevice());
+              }
+            },
             onRepair: () async {
               final device = SharedPreferencesUtil().btDevice;
               if (device.id.toUpperCase() != deviceId.toUpperCase()) return;
@@ -1195,7 +1204,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
   }
 
-  Future scanAndConnectToDevice() async {
+  Future<void> scanAndConnectToDevice() async {
     final generation = _sessionGeneration;
     updateConnectingStatus(true);
     if (!_isCurrent(generation)) return;
