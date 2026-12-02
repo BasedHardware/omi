@@ -2413,7 +2413,10 @@ class ParakeetWebSocketSocket(STTSocket):
         self._stream_transcript: Callable[[List[Dict[str, Any]]], None] = stream_transcript
         self._ws_url = ws_url
         self._sample_rate = sample_rate
-        self._send_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue(maxsize=1000)
+        self._send_queue: asyncio.Queue[bytes | str | None] = asyncio.Queue(maxsize=1000)
+        self._flush_ack: tuple[int, asyncio.Future[None]] | None = None
+        self._flushes_sent = 0
+        self._flushes_acked = 0
         self._closed = False
         self._dead = False
         self._dead_reason: Optional[str] = None
@@ -2454,6 +2457,20 @@ class ParakeetWebSocketSocket(STTSocket):
             self._mark_dead('parakeet ws send queue full')
             return False
         return True
+
+    async def checkpoint_flush(self) -> None:
+        if self._flush_ack is not None and not self._flush_ack[1].done():
+            raise RuntimeError('Previous Parakeet flush is unresolved')
+        ack = asyncio.get_running_loop().create_future()
+        self._send_queue.put_nowait('flush')
+        self._flushes_sent += 1
+        pending = (self._flushes_sent, ack)
+        self._flush_ack = pending
+        try:
+            await ack
+        finally:
+            if self._flush_ack is pending:
+                self._flush_ack = None
 
     def finish(self) -> None:
         self._finalized = True
@@ -2566,6 +2583,17 @@ class ParakeetWebSocketSocket(STTSocket):
                         loaded: object = json.loads(msg)
                         if isinstance(loaded, dict):
                             seg: Dict[str, Any] = cast(Dict[str, Any], loaded)
+                            if seg.get("type") in ("flushed", "flush_failed"):
+                                # Replies follow provider receive order, including replies
+                                # to waits the caller abandoned. Never lend one to a later End.
+                                self._flushes_acked += 1
+                                if self._flush_ack is not None and self._flush_ack[0] == self._flushes_acked:
+                                    ack = self._flush_ack[1]
+                                    if not ack.done():
+                                        if seg.get("type") == "flushed":
+                                            ack.set_result(None)
+                                        else:
+                                            ack.set_exception(RuntimeError('Provider dropped queued audio'))
                             if seg.get("text"):
                                 self._stream_transcript([seg])
                     except json.JSONDecodeError:

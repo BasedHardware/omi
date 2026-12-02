@@ -205,6 +205,9 @@ def enqueue_summary(uid, row, *, user_ended=False):
         task_base() + RECONCILE_PATH,
         _stage_task_id(handoff.SUMMARY, uid, row['id'], stamp),
         {'uid': uid, 'stage': handoff.SUMMARY, 'cid': row['id']},
+        schedule_at=(
+            math.ceil(retry_at.timestamp()) if row.get('end_tail_rewrite') and isinstance(retry_at, datetime) else None
+        ),
     )
 
 

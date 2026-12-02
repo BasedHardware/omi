@@ -72,6 +72,7 @@ from models.sync_job_status import (
 )
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
+from utils.conversations import end_checkpoint
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
@@ -872,6 +873,7 @@ async def sync_local_files_v2(
         None, alias='X-Omi-Upload-Journal-Recovery', include_in_schema=False
     ),
     x_omi_upload_hold_age_ms: Optional[str] = Header(None, alias='X-Omi-Upload-Hold-Age-Ms', include_in_schema=False),
+    end_id: Optional[str] = Query(None),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build', include_in_schema=False),
     x_omi_upload_wal_seal_age_ms: Optional[List[str]] = Header(
         None, alias='X-Omi-Upload-Wal-Seal-Age-Ms', include_in_schema=False
@@ -1039,6 +1041,25 @@ async def sync_local_files_v2(
                 lane_decision = replace(lane_decision, lane=SyncLane.BACKFILL, reason=refusal_reason)
             else:
                 fresh_refused = True
+
+    checkpoint_id = (
+        end_checkpoint.identifier(end_id)
+        if not recovery_hint and not fresh_refused and lane_decision.lane is SyncLane.FRESH
+        else None
+    )
+    if checkpoint_id:
+        candidate = conversation_id if isinstance(conversation_id, str) else None
+        try:
+            owner = await end_checkpoint.bind_batch_owner(uid, checkpoint_id, candidate)
+        except Exception as error:
+            logger.warning(
+                'event=end_checkpoint_owner_bind outcome=unavailable exception_type=%s', type(error).__name__
+            )
+            checkpoint_id = None
+        else:
+            if candidate and owner != candidate:
+                return JSONResponse(status_code=409, content={'code': 'end_checkpoint_owner_mismatch'})
+            conversation_id = owner
 
     try:
         OMI_SYNC_LANE_ADMISSIONS_TOTAL.labels(
@@ -1247,6 +1268,7 @@ async def sync_local_files_v2(
             # authenticated against the submitted ID, but never use it as a
             # temporal target for this isolated recovery source.
             conversation_id = None
+            checkpoint_id = None
             record_snapshot = {}
         capture_clock_policy = (
             RECEIPT_CLOCK_POLICY if retained_capture else ESTIMATED_POLICY if estimated_capture else None
@@ -1482,6 +1504,14 @@ async def sync_local_files_v2(
                     uid, client_device_context.client_device_id, conversation_id, manifest_claims
                 )
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            if checkpoint_id and record_response.status_code < 300:
+                await end_checkpoint.observe_existing_upload(
+                    uid,
+                    checkpoint_id,
+                    content_id,
+                    conversation_id,
+                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
+                )
             return record_response
 
         await archive_originals()
@@ -1528,6 +1558,7 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 intake_context={
+                    **({'end_id': checkpoint_id} if checkpoint_id else {}),
                     **context_fields(
                         {
                             'upload_arrived_at': upload_arrived_at,
@@ -1590,6 +1621,14 @@ async def sync_local_files_v2(
                         upload_recovered,
                         upload_trace=x_omi_upload_trace,
                         received_at=capture_received_at,
+                    )
+                if checkpoint_id and batch_response.status_code < 300 and not intake_evidence.batch_accepted:
+                    await end_checkpoint.observe_existing_upload(
+                        uid,
+                        checkpoint_id,
+                        content_id,
+                        conversation_id,
+                        audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
                 return batch_response
             sequencer_registration_started = False
@@ -1680,6 +1719,7 @@ async def sync_local_files_v2(
                 if cloud_task_eligible and lane_decision.lane == SyncLane.BACKFILL and uid_sequencer.enabled()
                 else 'cloud_tasks' if cloud_task_eligible else 'inline'
             ),
+            **({'end_id': checkpoint_id, 'end_through_s': audio_end_seconds} if checkpoint_id else {}),
             policy=batch_policy,
             ledger_fence_mode=(
                 SyncLedgerFenceMode.ACTIVE.value if ledger_fence_active else SyncLedgerFenceMode.LEGACY.value
@@ -1743,6 +1783,14 @@ async def sync_local_files_v2(
                 },
             )
         if claim.get('outcome') == 'busy':
+            if checkpoint_id:
+                await end_checkpoint.observe_existing_upload(
+                    uid,
+                    checkpoint_id,
+                    content_id,
+                    conversation_id,
+                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
+                )
             await run_blocking(db_executor, delete_sync_job, job_id)
             if backfill_slot_acquired:
                 await run_blocking(db_executor, release_backfill_slot, uid, job_id)

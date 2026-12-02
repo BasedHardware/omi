@@ -39,6 +39,11 @@ PROJECTION_FINISH_READS = Counter(
     'omi_batch_projection_finish_reads_total',
     'Finish-page rows read by the projection sweep',
 )
+PROJECTION_STOCK_PASSES = Counter(
+    'omi_batch_projection_stock_passes_total',
+    'Projection sweep passes while the old-stock read is paced, by whether the pass read the stock',
+    ['outcome'],
+)
 PROJECTION_FINISH_COMPLETED = Counter(
     'omi_batch_projection_finish_completed_total',
     'Finish-page rows completed by the projection sweep',

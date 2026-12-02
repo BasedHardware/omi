@@ -330,6 +330,7 @@ def admit(
             {
                 **coalescing_completion.manifest(coalescing_group),
                 **context_fields(intake),
+                **({'end_checkpoint': intake['end_checkpoint']} if intake and intake.get('end_checkpoint') else {}),
                 'status': 'processing',
                 'job_id': binding.job_id,
                 'lane': 'batch',
