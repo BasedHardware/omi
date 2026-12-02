@@ -385,7 +385,13 @@ JOB_ENTRIES = (
         age_alarm_seconds=21600,
         age_alarm_severity='critical',
     ),
-    _job('allowance_held', note='Policy parked; no expiry or late-work alarm; entitlement-generation release.'),
+    _job(
+        'allowance_held',
+        note=(
+            'Policy parked; no late-work alarm; entitlement-generation release. The staged input still ages: '
+            'staged_input age warning at 51d, day-59 input_expiring backstop.'
+        ),
+    ),
     _job(
         'result_ready',
         custody=_RESULT_CUSTODY,

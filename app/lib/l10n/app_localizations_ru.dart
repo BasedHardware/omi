@@ -11764,12 +11764,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Выбрать людей';
-
-  @override
-  String get cleanUpEllipsis => 'Очистка…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16325,4 +16319,124 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство.';
+
+  @override
+  String get voiceSetupTitle => 'Научите Omi распознавать голоса';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total готово';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Распознавание голоса включено';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Голоса, которые распознаёт Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Ваш голос';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi распознаёт ваш голос';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Так Omi никогда не перепутает вас с кем-то другим';
+
+  @override
+  String get voiceSetupCloudAudio => 'Аудио в облаке';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Записи сохраняются, чтобы Omi могла учиться по ним';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi учится распознавать голоса по сохранённым записям';
+
+  @override
+  String get voiceSetupRemember => 'Запоминать названные голоса';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi сохраняет короткий образец голоса каждого названного вами человека';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi сохраняет короткий образец голоса, когда вы называете кого-то';
+
+  @override
+  String get voiceSetupTurnOn => 'Включить';
+
+  @override
+  String get voiceSetupTeach => 'Обучить Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Включите сохранение голосов, чтобы в следующий раз Omi узнала $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Аудио в облаке выключено';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi учится распознавать голоса по сохранённым записям. Включите аудио в облаке, чтобы Omi узнала $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Голос не сохранён';
+
+  @override
+  String get personVoiceSection => 'Голос';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi распознаёт голос $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi учится распознавать голос $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Пока нет образца голоса';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Отметьте $name в разговоре, и Omi сохранит короткий образец голоса.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Ещё около $seconds с чёткой речи от $name будет достаточно.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi также нужен образец голоса $name. Сначала завершите настройку голоса в разделе «Люди».';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi также нужен образец голоса $name. Отметьте этого человека в разговоре.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Не удалось удалить всех: удалено $deleted/$total. Попробуйте снова удалить остальных.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Сейчас Omi записывает разговор. Завершите его: Omi сохранит запись как обычно, а затем начнёт слушать ваш голос.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Завершить разговор и обучить Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Не удалось завершить разговор. Попробуйте ещё раз.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Назовите чьё-нибудь имя во время разговора, и Omi научится распознавать голос этого человека';
 }
