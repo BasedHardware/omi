@@ -52,5 +52,22 @@ void main() {
       // notifyError stores the code on MessageNotifierMixin.error for FoundDevices to display.
       expect(provider.error, 'DEVICE_CONNECT_FAILED');
     });
+
+    test('a connect the pairing screen stopped ends quietly and can be tapped again', () async {
+      final provider = OnboardingProvider();
+      provider.deviceProvider = DeviceProvider();
+      final testDevice = _device(id: 'AA:BB:CC:DD:EE:01', name: 'Omi');
+
+      final tap = provider.handleTap(device: testDevice, isFromOnboarding: true, goNext: () => fail('not connected'));
+      expect(provider.connectingToDeviceId, testDevice.id);
+      await provider.cancelConnect(testDevice);
+      expect(provider.isClicked, isFalse);
+      expect(provider.connectingToDeviceId, isNull);
+      await tap;
+
+      expect(provider.error, isNull, reason: 'a stopped attempt reports no connect failure');
+      expect(provider.pairingFailureReason, isNull);
+      expect(provider.isClicked, isFalse);
+    });
   });
 }

@@ -386,15 +386,24 @@ class DeviceService {
     }
   }
 
-  final Mutex _mutex = Mutex();
+  /// One lock per device: a connect that hangs on one pendant (the current device reconnecting, an
+  /// old one out of range) must not hold up a tap on another.
+  final Map<String, Mutex> _mutexes = {};
 
+  Mutex _mutexFor(String deviceId) => _mutexes.putIfAbsent(deviceId.toUpperCase(), Mutex.new);
+
+  /// [cancelled] is checked once the device's lock is held: a tap the pairing screen has given up on
+  /// must not go on to connect the device after waiting its turn.
   Future<DeviceConnection?> ensureConnection(
     String deviceId, {
     bool force = false,
     bool automatic = false,
+    bool Function()? cancelled,
   }) async {
-    await _mutex.acquire();
+    final mutex = _mutexFor(deviceId);
+    await mutex.acquire();
     try {
+      if (cancelled?.call() == true) return null;
       if (automatic && (_manuallyDisconnected(deviceId) || SharedPreferencesUtil().btDevice.id != deviceId)) {
         return null;
       }
@@ -449,7 +458,7 @@ class DeviceService {
       _firstConnectedAt ??= DateTime.now();
       return _connections[deviceId];
     } finally {
-      _mutex.release();
+      mutex.release();
     }
   }
 

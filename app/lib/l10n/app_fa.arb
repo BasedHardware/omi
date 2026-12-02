@@ -12491,5 +12491,10 @@
     "onDeviceModelLowMemory": "حافظه این تلفن کمتر از ۶ گیگابایت است، بنابراین به‌جای مدل‌های بزرگ‌تر از Whisper base استفاده می‌کند.",
     "onDeviceModelSwitchTitle": "مدل گفتار عوض شود؟",
     "onDeviceModelSwitchMessage": "مدل فعلی از این تلفن حذف می‌شود و {model} ({size}) دانلود خواهد شد.",
-    "onDeviceModelSwitch": "تعویض"
+    "onDeviceModelSwitch": "تعویض",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

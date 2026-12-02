@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +12,9 @@ import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+
+/// Transport connects for these device ids wait here until the test completes them.
+final _holds = <String, Completer<void>>{};
 
 class _FakeTransport implements DeviceTransport {
   _FakeTransport(this.deviceId);
@@ -25,6 +30,8 @@ class _FakeTransport implements DeviceTransport {
   @override
   Future<void> connect() async {
     connects++;
+    final hold = _holds[deviceId];
+    if (hold != null) await hold.future;
     if (failNextConnect != null) {
       final error = failNextConnect;
       failNextConnect = null;
@@ -165,6 +172,32 @@ void main() {
     expect(built[audioId]!.disconnectCalled, isFalse);
     expect(built[audioId]!.transport.disposed, isFalse);
     expect(service.connections.length, 2);
+  });
+
+  test('a connect that hangs on one device does not hold up another', () async {
+    final hold = _holds[audioId] = Completer<void>();
+    addTearDown(_holds.clear);
+    final stuck = service.ensureConnection(audioId, force: true);
+    await Future<void>.delayed(Duration.zero);
+
+    final other = await service.ensureConnection(glassId, force: true).timeout(const Duration(seconds: 2));
+    expect(other?.status, DeviceConnectionState.connected);
+
+    hold.complete();
+    expect((await stuck)?.status, DeviceConnectionState.connected);
+  });
+
+  test('a cancelled connect that waited for the device lock connects nothing', () async {
+    final hold = _holds[audioId] = Completer<void>();
+    addTearDown(_holds.clear);
+    final first = service.ensureConnection(audioId, force: true);
+    await Future<void>.delayed(Duration.zero);
+    var cancelled = false;
+    final second = service.ensureConnection(audioId, force: true, cancelled: () => cancelled);
+    cancelled = true;
+    hold.complete();
+    await first;
+    expect(await second, isNull);
   });
 
   test('an already connected device is reused rather than reconnected', () async {

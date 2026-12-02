@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "У цьому телефоні менше ніж 6 GB пам’яті, тому замість більших моделей використовується Whisper base.",
     "onDeviceModelSwitchTitle": "Змінити мовну модель?",
     "onDeviceModelSwitchMessage": "Поточну модель буде видалено з цього телефона, а {model} ({size}) завантажиться.",
-    "onDeviceModelSwitch": "Змінити"
+    "onDeviceModelSwitch": "Змінити",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

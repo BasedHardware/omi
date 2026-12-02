@@ -12491,5 +12491,10 @@
     "onDeviceModelLowMemory": "ఈ ఫోన్‌లో 6 GB కంటే తక్కువ మెమరీ ఉంది, కాబట్టి పెద్ద మోడళ్లకు బదులుగా Whisper base ఉపయోగిస్తుంది.",
     "onDeviceModelSwitchTitle": "స్పీచ్ మోడల్‌ను మార్చాలా?",
     "onDeviceModelSwitchMessage": "ప్రస్తుత మోడల్ ఈ ఫోన్ నుంచి తొలగించబడుతుంది, ఆపై {model} ({size}) డౌన్‌లోడ్ అవుతుంది.",
-    "onDeviceModelSwitch": "మార్చు"
+    "onDeviceModelSwitch": "మార్చు",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

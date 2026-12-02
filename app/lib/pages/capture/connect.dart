@@ -176,14 +176,16 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
             AccessoryConnectPanel(
               onConnected: _onConnected,
               onSkip: widget.onSkip,
-              // Smaller while "Your devices" shows, so the list and Pair a New Device stay in view.
-              header: (compact) => DeviceAnimationWidget(
-                sizeMultiplier: compact ? 0.55 : 1,
-                isConnected: onboardingProvider.isConnected,
-                deviceName: onboardingProvider.deviceName,
-                deviceType: onboardingProvider.deviceType,
-                animatedBackground: onboardingProvider.isConnected,
-              ),
+              // None while "Your devices" shows: a generic picture stands for no device in the list and
+              // pushed the list and Pair a New Device out of view.
+              header: (compact) => compact
+                  ? const SizedBox.shrink()
+                  : DeviceAnimationWidget(
+                      isConnected: onboardingProvider.isConnected,
+                      deviceName: onboardingProvider.deviceName,
+                      deviceType: onboardingProvider.deviceType,
+                      animatedBackground: onboardingProvider.isConnected,
+                    ),
             ),
           ],
         );

@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "Selles telefonis on vähem kui 6 GB mälu, seega kasutab see suuremate mudelite asemel Whisper base’i.",
     "onDeviceModelSwitchTitle": "Kas vahetada kõnemudelit?",
     "onDeviceModelSwitchMessage": "Praegune mudel kustutatakse sellest telefonist ja alla laaditakse {model} ({size}).",
-    "onDeviceModelSwitch": "Vaheta"
+    "onDeviceModelSwitch": "Vaheta",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

@@ -12491,5 +12491,10 @@
     "onDeviceModelLowMemory": "இந்தத் தொலைபேசியில் 6 GB-க்கும் குறைவான ரேம் இருப்பதால், பெரிய மாதிரிகளுக்குப் பதிலாக Whisper base பயன்படுத்தப்படுகிறது.",
     "onDeviceModelSwitchTitle": "பேச்சு மாதிரியை மாற்றவா?",
     "onDeviceModelSwitchMessage": "தற்போதைய மாதிரி இந்தத் தொலைபேசியிலிருந்து நீக்கப்படும்; {model} ({size}) பதிவிறக்கப்படும்.",
-    "onDeviceModelSwitch": "மாற்று"
+    "onDeviceModelSwitch": "மாற்று",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

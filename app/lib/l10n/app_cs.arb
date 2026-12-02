@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "Tento telefon má méně než 6 GB paměti, proto používá Whisper base místo větších modelů.",
     "onDeviceModelSwitchTitle": "Přepnout model pro rozpoznávání řeči?",
     "onDeviceModelSwitchMessage": "Současný model bude z tohoto telefonu smazán a stáhne se {model} ({size}).",
-    "onDeviceModelSwitch": "Přepnout"
+    "onDeviceModelSwitch": "Přepnout",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

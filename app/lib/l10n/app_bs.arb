@@ -12491,5 +12491,10 @@
     "onDeviceModelLowMemory": "Ovaj telefon ima manje od 6 GB memorije, pa koristi Whisper base umjesto većih modela.",
     "onDeviceModelSwitchTitle": "Promijeniti model za prepoznavanje govora?",
     "onDeviceModelSwitchMessage": "Trenutni model će biti izbrisan s ovog telefona, a {model} ({size}) će se preuzeti.",
-    "onDeviceModelSwitch": "Promijeni"
+    "onDeviceModelSwitch": "Promijeni",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

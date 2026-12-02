@@ -16575,4 +16575,23 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Ganti';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Still connecting · keep it next to your phone';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tap to try again';
+
+  @override
+  String get pairingStopConnecting => 'Stop connecting';
+
+  @override
+  String pairingConnectedTo(String device) {
+    return 'Connected to $device';
+  }
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Not nearby ($count)';
+  }
 }

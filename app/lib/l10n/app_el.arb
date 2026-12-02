@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "Αυτό το τηλέφωνο έχει λιγότερα από 6 GB μνήμης, γι' αυτό χρησιμοποιεί το Whisper base αντί για τα μεγαλύτερα μοντέλα.",
     "onDeviceModelSwitchTitle": "Αλλαγή μοντέλου αναγνώρισης ομιλίας;",
     "onDeviceModelSwitchMessage": "Το τρέχον μοντέλο θα διαγραφεί από αυτό το τηλέφωνο και θα γίνει λήψη του {model} ({size}).",
-    "onDeviceModelSwitch": "Αλλαγή"
+    "onDeviceModelSwitch": "Αλλαγή",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

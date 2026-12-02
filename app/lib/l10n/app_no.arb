@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "Denne telefonen har mindre enn 6 GB minne, så den bruker Whisper base i stedet for de større modellene.",
     "onDeviceModelSwitchTitle": "Bytte talmodell?",
     "onDeviceModelSwitchMessage": "Den nåværende modellen slettes fra denne telefonen, og {model} ({size}) lastes ned.",
-    "onDeviceModelSwitch": "Bytt"
+    "onDeviceModelSwitch": "Bytt",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

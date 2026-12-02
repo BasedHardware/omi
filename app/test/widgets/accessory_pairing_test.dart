@@ -193,7 +193,7 @@ void main() {
       pending.complete(_picked('ID-1'));
       await tester.pump();
       await tester.pump();
-      expect(find.text(_l10n.pairingConnected), findsOneWidget);
+      expect(find.text(_l10n.pairingConnectedTo('Omi · ID1')), findsOneWidget, reason: 'says which device');
       await tester.pump(const Duration(seconds: 1));
       expect(connected, isTrue);
     });
@@ -225,6 +225,9 @@ void main() {
       final near = find.text('Omi · 0002');
       final far = find.text('Omi · 0001');
       expect(near, findsOneWidget);
+      expect(far, findsNothing, reason: 'devices not near the phone are folded under one row');
+      await tester.tap(find.text(_l10n.pairingNotNearbyCount(1)));
+      await tester.pump();
       expect(far, findsOneWidget);
       expect(tester.getTopLeft(near).dy, lessThan(tester.getTopLeft(far).dy), reason: 'nearby first');
       expect(find.text(_l10n.pairingDeviceNearby), findsOneWidget);

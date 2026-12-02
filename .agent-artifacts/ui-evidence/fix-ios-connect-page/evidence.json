@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-idle-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Connect page, 7 set-up pendants (4 nearby): before (main) and after; current device first, distant ones folded, no header image",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-connect-slow-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Connect past 20 s: before shows two spinners and pushes the list down; after shows the state on the row only, with Stop connecting",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-connect-failed-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Connect failed on a listed device: before repeats it in gray above the list; after marks the row with an error and Tap to try again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-connect-connected-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Connected: before says Connected; after names the device (Connected to Omi · DEA5)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "このスマートフォンのメモリは6 GB未満のため、大きなモデルの代わりにWhisper baseを使用します。",
     "onDeviceModelSwitchTitle": "音声モデルを切り替えますか？",
     "onDeviceModelSwitchMessage": "現在のモデルはこのスマートフォンから削除され、{model}（{size}）がダウンロードされます。",
-    "onDeviceModelSwitch": "切り替える"
+    "onDeviceModelSwitch": "切り替える",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

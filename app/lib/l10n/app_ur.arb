@@ -12491,5 +12491,10 @@
     "onDeviceModelLowMemory": "اس فون میں 6 GB سے کم میموری ہے، اس لیے یہ بڑے ماڈلز کے بجائے Whisper base استعمال کرتا ہے۔",
     "onDeviceModelSwitchTitle": "اسپیچ ماڈل تبدیل کریں؟",
     "onDeviceModelSwitchMessage": "موجودہ ماڈل اس فون سے حذف ہو جائے گا، اور {model} ({size}) ڈاؤن لوڈ ہوگا۔",
-    "onDeviceModelSwitch": "تبدیل کریں"
+    "onDeviceModelSwitch": "تبدیل کریں",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

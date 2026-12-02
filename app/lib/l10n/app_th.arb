@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "โทรศัพท์เครื่องนี้มีหน่วยความจำน้อยกว่า 6 GB จึงใช้ Whisper base แทนโมเดลขนาดใหญ่",
     "onDeviceModelSwitchTitle": "เปลี่ยนโมเดลเสียงพูดไหม",
     "onDeviceModelSwitchMessage": "โมเดลปัจจุบันจะถูกลบออกจากโทรศัพท์เครื่องนี้ แล้วดาวน์โหลด {model} ({size})",
-    "onDeviceModelSwitch": "เปลี่ยน"
+    "onDeviceModelSwitch": "เปลี่ยน",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

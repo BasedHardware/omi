@@ -12491,5 +12491,10 @@
     "onDeviceModelLowMemory": "এই ফোনে ৬ GB-এর কম মেমরি আছে, তাই বড় মডেলগুলোর বদলে Whisper base ব্যবহার করা হয়।",
     "onDeviceModelSwitchTitle": "কথা শনাক্তকরণের মডেল বদলাবেন?",
     "onDeviceModelSwitchMessage": "বর্তমান মডেলটি এই ফোন থেকে মুছে যাবে এবং {model} ({size}) ডাউনলোড হবে।",
-    "onDeviceModelSwitch": "বদলান"
+    "onDeviceModelSwitch": "বদলান",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

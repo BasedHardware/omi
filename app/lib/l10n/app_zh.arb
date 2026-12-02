@@ -4985,5 +4985,10 @@
     "onDeviceModelLowMemory": "这部手机的内存不足 6 GB，因此使用 Whisper base，而不使用更大的模型。",
     "onDeviceModelSwitchTitle": "切换语音模型？",
     "onDeviceModelSwitchMessage": "当前模型将从这部手机中删除，并下载 {model} ({size})。",
-    "onDeviceModelSwitch": "切换"
+    "onDeviceModelSwitch": "切换",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

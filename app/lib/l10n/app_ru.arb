@@ -5020,5 +5020,10 @@
     "onDeviceModelLowMemory": "На этом телефоне меньше 6 ГБ памяти, поэтому используется Whisper base вместо более крупных моделей.",
     "onDeviceModelSwitchTitle": "Сменить модель распознавания речи?",
     "onDeviceModelSwitchMessage": "Текущая модель будет удалена с этого телефона, а {model} ({size}) будет загружена.",
-    "onDeviceModelSwitch": "Сменить"
+    "onDeviceModelSwitch": "Сменить",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }

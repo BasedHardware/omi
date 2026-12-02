@@ -5020,5 +5020,10 @@
     "onDeviceModelLowMemory": "Ten telefon ma mniej niż 6 GB pamięci, dlatego używa Whisper base zamiast większych modeli.",
     "onDeviceModelSwitchTitle": "Zmienić model mowy?",
     "onDeviceModelSwitchMessage": "Obecny model zostanie usunięty z tego telefonu, a {model} ({size}) zostanie pobrany.",
-    "onDeviceModelSwitch": "Zmień"
+    "onDeviceModelSwitch": "Zmień",
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "pairingStopConnecting": "Stop connecting",
+    "pairingConnectedTo": "Connected to {device}",
+    "pairingNotNearbyCount": "Not nearby ({count})"
 }
