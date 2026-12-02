@@ -325,6 +325,46 @@ def test_idle_detail_claim_requires_an_explicit_non_poll_open(monkeypatch, heade
         claim.assert_not_called()
 
 
+@pytest.mark.parametrize('persisted,raises', [(False, True), (False, False), (True, True)])
+def test_failed_idle_worker_rearms_only_before_persistence(monkeypatch, persisted, raises):
+    from database import conversation_finalization_jobs as jobs
+
+    row = dict(
+        id='c1',
+        status='completed',
+        deferred=True,
+        idle_backlog=dict(mode='title_emoji_full_on_open', conversation_id='c1'),
+    )
+    work = []
+
+    def submit(executor, fn):
+        work.append(fn)
+        return Future()
+
+    def process(*args, **kwargs):
+        kwargs['persistence_observer'](persisted)
+        if raises:
+            raise RuntimeError('synthetic enrichment failure')
+        return None
+
+    monkeypatch.setattr(conv_router, 'submit_with_context', submit)
+    monkeypatch.setattr(conv_router, 'process_conversation', process)
+    monkeypatch.setattr(conv_router, 'deserialize_conversation', lambda _: SimpleNamespace(language='en'))
+    monkeypatch.setattr(conv_router.lifecycle_service, 'processing_admission_guard', lambda *a, **k: nullcontext())
+    with (
+        patch.object(jobs, 'reacquire_deferred_processing', return_value=True) as claim,
+        patch.object(
+            conv_router.lifecycle_service, 'recover_deferred_processing_failure', return_value=True
+        ) as recover,
+    ):
+        conv_router._enrich_deferred_conversation('u', row)
+        work[0]()
+        if persisted:
+            recover.assert_not_called()
+        else:
+            recover.assert_called_once_with('u', 'c1', expected_idle_open_at=claim.call_args.kwargs['admitted_at'])
+
+
 def test_successful_reprocess_schedules_durable_learning():
     model, p1, p2, p3, p4, p5, p6, process_patch = _route_context(
         raw_app=None,

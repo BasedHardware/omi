@@ -3,7 +3,7 @@
 from google.cloud.firestore_v1.field_path import FieldPath
 
 
-def candidates(store, backlog, clock_field, cutoff, after, limit):
+def candidates(store, backlog, clock_field, cutoff, after, limit, *, census=False):
     if clock_field not in ('enqueued_at', 'audio_staged_at', 'idle_clock_check_at', '__name__'):
         raise ValueError('bounded staging clock required')
     coll = store.client.collection(f'{store.namespace}_jobs')
@@ -15,6 +15,9 @@ def candidates(store, backlog, clock_field, cutoff, after, limit):
         query = query.order_by(FieldPath.document_id())
         if after is not None:
             query = query.start_after({FieldPath.document_id(): coll.document(after[1])})
+        if census:
+            fields = ['audio_staged_at', 'enqueued_at', 'capture_at', 'invalid_capture_at', 'idle_clock_check_at']
+            return [(doc.id, doc.to_dict()) for doc in query.select(fields).limit(limit).stream()]
         return [(doc.id, doc.id) for doc in query.select([]).limit(limit).stream()]
     query = query.where(clock_field, '<=', cutoff).order_by(clock_field).order_by(FieldPath.document_id())
     if after is not None:

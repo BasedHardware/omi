@@ -2675,3 +2675,30 @@ def test_idle_first_open_receipt_is_bound_to_the_stored_row_and_once_only():
         {**marker, 'mode': 'title_emoji'},
     ]:
         assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', {**row, 'idle_backlog': bad}), now, True)
+
+
+def test_failed_idle_open_rearms_receipt_and_only_next_explicit_open_can_claim():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=now, conversation_id='idle')
+    ref = _Ref(
+        'idle',
+        dict(
+            status='processing', processing_admitted_at=now + timedelta(seconds=15), deferred=False, idle_backlog=marker
+        ),
+    )
+    assert not terminal_title.recover_deferred_processing_failure_txn(
+        tx, ref, expected_idle_open_at=now - timedelta(seconds=1)
+    )
+    completed = _Ref('idle', {**ref.data, 'status': 'completed'})
+    assert not terminal_title.recover_deferred_processing_failure_txn(tx, completed, expected_idle_open_at=now)
+    assert not tx.updates
+    assert terminal_title.recover_deferred_processing_failure_txn(tx, ref, expected_idle_open_at=now)
+    updates = dict(tx.updates[-1][1])
+    assert updates.pop('idle_backlog.opened_at') is None
+    marker['opened_at'] = None
+    ref.data.update(updates)
+    later = now + timedelta(minutes=1)
+    assert not jobs._reacquire_deferred_processing_txn(tx, ref, later, False)
+    assert jobs._reacquire_deferred_processing_txn(tx, ref, later, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == later
