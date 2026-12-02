@@ -26,7 +26,7 @@ const _offer = PaywallOffer(
 /// The published words, as read from the live page on 2026-12-02.
 const _published = [
   (quote: 'Improves memory, ideas, and more.', by: 'Nathan Sudds, Founder'),
-  (quote: 'Absolutely the best buy of 2024.', by: 'Salman Mian, VP of Sales, Salesforce'),
+  (quote: 'My AI clone helps with everything.', by: 'Ansh Chopra, Founder'),
 ];
 
 /// iPhone 17 Pro in points, with its safe areas.
@@ -175,8 +175,7 @@ void main() {
     await _pump(tester);
     await _scrollTo(tester, _proof);
     final texts = _proofTexts(tester).join('\n');
-    // "2024" is part of the published quote; nothing else in the block is a number.
-    expect(RegExp(r'\d').allMatches(texts.replaceAll('2024', '')), isEmpty);
+    expect(RegExp(r'\d').allMatches(texts), isEmpty, reason: 'no number of any kind');
     expect(texts, isNot(contains('★')));
     expect(texts, isNot(contains('300,000')));
     expect(find.descendant(of: _proof, matching: find.byType(Icon)), findsNothing);
@@ -221,6 +220,42 @@ void main() {
     await _scrollTo(tester, find.byKey(const Key('trial_paywall_yearly')));
     await tester.pump(const Duration(milliseconds: 50));
     expect(await proofEvents(tester), hasLength(1), reason: 'once per paywall');
+  });
+
+  testWidgets('a jump straight past the quotes sends nothing: the block was never on screen', (tester) async {
+    const small = Size(320, 568);
+    ScrollPosition position() => tester.state<ScrollableState>(_page.first).position;
+
+    // First paywall: find where the block sits in the page.
+    await _pump(tester, size: small, textScale: 2);
+    await _scrollTo(tester, _proof);
+    final viewport = tester.getRect(_page.first);
+    final block = tester.getRect(_proof);
+    final blockOffset = position().pixels + block.top - viewport.top;
+    await tester.pumpWidget(const SizedBox());
+    await proofEvents(tester);
+    analytics.events.clear();
+
+    // A new paywall: a 17 pt sliver of the block at the bottom edge, then straight to what is under it.
+    await _pump(tester, size: small, textScale: 2);
+    position().jumpTo(blockOffset - viewport.height + 17);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(_proof).top, moreOrLessEquals(viewport.bottom - 17, epsilon: 1));
+    expect(await proofEvents(tester), isEmpty, reason: 'a sliver is not the block on screen');
+
+    final below = blockOffset + block.height + 300;
+    expect(below, lessThan(position().maxScrollExtent), reason: 'the page goes on under the block');
+    position().jumpTo(below);
+    await tester.pumpAndSettle();
+    position().jumpTo(below + 40);
+    await tester.pumpAndSettle();
+    expect(_proof.hitTestable(), findsNothing);
+    expect(await proofEvents(tester), isEmpty, reason: 'the reader never saw the quotes');
+
+    // Scrolling back up to it counts, once.
+    position().jumpTo(blockOffset);
+    await tester.pumpAndSettle();
+    expect(await proofEvents(tester), [('Paywall Proof Shown', 1)]);
   });
 
   testWidgets('at accessibility text sizes one quote is shown, and the signal says so', (tester) async {

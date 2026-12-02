@@ -8,6 +8,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -26,7 +27,7 @@ class _Testimonial {
 
 const _testimonials = [
   _Testimonial(quote: 'Improves memory, ideas, and more.', by: 'Nathan Sudds, Founder'),
-  _Testimonial(quote: 'Absolutely the best buy of 2024.', by: 'Salman Mian, VP of Sales, Salesforce'),
+  _Testimonial(quote: 'My AI clone helps with everything.', by: 'Ansh Chopra, Founder'),
 ];
 
 /// Plain text on the paywall's paper: a small label, then each quote with who said it. No card, no
@@ -54,6 +55,7 @@ class TrialPaywallProof extends StatefulWidget {
 /// Kept alive while the page scrolls it away, so the signal is sent once per paywall.
 class _TrialPaywallProofState extends State<TrialPaywallProof> with AutomaticKeepAliveClientMixin {
   ScrollPosition? _position;
+  bool _checkQueued = false;
   bool _reported = false;
 
   List<_Testimonial> get _shown => widget.oneQuote ? _testimonials.sublist(0, 1) : _testimonials;
@@ -66,31 +68,56 @@ class _TrialPaywallProofState extends State<TrialPaywallProof> with AutomaticKee
     super.didChangeDependencies();
     final position = Scrollable.maybeOf(context)?.position;
     if (!identical(position, _position)) {
-      _position?.removeListener(_report);
-      _position = position?..addListener(_report);
+      _position?.removeListener(_checkAfterLayout);
+      _position = position?..addListener(_checkAfterLayout);
     }
     // The page builds this block before it scrolls into view; a tall screen may show it at once.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _report());
+    _checkAfterLayout();
   }
 
   @override
   void dispose() {
-    _position?.removeListener(_report);
+    _position?.removeListener(_checkAfterLayout);
     super.dispose();
   }
 
+  /// A scroll tells its listeners before the page lays out at the new offset, so the block is measured
+  /// once the frame is done: one check per frame, however many scroll updates it had.
+  void _checkAfterLayout() {
+    if (_reported || _checkQueued) return;
+    _checkQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkQueued = false;
+      _report();
+    });
+  }
+
   /// On screen means half the block, or half the page's height of it at text sizes where the block is
-  /// taller than the page.
+  /// taller than the page. A jump straight past the block never counts: it has to be laid out in the
+  /// page at the offset the reader sees.
   void _report() {
     if (_reported || !mounted) return;
     final block = context.findRenderObject();
     final page = Scrollable.maybeOf(context)?.context.findRenderObject();
-    if (block is! RenderBox || page is! RenderBox || !block.attached || !block.hasSize) return;
+    if (block is! RenderBox || page is! RenderBox) return;
+    if (!block.attached || !block.hasSize || !page.attached || !page.hasSize || _scrolledAway(block)) return;
     final top = block.localToGlobal(Offset.zero, ancestor: page).dy;
-    final visible = math.min(top + block.size.height, page.size.height) - math.max(top, 0.0);
-    if (visible < block.size.height / 2 && visible < page.size.height / 2) return;
+    final height = block.size.height;
+    final pageHeight = page.size.height;
+    if (!top.isFinite || !height.isFinite || !pageHeight.isFinite || height <= 0) return;
+    final visible = math.min(top + height, pageHeight) - math.max(top, 0.0);
+    if (!(visible >= height / 2 || visible >= pageHeight / 2)) return;
     _reported = true;
     const TypedEvents().emit(PaywallProofShown(quotes: _shown.length));
+  }
+
+  /// A kept-alive block the list has taken out of its layout: it has a size but no place on the page.
+  bool _scrolledAway(RenderObject block) {
+    for (RenderObject? node = block; node != null; node = node.parent) {
+      final slot = node.parentData;
+      if (slot is SliverMultiBoxAdaptorParentData) return slot.keptAlive;
+    }
+    return false;
   }
 
   @override
