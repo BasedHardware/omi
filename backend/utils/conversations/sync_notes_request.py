@@ -3,7 +3,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from config.refactor_modes import serving_for
 from config.jev_decisions import relevance_arm, relevance_experiment_active
 from database import notifications as notification_db, redis_db, users as users_db
 from database.action_item_dedup import may_have_recent_dedup_candidates
@@ -19,7 +18,7 @@ from utils.conversations.wake_word import has_structural_wake_word_marker
 from utils.llm.usage_tracker import Features, track_usage
 from utils.llm.conversation_processing import should_discard_conversation
 from utils.conversations.transcript_for_llm import conversation_transcripts_for_llm
-from utils.llm.conversation_processing import one_shot_notes_messages
+from utils.llm.conversation_processing import one_shot_notes_plan
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
 from utils.llm.known_spellings import conversation_known_spellings, spelling_context_run
 from utils.llm.output_language import resolve_output_language
@@ -105,7 +104,7 @@ def notes_request(
         transcript_segment_ids=[segment.id for segment in conversation.transcript_segments if segment.id],
         known_spellings=conversation_known_spellings(uid),
     )
-    messages = one_shot_notes_messages(
+    plan = one_shot_notes_plan(
         prefix,
         uid,
         started_at=started_at,
@@ -116,14 +115,13 @@ def notes_request(
         existing_action_items=[],
         meeting_context=confirmed_corrections_context(conversation) or None,
     )
-    if messages is None:
+    if plan is None:
         return None
     relevance = None
     if run_relevance_model is not None:
         relevance = _assess_relevance(uid, conversation, user_kept, plain_transcript, transcript, run_relevance_model)
         if relevance.discard:
             return {'minimum': _minimum_result('', relevance)}
-    plan: dict[str, Any] = {'messages': messages, 'rich_sections': serving_for('NOTES_PACKET_V2_MODE', uid)}
     exempt = is_release_probe_uid(uid)
     if relevance is not None:
         plan['relevance'] = relevance.as_record()

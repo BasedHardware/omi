@@ -597,7 +597,7 @@ def _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kw
     return mount, extraction_parser
 
 
-def one_shot_notes_messages(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> list[dict[str, str]] | None:
+def one_shot_notes_plan(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> dict[str, Any] | None:
     """Render the serving text-only notes turn without constructing a provider client."""
     from utils.llm.notes_agent_policy import plan_notes_agent
 
@@ -610,10 +610,13 @@ def one_shot_notes_messages(prefix: ConversationPromptPrefix, uid: str, **inputs
         return None
     mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
     mount, _ = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, False, inputs)
-    return [
-        {'role': 'system', 'text': mount.prefix()},
-        {'role': 'user', 'text': evidence[0]['content']},
-    ]
+    return {
+        'messages': [
+            {'role': 'system', 'text': mount.prefix()},
+            {'role': 'user', 'text': evidence[0]['content']},
+        ],
+        'rich_sections': packet_v2,
+    }
 
 
 def _shaped_conversation_notes_steps(
