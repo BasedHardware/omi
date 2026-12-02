@@ -1,10 +1,10 @@
 {
   "caps": {
     "internal_time_to_signal_minutes": 49,
-    "pr_linux_minutes_per_day": 15360,
-    "pr_macos_minutes_per_day": 1600
+    "pr_linux_minutes_per_day": 17150,
+    "pr_macos_minutes_per_day": 1660
   },
-  "caps_rationale": "2026-11-08 cap raise 14380 to 14400: PR linux budget is 14382.4 on main, already above the old cap, so the cap moves to 14400 for that existing overage. The funnel dashboard trigger row in #24942 runs on push to main only and is not counted in this PR cap. #21237 six-shard rebalance follows run 38168319908: 1727 files, four shard contract walls 710/472/772/651s, and only 17s of Dream file spans on the failing shard. The 720-second per-shard regression budget stays unchanged. Forecast 8 minutes per runner over six runners versus the prior 9 over four adds 1428 Linux minutes/day at the existing 119 runs/day, yielding 13506.2 Linux minutes/day before fork Dart coverage. The 2026-10-13 contributor audit adds four fork Dart PR runs/day at the retained 17-minute p50 (+68), yielding 13574.2 Linux minutes/day. Set the Linux cap to 13620 to cover that forecast. The conservative matrix-multiplied dependency-path forecast and cap remain 49 minutes; actual shards execute in parallel. The macOS cap remains 1600 minutes/day. Nightly Dart is outside the PR cap. Re-seed from terminal executions in the next weekly audit. 2026-10-21 plan B B2 (named by David) adds role_images.yml: about one path-filtered PR run a day of the roles (25 min) and edge (12 min) jobs, +37 Linux minutes/day (13637.4 forecast); Linux cap 13660. 2026-10-29 ghguards (named by David) runs both hermetic contract gauntlets on every backend PR instead of per-suite path filters (#23919 skipped the sync gauntlet on a sync-processing PR): listen 19->62 runs/day at p50 11 (+473) and sync 13->62 at p50 5 (+245), +718 Linux minutes/day (14367.4 forecast); Linux cap 14380. 2026-11-03 ciflake: backend unit fanout 6->8 with proportional p50 forecast 8->6 minutes/runner leaves aggregate forecast (48 runner-minutes/run) and all caps unchanged; measured full-suite walls motivate capacity, not a relaxed 720s test gate. 2026-11-11 M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises emulator-proofs p50 4 to 6 minutes (+40 PR Linux minutes/day over 20 expected PR runs; nightly excluded), moving the forecast to 14426.4 and the Linux cap to 14440 to retain 13.6 minutes/day headroom. 2026-11-26 #26303 (pipeline lab front door; .github changes named by David): new advisory job backend-hermetic-e2e.yml/pipeline-lab-scenarios at p50 3 minutes (measured 1m57s-2m39s on its first four PR runs) over 62 PR runs/day (+186), and the contract-suite path filters widened to each suite's import closure, the #23919 escape class: emulator-proofs 22->63 runs/day at p50 6 (+246), desktop-backend-contracts contracts and desktop-core-e2e-t0 32->63 at p50 1 (+62), backend-checks static-contracts (+12). +506 Linux minutes/day over main's 14381 gives a 14887.0 forecast; Linux cap 14900. macOS cap and time-to-signal cap unchanged. 2026-11-26 pipeline lab follow-up (operation budgets, 13 committed scenarios): backend-hermetic-e2e.yml/pipeline-lab-scenarios p50 3 -> 5 minutes (run step measured locally 34.7 s -> 127.9 s with the job's arguments) over 63 runs/day, +126 Linux minutes/day over 14887.0 gives a 15013.0 forecast; Linux cap 15020. macOS cap and time-to-signal cap unchanged. SCA-4138 raises the Linux cap from 15020 to 15360 for the separated UI approval jobs. Keeping the lifecycle forecast and budgeting for both trusted checkouts and dispatch/status APIs adds 341.5 Linux runner-minutes per day to main's computed 15011.0 forecast, for a total of 15352.5. The pipeline-lab rationale above records 15013.0; the inventory checker computes 15011.0. The macOS and time-to-signal caps stay at their existing values.",
+  "caps_rationale": "2026-11-29 cap raise 15360 to 15600: `Backend unit suite` must report on every PR to be a required check (David 2026-11-29, auto-merge on required green), which adds the one-minute tier job and the one-minute gate to the roughly 91 daily PRs outside the suite's paths, plus one conservative extra shard and guardrail run: 15358.5 to 15584.5 Linux minutes/day. Standard runners on this public repository are free. 2026-11-08 cap raise 14380 to 14400: PR linux budget is 14382.4 on main, already above the old cap, so the cap moves to 14400 for that existing overage. The funnel dashboard trigger row in #24942 runs on push to main only and is not counted in this PR cap. #21237 six-shard rebalance follows run 38168319908: 1727 files, four shard contract walls 710/472/772/651s, and only 17s of Dream file spans on the failing shard. The 720-second per-shard regression budget stays unchanged. Forecast 8 minutes per runner over six runners versus the prior 9 over four adds 1428 Linux minutes/day at the existing 119 runs/day, yielding 13506.2 Linux minutes/day before fork Dart coverage. The 2026-10-13 contributor audit adds four fork Dart PR runs/day at the retained 17-minute p50 (+68), yielding 13574.2 Linux minutes/day. Set the Linux cap to 13620 to cover that forecast. The conservative matrix-multiplied dependency-path forecast and cap remain 49 minutes; actual shards execute in parallel. The macOS cap remains 1600 minutes/day. Nightly Dart is outside the PR cap. Re-seed from terminal executions in the next weekly audit. 2026-10-21 plan B B2 (named by David) adds role_images.yml: about one path-filtered PR run a day of the roles (25 min) and edge (12 min) jobs, +37 Linux minutes/day (13637.4 forecast); Linux cap 13660. 2026-10-29 ghguards (named by David) runs both hermetic contract gauntlets on every backend PR instead of per-suite path filters (#23919 skipped the sync gauntlet on a sync-processing PR): listen 19->62 runs/day at p50 11 (+473) and sync 13->62 at p50 5 (+245), +718 Linux minutes/day (14367.4 forecast); Linux cap 14380. 2026-11-03 ciflake: backend unit fanout 6->8 with proportional p50 forecast 8->6 minutes/runner leaves aggregate forecast (48 runner-minutes/run) and all caps unchanged; measured full-suite walls motivate capacity, not a relaxed 720s test gate. 2026-11-11 M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises emulator-proofs p50 4 to 6 minutes (+40 PR Linux minutes/day over 20 expected PR runs; nightly excluded), moving the forecast to 14426.4 and the Linux cap to 14440 to retain 13.6 minutes/day headroom. 2026-11-26 #26303 (pipeline lab front door; .github changes named by David): new advisory job backend-hermetic-e2e.yml/pipeline-lab-scenarios at p50 3 minutes (measured 1m57s-2m39s on its first four PR runs) over 62 PR runs/day (+186), and the contract-suite path filters widened to each suite's import closure, the #23919 escape class: emulator-proofs 22->63 runs/day at p50 6 (+246), desktop-backend-contracts contracts and desktop-core-e2e-t0 32->63 at p50 1 (+62), backend-checks static-contracts (+12). +506 Linux minutes/day over main's 14381 gives a 14887.0 forecast; Linux cap 14900. macOS cap and time-to-signal cap unchanged. 2026-11-26 pipeline lab follow-up (operation budgets, 13 committed scenarios): backend-hermetic-e2e.yml/pipeline-lab-scenarios p50 3 -> 5 minutes (run step measured locally 34.7 s -> 127.9 s with the job's arguments) over 63 runs/day, +126 Linux minutes/day over 14887.0 gives a 15013.0 forecast; Linux cap 15020. macOS cap and time-to-signal cap unchanged. SCA-4138 raises the Linux cap from 15020 to 15360 for the separated UI approval jobs. Keeping the lifecycle forecast and budgeting for both trusted checkouts and dispatch/status APIs adds 341.5 Linux runner-minutes per day to main's computed 15011.0 forecast, for a total of 15352.5. The pipeline-lab rationale above records 15013.0; the inventory checker computes 15011.0. The macOS and time-to-signal caps stay at their existing values; 2026-12-02 merge-queue forecast uses 60 groups/day, existing per-job p50s and path-selection rates: +1,228.14 Linux and +131.86 macOS runner-minutes/day, for modeled totals of 16,819.64 Linux and 1,626.76 macOS. Caps are 17,150 Linux and 1,660 macOS, retaining at least 25% headroom over the incremental queue workload.",
   "jobs": {
     "backend-checks.yml/changes": {
       "budget_p50_minutes": 2,
@@ -68,13 +68,13 @@
       "display_name": "Backend emulator proofs",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day-plus-provisional-replay-path-forecast",
-      "expected_runs_per_day": 64,
+      "expected_runs_per_day": 65,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Retain the existing standard Linux runner and 18 expected daily runs; allow one extra p50 minute above the prior three for 26 summary recovery/expiry checks (11 seconds locally) and their test imports. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). WP1 replay forecasts one additional PR run/day for widened replay/batch-owner paths (19 to 20 total, including the unchanged one nightly call), adding 4 Linux runner-minutes/day within existing caps. This incremental frequency is provisional, not a production measurement. Pushes to main matching the new replay paths provisionally add at most one run per merged PR touching those paths, at the same 4-minute p50 on the same standard Linux runner and within the existing caps; this push forecast is unmeasured. Retain the existing 4-minute p50 target and standard runner; the new five-test emulator proof took 50.40 seconds locally (28.27 seconds in the scoped native-contention case). The job timeout and global caps are unchanged; terminal CI durations/frequency remain unmeasured for this new path coverage. L1 custody/nojob and lifecycle path coverage provisionally adds one PR run/day (20 to 21 total, with the existing one nightly call unchanged), or 4 Linux runner-minutes/day within existing caps. The existing lifecycle-services install step supports these proofs; retain the 4-minute p50 target and standard runner pending terminal CI measurements. M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises p50 from 4 to 6 minutes for its two new emulator proofs and test imports. SCA-3176 forecasts one additional daily invocation for LLM gateway paths and their direct emulator test, adding six Linux runner-minutes/day at the existing p50. The seven focused proofs took 3.54 seconds locally; CI frequency and timing remain provisional. 2026-11-25 #26303 path-filter audit (after #23919): the PR/push paths now cover the static import closure of every proof in run-emulator-proofs.sh (979 of 1878 reached files, including 31 of the proofs' own test files, were outside the old filter), so the job runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+246 PR Linux minutes/day). SCA-4737 provisionally budgets one additional daily PR run for changes limited to the age-gate unpark paths (63 to 64 total runs including one nightly call), adding six Linux runner-minutes/day at the existing p50.",
+      "rationale": "Retain the existing standard Linux runner and 18 expected daily runs; allow one extra p50 minute above the prior three for 26 summary recovery/expiry checks (11 seconds locally) and their test imports. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). WP1 replay forecasts one additional PR run/day for widened replay/batch-owner paths (19 to 20 total, including the unchanged one nightly call), adding 4 Linux runner-minutes/day within existing caps. This incremental frequency is provisional, not a production measurement. Pushes to main matching the new replay paths provisionally add at most one run per merged PR touching those paths, at the same 4-minute p50 on the same standard Linux runner and within the existing caps; this push forecast is unmeasured. Retain the existing 4-minute p50 target and standard runner; the new five-test emulator proof took 50.40 seconds locally (28.27 seconds in the scoped native-contention case). The job timeout and global caps are unchanged; terminal CI durations/frequency remain unmeasured for this new path coverage. L1 custody/nojob and lifecycle path coverage provisionally adds one PR run/day (20 to 21 total, with the existing one nightly call unchanged), or 4 Linux runner-minutes/day within existing caps. The existing lifecycle-services install step supports these proofs; retain the 4-minute p50 target and standard runner pending terminal CI measurements. M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises p50 from 4 to 6 minutes for its two new emulator proofs and test imports. SCA-3176 forecasts one additional daily invocation for LLM gateway paths and their direct emulator test, adding six Linux runner-minutes/day at the existing p50. The seven focused proofs took 3.54 seconds locally; CI frequency and timing remain provisional. 2026-11-25 #26303 path-filter audit (after #23919): the PR/push paths now cover the static import closure of every proof in run-emulator-proofs.sh (979 of 1878 reached files, including 31 of the proofs' own test files, were outside the old filter), so the job runs on about every backend PR: 62 sampled backend-PR runs/day plus the nightly call at the retained p50 (+246 PR Linux minutes/day). SCA-4737 provisionally budgets one additional daily PR run for changes limited to the age-gate unpark paths (63 to 64 total runs including one nightly call), adding six Linux runner-minutes/day at the existing p50. 2026-12-01 push-wakes whole chain: one more proof in the same job (worker and two writing instances as separate processes on the emulator and the existing redis-server, about one minute compressed); one more forecast run a day for changes limited to the new harness paths (backend/testing/batch_push_chain/**, its test file). The sampled p50 is left as it is until the next reseed measures the added minute. No new runner, matrix or timeout.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -143,6 +143,7 @@
     "backend-hermetic-e2e.yml/hermetic-e2e": {
       "budget_p50_minutes": 3,
       "display_name": "Hermetic Backend E2E",
+      "expected_merge_group_runs_per_day": 17.55,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 62,
@@ -151,7 +152,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -162,6 +163,7 @@
     "backend-hermetic-e2e.yml/listen-pusher-stack-gauntlet": {
       "budget_p50_minutes": 11,
       "display_name": "Listen Pusher Stack Gauntlet",
+      "expected_merge_group_runs_per_day": 17.55,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 62,
@@ -170,7 +172,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "2026-10-29 ghguards: run_listen now follows the full hermetic scope (the per-suite path filter let #23919-era sync-processing PRs and non-listen backend PRs skip this gauntlet), so expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 8.3 min on main pushes).",
+      "rationale": "2026-10-29 ghguards: run_listen now follows the full hermetic scope (the per-suite path filter let #23919-era sync-processing PRs and non-listen backend PRs skip this gauntlet), so expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 8.3 min on main pushes). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -181,6 +183,7 @@
     "backend-hermetic-e2e.yml/merge-gate": {
       "budget_p50_minutes": 1,
       "display_name": "Backend Hermetic Merge Gate",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 207,
@@ -194,7 +197,7 @@
         "sync-cloud-tasks-stack-gauntlet"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -205,6 +208,7 @@
     "backend-hermetic-e2e.yml/pipeline-lab-scenarios": {
       "budget_p50_minutes": 5,
       "display_name": "Pipeline Lab Scenarios",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 63,
@@ -213,7 +217,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "Backend pipeline lab (PR #26303)",
-      "rationale": "2026-11-25 pipeline lab scenarios (advisory; .github change authorized by David for #26303): the five committed capture-Finish-Home scenarios twice each (--jobs 4 --repeat 2, --stt replay) on a local Firestore emulator and Redis. Runs whenever the hermetic scope applies, i.e. the 62 sampled backend-PR runs/day hermetic-e2e uses, plus one nightly call; other PR and merge-queue runs finish in seconds with a skipped summary (counted in the 7-minute p50). Forecast: install (uv sync, npm ci, Java, Redis) about 3 min plus the run measured locally; re-seed from the first week of runs. +434 PR Linux minutes/day (13664.5 to 14098.5), inside the 14440 cap. 2026-11-26 pipeline lab follow-up (operation budgets; eight more Finish, privacy and Home paging scenarios, 13 in all): the run step measured locally with the job's own arguments grows from 34.7 s (the five scenarios) to 127.9 s (13), +93 s; from the job's measured 1m57s-2m39s that forecasts about 4-4.5 min on a 4-vCPU runner, so p50 3 -> 5 minutes over the same 63 runs/day (+126). Re-seed from its first week of runs.",
+      "rationale": "2026-11-25 pipeline lab scenarios (advisory; .github change authorized by David for #26303): the five committed capture-Finish-Home scenarios twice each (--jobs 4 --repeat 2, --stt replay) on a local Firestore emulator and Redis. Runs whenever the hermetic scope applies, i.e. the 62 sampled backend-PR runs/day hermetic-e2e uses, plus one nightly call; other PR and merge-queue runs finish in seconds with a skipped summary (counted in the 7-minute p50). Forecast: install (uv sync, npm ci, Java, Redis) about 3 min plus the run measured locally; re-seed from the first week of runs. +434 PR Linux minutes/day (13664.5 to 14098.5), inside the 14440 cap. 2026-11-26 pipeline lab follow-up (operation budgets; eight more Finish, privacy and Home paging scenarios, 13 in all): the run step measured locally with the job's own arguments grows from 34.7 s (the five scenarios) to 127.9 s (13), +93 s; from the job's measured 1m57s-2m39s that forecasts about 4-4.5 min on a 4-vCPU runner, so p50 3 -> 5 minutes over the same 63 runs/day (+126). Re-seed from its first week of runs. Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -224,6 +228,7 @@
     "backend-hermetic-e2e.yml/post-merge-failure-issues": {
       "budget_p50_minutes": 5,
       "display_name": "Post-merge hermetic failure issues",
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 2,
@@ -238,7 +243,7 @@
         "replay-harness-phase0a-gauntlet"
       ],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -249,6 +254,7 @@
     "backend-hermetic-e2e.yml/replay-harness-phase0a-gauntlet": {
       "budget_p50_minutes": 3,
       "display_name": "Replay Harness Phase 0A Feasibility (advisory)",
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 2,
@@ -257,7 +263,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -268,6 +274,7 @@
     "backend-hermetic-e2e.yml/scope": {
       "budget_p50_minutes": 1,
       "display_name": "Detect Hermetic Backend Scope",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 212,
@@ -276,7 +283,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -287,6 +294,7 @@
     "backend-hermetic-e2e.yml/sync-cloud-tasks-stack-gauntlet": {
       "budget_p50_minutes": 5,
       "display_name": "Sync Cloud Tasks Stack Gauntlet",
+      "expected_merge_group_runs_per_day": 17.55,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 62,
@@ -295,7 +303,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "2026-10-29 ghguards: run_sync now follows the full hermetic scope \u2014 the per-suite path filter missed backend/utils/sync/** and backend/database/, so #23919 shipped a sync-processing change with this gauntlet skipped and main went red unseen; expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 7.1 min on PRs).",
+      "rationale": "2026-10-29 ghguards: run_sync now follows the full hermetic scope \u2014 the per-suite path filter missed backend/utils/sync/** and backend/database/, so #23919 shipped a sync-processing change with this gauntlet skipped and main went red unseen; expected runs match hermetic-e2e's 62 sampled backend-PR runs/day at the retained p50 (2026-10-29 measured median 7.1 min on PRs). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -331,13 +339,13 @@
       "display_name": "Backend unit guardrails",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 75,
-      "if": "needs.ci-tier.outputs.full_ci == 'true'",
+      "expected_runs_per_day": 77,
+      "if": "needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "ci-tier",
       "owner": "CI maintainers",
-      "rationale": "#21780 runs 38823920783/38827426342 hit the 10m whole-job ceiling; the second completed all 2040 assertions in 535.44s before setup/cleanup pushed it over. A bounded 15m ceiling admits the complete suite. Retain the 3m p50 improvement target and existing runner, triggers, matrix and daily forecast. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#21780 runs 38823920783/38827426342 hit the 10m whole-job ceiling; the second completed all 2040 assertions in 535.44s before setup/cleanup pushed it over. A bounded 15m ceiling admits the complete suite. Retain the 3m p50 improvement target and existing runner, triggers, matrix and daily forecast. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The guardrails keep their full_ci condition and now also require the suite to apply, on the same path list, so executions are expected to stay at 75/day; one extra daily run is budgeted conservatively. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -350,8 +358,8 @@
       "display_name": "Backend unit shard ${{ matrix.shard }}/8",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 121,
-      "if": null,
+      "expected_runs_per_day": 123,
+      "if": "needs.ci-tier.outputs.applies == 'true'",
       "matrix": {
         "shard": [
           "1",
@@ -367,7 +375,7 @@
       "matrix_size": 8,
       "needs": "ci-tier",
       "owner": "CI maintainers",
-      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The shards run only when that scope step says the suite applies, and the path list is the one the trigger used, so executions are expected to stay at 121/day; one extra daily run is budgeted conservatively. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -380,7 +388,7 @@
       "display_name": "Backend unit suite",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 119,
+      "expected_runs_per_day": 212,
       "if": "${{ always() && !cancelled() }}",
       "matrix": {},
       "matrix_size": 1,
@@ -390,7 +398,7 @@
         "backend-unit-guardrails"
       ],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -403,13 +411,13 @@
       "display_name": "Resolve CI Tier",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 121,
+      "expected_runs_per_day": 213,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This one-minute job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1146,13 +1154,13 @@
       "budget_p50_minutes": 7,
       "display_name": "deploy",
       "expected_runs_class": "estimated-non-pr-push-day",
-      "expected_runs_per_day": 1,
+      "expected_runs_per_day": 1.1,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-763 budgets two additional minutes above the prior five-minute p50 for digest-bound Linux image admission, network-disabled synthetic checks and exact-candidate helper GETs before promotion. Forecast remains one non-PR path-matched deployment/day; new probe-script triggers are included in that estimate and the app concurrency group is unchanged.",
+      "rationale": "SCA-763 budgets two additional minutes above the prior five-minute p50 for digest-bound Linux image admission, network-disabled synthetic checks and exact-candidate helper GETs before promotion. SCA-2471 adds the low-churn app_candidate_probe helper verify_desktop_backend_image_lineage.py to the push path filter so a helper-only fix redeploys the app; the forecast moves from one to 1.1 non-PR path-matched deployments/day for that extra trigger opportunity, with the same p50, runner and app concurrency group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1533,17 +1541,35 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "gcp_backend_listen_helm.yml/canary-permission-readback": {
+      "budget_p50_minutes": 5,
+      "display_name": "canary-permission-readback",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-5567 adds a protected manual readback of existing IAM permissions. Production uses one checkout, WIF setup and bounded Compute API reads. Non-prod dispatches fail before checkout. No production rollout, PR trigger or scheduled run.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "gcp_backend_listen_helm.yml/deploy-neg-coverage-exporter": {
-      "budget_p50_minutes": 14,
+      "budget_p50_minutes": 16,
       "display_name": "Deploy NEG coverage exporter",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 1,
-      "if": "${{ inputs.mode == 'deploy' && github.event.inputs.environment == 'prod' && needs.helm-upgrade.outputs.neg_coverage_exporter_image_tag != '' }}",
+      "if": "${{ inputs.mode != 'canary-permissions' && inputs.mode == 'deploy' && github.event.inputs.environment == 'prod' && needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest != '' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "helm-upgrade",
       "owner": "Omi backend maintainers",
-      "rationale": "Production-only follow-up after a successful listen rollout; the resolver emits its image-tag output only for explicit deploys, while kept-tag and rollback paths leave it empty. Budget covers WIF setup and the exporter Helm rollout capped at five minutes, with no PR-run cost. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input; this job is unchanged and stays manual-only with no PR runs, and the one-minute bump records the trigger change. 2026-10-29 ghguards adds the expected_sha dispatch input upstream of this job; this job is unchanged, and the one-minute bump records the trigger change SCA-2225 excludes evidence mode explicitly; deploy-only exporter eligibility is narrower. No exporter is started by evidence, and the numeric bookkeeping is explicitly dispositioned by ruling 01a1e09e. SCA-2225 ruling 01a1e09e explicitly sets 12 to 11 as conservative bookkeeping for the narrowed condition; exporter code/timeout/frequency are unchanged and no runtime improvement is claimed. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option; this job is deploy-only and unchanged, and the one-minute bump records the trigger change. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The runner and expected run count are unchanged. SCA-4091 records one bookkeeping minute. Image-only dispatch excludes this job. The increment records the trigger inventory change.",
+      "rationale": "Production-only follow-up after a successful listen rollout; the resolver emits its image-digest output only for explicit deploys, while kept-image and rollback paths leave it empty. Budget covers WIF setup and the exporter Helm rollout capped at five minutes, with no PR-run cost. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input; this job is unchanged and stays manual-only with no PR runs, and the one-minute bump records the trigger change. 2026-10-29 ghguards adds the expected_sha dispatch input upstream of this job; this job is unchanged, and the one-minute bump records the trigger change SCA-2225 excludes evidence mode explicitly; deploy-only exporter eligibility is narrower. No exporter is started by evidence, and the numeric bookkeeping is explicitly dispositioned by ruling 01a1e09e. SCA-2225 ruling 01a1e09e explicitly sets 12 to 11 as conservative bookkeeping for the narrowed condition; exporter code/timeout/frequency are unchanged and no runtime improvement is claimed. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option; this job is deploy-only and unchanged, and the one-minute bump records the trigger change. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The runner and expected run count are unchanged. SCA-4091 records one bookkeeping minute. Image-only dispatch excludes this job. The increment records the trigger inventory change. SCA-4091 2026-11-29 adds one bookkeeping minute for the image_reference dispatch input. The job now runs when the resolver emits the admitted image digest (from image_reference, or the digest an explicit image_tag resolves to) and pins the exporter by that digest; kept-image and rollback paths still leave it empty. Exporter code, timeout and frequency are unchanged. SCA-5567 records one trigger-inventory bookkeeping minute for the protected canary permission readback mode. This job cannot run in that mode and its execution frequency is unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1552,16 +1578,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_listen_helm.yml/helm-upgrade": {
-      "budget_p50_minutes": 20,
+      "budget_p50_minutes": 22,
       "display_name": "helm-upgrade",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 2,
-      "if": null,
+      "if": "${{ inputs.mode != 'canary-permissions' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input: when set, the job also admits the digest (one image-config read) and helm-upgrades backend/charts/listen-edge with a 600-second rollout wait after the listen rollout; manual-only, no PR runs, 15-minute placeholder p50. 2026-10-29 ghguards adds the expected_sha dispatch input: the admission step gains a SHA format/object check plus one merge-base containment test before any mutation (seconds on the full clone); the one-minute bump records the trigger change SCA-2225 rollout-lead ruling 01a1e09e (2026-11-15): one existing deploy forecast plus at most one manually requested evidence run/day, evidence ceiling 10 minutes within retained p50 allowance 16; no automatic evidence retry. No runtime improvement is asserted. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option (one-time, about 5 minutes, no rollout wait) and one pre-roll guard step that reads one Secret and the serving ReplicaSets (seconds); the one-minute bump records the trigger change. Manual-only, no PR runs. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The expected run count is unchanged. SCA-2225 disposition 01a1e274 permits the evidence-only Ubuntu 22.04 runtime and verified staging, within the current budget and evidence timeout. Reconstruction uses the existing private read-only manual workflow per 01a1e267. Shipping approved one additional budget minute for the evidence-only runner on 2026-11-25. Dispatch frequency and runtime caps are unchanged. SCA-4091 records one bookkeeping minute. The existing manual rollout forecast includes the protected runtime and image-only admission.",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. B5 (2026-10-19) adds the break_glass_lock dispatch input, no new trigger. 2026-10-22 plan D D2 adds the listen_edge_image_digest dispatch input: when set, the job also admits the digest (one image-config read) and helm-upgrades backend/charts/listen-edge with a 600-second rollout wait after the listen rollout; manual-only, no PR runs, 15-minute placeholder p50. 2026-10-29 ghguards adds the expected_sha dispatch input: the admission step gains a SHA format/object check plus one merge-base containment test before any mutation (seconds on the full clone); the one-minute bump records the trigger change SCA-2225 rollout-lead ruling 01a1e09e (2026-11-15): one existing deploy forecast plus at most one manually requested evidence run/day, evidence ceiling 10 minutes within retained p50 allowance 16; no automatic evidence retry. No runtime improvement is asserted. 2026-11-18 listen-private-values adds the private-env-migrate dispatch option (one-time, about 5 minutes, no rollout wait) and one pre-roll guard step that reads one Secret and the serving ReplicaSets (seconds); the one-minute bump records the trigger change. Manual-only, no PR runs. SCA-3516 adds one conservative bookkeeping minute for the manual dispatch input as required by the trigger inventory policy. The expected run count is unchanged. SCA-2225 disposition 01a1e274 permits the evidence-only Ubuntu 22.04 runtime and verified staging, within the current budget and evidence timeout. Reconstruction uses the existing private read-only manual workflow per 01a1e267. Shipping approved one additional budget minute for the evidence-only runner on 2026-11-25. Dispatch frequency and runtime caps are unchanged. SCA-4091 records one bookkeeping minute. The existing manual rollout forecast includes the protected runtime and image-only admission. SCA-4091 2026-11-29 adds one bookkeeping minute for the image_reference dispatch input, as the trigger inventory policy requires. A digest deploy reads one image config in the existing resolve step; the runner and expected run count are unchanged. SCA-5567 records one trigger-inventory bookkeeping minute for the protected canary permission readback mode. This job cannot run in that mode and its execution frequency is unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1609,13 +1635,13 @@
       "budget_p50_minutes": 8,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 0.05,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1714,7 +1740,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_diarizer.yml/deploy": {
-      "budget_p50_minutes": 24,
+      "budget_p50_minutes": 25,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 3,
@@ -1723,7 +1749,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged.",
+      "rationale": "Manual prod/dev deploy, about one dispatch a day; B5 (2026-10-19) adds only the break_glass_lock dispatch input, no new trigger. 2026-10-24 adds the diarizer-batch service option (W1: a CI path for the prod-omi-diarizer-batch Helm release, still manual-only dispatch); the one-minute bump records the trigger change; SCA-2149: opt-in preserve-live dispatch inputs add bounded inventory/dry-run/CAS/spec verification calls; reserve one minute p50 headroom, no new automatic runs or jobs; SCA-2160 review repair: isolate the helper in a single-file immutable checkout and route rollback through the same writer; reserve one further minute for the additional checkout, with no new job or automatic trigger; SCA-2944 (David 2026-11-19): the worker_dry_run input adds a no-write dry-run step (server dry-runs only, no build or push) on manual dispatch; one minute p50 headroom records the trigger change, with no new job or automatic trigger; SCA-3276 forecasts up to two additional manual dispatches on a rollout day (one API-server plan and one apply) alongside the existing daily dispatch budget. The p50 estimate and PR minute caps are unchanged. SCA-2225 reserves one minute of p50 planning headroom for the dispatch inventory change at the existing manual run forecast.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1795,7 +1821,7 @@
       "matrix_size": 1,
       "needs": "plan_pr_indexes",
       "owner": "CI maintainers",
-      "rationale": "2026-10-29 wifidx: replaces the two PR prebuild jobs (prebuild_pr_prod_indexes + prebuild_pr_development_indexes, 2+2 minutes at the same 2 runs/day class), which have failed at Google Auth on every eligible PR since the 10-22 WIF tightening restricted both deploy pools to refs/heads/main. Read-only dry-run against prod with a dedicated index-reader identity: same trusted-main steps as the writer, one gcloud index list instead of provisioning in two projects. Same frequency and a 2-minute ceiling under the old pair's combined budget.",
+      "rationale": "SCA-2225: credential-free local add-only validation using trusted main controls and candidate declarations as data. contents: read only; no GCP authentication, gcloud calls, production reads or schema writes. The 2/day frequency is a planning sentinel, not observed demand or a schedule; the 2-minute budget covers local validation only. Production readiness remains pending a separately approved dispatch and source-pinned readiness proof.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1824,14 +1850,14 @@
     "gcp_firestore_indexes.yml/reconcile_composite_indexes": {
       "budget_p50_minutes": 5,
       "display_name": "reconcile_composite_indexes",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.1,
-      "if": "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event.inputs.operation == 'composite-indexes')",
+      "expected_runs_class": "non-pr-manual-planning-sentinel",
+      "expected_runs_per_day": 0.2,
+      "if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'composite-indexes'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. The workflow-level budget validator requires a positive PR sentinel for every job once a PR trigger exists; 0.1/day conservatively accounts for these skipped jobs.",
+      "rationale": "Explicit typed-confirmed dispatch only; production push is local validation outside writer concurrency (SCA-2225 run 43613610960). Same create-only reconcile/readiness operations and timeout; no added schema cadence. Manual dev uses the automatic dev writer lock. Inventory-only planning sentinel 0.2/day accounts for both manual environment paths, not measured demand or a new dispatch schedule; production automatic writes are removed.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1868,6 +1894,24 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "No executable PR path: existing event/ref conditions remain main/manual-only. The workflow-level budget validator requires a positive PR sentinel for every job once a PR trigger exists; 0.1/day conservatively accounts for these skipped jobs.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_firestore_indexes.yml/validate_merged_prod_indexes": {
+      "budget_p50_minutes": 5,
+      "display_name": "validate_merged_prod_indexes",
+      "expected_runs_class": "non-pr-or-unsampled",
+      "expected_runs_per_day": 0.1,
+      "if": "github.ref == 'refs/heads/main' && github.event_name == 'push'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release system owner (SCA-2225)",
+      "rationale": "Local manifest validation and explicit pending owner/deadline replace the production push writer that blocked pinned reconcile run 43613610960; zero GCP calls, no cloud credentials or schema lock. This job has no pull-request path. The 0.1/day entry is the positive sentinel required by the workflow-level budget validator.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2002,7 +2046,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_notifications_job.yml/deploy": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 1,
@@ -2011,7 +2055,25 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-4008: retain the existing full redeploy path only for full-mode dispatches. Forecast at most one operator dispatch per day and no PR runs.",
+      "rationale": "SCA-4008: retain the existing full redeploy path only for full-mode dispatches. Forecast at most one operator dispatch per day and no PR runs. SCA-5350 adds the env-only modes and direction dispatch input; the image-only job is re-gated on its own mode prefix. Standard one-minute dispatch-input planning allowance; frequencies, timeouts, runners and caps unchanged.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_notifications_job.yml/env-only": {
+      "budget_p50_minutes": 5,
+      "display_name": "env-only",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "startsWith(inputs.mode, 'env-only-')",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release",
+      "rationale": "SCA-5350: prod-approved manual env-only validate/apply of two notes/recap mode keys on notifications-job; no build, no PR triggers. 5-minute p50 covers WIF auth, validateOnly PATCH and reconcile wait.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2020,16 +2082,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_notifications_job.yml/image-only": {
-      "budget_p50_minutes": 15,
+      "budget_p50_minutes": 16,
       "display_name": "image-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
-      "if": "inputs.mode != 'full'",
+      "if": "startsWith(inputs.mode, 'image-only-')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Release",
-      "rationale": "SCA-4008: prod-approved manual validation builds and smokes one image. Apply and rollback reuse that image. No PR triggers.",
+      "rationale": "SCA-4008: prod-approved manual validation builds and smokes one image. Apply and rollback reuse that image. No PR triggers. SCA-5350 adds the env-only modes and direction dispatch input; the image-only job is re-gated on its own mode prefix. Standard one-minute dispatch-input planning allowance; frequencies, timeouts, runners and caps unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2074,7 +2136,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_plugins.yml/deploy": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -2083,7 +2145,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Allow one extra minute for full Git history, registry digest lookup and Cloud Run readback in the manual prod lane. No PR runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2145,11 +2207,29 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "grafana_batch_pager_diagnostic.yml/diagnose": {
+      "budget_p50_minutes": 2,
+      "display_name": "diagnose",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Planning estimate for one protected Grafana visibility check on an incident day. The job runs only on manual dispatch.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "grafana_dashboard_provisioning.yml/provision": {
       "budget_p50_minutes": 6,
       "display_name": "provision",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 1,
+      "expected_runs_per_day": 2.5,
       "if": "github.ref == 'refs/heads/main'",
       "matrix": {
         "environment": [
@@ -2159,7 +2239,7 @@
       "matrix_size": 1,
       "needs": "validate",
       "owner": "CI maintainers",
-      "rationale": "Funnel trigger row (omi-tv-funnel.json, with the board split in #24942): push to main only when that file changes, so cadence is at most one run per merged funnel change; expected_runs_per_day 1 is a conservative daily ceiling and the runs are not PR runs. Minutes per run: the existing 6-minute p50 budget. Push runs resolve to the dev environment, so the prod-only alert and Business steps cannot run from this trigger (the alert step is also dispatch-gated).",
+      "rationale": "Existing main/manual Grafana workflow now includes the scoped Soniox apply/restore input. Push runs stay limited to dashboard and alert data changes; workflow and alert-helper-only changes are excluded so this PR's merge cannot itself provision dashboards. The Soniox scope uses the prod Environment and shared alert lock, and skips dashboard steps. Expected runs per day 2 conservatively covers data pushes plus the manual scoped operation; 6-minute p50 is retained for the existing environment job. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path: a scoped dispatch is production-only and still gated by the prod Environment, and a scoped run writes fewer objects than the full path it replaces. The extra 0.5 run/day covers one scoped census dispatch; push runs resolve to the dev environment, so the prod-only alert and Business steps cannot run from this trigger.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2171,13 +2251,13 @@
       "budget_p50_minutes": 6,
       "display_name": "provision-prod-ops-dashboards",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 3,
+      "expected_runs_per_day": 2.5,
       "if": "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'BasedHardware/omi'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "validate",
       "owner": "CI maintainers",
-      "rationale": "Prod Ops dashboard apply on every push to main that matches the workflow trigger paths (approved by David 2026-11-09); the same job applies the Business TV boards once BUSINESS_GRAFANA_TOKEN is added to the grafana-dashboards-prod environment and warns and skips until then (David 2026-11-12). The apply is idempotent and has no change-detection skip, so a superseded push run cannot drop a dashboard change. Uses the production MONITOR_GRAFANA_TOKEN from the grafana-dashboards-prod environment, which has no required reviewers (the repo-level token is dev-only). expected_runs_per_day 3 is a conservative daily ceiling for merges plus alert and script pushes. The 6-minute p50 is a reviewed estimate for two Grafana API applies (Ops, then Business); re-measure with --reseed after the first runs. The job runs only in BasedHardware/omi.",
+      "rationale": "Prod Ops dashboard apply on dashboard or provisioning-data pushes to main (approved by David 2026-11-09); workflow and alert-helper-only changes are excluded to prevent code-only merges from writing dashboards. The same job applies Business TV boards once BUSINESS_GRAFANA_TOKEN is added to grafana-dashboards-prod and warns and skips until then (David 2026-11-12). The apply remains idempotent and uses the production MONITOR_GRAFANA_TOKEN from the no-reviewer dashboard environment. Expected runs per day 2 conservatively covers dashboard changes after excluding workflow and alert-helper pushes; the reviewed 6-minute p50 covers Ops and Business API applies. The job runs only in BasedHardware/omi. #SCA-2119 adds backend/charts/monitoring/provisioning-scopes.json to the trigger paths, so a review of the monitoring scope file also runs this idempotent push apply; expected_runs_per_day rises from 2 to 2.5 for that occasional extra merge.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2189,13 +2269,13 @@
       "budget_p50_minutes": 6,
       "display_name": "validate",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 1,
+      "expected_runs_per_day": 2.5,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Funnel trigger row (omi-tv-funnel.json, with the board split in #24942): push to main only when that file changes, so cadence is at most one run per merged funnel change; expected_runs_per_day 1 is a conservative daily ceiling and the runs are not PR runs. Minutes per run: the existing 6-minute p50 budget. Push runs resolve to the dev environment, so the prod-only alert and Business steps cannot run from this trigger (the alert step is also dispatch-gated).",
+      "rationale": "Existing workflow validates dashboard and alert sources on data pushes and workflow dispatch; code-only changes are checked in PR CI and do not trigger a dashboard deploy. Added the explicit Soniox-only prod scope and source-bound restore input. Expected runs per day 2 conservatively covers data pushes plus manual scoped operations; 6-minute p50 is retained for validation and dashboard data checks. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path; the extra 0.5 run/day covers one scoped census dispatch, whose lint now also resolves every monitoring scope offline.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2743,6 +2823,7 @@
     "mobile-app-checks.yml/analyze-and-test": {
       "budget_p50_minutes": 17,
       "display_name": "Dart Analyze & Tests",
+      "expected_merge_group_runs_per_day": 8.32,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 30.1,
@@ -2751,7 +2832,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-10-13 contributor audit: 59 fork app PRs in 15 days, about four/day. Run secret-free analyzer and Flutter tests without ci:full; retain 17-minute p50, add four PR runs/day (68 Linux minutes/day; 120 at the 30-minute timeout). Nightly adds one regular suite run/day outside PR caps. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-10-13 contributor audit: 59 fork app PRs in 15 days, about four/day. Run secret-free analyzer and Flutter tests without ci:full; retain 17-minute p50, add four PR runs/day (68 Linux minutes/day; 120 at the 30-minute timeout). Nightly adds one regular suite run/day outside PR caps. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 8.32 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (30.10/217.10) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2762,6 +2843,7 @@
     "mobile-app-checks.yml/android-compile-smoke": {
       "budget_p50_minutes": 13,
       "display_name": "Android Compile Smoke",
+      "expected_merge_group_runs_per_day": 3.59,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 13,
@@ -2770,7 +2852,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2781,6 +2863,7 @@
     "mobile-app-checks.yml/android-emulator-checks": {
       "budget_p50_minutes": 20,
       "display_name": "Android Emulator Acceptance",
+      "expected_merge_group_runs_per_day": 3.59,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "forecast-selected-pr",
       "expected_runs_per_day": 13,
@@ -2789,7 +2872,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "Mobile maintainers",
-      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2800,6 +2883,7 @@
     "mobile-app-checks.yml/android-unit-tests": {
       "budget_p50_minutes": 7,
       "display_name": "Android JVM Unit Tests",
+      "expected_merge_group_runs_per_day": 3.59,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 13,
@@ -2808,7 +2892,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2819,6 +2903,7 @@
     "mobile-app-checks.yml/changes": {
       "budget_p50_minutes": 1,
       "display_name": "Detect Changes",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 217.1,
@@ -2827,7 +2912,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2838,6 +2923,7 @@
     "mobile-app-checks.yml/dart-tests-kiritimati": {
       "budget_p50_minutes": 35,
       "display_name": "Dart Tests (Pacific/Kiritimati)",
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 2.1,
@@ -2846,7 +2932,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "SCA-3899 split the sequential two-zone job into one job per zone. Measured on the 2026-11-23 scheduled run (45113684750): Kiritimati step 32m04s on a 2m36s prelude, so the split job's wall is ~35 min; the old 25-minute p50 described a job that actually ran 62 min and was cancelled at its ceiling. Pago Pago is budgeted separately at 31. Both jobs run in parallel, so the critical path is unchanged.",
+      "rationale": "SCA-3899 split the sequential two-zone job into one job per zone. Measured on the 2026-11-23 scheduled run (45113684750): Kiritimati step 32m04s on a 2m36s prelude, so the split job's wall is ~35 min; the old 25-minute p50 described a job that actually ran 62 min and was cancelled at its ceiling. Pago Pago is budgeted separately at 31. Both jobs run in parallel, so the critical path is unchanged. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2857,6 +2943,7 @@
     "mobile-app-checks.yml/dart-tests-pago-pago": {
       "budget_p50_minutes": 31,
       "display_name": "Dart Tests (Pacific/Pago_Pago)",
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 2.1,
@@ -2865,7 +2952,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "SCA-3899: new job carrying the Pacific/Pago_Pago pass that used to run second inside dart-tests-kiritimati. Measured step 27m47s on a 2m36s prelude in the 2026-11-23 scheduled run (45113684750), so ~31 min. Same selection and frequency as the Kiritimati job; the two run in parallel and neither is on the critical path.",
+      "rationale": "SCA-3899: new job carrying the Pacific/Pago_Pago pass that used to run second inside dart-tests-kiritimati. Measured step 27m47s on a 2m36s prelude in the 2026-11-23 scheduled run (45113684750), so ~31 min. Same selection and frequency as the Kiritimati job; the two run in parallel and neither is on the critical path. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2876,6 +2963,7 @@
     "mobile-app-checks.yml/generated-files": {
       "budget_p50_minutes": 4,
       "display_name": "Generated Files",
+      "expected_merge_group_runs_per_day": 6.11,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 22.1,
@@ -2884,7 +2972,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.11 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (22.10/217.10) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2895,6 +2983,7 @@
     "mobile-app-checks.yml/ios-compile-check": {
       "budget_p50_minutes": 19,
       "display_name": "iOS Compile Check",
+      "expected_merge_group_runs_per_day": 6.94,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 25.1,
@@ -2903,7 +2992,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.94 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (25.10/217.10) across 60 main merges/day.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -2914,6 +3003,7 @@
     "mobile-app-checks.yml/journeys-hermetic": {
       "budget_p50_minutes": 9,
       "display_name": "Seeded Journeys (hermetic)",
+      "expected_merge_group_runs_per_day": 1.69,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 6.1,
@@ -2922,7 +3012,7 @@
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 1.69 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (6.10/217.10) across 60 main merges/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2933,6 +3023,7 @@
     "mobile-app-checks.yml/mobile-release-eligibility": {
       "budget_p50_minutes": 1,
       "display_name": "Mobile Release Eligibility",
+      "expected_merge_group_runs_per_day": 60,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 217.1,
@@ -2952,7 +3043,7 @@
         "dart-tests-pago-pago"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2963,6 +3054,7 @@
     "mobile-app-checks.yml/post-merge-failure-issues": {
       "budget_p50_minutes": 5,
       "display_name": "Post-merge mobile failure issues",
+      "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 2.1,
@@ -2980,7 +3072,7 @@
         "dart-tests-pago-pago"
       ],
       "owner": "CI maintainers",
-      "rationale": "Reconcile regular Dart analyzer/tests alongside existing main/nightly suites, closing each matching failure issue on success. SCA-3899 tracks the two far-timezone jobs as separate suites (Pacific/Kiritimati and Pacific/Pago_Pago) so a cancelled zone opens its own issue. Existing five-minute budget and non-PR execution frequency remain sufficient; PR sentinel retained for inventory accounting. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Reconcile regular Dart analyzer/tests alongside existing main/nightly suites, closing each matching failure issue on success. SCA-3899 tracks the two far-timezone jobs as separate suites (Pacific/Kiritimati and Pacific/Pago_Pago) so a cancelled zone opens its own issue. Existing five-minute budget and non-PR execution frequency remain sufficient; PR sentinel retained for inventory accounting. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3308,24 +3400,6 @@
       },
       "runs_on": "windows-latest"
     },
-    "reid_onboarding_vercel.yml/deploy": {
-      "budget_p50_minutes": 8,
-      "display_name": "Build web and deploy",
-      "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 0,
-      "if": null,
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "kodjima33",
-      "rationale": "Flutter SDK setup plus a release web build of a small prototype and one Vercel CLI upload; runs only on main pushes touching the prototype, roughly a few times a month",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "release-eligibility.yml/release-eligibility": {
       "budget_p50_minutes": 7,
       "display_name": "Release Eligibility",
@@ -3645,6 +3719,7 @@
     "ui-author-approval.yml/guard": {
       "budget_p50_minutes": 1.1,
       "display_name": "Evaluate UI author approval",
+      "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
       "expected_runs_per_day": 730,
       "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
@@ -3652,7 +3727,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Nov 25 measured median was 48 seconds before dispatch. Budget 66 seconds for the trusted checkout and status lock calls. Retain the forecast of up to 730 evaluations from 530 lifecycle events and 200 prior heads; pending workers for the same SHA coalesce.",
+      "rationale": "Nov 25 measured median was 48 seconds before dispatch. Budget 66 seconds for the trusted checkout and status lock calls. Retain the forecast of up to 730 evaluations from 530 lifecycle events and 200 prior heads; pending workers for the same SHA coalesce. Queue forecast (2026-12-02): 0 merge-group runs/day because this dispatch-only worker is excluded by its job condition.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3663,14 +3738,15 @@
     "ui-author-approval.yml/resolve": {
       "budget_p50_minutes": 0.5,
       "display_name": "Request UI approval evaluation",
+      "expected_merge_group_runs_per_day": 60,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
       "expected_runs_per_day": 530,
-      "if": "(github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || github.event.issue.pull_request",
+      "if": "github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || github.event.issue.pull_request",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Retain the measured lifecycle forecast of 530 requests per day. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup.",
+      "rationale": "Retain the measured lifecycle forecast of 530 requests per day. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3816,7 +3892,7 @@
     "backend-emulator-proofs.yml": {
       "name": "Backend Emulator Proofs",
       "owner": "CI maintainers",
-      "rationale": "Run canonical-memory and task recovery proofs when their production owners, runner or direct emulator tests change; the two task-test paths close the unexecuted recovery/expiry guard gap. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. WP1 replay adds the admission harness, its emulator tests and production input owners to the existing path filters so record-lane changes run the same offline proof; no new workflow, runner or matrix is added. L1 adds the custody-append/nojob emulator tests and lifecycle simulation/property paths to PR and main-push filters, with the existing lifecycle-services install step supplying redis-server, ffmpeg and libopus0; the job forecast explicitly includes one additional daily PR run. SCA-3176 covers the keyed LLM gateway protocol and its direct Firestore proof on PRs and main pushes, with no new runner, matrix or timeout. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). SCA-4737 adds the age-gate unpark emulator test and operator script to the pull request and main-push filters so changes limited to either file run the proofs.",
+      "rationale": "Run canonical-memory and task recovery proofs when their production owners, runner or direct emulator tests change; the two task-test paths close the unexecuted recovery/expiry guard gap. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. WP1 replay adds the admission harness, its emulator tests and production input owners to the existing path filters so record-lane changes run the same offline proof; no new workflow, runner or matrix is added. L1 adds the custody-append/nojob emulator tests and lifecycle simulation/property paths to PR and main-push filters, with the existing lifecycle-services install step supplying redis-server, ffmpeg and libopus0; the job forecast explicitly includes one additional daily PR run. SCA-3176 covers the keyed LLM gateway protocol and its direct Firestore proof on PRs and main pushes, with no new runner, matrix or timeout. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). SCA-4737 adds the age-gate unpark emulator test and operator script to the pull request and main-push filters so changes limited to either file run the proofs. Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entries; no runner, matrix or command change. 2026-12-01: the push-wakes whole-chain proof joins run-emulator-proofs.sh; its harness directory and test file are added to the pull request and main-push filters so a change limited to them runs the proofs. No runner, matrix or timeout change.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -3876,6 +3952,7 @@
             "backend/scripts/reconcile_batch_projection_ghost_holds.py",
             "backend/services/*.py",
             "backend/services/users/**",
+            "backend/testing/batch_push_chain/**",
             "backend/testing/firestore_read_budget.py",
             "backend/testing/listen_pusher_stack/**",
             "backend/testing/outbox_sim.py",
@@ -3892,6 +3969,7 @@
             "backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py",
             "backend/tests/integration/test_batch_projection_ghost_holds_firestore.py",
             "backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py",
+            "backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py",
             "backend/tests/integration/test_conversation_batch_purge_emulator.py",
             "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
             "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
@@ -3935,7 +4013,6 @@
             "backend/utils/agent_capabilities/**",
             "backend/utils/capture/**",
             "backend/utils/enrichment/**",
-            "backend/utils/episodes/**",
             "backend/utils/home_feed/**",
             "backend/utils/llm/**",
             "backend/utils/llms/**",
@@ -4018,6 +4095,7 @@
             "backend/scripts/reconcile_batch_projection_ghost_holds.py",
             "backend/services/*.py",
             "backend/services/users/**",
+            "backend/testing/batch_push_chain/**",
             "backend/testing/firestore_read_budget.py",
             "backend/testing/listen_pusher_stack/**",
             "backend/testing/outbox_sim.py",
@@ -4034,6 +4112,7 @@
             "backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py",
             "backend/tests/integration/test_batch_projection_ghost_holds_firestore.py",
             "backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py",
+            "backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py",
             "backend/tests/integration/test_conversation_batch_purge_emulator.py",
             "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
             "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
@@ -4077,7 +4156,6 @@
             "backend/utils/agent_capabilities/**",
             "backend/utils/capture/**",
             "backend/utils/enrichment/**",
-            "backend/utils/episodes/**",
             "backend/utils/home_feed/**",
             "backend/utils/llm/**",
             "backend/utils/llms/**",
@@ -4193,59 +4271,9 @@
     "backend-unit-tests.yml": {
       "name": "Backend Unit Tests",
       "owner": "CI maintainers",
-      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "triggers": {
-        "pull_request": {
-          "paths": [
-            ".gitignore",
-            "backend/**",
-            "package.json",
-            "package-lock.json",
-            "config/deployment-setting-classification.json",
-            "firestore.indexes.json",
-            ".github/actions/detect-changes/**",
-            ".github/actions/ci-tier/**",
-            ".github/actions/deploy-backend-stack/**",
-            ".github/actions/deploy-projection-pump/**",
-            ".github/actions/sync-backfill-lifecycle/**",
-            ".github/actions/firestore-readiness/**",
-            ".github/actions/release-eligibility/action.yml",
-            ".github/actions/transcription-release-candidate-probe/**",
-            ".github/workflows/backend-checks.yml",
-            ".github/workflows/backend-hermetic-e2e.yml",
-            ".github/workflows/backend-unit-tests.yml",
-            ".github/workflows/desktop-checks.yml",
-            ".github/workflows/desktop-swift-ci.yml",
-            ".github/workflows/desktop_backend_auto_dev.yml",
-            ".github/workflows/desktop_backend_prod.yml",
-            ".github/workflows/repo-checks.yml",
-            ".github/workflows/release-eligibility.yml",
-            ".github/workflows/desktop_promote_beta.yml",
-            ".github/workflows/desktop_rollback_beta.yml",
-            ".github/workflows/desktop_breakglass_rollout_beta.yml",
-            ".github/workflows/desktop_beta_admission_control.yml",
-            ".github/workflows/desktop_promote_prod.yml",
-            ".github/workflows/gcp_backend.yml",
-            ".github/workflows/gcp_backend_auto_dev.yml",
-            ".github/workflows/gcp_cloud_run_metrics_egress.yml",
-            ".github/workflows/gcp_firestore_indexes.yml",
-            ".github/workflows/gcp_backend*.yml",
-            ".github/workflows/gcp_llm_gateway.yml",
-            ".github/workflows/gcp_notifications_job.yml",
-            ".github/workflows/gcp_x_connector_sync_job.yml",
-            ".github/scripts/check_backend_deploy_source_admission.py",
-            ".github/scripts/verify_auto_backend_release_admission.py",
-            ".github/scripts/verify_backend_release_admission.py",
-            ".github/scripts/verify_release_eligibility.py",
-            ".github/workflows/sync_ledger_fence_cutover.yml",
-            ".github/workflows/**",
-            "scripts/changed-files",
-            "scripts/install-git-hooks.sh",
-            "scripts/pre-push",
-            "scripts/pre-push-singleflight",
-            "scripts/voice-provider-probe.sh"
-          ]
-        },
+        "pull_request": "",
         "push": {
           "branches": [
             "main"
@@ -4291,6 +4319,10 @@
             ".github/scripts/verify_auto_backend_release_admission.py",
             ".github/scripts/verify_backend_release_admission.py",
             ".github/scripts/verify_release_eligibility.py",
+            ".github/scripts/listen_helm_env_overrides.py",
+            ".github/scripts/listen_overlay_evidence.py",
+            ".github/scripts/listen_runtime.py",
+            ".github/scripts/listen_runtime_manifest.json",
             ".github/workflows/sync_ledger_fence_cutover.yml",
             ".github/workflows/**",
             "scripts/changed-files",
@@ -4371,7 +4403,7 @@
     "desktop-backend-contracts.yml": {
       "name": "Desktop Backend Contracts",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it).",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entry; no runner, matrix or command change.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -4419,7 +4451,6 @@
             "backend/utils/capture/**",
             "backend/utils/conversations/**",
             "backend/utils/enrichment/**",
-            "backend/utils/episodes/**",
             "backend/utils/home_feed/**",
             "backend/utils/llm/**",
             "backend/utils/llms/**",
@@ -5124,7 +5155,7 @@
     "gcp_app.yml": {
       "name": "Deploy App to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "The app follows the frontend's main/development auto-deploy pattern for app, shared-package, and public-build configuration changes. The no-traffic candidate, browser smoke, and automatic rollback pipeline addresses the 2026-09-29 rejected-production-deploy concern; expect one path-matched main/development push run per day, outside the PR run budget. SCA-763 adds an approved ancestor product-source input and two app-only probe script paths; the exact Linux candidate gate now precedes promotion, with the same app/environment concurrency and no new PR trigger.",
+      "rationale": "The app follows the frontend's main/development auto-deploy pattern for app, shared-package, and public-build configuration changes. The no-traffic candidate, browser smoke, and automatic rollback pipeline addresses the 2026-09-29 rejected-production-deploy concern; expect one path-matched main/development push run per day, outside the PR run budget. SCA-763 adds an approved ancestor product-source input and two app-only probe script paths; the exact Linux candidate gate now precedes promotion, with the same app/environment concurrency and no new PR trigger. SCA-2471 adds the probe's lineage helper path so a helper-only fix on main redeploys the app; no new event, branch or environment is added.",
       "triggers": {
         "push": {
           "branches": [
@@ -5146,6 +5177,7 @@
             ".github/scripts/smoke_public_build_browser.py",
             ".github/scripts/public_build_acceptance_route.py",
             ".github/scripts/app_candidate_probe.py",
+            ".github/scripts/verify_desktop_backend_image_lineage.py",
             ".github/scripts/app_candidate_probe_preload.ts",
             "backend/scripts/wait_cloud_run_candidate_readiness.py",
             "backend/scripts/resolve_cloud_run_tagged_url.py"
@@ -5176,7 +5208,7 @@
     "gcp_backend.yml": {
       "name": "Deploy Backend to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "Manual-only backend deploy workflow. 2026-10-20 adds mode=build-only (image build and push, no deploy) alongside deploy and repair-traffic-only; no automatic trigger.. 2026-10-21 plan B B2 (named by David 2026-10-21): service_images input for mode=deploy role-image opt-in, and build-only also publishes the role images (build-role-images job). B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input. 2026-11-15 SCA-2225: typed Cloud Run service selection narrows the existing manual deploy route; global serialization, schedule, jobs, runners, matrix, expected frequencies and global caps remain unchanged; job p50 forecasts are conservatively updated below for the dispatch-input inventory rule. No parallel activation or dispatch-frequency increase is authorized. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery adds manual inputs for the reviewed pump control SHA and Release disposition. The dispatch-input inventory uses the existing one-minute p50 planning allowance per job. SCA-3318 adds a one-time manual pump-only recovery mode. No automatic or PR trigger. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual production workerd image-only mode using the existing normal release admission and protected prod environment. 2026-11-24 SCA-3883: mode=workerd-install and mode=workerd-rollback, the CI route for the prod workerd chart (migrate, helm install bound to the release identity, rollout and /ready checks, helm rollback). SCA-4395 adds a manual build-only release_branch input while keeping the main dispatch ref. One minute of p50 planning headroom per job follows the existing dispatch-input inventory convention. Job frequencies, caps, and execution limits stay at their existing values. SCA-5006 adds two opt-in inputs to the existing manual Backend deploy for the bound split plan. The guarded deploy can hold the existing runner through its settled comparison windows. The operator route remains qualification-gated. SCA-4897 adds the approved one-off manual app-icon containment probe. Existing jobs carry one minute of planning headroom for the dispatch-input inventory change.",
+      "rationale": "Manual-only backend deploy workflow. 2026-10-20 adds mode=build-only (image build and push, no deploy) alongside deploy and repair-traffic-only; no automatic trigger.. 2026-10-21 plan B B2 (named by David 2026-10-21): service_images input for mode=deploy role-image opt-in, and build-only also publishes the role images (build-role-images job). B5 (2026-10-19) adds the break_glass_lock dispatch input. 2026-10-26 dispatchtag adds the required requested_by dispatch input. 2026-11-15 SCA-2225: typed Cloud Run service selection narrows the existing manual deploy route; global serialization, schedule, jobs, runners, matrix, expected frequencies and global caps remain unchanged; job p50 forecasts are conservatively updated below for the dispatch-input inventory rule. No parallel activation or dispatch-frequency increase is authorized. 2026-11-16 David-approved operator-qualify-publish mode extends this existing manual-only workflow; no automatic or PR trigger added. The one-minute budget headroom change satisfies the reviewed dispatch-input inventory boundary; it is planning allowance, not observed extra runtime. Existing job conditions and forecast run counts are unchanged. 2026-11-19 SCA-3120 (David-approved .github change): the cloud_run_service choice gains the explicit-only backend-projection-pump selection, served by the new deploy-projection-pump job; the stack deploy job skips it and `all` still expands to the four existing services. Conservative +1-minute p50 forecast for the changed dispatch surface per the SCA-2225 convention; frequencies, timeouts, runners, caps and activation of existing jobs are unchanged. SCA-3120 recovery adds manual inputs for the reviewed pump control SHA and Release disposition. The dispatch-input inventory uses the existing one-minute p50 planning allowance per job. SCA-3318 adds a one-time manual pump-only recovery mode. No automatic or PR trigger. 2026-11-20 SCA-2225 adds the admitted rollback revision to named manual deploys. The CI inventory carries the existing one-minute dispatch-input planning allowance. Job frequencies, execution ceilings, runners, and caps are unchanged. SCA-3549 adds a manual production workerd image-only mode using the existing normal release admission and protected prod environment. 2026-11-24 SCA-3883: mode=workerd-install and mode=workerd-rollback, the CI route for the prod workerd chart (migrate, helm install bound to the release identity, rollout and /ready checks, helm rollback). SCA-4395 adds a manual build-only release_branch input while keeping the main dispatch ref. One minute of p50 planning headroom per job follows the existing dispatch-input inventory convention. Job frequencies, caps, and execution limits stay at their existing values. SCA-5006 adds two opt-in inputs to the existing manual Backend deploy for the bound split plan. The guarded deploy can hold the existing runner through its settled comparison windows. The operator route remains qualification-gated. SCA-4897 adds the approved one-off manual app-icon containment probe. Existing jobs carry one minute of planning headroom for the dispatch-input inventory change. SCA-4793 carries the optional registered cap as a max=<n> token on the existing selected_rollback_revision input, with no new inputs, events, jobs, or runs.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5369,7 +5401,7 @@
     "gcp_backend_listen_helm.yml": {
       "name": "Upgrade Backend Listen Helm Chart",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock (2026-10-19): break_glass_lock dispatch input added; triggers otherwise unchanged. 2026-10-22 plan D D2 (lane p41-d2): listen_edge_image_digest dispatch input (blank by default) rolls backend/charts/listen-edge by admitted digest after the listen rollout; no new event trigger, no PR runs. 2026-10-29 ghguards: expected_sha dispatch input (blank default) admits only a checked-out tree that contains the pinned commit before any mutation; no new event trigger, no PR runs SCA-2225 approved overlay-evidence design adds evidence mode and two request bindings in this existing workflow only; evidence cannot reach deploy, rollback, index, build or downstream exporter work. Numeric disposition is explicitly authorized by SCA-2225 ruling 01a1e09e; global caps stay unchanged. 2026-11-18 listen-private-values: private-env-migrate mode (prod, manual, one-time) writes the retired private overlay into Secret Manager and syncs its ExternalSecret without any listen roll; the deploy path stops reading the overlay secret and gains one in-job guard step. No new event trigger, no PR runs. SCA-3516 adds the opt-in control_sha input to the existing manual dispatch. It selects the immutable dispatch checkout and an exact SHA check before production mutation. Event filters, job graph, runner classes and expected runs per day stay the same. SCA-4091 adds an opt-in image-only dispatch in the existing prod-train group. Event filters, frequency, and all caps stay unchanged.",
+      "rationale": "B5 prod-train lock (2026-10-19): break_glass_lock dispatch input added; triggers otherwise unchanged. 2026-10-22 plan D D2 (lane p41-d2): listen_edge_image_digest dispatch input (blank by default) rolls backend/charts/listen-edge by admitted digest after the listen rollout; no new event trigger, no PR runs. 2026-10-29 ghguards: expected_sha dispatch input (blank default) admits only a checked-out tree that contains the pinned commit before any mutation; no new event trigger, no PR runs SCA-2225 approved overlay-evidence design adds evidence mode and two request bindings in this existing workflow only; evidence cannot reach deploy, rollback, index, build or downstream exporter work. Numeric disposition is explicitly authorized by SCA-2225 ruling 01a1e09e; global caps stay unchanged. 2026-11-18 listen-private-values: private-env-migrate mode (prod, manual, one-time) writes the retired private overlay into Secret Manager and syncs its ExternalSecret without any listen roll; the deploy path stops reading the overlay secret and gains one in-job guard step. No new event trigger, no PR runs. SCA-3516 adds the opt-in control_sha input to the existing manual dispatch. It selects the immutable dispatch checkout and an exact SHA check before production mutation. Event filters, job graph, runner classes and expected runs per day stay the same. SCA-4091 adds an opt-in image-only dispatch in the existing prod-train group. Event filters, frequency, and all caps stay unchanged. SCA-4091 2026-11-29 adds the opt-in image_reference input to the existing manual dispatch: a deploy can name the Listen image by digest instead of by tag. Event filters, job graph, runner classes and expected runs per day stay the same. SCA-5567 adds a manual main-ref production IAM readback job isolated from Helm and exporter jobs. It does not run for PRs, chart pushes or normal deploys.",
       "triggers": {
         "push": {
           "branches": [
@@ -5463,6 +5495,12 @@
               "description": "Helm revision to roll back to (blank = previous). See the Helm history step output.",
               "required": "false"
             },
+            "image_reference": {
+              "default": "",
+              "description": "Prod only: immutable Listen image to deploy, gcr.io/<project>/backend@sha256:<digest>, built from a commit the checked-out source contains. Never together with image_tag (blank keeps the image_tag and running-image behavior)",
+              "required": "false",
+              "type": "string"
+            },
             "image_tag": {
               "default": "",
               "description": "Short-SHA image to deploy (blank keeps the running image). Prod requires an ancestor of main.",
@@ -5476,13 +5514,14 @@
             },
             "mode": {
               "default": "deploy",
-              "description": "deploy applies the chart; image-only replaces the primary Listen image; rollback restores an earlier Helm revision; private-env-migrate syncs private references without rolling",
+              "description": "Deploy, rollback, image-only, private-env-migrate, evidence, or a read-only production canary permission check",
               "options": [
                 "deploy",
                 "rollback",
                 "evidence",
                 "image-only",
-                "private-env-migrate"
+                "private-env-migrate",
+                "canary-permissions"
               ],
               "required": "true",
               "type": "choice"
@@ -5603,7 +5642,7 @@
     "gcp_backend_pusher_auto_deploy.yml": {
       "name": "Auto Deploy Backend Pusher to GKE (Development)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification",
+      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main",
       "triggers": {
         "push": {
           "branches": [
@@ -5639,6 +5678,8 @@
             "backend/testing/release_fixtures/transcription-release-probe.wav",
             ".github/scripts/pusher_canary_inverse.py",
             ".github/scripts/pusher_image_rehearsal.py",
+            ".github/scripts/pusher_image_only.py",
+            "backend/scripts/pusher_canary_from_live.py",
             ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
             ".github/workflows/gcp_backend_pusher.yml"
           ]
@@ -5747,7 +5788,7 @@
     "gcp_diarizer.yml": {
       "name": "Deploy Diarizer to GKE",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers.",
+      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5804,10 +5845,11 @@
             },
             "mode": {
               "default": "standard",
-              "description": "Use worker-depth-only for a production batch worker depth CAS",
+              "description": "Production batch worker: publish an image without deploying, or run a depth CAS",
               "options": [
                 "standard",
-                "worker-depth-only"
+                "worker-depth-only",
+                "publish-only"
               ],
               "type": "choice"
             },
@@ -5921,7 +5963,7 @@
     "gcp_firestore_indexes.yml": {
       "name": "Reconcile Firestore Indexes",
       "owner": "CI maintainers",
-      "rationale": "P65 planned additive index PRs during review; since the 10-22 WIF tightening the deploy pools admit only refs/heads/main, so 2026-10-29 wifidx converts the PR lane to a read-only dry-run plan under a dedicated index-reader identity (check_pr_prod_indexes) and drops the dev prebuild job. Main/manual reconciliation and required prod approval remain unchanged. No new images or vendor calls.",
+      "rationale": "Pull requests plan additive index changes locally, and main pushes validate the production declarations locally and report pending reconciliation. Both checks run without cloud credentials or a schema writer lock. Production reconciliation runs only through confirmed manual dispatches under the shared production schema writer lock. Development push reconciliation uses its own writer lock.",
       "triggers": {
         "pull_request": {
           "branches": [
@@ -6218,7 +6260,7 @@
     "gcp_notifications_job.yml": {
       "name": "Deploy Notifications Job to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "SCA-4008: manual image-only validation, apply and rollback share the notifications deployment lock and prod approval with the existing full path.",
+      "rationale": "SCA-4008: manual image-only validation, apply and rollback share the notifications deployment lock and prod approval with the existing full path. SCA-5350: manual env-only validate/apply (forward/inverse) shares the same lock and prod approval.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6227,6 +6269,15 @@
               "description": "Branch to deploy from",
               "required": "true",
               "type": "string"
+            },
+            "direction": {
+              "default": "forward",
+              "description": "Env-only direction: forward sets NOTES_PACKET_V2_MODE and CALLS_RECAP_MODE to off; inverse removes them",
+              "options": [
+                "forward",
+                "inverse"
+              ],
+              "type": "choice"
             },
             "environment": {
               "default": "development",
@@ -6239,17 +6290,19 @@
               "type": "choice"
             },
             "expected_generation": {
-              "description": "Live Cloud Run Job generation approved for this image-only operation",
+              "description": "Live Cloud Run Job generation approved for this image-only or env-only operation",
               "type": "string"
             },
             "mode": {
               "default": "full",
-              "description": "Full deploy, or prod image-only validate/apply/rollback",
+              "description": "Full deploy, prod image-only validate/apply/rollback, or prod env-only validate/apply",
               "options": [
                 "full",
                 "image-only-validate",
                 "image-only-apply",
-                "image-only-rollback"
+                "image-only-rollback",
+                "env-only-validate",
+                "env-only-apply"
               ],
               "type": "choice"
             },
@@ -6263,7 +6316,7 @@
               "required": "false"
             },
             "validation_run": {
-              "description": "Successful image-only validation run ID (required for apply and rollback)",
+              "description": "Successful image-only or env-only validation run ID (required for apply and rollback)",
               "type": "string"
             }
           }
@@ -6331,13 +6384,13 @@
     "gcp_plugins.yml": {
       "name": "Deploy Plugins to Cloud RUN",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Manual dispatch takes independent workflow and source commit pins for prod candidate staging.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
             "branch": {
               "default": "main",
-              "description": "Branch to deploy from",
+              "description": "Development source branch (ignored for prod)",
               "required": "true"
             },
             "environment": {
@@ -6354,6 +6407,16 @@
               "default": "",
               "description": "Release version (optional)",
               "required": "false"
+            },
+            "source_sha": {
+              "description": "Prod only: full plugins source commit SHA on main",
+              "required": "false",
+              "type": "string"
+            },
+            "workflow_sha": {
+              "description": "Prod only: expected full workflow commit SHA at main dispatch",
+              "required": "false",
+              "type": "string"
             }
           }
         }
@@ -6486,10 +6549,26 @@
         }
       }
     },
+    "grafana_batch_pager_diagnostic.yml": {
+      "name": "Diagnose Production Grafana Batch Pager Visibility",
+      "owner": "CI maintainers",
+      "rationale": "Manual production Grafana read using the protected Viewer credential and an operator-confirmed positive control.",
+      "triggers": {
+        "workflow_dispatch": {
+          "inputs": {
+            "control_uid": {
+              "description": "UID of a live rule independently confirmed in the Omi Services folder, org 1",
+              "required": "true",
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "grafana_dashboard_provisioning.yml": {
       "name": "Provision Grafana dashboards",
       "owner": "CI maintainers",
-      "rationale": "Existing main/manual workflow validates alert sources as well as dashboards, selects one environment, and requires explicit protected prod dispatch for alerts and the Ops boards; every push to main that matches the trigger paths applies prod Ops dashboards through provision-prod-ops-dashboards (prod MONITOR_GRAFANA_TOKEN from the grafana-dashboards-prod environment with no required reviewers, approved by David 2026-11-09); the Business TV boards apply from the same no-reviewer job once BUSINESS_GRAFANA_TOKEN is added to the grafana-dashboards-prod environment and stay on the gated prod path until then (David 2026-11-12); the prod-only Business API step reuses the existing job, no new workflow or PR matrix. #24942 adds the omi-tv-funnel.json path and allowlist entry; push runs resolve to dev, and the prod alert step is dispatch-gated.",
+      "rationale": "Existing main/manual workflow validates dashboard and alert sources, selects one environment, and keeps production alert changes behind explicit prod dispatch. Its Soniox-only input applies or restores one rule under the same protected prod Environment and lock, while skipping dashboard steps. Workflow and alert-helper-only code changes are excluded from push paths so merging this route cannot itself write dashboards; dashboard and alert data changes retain their push behavior. Production Ops dashboards still use the no-reviewer grafana-dashboards-prod environment (David approved 2026-11-09), and Business TV dashboards use it when BUSINESS_GRAFANA_TOKEN is configured (David approved 2026-11-12). The Business API provisioning step remains in the existing job; no new workflow or PR matrix is added. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json push path: scope=full (default) is byte-for-byte the previous behaviour; scope=census applies only the stuck-state census dashboard and the 29 rules its registry renders, skips the Business boards, and records only those definitions in its rollback backup. Scoped dispatches are production-only and still gated by the prod Environment.",
       "triggers": {
         "push": {
           "branches": [
@@ -6499,9 +6578,8 @@
             "backend/charts/monitoring/dashboards/**",
             "backend/charts/monitoring/alerts/**",
             "backend/charts/monitoring/alert-rules.json",
-            "backend/scripts/provision_monitoring_alerts.py",
+            "backend/charts/monitoring/provisioning-scopes.json",
             "backend/scripts/provision_grafana_dashboards.py",
-            ".github/workflows/grafana_dashboard_provisioning.yml",
             ".github/scripts/provision_grafana_dashboards.py",
             ".github/scripts/grafana_business.py",
             "web/admin/grafana/dashboards/omi-tv-v2.json",
@@ -6510,6 +6588,26 @@
         },
         "workflow_dispatch": {
           "inputs": {
+            "alert_operation": {
+              "default": "apply",
+              "description": "Apply alert definitions, or restore the selected Soniox apply",
+              "options": [
+                "apply",
+                "restore"
+              ],
+              "required": "true",
+              "type": "choice"
+            },
+            "alert_scope": {
+              "default": "all",
+              "description": "Provision all alerts or only the Soniox daily-hours alert",
+              "options": [
+                "all",
+                "soniox-alert"
+              ],
+              "required": "true",
+              "type": "choice"
+            },
             "environment": {
               "default": "prod",
               "description": "Select the Grafana to provision",
@@ -6519,6 +6617,26 @@
               ],
               "required": "true",
               "type": "choice"
+            },
+            "scope": {
+              "default": "full",
+              "description": "Reviewed monitoring scope; full applies the whole dashboard allowlist and alert export",
+              "options": [
+                "full",
+                "census"
+              ],
+              "required": "true",
+              "type": "choice"
+            },
+            "source_run_id": {
+              "description": "Original Soniox apply run ID (restore only)",
+              "required": "false",
+              "type": "string"
+            },
+            "source_sha": {
+              "description": "Full source SHA from the original Soniox apply run (restore only)",
+              "required": "false",
+              "type": "string"
             }
           }
         }
@@ -6562,8 +6680,13 @@
     "mobile-app-checks.yml": {
       "name": "Mobile App Checks",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory Add manual exact-source Android acceptance before tags when path selection skipped it; emulator only is forced, other jobs retain their path conditions. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged.",
+      "rationale": "Initial workflow inventory Add manual exact-source Android acceptance before tags when path selection skipped it; emulator only is forced, other jobs retain their path conditions. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. Merge-group forecast is recorded separately from PR events: one queue group per observed main merge/day as the conservative baseline.",
       "triggers": {
+        "merge_group": {
+          "types": [
+            "checks_requested"
+          ]
+        },
         "pull_request": "",
         "push": {
           "branches": "main"
@@ -6944,23 +7067,6 @@
         }
       }
     },
-    "reid_onboarding_vercel.yml": {
-      "name": "Deploy Reid onboarding prototype to Vercel",
-      "owner": "kodjima33",
-      "rationale": "Publishes prototypes/device_first_onboarding to omi-reid-onboarding.vercel.app (the reid arm of the onboarding-variant flag) only when that path changes on main; Vercel cannot build Flutter",
-      "triggers": {
-        "push": {
-          "branches": [
-            "main"
-          ],
-          "paths": [
-            "prototypes/device_first_onboarding/**",
-            ".github/workflows/reid_onboarding_vercel.yml"
-          ]
-        },
-        "workflow_dispatch": ""
-      }
-    },
     "release-eligibility.yml": {
       "name": "Release Eligibility",
       "owner": "CI maintainers",
@@ -7256,13 +7362,18 @@
     "ui-author-approval.yml": {
       "name": "UI author approval",
       "owner": "CI maintainers",
-      "rationale": "Refresh approval for main and stacked PRs on the affected SHAs. Event jobs request a main-only worker per active head; only workers enter the per-SHA concurrency group. Both jobs use trusted workflow code and perform no builds.",
+      "rationale": "Refresh approval for main and stacked PRs on the affected SHAs. Event jobs request a main-only worker per active head; only workers enter the per-SHA concurrency group. Both jobs use trusted workflow code and perform no builds. Merge-group forecast is recorded separately from PR events: one queue group per observed main merge/day as the conservative baseline.",
       "triggers": {
         "issue_comment": {
           "types": [
             "created",
             "edited",
             "deleted"
+          ]
+        },
+        "merge_group": {
+          "types": [
+            "checks_requested"
           ]
         },
         "pull_request_target": {

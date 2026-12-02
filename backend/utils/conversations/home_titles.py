@@ -5,11 +5,12 @@ from datetime import datetime
 from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
-from config.episodes import home_neutral_minimum_titles_enabled
+from config.home import home_neutral_minimum_titles_enabled
 from config.historical_tier import STAND_IN_TITLE_PROVENANCES, TITLE_PROVENANCE
 
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
 from utils.conversations.summary_delivery import field, present
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.summary_quality import safe_body, valid_title
 
 
@@ -25,7 +26,16 @@ def apply_user_title(row: dict[str, Any], user_title: str | None) -> None:
 
 # Loaded beside list rows so an owed summary is visible without transcripts. The
 # row-level provenance is the only stand-in marker a batch projection stamps.
-SUMMARY_DEBT_FIELDS = ('summary_due_at', 'summary_completed_at', 'summary_output_present', 'summary_title_provenance')
+# Masked Home reads classify debt, so they also load the clocks and first-week
+# window that decide whether the repair can still admit it.
+SUMMARY_DEBT_FIELDS = (
+    'summary_due_at',
+    'summary_completed_at',
+    'summary_output_present',
+    'summary_title_provenance',
+    'summary_first_pending_at',
+    'first_week_summary',
+)
 
 
 def summary_owed(row: Mapping[str, Any]) -> bool:
@@ -194,18 +204,22 @@ def _zone(provider: Optional[Callable[[], Optional[str]]]) -> Optional[str]:
         return None
     try:
         return provider()
+    except ListReadBudgetExhausted:
+        raise
     except Exception:
         # A title label must never fail a read; UTC is the documented fallback.
         return None
 
 
-def user_zone_provider(uid: str) -> Callable[[], Optional[str]]:
+def user_zone_provider(uid: str, *, read_budget: Optional[ListReadBudget] = None) -> Callable[[], Optional[str]]:
     """Lazy, process-cached lookup of the user's stored zone for neutral titles."""
 
     def provider() -> Optional[str]:
         from database.notifications import get_cached_user_time_zone
 
-        return get_cached_user_time_zone(uid)
+        if read_budget is None:
+            return get_cached_user_time_zone(uid)
+        return get_cached_user_time_zone(uid, read_budget=read_budget)
 
     return provider
 
@@ -216,7 +230,7 @@ def project_home(uid: str, row: dict[str, Any], *, firestore_client=None, read_b
 
     return project(
         uid,
-        neutralize_minimum_title(row, tz_name_provider=user_zone_provider(uid)),
+        neutralize_minimum_title(row, tz_name_provider=user_zone_provider(uid, read_budget=read_budget)),
         firestore_client=firestore_client,
         read_budget=read_budget,
     )

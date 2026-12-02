@@ -31,14 +31,24 @@
   },
   "budgets": [
     {
-      "collection": "maintenance",
-      "owner": "SCA-4790 first-week closeout",
-      "unit": "one scheduled two-minute closeout tick",
-      "reads_per_unit_budget": 256,
-      "reads_per_day_budget": 184329,
+      "collection": "v3_transcript_retirement_checkpoints",
+      "owner": "Goal: Pipeline / SCA-5779",
+      "unit": "one enabled v3 transcript retirement sweep invocation",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 288,
       "basis": "planning-bound",
-      "source": "backend/services/first_week_summary_closeout.py and backend/deploy/scheduler/jobs.yaml: the enabled sync-backfill-uid-sequencer sweep runs every two minutes (720/day). A tick reads at most 25 query rows, one lease document in each of claim/release transactions (2 x 3 SDK retry attempts), and at most 25 outcome transactions; each transaction reads the conversation, outbox and count document (25 x 3 reads x 3 SDK retry attempts): 256 reads/tick, or 184320/day, plus at most 9 reads for one bounded post-cohort durable-count readback/day. Rebudget if the schedule, page cap, retry bound or readback frequency increases. Production feature flag remains false until the census and owner activation decision.",
-      "reviewed": "2026-11-27"
+      "source": "backend/database/transcript_part_retirement.py and backend/deploy/scheduler/jobs.yaml: one checkpoint document read in a single transaction attempt, at most one committed checkpoint write, and 288 scheduled invocations per 24 hours before dispatch retries. Disabled runs incur zero checkpoint operations. Related transcript_parts operations are charged separately: discovery returns at most eight markers per invocation and has a one-read minimum plus any index-entry charges. Each marker attempt batches three document reads (marker, parent, account deletion fence). Each edit that supersedes sealed parts adds one marker read per transaction attempt and one marker write on commit; unchanged sealed parts and tail-only edits add neither. Edit volume depends on the enabled cohort and is measured before widening.",
+      "reviewed": "2026-12-01"
+    },
+    {
+      "collection": "maintenance",
+      "owner": "SCA-4790 first-week closeout + SCA-4806 forced close",
+      "unit": "one scheduled two-minute closeout tick",
+      "reads_per_unit_budget": 434,
+      "reads_per_day_budget": 312489,
+      "basis": "planning-bound",
+      "source": "backend/services/first_week_summary_closeout.py, backend/services/first_week_forced_close.py and backend/deploy/scheduler/jobs.yaml: the enabled sync-backfill-uid-sequencer sweep runs every two minutes (720/day). The close-out reads at most 25 query rows, one lease document in each of claim/release transactions (2 x 3 SDK retry attempts), and at most 25 outcome transactions; each transaction reads the conversation, outbox and count document (25 x 3 reads x 3 SDK retry attempts): 256 reads/tick. When FIRST_WEEK_FORCED_CLOSE_ENABLED is on, the forced phase adds at most 178 reads/tick: one cursor document (3 retry attempts), one reserve page of 25 rows, and one conversation plus one outbox read for every examined row (25 x 2 reads x 3 SDK retry attempts) - a page that reaches the rotation end wraps inside the same tick, so it still examines at most 25 rows. 434 reads/tick, or 312480/day, plus at most 9 reads for one bounded post-cohort durable-count readback/day. Flag off leaves the close-out 256 only. Rebudget if the schedule, page cap, admission cap, retry bound or readback frequency increases. Production feature flags remain false until the census and owner activation decision.",
+      "reviewed": "2026-11-28"
     },
     {
       "collection": "speaker_evidence_verification_runs",
@@ -213,6 +223,18 @@
   ],
   "dynamic": [
     {
+      "site": "backend/scripts/batch_provider_stt_wait_sample.py",
+      "expression": "f'batch_pipeline_{stage}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline (SCA-5841, operator-run)",
+      "unit": "one capped provider-STT eligibility wait sample",
+      "reads_per_unit_budget": 2001,
+      "reads_per_day_budget": 2001,
+      "basis": "planning-bound",
+      "source": "backend/docs/runbooks/provider-stt-eligibility-wait.md: operator-invoked read-only sample, capped at 20 pages of 100 provider rows plus one one-row lookahead (2001 maximum document reads). One sample/day is the planning envelope; repeat passes require explicit operator accounting and a new budget if this envelope is exceeded.",
+      "reviewed": "2026-11-30"
+    },
+    {
       "site": "backend/scripts/sweep_stranded_artifact_receipts.py",
       "expression": "f'{namespace}_artifacts'",
       "collection_pattern": "batch_pipeline_*_artifacts",
@@ -309,6 +331,42 @@
       "reviewed": "2026-11-14"
     },
     {
+      "site": "backend/utils/batch_pipeline/allowance_legacy_release.py",
+      "expression": "f'{store.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Pipeline allowance parking (SCA-6157)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-01",
+      "unit": "held legacy row released (one-time)",
+      "reads_per_unit_budget": 64,
+      "reads_per_day_budget": 20000000,
+      "source": "SCA-6157 one-time release of pre-rollover rows re-parked after the 2026-12-01 rollover (~200k held rows; omi_batch_allowance_held_units ~196k). Discovery reads one projected row per held row scanned per owner (<=100/page on the existing allowance owner index); each candidate transaction rereads the row, owner hold, scheduler control, predecessor and privacy (same family as the SCA-2195 64/row reserve, which covers one retry and short redirects). <=250k rows scanned and <=200k candidates gives <=13M for one pass at 50 rows/s (~70 min). Two passes plus dry-run expected. Not a recurring scan; the tool is deleted after completion."
+    },
+    {
+      "site": "backend/utils/batch_pipeline/allowance_legacy_release.py",
+      "expression": "f'{store.namespace}_{OWNERS}'",
+      "collection_pattern": "batch_pipeline_*_allowance_holds",
+      "owner": "Pipeline allowance parking (SCA-6157)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-01",
+      "unit": "allowance owner listed",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 20000,
+      "source": "SCA-6157: owner pages of 20 by document id (projection active, held_count), a few thousand owners per pass, <=2 passes plus dry-run."
+    },
+    {
+      "site": "backend/scripts/batch_pipeline_allowance_legacy_release.py",
+      "expression": "f'{store.namespace}_migrations'",
+      "collection_pattern": "batch_pipeline_*_migrations",
+      "owner": "Pipeline allowance parking (SCA-6157)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-01",
+      "unit": "legacy release owner page",
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 2000,
+      "source": "SCA-6157: one checkpoint read at start and one CAS read per owner page in apply mode; a few hundred pages per pass. Dry run never reads it."
+    },
+    {
       "site": "backend/utils/batch_pipeline/parked_sweep.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -319,6 +377,18 @@
       "basis": "planning-bound",
       "source": "SCA-3880 DESIGN revision 2. Two indexed metadata pages of 100 rows each. Index-entry billing is separate.",
       "reviewed": "2026-11-23"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/live_ready.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline (SCA-6048)",
+      "unit": "five-minute elected live-ready sample",
+      "reads_per_unit_budget": 2500,
+      "reads_per_day_budget": 720000,
+      "basis": "planning-bound",
+      "source": "SCA-6048 ro-prod read: budget covers the due and measured count scans over about 488k ready / 600k clocked rows (about 1,100 index-read equivalents), a sparse untrusted-clock count bounded by the ready population (up to 489), and up to 500 candidate document reads within the six-hour window plus two-hour duration bound. One pass every five minutes (288/day); revisit if the stock, candidate volume, or cadence grows.",
+      "reviewed": "2026-12-01"
     },
     {
       "site": "backend/utils/batch_pipeline/parked_sweep.py",
@@ -379,6 +449,18 @@
       "basis": "planning-bound",
       "source": "#25918: request cap includes the minimum read for empty queries. Daily planning uses 240000 recordings/day from the native-close intake envelope times 10 billed document equivalents per recording for repeated list/detail views and retained holds. The view frequency is an assumption to verify with Firestore caller metrics, not a serving limit or measured traffic.",
       "reviewed": "2026-11-24"
+    },
+    {
+      "site": "backend/database/batch_pipeline_purge.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin (SCA-3508 staged-audio clearance)",
+      "unit": "eligible recording-policy audio receipt in one admitted erasure slot",
+      "reads_per_unit_budget": 10,
+      "reads_per_day_budget": 57600,
+      "basis": "planning-bound",
+      "source": "One job point read and at most one ready predecessor lookup per transaction attempt, with five attempts budgeted. At four shared sweep slots/minute and 1,440 minutes/day, the existing release envelope plans up to 57,600 incremental job reads/day. Queue/control reads use the existing purge allocation; no scheduler hot-path reads. This is a planning envelope for one admitted workload, excluding restart bursts and additional workloads. Verify attribution before expanding.",
+      "reviewed": "2026-12-01"
     },
     {
       "site": "backend/database/batch_pipeline_purge.py",
@@ -499,6 +581,18 @@
       "basis": "planning-bound",
       "source": "SCA-5263: operator-invoked only, never on a serving path. Pages the existing allowance_held + owner_key + capture_at + segment_id index (the hold controller's allowance_page query) 100 rows at a time for one owner, capped at 20,000 rows, and point-reads each row's duration: at most 40,000 reads per invocation (2 per row); a parked backlog is tens of units. At most four capped invocations a day (status, dry run, apply, check).",
       "reviewed": "2026-11-28"
+    },
+    {
+      "site": "backend/database/batch_pipeline_language_decisions.py",
+      "expression": "f'{namespace}_{TABLE}'",
+      "collection_pattern": "batch_pipeline_*_language_decisions",
+      "owner": "Goal: Margin (sync intake LID decision reuse)",
+      "unit": "one sync upload with a conversation id that reaches the intake language probe",
+      "reads_per_unit_budget": 9,
+      "reads_per_day_budget": 600000,
+      "basis": "planning-bound",
+      "source": "Code bound: utils/batch_pipeline/language_decision_reuse.py reads one document by id (no query, no retry) at most once per upload, only when BATCH_LANGUAGE_DECISION_REUSE_ENABLED is on, the upload has a conversation id and its input language would be probed. At most one write attempt per upload, only after a fresh probe returns a confident unsupported-language audio_lid answer and no reusable decision was read: one batch store transaction (Store.run, contention-retried like other batch writes) that first runs the standard batch write fence (FirestoreTransaction.check_privacy; on a live walk the account_deletions marker, users/{uid}, the owner privacy authority row, and the deleted_conversations tombstone plus conversation row per source conversation, so 5 reads for one conversation and 7 with a capture-source conversation; the owner-memo levers can serve fewer), then re-reads this document and creates or replaces it only when it is absent, expired or no longer reusable. Unit worst case: 1 point read + 8 transactional reads = 9 per writing upload, 1 per reusing upload. Account and conversation erasure also page this collection through the existing owner_documents owner_key query (100-row pages; at most one row per conversation the owner uploaded in the last 7 days), only when a deletion runs. Planning envelope: the 2026-11-30 probe volume of about 1,167 audio-hours/day at up to 30 s per probe is about 140,000 probes/day, an upper bound on probing uploads (200,000 point reads/day rounded); write transactions are at most one per conversation per 7-day window once recorded, planned at up to 50,000/day x 8 = 400,000 reads. Total 600,000. Not a measurement; rebudget from the omi_batch_pipeline_language_decision_reuse_total readback (recorded + adopted + fenced + write_error = write transactions).",
+      "reviewed": "2026-11-30"
     }
   ],
   "exempt": [
@@ -523,6 +617,21 @@
     {
       "collection": "parakeet_batch",
       "reason": "Not a Firestore collection. It is the STT adapter name in backend/testing/pipeline_lab/cassette/adapters.py (class attribute `name = 'parakeet_batch'`); the scanner resolves unrelated `.collection(name)` parameters in backend/database to it. The pipeline lab writes only to local emulators and adds no production collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/collect.py",
+      "expression": "f'{NAMESPACE}_jobs'",
+      "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/collect.py",
+      "expression": "f'{NAMESPACE}_results'",
+      "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/worker.py",
+      "expression": "f'{NAMESPACE}_jobs'",
+      "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
     }
   ]
 }

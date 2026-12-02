@@ -78,9 +78,20 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-9': 'd150f39c05377979d9f7f42055f44b7abc9f1b548c06f12229d2e9482d25d135',
         'notes-10': 'f30e589568d4f2050e800e032e2edff2d9c9117d48a2138db22bd48721d37450',
         # The async notes runner changes scheduling while keeping the same prompt inputs and output schema.
-        'notes-11': '43bdbc97e42c08cb75a8e472a8dd6e61cb47d244dd61d75fb820f385ade608ef',
+        # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
+        # SCA-5535 refreshes it again for an import-path move in utils/llm/output_language.py (the pin moved
+        # from config.episodes to config.output_language); prompt text and output are unchanged.
+        # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
+        # utils/llm/conversation_processing.py; prompt text and output are unchanged.
+        # SCA-5535 residue removal drops the unused episode_quality from utils/summary_quality.py; no notes
+        # code path called it, so prompt text and output are unchanged.
+        # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
+        # SCA-4388 also changes explicit-template empty handling in a hashed module.
+        'notes-11': '23551a2f2a3e03f5cb27bb7dd77abbde446b65b00923b0edd2b0c848389db45f',
     },
-    'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
+    # SCA-6066 changes model dispatch authorization. Admitted calls use the
+    # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
+    'l1': {'l1-1': 'a942e46fd3b975523d8401106347db495b7185d287fb8c3b203e698029283e0d'},
 }
 
 

@@ -60,12 +60,13 @@ on:
         default: false
         type: boolean
       mode:
-        description: 'Use worker-depth-only for a production batch worker depth CAS'
+        description: 'Production batch worker: publish an image without deploying, or run a depth CAS'
         type: choice
         default: standard
         options:
           - standard
           - worker-depth-only
+          - publish-only
       depth_operation:
         description: 'Worker depth mode only: server rehearsal (plan), or rehearse and roll (apply)'
         type: choice
@@ -94,8 +95,14 @@ on:
 # prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Per-surface prod locks (David, 2026-12-02, release delay audit): this workflow writes only its own GKE
+# release, so prod serializes on that release's lock (deploy-gke-<service>-prod), not prod-train. Queued in
+# prod-train, a batch run replaced a pending Listen deploy (run 46829709282, 2026-12-02T07:07Z). The ramp
+# controller still holds while any of these runs (backend/scripts/prod_train_lock.py reads every prod writer).
+# Publish-only builds and pushes an image and writes no prod surface, so it takes one group per source
+# commit and never displaces a pending batch deploy. break_glass_lock no longer changes the group.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'publish-only' && format('publish-batch-pipeline-worker-prod-{0}', github.event.inputs.branch) || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -159,11 +166,25 @@ jobs:
             }
             exit 0
           fi
-          [[ "${MODE:-standard}" == standard && "${DEPTH_OPERATION:-plan}" == plan \
+          [[ "${MODE:-standard}" =~ ^(standard|publish-only)$ && "${DEPTH_OPERATION:-plan}" == plan \
              && -z "$TARGET_DEPTH$EXPECTED_CURRENT_DEPTH$EXPECTED_WORKER_DIGEST$EXPECTED_WORKER_UID$EXPECTED_WORKER_RESOURCE_VERSION" ]] || {
             echo "Worker depth inputs require worker-depth-only mode" >&2
             exit 1
           }
+          if [[ "$MODE" == publish-only ]]; then
+            [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker \
+               && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true \
+               && "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "Publish-only requires the main workflow, prod batch-pipeline-worker, a full source SHA and the shared lock" >&2
+              exit 1
+            }
+            [[ "$PRESERVE_LIVE" != true && "$DRY_RUN" != true \
+               && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION" ]] || {
+              echo "Publish-only cannot be combined with image deploy inputs" >&2
+              exit 1
+            }
+            exit 0
+          fi
           if [[ "$PRESERVE_LIVE" == true ]]; then
             [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker && -n "$LIVE_BASELINE" ]] || {
               echo "preserve_live_worker requires prod, batch-pipeline-worker and an admitted inventory" >&2
@@ -206,6 +227,7 @@ jobs:
           DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
           DEPLOY_REF: ${{ github.event.inputs.branch }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           if [[ "$DEPLOY_ENVIRONMENT" == prod ]]; then
@@ -214,6 +236,10 @@ jobs:
             if [[ "$DEPLOY_REF" != main ]]; then
               [[ "$DEPLOY_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "Production source must be main or a full merged SHA" >&2; exit 1; }
               source_sha="$DEPLOY_REF"
+            fi
+            if [[ "$MODE" == publish-only && "$(git cat-file -t "$source_sha")" != commit ]]; then
+              echo "Publish-only source must name a commit object" >&2
+              exit 1
             fi
             git merge-base --is-ancestor "$source_sha" origin/main
             if [[ "$PRESERVE_LIVE" == true ]]; then
@@ -238,7 +264,7 @@ jobs:
             backend/database
 
       - name: Checkout immutable worker image-only control
-        if: inputs.preserve_live_worker == true
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -346,6 +372,7 @@ jobs:
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
+          MODE: ${{ inputs.mode }}
         run: |
           image="${IMAGE_REPOSITORY}:${{ steps.vars.outputs.short_sha }}"
           # B7: every image names its source commit and tree, so a digest can be promoted by tree equality.
@@ -363,11 +390,19 @@ jobs:
               exit 1
             fi
             echo "image_digest=$image_digest" >> "$GITHUB_OUTPUT"
+            if [[ "$MODE" == publish-only ]]; then
+              {
+                echo "### Worker image published"
+                echo "${IMAGE_REPOSITORY}@${image_digest}"
+                echo "Source: $(git rev-parse HEAD)"
+                echo "Tree: $(git rev-parse 'HEAD^{tree}')"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
       - name: Verify promoted worker digest
         id: promote
-        if: inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest != ''
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest != ''
         # Reachable in worker_dry_run mode, which holds prod-train: bound the registry read.
         timeout-minutes: 5
         env:
@@ -392,6 +427,7 @@ jobs:
           echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Get GKE credentials
+        if: inputs.mode != 'publish-only'
         uses: google-github-actions/get-gke-credentials@v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
@@ -428,7 +464,7 @@ jobs:
         run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
 
       - name: Deploy Diarizer to GKE cluster using Helm
-        if: inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
           TARGET_CHART: ${{ steps.target.outputs.chart }}
@@ -456,7 +492,7 @@ jobs:
       # Uses workflow-owned controls even when the runtime source predates this mode.
       # Default success() is intentional: never write after a failed source/index/image gate.
       - name: Dry-run worker image preserving live runtime
-        if: inputs.preserve_live_worker == true && inputs.worker_dry_run == true
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true
         env:
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
           ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
@@ -486,7 +522,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy worker image preserving live runtime
-        if: inputs.preserve_live_worker == true && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true
         env:
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
           ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
@@ -519,7 +555,7 @@ jobs:
       # 1500 s drain, so its wait covers drain plus GPU startup. A lost runner (run
       # 39456573983, 2026-10-20) still ends with no conclusion: re-run the job.
       - name: Verify rollout
-        if: inputs.mode != 'worker-depth-only' && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.worker_dry_run != true
         timeout-minutes: 45
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -582,13 +618,13 @@ jobs:
           timeout 120 python3 backend/scripts/deploy_status_report.py --env "$DEPLOY_ENV" --include-gke --gke-service "$SERVICE"
 
       - name: Verify preserved worker runtime and sibling bindings
-        if: inputs.preserve_live_worker == true && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true
         run: |
           python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
       - name: Generate deployment summary
-        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'worker-depth-only'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only'
         uses: BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
@@ -598,7 +634,7 @@ jobs:
           service: ${{ env.SERVICE }}
 
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'worker-depth-only'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only'
         uses: BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}

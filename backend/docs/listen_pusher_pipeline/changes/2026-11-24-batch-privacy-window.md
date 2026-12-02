@@ -35,8 +35,15 @@ artifact receipts in the affected scope. A completed account must still have its
 wipe marker and an absent user row. The runner waits for an outstanding upload
 reservation, deletes a pinned object generation, erases the Firestore receipt
 under its current revision, and durably redrives Postgres mirror reconciliation.
-Receipts issued after the event survive. Existing obligations continue when
-either authorization lever is off.
+For a recording-policy erasure, the same fence retires a queued or in-flight
+job that still names the exact staged audio before the storage delete. It
+unlinks ready work, revokes its lease and preserves the job's terminal privacy
+disposition across consent changes. It fences admission from the original
+reservation even if the job has yet to be created. Existing input repair
+cannot requeue terminal work.
+A replacement object or generation keeps its own disposition. Receipts issued
+after the event survive. Existing obligations continue when either
+authorization lever is off.
 
 Native recording and partial continuation uploads stamp recording provenance
 when they reserve an artifact before admission. Sync intake forwards the
@@ -61,11 +68,23 @@ These failures retry at five-minute intervals while execution is paused.
 Permanent receipt failures move to a dedicated retry row while the cursor
 continues to other artifacts. After five attempts by default
 (`BATCH_PRIVACY_LATE_SWEEP_PERMANENT_ATTEMPTS`, bounded to 1–20), the invalid
-intent or receipt retry stays in `batch_privacy_late_sweeps` with neither
-`due_at` nor `execute_at`. The Grafana rule
+intent or receipt retry stays in `batch_privacy_late_sweeps` with a
+`dead_lettered_at` timestamp and neither `due_at` nor `execute_at`. The Grafana rule
 `omi-batch-privacy-erasure-dead-letter` watches increases in
-`omi_batch_pipeline_privacy_post_window_dead_letters_total`. Pipeline owns
-recovery. Hold activation, check the counter by `error`, and match the error
+`omi_batch_pipeline_privacy_post_window_dead_letters_total`.
+`omi-batch-privacy-erasure-dead-stock` tracks retained dead letters from
+`omi_batch_pipeline_privacy_post_window_dead_letter_units`, using the newest
+paired observation younger than 15 minutes across publishers.
+`omi-batch-privacy-erasure-stock-stale` fires when the stock observation stays
+missing or at least 15 minutes old for five minutes. A single publisher admitted
+through a shared Redis cooldown counts the indexed timestamps at most every
+five minutes.
+
+Pipeline owns recovery. The collection has no separate resolution field or
+in-tree operator redrive command. A retained row with the dead-letter timestamp
+is unresolved. A verified retry that completes through the existing sweeper
+removes the row and lowers the next stock sample. Hold activation, check the
+aggregate counter by `error`, and match the error
 to the saved dead-letter row using authorized access. For
 `scope_history_unavailable`, recover the original Commit-time privacy proof
 before requeueing. For receipt failures, verify the original scope and storage
@@ -123,8 +142,9 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    clearance, clean shadow readback, and isolated qualification. Verify the
    production Firestore history window and SDK path, measure queued intents
    and their age, budget the second owner-wide discovery scan, and confirm
-   that the dead-letter alert has been provisioned and sees its source before
-   enabling execution.
+   that the dead-letter alerts have been provisioned and see their sources.
+   Before setting `bpp_late_erasure_execute` above `0`, require the
+   [paired zero-stock gate](#paired-zero-stock-gate).
 4. When execution is verified, set `bpp_tokenless_write_shadow=0` on the
    scoped integration canary and enable the approved
    `bpp_tokenless_write_cache` cohort with `bpp_tokenless_write_audit=100`.
@@ -180,3 +200,36 @@ app cohort in the SCA-3891 cut spec.
 Include reads under
 `job:batch_tokenless_write_audit_probe` and `job:batch_tokenless_write_audit_lease`
 in the net savings readback.
+
+### Paired zero-stock gate
+
+Release checks this gate during activation qualification and repeats it
+immediately before enabling erasure execution. In Grafana, verify
+`omi-batch-privacy-erasure-stock-stale` is enabled, healthy, and Normal.
+Run this instant query in Grafana Explore on `gmp-cloud-run`. Require a result
+of `1` as well as the Normal rule state. An empty result or query error keeps
+execution paused, including during the five-minute staleness alert hold.
+
+```promql
+(
+  count(
+    omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id="based-hardware"}
+    and (omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} > 0)
+    and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} < 900)
+  ) > bool 0
+)
+and
+(
+  (
+    max(
+      omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id="based-hardware"}
+      and topk by (project_id) (
+        1,
+        (omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} > 0)
+        and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} < 900)
+        and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id="based-hardware"}
+      )
+    ) or vector(0)
+  ) == 0
+)
+```

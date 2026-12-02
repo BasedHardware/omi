@@ -133,6 +133,39 @@ def test_retrieve_file_paths_v2_accepts_and_stages_within_tolerance_skew(tmp_pat
     assert _capture_time_counter('accepted_future_skew') == before + 1
 
 
+@pytest.mark.parametrize('failure', ['rejected_filename', 'partial_write'])
+def test_failed_staging_removes_only_this_requests_files(tmp_path, monkeypatch, failure):
+    monkeypatch.chdir(tmp_path)
+    first, second = _filename(-10), _filename(-20)
+    [other_path] = _retrieve_file_paths_v2([_Upload(first)], 'u1', 'other-job')
+    failed_directory = Path('syncing/u1/failed-job')
+    upload = _Upload(second)
+
+    if failure == 'partial_write':
+
+        class PartialRead(BytesIO):
+            def read(self, size=-1):
+                if self.tell():
+                    raise OSError('synthetic read failure')
+                return super().read(1)
+
+        upload.file = PartialRead(b'xx')
+        expected_status = 500
+        expected_detail = 'Unable to stage sync file'
+    else:
+        upload.filename = 'invalid.mp3'
+        expected_status = 400
+        expected_detail = {'code': 'invalid_file', 'message': 'Invalid sync file format'}
+
+    with pytest.raises(HTTPException) as exc_info:
+        _retrieve_file_paths_v2([_Upload(first), upload], 'u1', 'failed-job')
+
+    assert exc_info.value.status_code == expected_status
+    assert exc_info.value.detail == expected_detail
+    assert not failed_directory.exists()
+    assert Path(other_path).read_bytes() == b'\x00' * 32
+
+
 @pytest.mark.parametrize(
     'filename,expected_outcome',
     [
@@ -275,6 +308,25 @@ def _assert_queued_response(response):
         'poll_after_ms': 3000,
         'lane': 'fresh',
     }
+
+
+def test_v2_successful_staging_keeps_local_audio_for_inline_job(client, monkeypatch):
+    _capture_allowance_dispatch(monkeypatch, 'inline')
+    monkeypatch.setattr(router, '_cleanup_files', pipeline._cleanup_files)
+
+    async def read_staged_input(_job_id, _uid, paths, *_args, **_kwargs):
+        return [Path(path).read_bytes() for path in paths]
+
+    monkeypatch.setattr(router, 'run_full_pipeline_background_async', read_staged_input)
+    response = _post_sync(client, _filename(0))
+
+    _assert_queued_response(response)
+    (pending_job,), _ = router.start_background_task.call_args
+
+    async def finish_job():
+        return await pending_job
+
+    assert client.portal.call(finish_job) == [b'\x00' * 32]
 
 
 @pytest.mark.parametrize('single_resolve_percentage', [None, 100, 0], ids=['default', 'explicit-on', 'rollback'])
@@ -643,6 +695,33 @@ async def test_coverage_derivatives_keep_original_early_clock_through_vad(monkey
     assert stamp - offsets[path] == 1800000000.0 - duration
 
 
+def test_fresh_upload_preserves_checkpoint_target_and_id(client, monkeypatch):
+    from uuid import uuid4
+    from unittest.mock import AsyncMock
+    from utils.conversations import end_checkpoint
+
+    end_id = str(uuid4())
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+    monkeypatch.setattr(end_checkpoint, 'bind_batch_owner', AsyncMock(return_value='ending'))
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    admitted = {}
+
+    async def accept(**kwargs):
+        admitted.update(kwargs)
+        kwargs['evidence'].batch_accepted = True
+        return JSONResponse(status_code=202, content={'job_id': 'batch'})
+
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    response = client.post(
+        '/v2/sync-local-files',
+        params={'end_id': end_id},
+        files=[('files', (_filename(-600), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202, response.text
+    assert (admitted['lane'], admitted['conversation_id']) == ('fresh', 'ending')
+    assert admitted['intake_context']['end_id'] == end_id
+
+
 def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, monkeypatch):
     captured = {}
 
@@ -663,6 +742,47 @@ def test_early_clock_does_not_forward_untrusted_client_session_bounds(client, mo
     assert response.status_code == 202, response.text
     assert captured['intake_context']['audio_start_seconds'] is None
     assert captured['intake_context']['audio_end_seconds'] is None
+
+
+@pytest.mark.parametrize(
+    'provenance,eligible',
+    [
+        ('device_bound', True),
+        ('unmatched', False),
+        ('legacy', False),
+        ('estimated', False),
+        ('recovered', False),
+        ('historical', False),
+    ],
+)
+def test_batch_tail_clock_requires_device_proof_and_original_fresh_lane(client, monkeypatch, provenance, eligible):
+    name = _filename(-86400 if provenance == 'historical' else -1800)
+    if provenance == 'estimated':
+        stem, stamp = name.rsplit('_', maxsplit=1)
+        name = f'{stem}_clkeabc123_{stamp}'
+    audio = b'\x01\0\0\0\x42'
+    claims = [{'name': name, 'sha256': hashlib.sha256(audio).hexdigest()}]
+    captured = {}
+
+    async def accept(**kwargs):
+        captured.update(kwargs)
+        return JSONResponse(status_code=202, content={'job_id': 'tail', 'status': 'queued'})
+
+    async def record_route(**_kwargs):
+        return router.RecordUploadRoute.BATCH
+
+    monkeypatch.setattr(router, 'verify_capture_manifest', lambda *_: None if provenance == 'legacy' else claims)
+    # The manifest verifies in 'unmatched', but the capture does not match the server conversation.
+    monkeypatch.setattr(router, '_capture_matches_server_conversation', lambda *_a, **_k: provenance != 'unmatched')
+    monkeypatch.setattr(router, 'registered_record_response', record_route)
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    headers = {'X-App-Platform': 'ios', 'X-Device-Id-Hash': '1234abcd'}
+    if provenance == 'recovered':
+        headers['X-Omi-Upload-Recovered'] = '1'
+
+    response = client.post('/v2/sync-local-files', files=[('files', (name, audio))], headers=headers)
+    assert response.status_code == 202, response.text
+    assert (captured['tail_capture_received_at'] is not None) is eligible
 
 
 @pytest.mark.parametrize('delta', [None, -10, 170], ids=['early', 'normal', 'future-skew'])

@@ -53,7 +53,7 @@ async def test_generic_failed_shadow_keeps_measured_error_without_new_paid_call(
     recovery.assert_not_called()
 
 
-@pytest.mark.parametrize('restriction', ['zero_slots', 'fresh_reserved', 'stale', 'shared_live', 'oversized'])
+@pytest.mark.parametrize('restriction', ['zero_slots', 'fresh_reserved', 'stale', 'oversized'])
 async def test_shadow_obeys_the_same_capacity_snapshot_as_normal_pull(repository, restriction):
     runner = ShadowRunner(repository, Mock())
     runner.worker_id = 'worker-capacity'
@@ -67,7 +67,6 @@ async def test_shadow_obeys_the_same_capacity_snapshot_as_normal_pull(repository
             'zero_slots': {'available_slots': 0},
             'fresh_reserved': {'reserved_fresh_slots': 1},
             'stale': {'observed_at': time.time() - 30},
-            'shared_live': {'shared_with_live': True, 'gpu_id': 'synthetic-gpu', 'memory_headroom_bytes': 8 * 1024**3},
             'oversized': {'max_item_seconds': 120},
         }[restriction]
     )
@@ -487,6 +486,102 @@ async def test_real_decode_encrypted_staging_preserves_legacy_files(repository, 
         assert path[0].startswith('batch_pipeline_dev_shadow_') or (
             path[0] == 'batch_pipeline_dev_artifacts' and record['shadow'] and record['cleanup_after']
         )
+
+
+@pytest.mark.parametrize(
+    'on, user_language, conversation_language, expected',
+    [
+        (False, 'ja', None, 'multi'),  # main: every declaration of a multilingual-profile user is dropped
+        (True, 'ja', None, 'ja'),  # experiment on: a declared language Parakeet cannot serve is kept
+        (True, 'en', 'ja', 'ja'),  # the conversation outranks the user
+        (True, 'ja', 'en', 'multi'),  # a supported pin is still not evidence
+        (False, 'ja', 'en', 'multi'),
+        (True, 'ja', 'multi', 'ja'),  # a conversation that declares nothing does not hide the user's declaration
+        (False, 'ja', 'multi', 'multi'),
+    ],
+)
+@pytest.mark.parametrize('inherit', [True, False])
+async def test_shadow_staging_keeps_an_unsupported_declaration_in_step_with_serving_intake(
+    repository, monkeypatch, tmp_path, on, user_language, conversation_language, expected, inherit
+):
+    """Experiment declared_unsupported_language_route: shadow intake records the declaration serving intake uses."""
+    from config import reliability_experiments
+    from utils.batch_pipeline.audio import read_context
+    from utils.stt import batch_language
+    from utils import stt_cap_dispatch
+    from utils import funded_processing
+    from config import stt_cap_dispatch as cap_config
+
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    monkeypatch.delenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', raising=False)
+    monkeypatch.delenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', raising=False)
+    reads = []
+    monkeypatch.setattr(reliability_experiments, '_resolver', lambda key, uid: reads.append((key, uid)) or on)
+    monkeypatch.setattr(reliability_experiments, '_warmer', AsyncMock())
+    # The kept declaration is recorded with language inheritance on or off (the kill switch's per-unit input).
+    monkeypatch.setattr(shadow_intake, 'language_inheritance_enabled', lambda: inherit)
+    original = Path(pcm(tmp_path, 1750000100, samples=16000))
+    directory, copies = shadow_intake.copy_paths([str(original)])
+    conversation_id = 'synthetic-conversation' if conversation_language else None
+
+    def privacy(*args, **kwargs):
+        if kwargs.get('snapshots') is not None:
+            kwargs['snapshots'].update(
+                user={
+                    'language': user_language,
+                    'transcription_preferences': {'single_language_mode': False},
+                    'live_stt_language_sessions': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
+                },
+                conversations={conversation_id: {'language': conversation_language}} if conversation_id else {},
+            )
+        return 0
+
+    actual_resolver = batch_language.resolve_language
+    inputs = []
+
+    def resolve(language, audio, *, before_probe, before_self_probe, **kwargs):
+        inputs.append(language)
+        if language != 'multi':
+            # A declaration: the real resolver answers it without either probe.
+            return actual_resolver(
+                language, audio, before_probe=before_probe, before_self_probe=before_self_probe, **kwargs
+            )
+        assert before_self_probe() and before_probe()
+        return batch_language.LanguageDecision('ja', 0.99, 'audio_lid', 6.0)
+
+    monkeypatch.setattr(batch_language, 'resolve_language', resolve)
+    monkeypatch.setattr(cap_config, 'execution_admission_enabled', lambda *args: False)
+    monkeypatch.setattr(stt_cap_dispatch, 'sync_allowed', lambda *args, **kwargs: True)
+    monkeypatch.setattr(funded_processing, 'consent_allows', lambda *args: True)
+    monkeypatch.setattr(retention, 'assert_batch_write_allowed', privacy)
+    artifacts = create_artifact_store(repository.store, ObjectClient(), 'synthetic-bucket', b's' * 32)
+    monkeypatch.setattr(shadow_intake, 'artifacts_for', lambda _: artifacts)
+    repository.offer('worker-stage')
+    reservation = repository.reserve('synthetic-owner', 'upload:0', 'fresh')
+    await shadow_intake.stage_upload(
+        repository,
+        reservation,
+        'synthetic-owner',
+        'upload',
+        copies,
+        directory,
+        'fresh',
+        conversation_id,
+        'omi',
+        'synthetic-device',
+    )
+    staged = row(repository, reservation[0])
+    assert staged['state'] == 'ready'
+    # The language the shadow row and its projection context record is the declaration serving intake routes by.
+    assert staged['language'] == staged['projection_context']['language'] == expected
+    # Shadow has no vendor route: a unit whose declaration is not Parakeet's is classified on its audio, as it
+    # was before the profile rule, and frozen as what the probe heard.
+    context = read_context(artifacts.fetch_audio(repository.take('worker-stage')))
+    assert inputs == ['multi']
+    assert context['stt_language'] == 'ja' and context['stt_language_evidence'] == 'audio_lid'
+    # The rule is read only for an upload whose declaration is unsupported.
+    candidate = (user_language if conversation_language in (None, 'multi') else conversation_language) == 'ja'
+    assert reads == ([('declared_unsupported_language_route', 'synthetic-owner')] if candidate else [])
 
 
 async def test_v1_shaped_offer_computes_identity_before_legacy_decode(repository, monkeypatch, tmp_path):

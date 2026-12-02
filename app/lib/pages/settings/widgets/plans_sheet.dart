@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
 import 'package:omi/models/subscription.dart';
@@ -489,6 +490,7 @@ class _PlansSheetState extends State<PlansSheet> {
   }) async {
     final provider = context.read<UsageProvider>();
     final l10n = context.l10n;
+    final plansRoute = ModalRoute.of(context);
 
     // Confirm the exact offer rendered by this sheet. The subscription usage
     // response is a separate catalog and older servers may still put USD IDs
@@ -536,6 +538,8 @@ class _PlansSheetState extends State<PlansSheet> {
 
     setState(() => _isUpgrading = true);
     final promoCode = _promoCodeController.text.trim();
+    // A new checkout that was left or that failed. From a source that makes one offer it closes the sheet.
+    var checkoutEnded = false;
     try {
       Map<String, dynamic>? result;
 
@@ -583,9 +587,11 @@ class _PlansSheetState extends State<PlansSheet> {
         final sessionData = await provider.createUserCheckoutSession(
           priceId: priceId,
           promotionCode: promoCode.isNotEmpty ? promoCode : null,
+          currency: selectedOffer?['currency'] as String?,
         );
         if (!mounted) return;
         if (sessionData != null && sessionData['error'] == true) {
+          checkoutEnded = true;
           // Checkout's 409 is an existing subscription, not a pending cancellation.
           _surfacePurchaseError(
             paymentRefusalMessage(sessionData) ??
@@ -632,20 +638,41 @@ class _PlansSheetState extends State<PlansSheet> {
                 billingInterval: billingInterval,
               );
             } else {
+              checkoutEnded = true;
               PlatformManager.instance.analytics.upgradeCancelled();
             }
           } else {
+            checkoutEnded = true;
             if (mounted) _surfacePurchaseError(l10n.couldNotProcessSubscription);
           }
         } else {
+          checkoutEnded = true;
           if (mounted) _surfacePurchaseError(l10n.couldNotLaunchUpgradePage);
         }
       }
     } catch (e) {
+      checkoutEnded = !currentSub.plan.isPaid;
       if (mounted) _surfacePurchaseError(l10n.anErrorOccurredTryAgain);
     } finally {
-      _loadAvailablePlans();
+      // The answer can arrive after the reader closed the plans.
+      if (mounted) _loadAvailablePlans();
       if (releaseUpgradingLock && mounted) setState(() => _isUpgrading = false);
+    }
+    if (checkoutEnded && PaywallCheckout.singleOfferSources.contains(widget.analyticsSource)) {
+      _closeOffer(plansRoute);
+    }
+  }
+
+  /// Closes the route these plans were opened on, and only that one. A page the reader opened over
+  /// the plans while the checkout was starting (the code entry) stays where it is, and plans the
+  /// reader already closed are left alone.
+  void _closeOffer(ModalRoute<dynamic>? route) {
+    final navigator = route?.navigator;
+    if (route == null || navigator == null || !route.isActive || route.isFirst) return;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
     }
   }
 
@@ -873,6 +900,14 @@ class _PlansSheetState extends State<PlansSheet> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (Navigator.of(context).canPop()) Navigator.of(context).pop();
           });
+          return const SizedBox.shrink();
+        }
+        // Home's free-minutes row is never shown on a build that sells through Google Play, but the
+        // phone can hold an older answer when its Upgrade is tapped. Once the read behind these plans
+        // says Google Play, they close: Play's Subscribe is never offered from that row.
+        if (provider.buysThroughPlay && PaywallCheckout.singleOfferSources.contains(widget.analyticsSource)) {
+          final route = ModalRoute.of(context);
+          WidgetsBinding.instance.addPostFrameCallback((_) => _closeOffer(route));
           return const SizedBox.shrink();
         }
         if (provider.billingProviderUnknown) return const PlayPlansLoading();

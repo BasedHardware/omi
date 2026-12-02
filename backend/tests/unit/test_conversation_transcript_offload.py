@@ -24,16 +24,13 @@ from database import (
     owner_confirmation,
     review_overlay_merge,
     review_store,
-    episodes,
     speaker_resolution_updates,
     review_transcript_changes,
     speaker_learning_jobs,
 )
 from database import smart_merge, recurring_voice_privacy, review_changes, conversation_terminal_title
 from database import recording_sessions, conversation_finalization_jobs as jobs, users, speaker_auto_enroll as auto
-from database import episode_attach_memo as memo, episode_timeline as timeline, episode_recorded_components
 from utils.speakers import auto_enroll as policy
-from utils.conversations.episode_attach_key import content_key
 from utils.sync.assignment import assign_in_transaction
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from models.review import ReviewChange, ChangeRef
@@ -306,18 +303,6 @@ def test_review_merge_cold_pointer_mapping(lake_world, monkeypatch, state):
         review_overlay_merge.transfer(UID, [], CID, firestore_client=lake_world.store)
     if state == 'present':
         assert lake_world.calls['get'] == 1
-
-
-@pytest.mark.parametrize('failure', [lake.LakeObjectAbsent, space_keys.SpaceKeyDestroyed])
-def test_episode_retained_bounds_skips_deleted_blob(lake_world, monkeypatch, failure):
-    pointer_doc(lake_world)
-    monkeypatch.setattr(lake, 'get_space_object', Mock(side_effect=failure('synthetic')))
-    raw = {'conversation_ids': [CID], 'started_at': NOW}
-    merged = deepcopy(raw)
-    pointer.run_preloaded_transactional(
-        lake_world.store, lambda txn: episodes.retained_bounds(txn, lake_world.store, UID, raw, merged)
-    )
-    assert merged['discarded_conversation_ids'] == [CID]
 
 
 @pytest.mark.parametrize('failure', [lake.LakeObjectAbsent, space_keys.SpaceKeyDestroyed])
@@ -676,12 +661,21 @@ def test_nontransactional_update_offloads_without_id_in_patch(lake_world, monkey
     }
     monkeypatch.setattr(db, 'db', lake_world.store)
     monkeypatch.setattr(db, '_sync_conversation_search_index', lambda *args: None)
+    original_get = StrictFirestoreDocument.get
 
-    def update(ref, payload):
+    def get(ref, *args, **kwargs):
+        snapshot = original_get(ref, *args, **kwargs)
+        snapshot.update_time = NOW
+        return snapshot
+
+    def update(ref, payload, *, option):
+        assert option == NOW
         assert isinstance(payload['transcript_segments'], dict)
         assert lake_world.calls['put'] == 1  # upload completed before the doc write
         lake_world.store.rows[ref.path].update(deepcopy(payload))
 
+    monkeypatch.setattr(lake_world.store, 'write_option', lambda *, last_update_time: last_update_time, raising=False)
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
     monkeypatch.setattr(StrictFirestoreDocument, 'update', update, raising=False)
     assert db.update_conversation.__wrapped__(UID, CID, {'transcript_segments': speech()})
     assert (
@@ -1078,57 +1072,6 @@ def test_finalization_admission_preloads_before_outbox_writes(lake_world, monkey
         assert result['created'] is (state == 'present')
         if state == 'present':
             assert lake_world.calls['get'] == 1
-
-
-@pytest.mark.parametrize('site', ['memo_check', 'memo_finish', 'timeline'])
-@pytest.mark.parametrize('state', ['present', 'absent', 'shredded', 'outage'])
-def test_episode_memo_owners_preload(lake_world, monkeypatch, site, state):
-    doc = pointer_doc(lake_world)
-    doc.update(source='omi', started_at=NOW, finished_at=NOW + timedelta(seconds=12), episode_id='episode')
-    lake_world.store.rows[PATH] = doc
-    row = {**doc, 'transcript_segments': speech()}
-    key = content_key(row)
-    assert key
-    link_path = ('users', UID, 'episode_links', CID)
-    lake_world.store.rows[link_path] = dict(
-        episode_id='episode',
-        attach_owner_id='episode',
-        attach_revision=key,
-        attach_completed=key if site == 'memo_check' else None,
-    )
-    monkeypatch.setattr(memo, 'content_gate_enabled', lambda: True)
-    monkeypatch.setattr(timeline, 'content_gate_enabled', lambda: True)
-    monkeypatch.setattr(episode_recorded_components, 'attach', lambda *a, **kw: {'id': 'episode'})
-    _pointer_failure(monkeypatch, state)
-    if site == 'memo_check':
-        operation = lambda: memo.matches(UID, CID, row, firestore_client=lake_world.store)
-    elif site == 'memo_finish':
-        operation = lambda: memo.complete(UID, CID, row, {'id': 'episode'}, firestore_client=lake_world.store)
-    else:
-        operation = lambda: timeline.attach_recorded(
-            UID,
-            CID,
-            'omi',
-            NOW,
-            NOW + timedelta(seconds=12),
-            choose=lambda *a: None,
-            new_episode={},
-            attach_row=row,
-            firestore_client=lake_world.store,
-        )
-    if state == 'outage':
-        with pytest.raises(pointer.TranscriptPointerFetchError):
-            operation()
-    else:
-        result = operation()
-        if site == 'memo_check':
-            assert result is (state == 'present')
-        else:
-            assert (lake_world.store.rows[link_path].get('attach_completed') == key) is (
-                state == 'present' and site == 'memo_finish'
-            )
-    if state == 'present':
-        assert lake_world.calls['get'] == 1
 
 
 @pytest.mark.parametrize('site', ['profile', 'auto_enroll'])

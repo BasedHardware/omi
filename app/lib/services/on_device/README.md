@@ -1,7 +1,22 @@
 # Mobile on-device overflow
 
 Everything, including the enhanced iOS freemium provider, is behind the default-off
-`mobile-on-device-overflow` gate. A debug build can override it with
+`mobile-on-device-overflow` gate, except the phone-first path below.
+
+**Phone-first free tier (SCA-6157 C).** A free user's upload over this month's cloud minutes is
+answered `kept_on_device` when the app sent `X-Omi-Phone-First: 1`. The app sends it only while
+the runner is on (`mobile-on-device-runner-disabled` unset), `mobile-phone-first-disabled` is unset,
+and this phone can run an engine (`OnDeviceTranscriptionController.phoneFirstCapable`), as evaluated
+in this process: until the controller has read both kill gates since launch, uploads and the
+subscription read go without the header and nothing is skipped (`PhoneFirst.update`). Kept WALs
+(`keptForAllowance`) run on this runner with no overflow opt-in and the same default schedule
+(while charging); a missing model starts its Wi-Fi-only setup. `mobile-on-device-overflow` is not
+read on this path and still holds the at-cap storefront. When a subscription read from the last
+15 minutes (same UTC month) says the free account has 0 cloud seconds left, the app keeps new audio
+on the phone without uploading it (`PhoneFirst.knownOutOfMinutes`); with no fresh read it uploads
+and the server decides. Plan & Usage and On the Way show the kept
+hours with Process on Phone Now, Use This Month's Minutes and Upgrade
+(`pages/held_audio/held_audio_cards.dart`). A debug build can override it with
 `--dart-define=OMI_ON_DEVICE_OVERFLOW=true`. No remote flag is changed by the app.
 
 The existing WAL / native batch writer owns audio. `on_device_only` excludes a WAL
@@ -18,8 +33,19 @@ Parakeet TDT v2 uses FluidAudio revision
 `19600a485baa4998812e4654b70d2bab8f2c9949` on iOS 17+. The app remains iOS 15:
 a separate iOS-17 framework is embedded and dynamically loaded after an
 availability check. Older/unsupported locales retain lower-quality SFSpeech.
-Android uses the existing whisper.cpp tiny download (74 MiB). Parakeet is
-approximately 443 MiB; there is no Omi package download for Apple speech.
+Android runs sherpa-onnx (arm64 only) with one model chosen by transcription
+language (`asr_model_catalog.dart`): Parakeet TDT 0.6B v3 int8 for its 25
+European languages (640 MiB), SenseVoice-small int8 for zh/yue/ja/ko (226 MiB),
+otherwise Whisper small int8 (358 MiB). Phones reporting under 4.5 GiB of memory
+(below the 6 GB class) get Whisper base int8 (153 MiB) instead of Parakeet or
+Whisper small. The reader can pick a model instead of Auto. Only the chosen
+model is downloaded (`sherpa_on_device_model.dart`): Wi-Fi and charging by
+default (leaving Wi-Fi or unplugging pauses it, keeping partial files), per-file
+HTTP range resume, SHA-256 check, retry; changing the choice deletes the other
+model. When the language moves to a model that is not installed, its audio stays
+pending and the status offers that download. The live on-device STT setting (Settings ›
+Transcription) still uses whisper.cpp. iOS Parakeet v2 is approximately 443 MiB;
+there is no Omi package download for Apple speech.
 Wi-Fi-only setup checks connectivity and cancels native setup if Wi-Fi leaves.
 Apple ultimately manages its asset lifetime; there is no remove-model button
 for OS-managed engines.

@@ -30534,7 +30534,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(min(up{job=\"diarizer-batch-metrics\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=\"diarizer-batch-metrics\"}[15m])) < bool 1)",
+          "expr": "(min(up{job=~\"(dev-omi-|prod-omi-)?diarizer-batch(-.*)?\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?diarizer-batch(-.*)?\"}[15m])) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30595,7 +30595,7 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
       "summary": "diarizer-batch-metrics scrape targets are down or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=\"diarizer-batch-metrics\"} < 1 or min scrape_samples_scraped{job=\"diarizer-batch-metrics\"} over 15m < 1, sustained 30m",
+      "threshold": "min up{job=~\"(dev-omi-|prod-omi-)?diarizer-batch(-.*)?\"} < 1 or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?diarizer-batch(-.*)?\"} over 15m < 1, sustained 30m",
       "user_impact": "diarizer-batch-metrics HPA external-metric feeds and batch alerts may go blind; this is not confirmed user impact.",
       "scope": "Opt-in prod-omi-diarizer-batch release in prod-omi-backend; absence is legitimate and only existing targets are checked.",
       "verification": "helm ls -n prod-omi-backend to confirm prod-omi-diarizer-batch is installed; then inspect its pods, readiness, target up and scrape sample counts.",
@@ -30647,7 +30647,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(min(up{job=\"batch-pipeline-worker-metrics\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=\"batch-pipeline-worker-metrics\"}[15m])) < bool 1)",
+          "expr": "(min(up{job=~\"(dev-omi-|prod-omi-)?batch-pipeline-worker(-.*)?\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?batch-pipeline-worker(-.*)?\"}[15m])) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30708,7 +30708,7 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
       "summary": "batch-pipeline-worker-metrics scrape targets are down or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=\"batch-pipeline-worker-metrics\"} < 1 or min scrape_samples_scraped{job=\"batch-pipeline-worker-metrics\"} over 15m < 1, sustained 30m",
+      "threshold": "min up{job=~\"(dev-omi-|prod-omi-)?batch-pipeline-worker(-.*)?\"} < 1 or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?batch-pipeline-worker(-.*)?\"} over 15m < 1, sustained 30m",
       "user_impact": "batch-pipeline-worker-metrics HPA external-metric feeds and batch alerts may go blind; this is not confirmed user impact.",
       "scope": "Opt-in prod-omi-batch-pipeline-worker release in prod-omi-backend; absence is legitimate and only existing targets are checked.",
       "verification": "helm ls -n prod-omi-backend to confirm prod-omi-batch-pipeline-worker is installed; then inspect its pods, readiness, target up and scrape sample counts.",
@@ -30760,7 +30760,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(min(up{job=\"record-seal-worker-metrics\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=\"record-seal-worker-metrics\"}[15m])) < bool 1)",
+          "expr": "(min(up{job=~\"(dev-omi-|prod-omi-)?record-seal-worker(-metrics)?\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?record-seal-worker(-metrics)?\"}[15m])) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30821,7 +30821,7 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
       "summary": "record-seal-worker-metrics scrape targets are down or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=\"record-seal-worker-metrics\"} < 1 or min scrape_samples_scraped{job=\"record-seal-worker-metrics\"} over 15m < 1, sustained 30m",
+      "threshold": "min up{job=~\"(dev-omi-|prod-omi-)?record-seal-worker(-metrics)?\"} < 1 or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?record-seal-worker(-metrics)?\"} over 15m < 1, sustained 30m",
       "user_impact": "record-seal-worker-metrics HPA external-metric feeds and batch alerts may go blind; this is not confirmed user impact.",
       "scope": "Opt-in prod-omi-record-seal-worker release in prod-omi-backend; absence is legitimate and only existing targets are checked.",
       "verification": "helm ls -n prod-omi-backend to confirm prod-omi-record-seal-worker is installed; then inspect its pods, readiness, target up and scrape sample counts.",
@@ -30873,7 +30873,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(absent(up{job=\"backend-listen-metrics\"}) or (min(up{job=\"backend-listen-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=\"backend-listen-metrics\"}[15m])) or vector(0)) < bool 1)",
+          "expr": "max(absent(up{job=~\"(dev-omi-|prod-omi-)?backend-listen(-.*)?\"}) or (min(up{job=~\"(dev-omi-|prod-omi-)?backend-listen(-.*)?\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?backend-listen(-.*)?\"}[15m])) or vector(0)) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -30934,7 +30934,7 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
       "summary": "backend-listen-metrics scrape targets are down, absent or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=\"backend-listen-metrics\"} < 1 or job absent or min scrape_samples_scraped{job=\"backend-listen-metrics\"} over 15m < 1, sustained 30m",
+      "threshold": "min up{job=~\"(dev-omi-|prod-omi-)?backend-listen(-.*)?\"} < 1 or job absent or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?backend-listen(-.*)?\"} over 15m < 1, sustained 30m",
       "user_impact": "Journey and live-STT alerts and the backend-listen HPA feed may go blind; this is not confirmed user impact.",
       "scope": "HPA-scaled backend-listen pods in prod-omi-backend.",
       "verification": "kubectl -n prod-omi-backend get pods -l app.kubernetes.io/name=backend-listen; compare readiness, target up and scrape sample counts.",
@@ -30986,7 +30986,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(absent(up{job=\"pusher-metrics\"}) or (min(up{job=\"pusher-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=\"pusher-metrics\"}[15m])) or vector(0)) < bool 1)",
+          "expr": "max(absent(up{job=~\"(dev-omi-|prod-omi-)?pusher(-.*)?\"}) or (min(up{job=~\"(dev-omi-|prod-omi-)?pusher(-.*)?\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?pusher(-.*)?\"}[15m])) or vector(0)) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -31047,7 +31047,7 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
       "summary": "pusher-metrics scrape targets are down, absent or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=\"pusher-metrics\"} < 1 or job absent or min scrape_samples_scraped{job=\"pusher-metrics\"} over 15m < 1, sustained 30m",
+      "threshold": "min up{job=~\"(dev-omi-|prod-omi-)?pusher(-.*)?\"} < 1 or job absent or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?pusher(-.*)?\"} over 15m < 1, sustained 30m",
       "user_impact": "Pusher executor, saturation and queue alerts may go blind; this is not confirmed user impact.",
       "scope": "Pusher pods in prod-omi-backend.",
       "verification": "kubectl -n prod-omi-backend get pods -l app.kubernetes.io/name=pusher; compare readiness, target up and scrape sample counts.",
@@ -31099,7 +31099,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(absent(up{job=\"llm-gateway-metrics\"}) or (min(up{job=\"llm-gateway-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=\"llm-gateway-metrics\"}[15m])) or vector(0)) < bool 1)",
+          "expr": "max(absent(up{job=~\"(dev-omi-|prod-omi-)?llm-gateway(-.*)?\"}) or (min(up{job=~\"(dev-omi-|prod-omi-)?llm-gateway(-.*)?\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?llm-gateway(-.*)?\"}[15m])) or vector(0)) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -31160,7 +31160,7 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
       "summary": "llm-gateway-metrics scrape targets are down, absent or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=\"llm-gateway-metrics\"} < 1 or job absent or min scrape_samples_scraped{job=\"llm-gateway-metrics\"} over 15m < 1, sustained 30m",
+      "threshold": "min up{job=~\"(dev-omi-|prod-omi-)?llm-gateway(-.*)?\"} < 1 or job absent or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-)?llm-gateway(-.*)?\"} over 15m < 1, sustained 30m",
       "user_impact": "Gateway lane and invalid-request alerts may go blind; this is not confirmed user impact.",
       "scope": "LLM gateway pods in prod-omi-backend.",
       "verification": "Inspect gateway pods and metrics endpoints in prod-omi-backend; compare readiness, target up and scrape sample counts.",
@@ -31438,7 +31438,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(absent(up{job=\"cloud-run-application-metrics\"}) or (min(up{job=\"cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=\"cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
+          "expr": "max(absent(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) or (min(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -31499,7 +31499,7 @@
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "6",
       "summary": "cloud-run-application-metrics scrape targets are down, absent or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
-      "threshold": "min up{job=\"cloud-run-application-metrics\"} < 1 or job absent or min scrape_samples_scraped{job=\"cloud-run-application-metrics\"} over 15m < 1, sustained 30m",
+      "threshold": "min up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"} < 1 or job absent or min scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"} over 15m < 1, sustained 30m",
       "user_impact": "Cloud Run omi_* journey, batch and owner-recognition alerts may go blind; this is not confirmed user impact.",
       "scope": "prod-omi-cloud-run-metrics-exporter and prod-omi-cloud-run-sync-metrics-exporter in prod-omi-monitoring; only total release loss is detected.",
       "verification": "Inspect both exporter releases and logs in prod-omi-monitoring. Empty scrapes with up=1 can indicate Cloud Monitoring filter rejection; check collection errors and scrape sample counts.",
@@ -32651,7 +32651,7 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
       "summary": "A held input in batch staging is older than 51 days; deletion remains at day 60.",
       "user_impact": "The only server input may expire before transcription or assignment recovers.",
-      "scope": "GPU-quarantined and assignment-held jobs whose audio_uri is in gs://based-hardware-batch-pipeline-staging. All epochs; audio_staged_at tracks the current replacement object, else enqueued_at proxies creation at admission. No GCS metadata read.",
+      "scope": "GPU-quarantined, assignment-held, allowance-held, and exhausted-allowance retry jobs whose audio_uri is in gs://based-hardware-batch-pipeline-staging. All epochs; audio_staged_at tracks the current replacement object, else enqueued_at proxies creation at admission. No GCS metadata read.",
       "verification": "Require a fresh timeliness sample. Compare job audio_staged_at when present, else enqueued_at; quarantine/commit/deadline timestamps do not reset object age. Missing or stale data is unknown; use the existing sampler-stale alert.",
       "safe_next_action": "Run the manual digest-approved held-input redrive dry-run, review aggregate results, and obtain scoped apply authorization. No lifecycle changes or automatic repair.",
       "runbook": "backend/docs/runbooks/held-staging-inputs.md",
@@ -34243,7 +34243,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*\"}[1h])) / clamp_min((sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600), 1)",
+          "expr": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h])) / clamp_min((sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600), 1)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -34346,7 +34346,7 @@
       "severity": "ticket",
       "user_impact": "Cost regression only; no direct user outage. Ticket, not a page.",
       "scope": "Production fleet on gmp-cloud-run; Cloud Run and GKE. Native billed reads include all read types and both databases.",
-      "verification": "Compare sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*\"}[1h])) with the same query offset 1d. GMP live evaluation is required before release; fixtures are not production measurements.",
+      "verification": "Compare sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h])) with the same query offset 1d. GMP live evaluation is required before release; fixtures are not production measurements.",
       "evaluated_bad": "Fixture: 78,000 reads/audio-hour at 100 audio-hours fires.",
       "evaluated_good": "Fixture: Exactly 60,000 reads/audio-hour or fewer than 50 audio-hours does not fire.",
       "safe_next_action": "Margin (SCA-3891): inspect reads by caller against the same hour yesterday and completed audio-hours. Do not change runtime settings from this alert alone.",
@@ -34400,7 +34400,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*\"}[1h]))",
+          "expr": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -34503,7 +34503,7 @@
       "severity": "ticket",
       "user_impact": "Cost regression only; no direct user outage. Ticket, not a page.",
       "scope": "Production fleet on gmp-cloud-run; Cloud Run and GKE. Native billed reads include all read types and both databases.",
-      "verification": "Compare sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*\"}[1h])) with the same query offset 1d. GMP live evaluation is required before release; fixtures are not production measurements.",
+      "verification": "Compare sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h])) with the same query offset 1d. GMP live evaluation is required before release; fixtures are not production measurements.",
       "evaluated_bad": "Fixture: 10,000,001 reads and 49 audio-hours fires; absent output is zero-filled.",
       "evaluated_good": "Fixture: Exactly 10M reads or 50 completed audio-hours does not fire.",
       "safe_next_action": "Margin (SCA-3891): inspect reads by caller against the same hour yesterday and completed audio-hours. Do not change runtime settings from this alert alone.",
@@ -39143,8 +39143,8 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
       "summary": "A delayed batch erasure intent or receipt exhausted its bounded recovery attempts.",
       "user_impact": "An artifact affected by a privacy change may remain stored until the erasure obligation is resolved.",
-      "scope": "Production batch privacy dead letters, including proof failures while execution is paused.",
-      "verification": "In Grafana Explore, use gmp-cloud-run to group the dead-letter counter increases by error. Inspect the matching durable dead-letter row through the authorized recovery path.",
+      "scope": "Production delayed batch privacy intent and receipt failures, including proof failures while execution is paused. Human page on new dead letters.",
+      "verification": "In Grafana Explore, use gmp-cloud-run to group aggregate dead-letter counter increases by error.",
       "safe_next_action": "Hold activation and verify the original policy commit, scope and storage identity before requeueing. Preserve legal-hold fences.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
     },
@@ -39168,6 +39168,178 @@
       "group_interval": "1h",
       "repeat_interval": "24h",
       "mute_time_intervals": []
+    }
+  },
+  {
+    "uid": "omi-batch-privacy-erasure-dead-stock",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch privacy erasure",
+    "title": "Unresolved batch privacy erasure dead letters",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"})) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "At least one delayed batch erasure intent or receipt has an unresolved dead letter.",
+      "user_impact": "An artifact affected by a privacy change may remain stored until the erasure obligation is resolved.",
+      "scope": "Agent tier. Production aggregate of retained intent and receipt dead letters. Selects the newest paired stock observation younger than 15 minutes across publishers.",
+      "verification": "In Grafana Explore, compare aggregate stock and observation age on gmp-cloud-run.",
+      "safe_next_action": "Hold activation. Route recovery to Omi Pipeline and preserve legal-hold fences.",
+      "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-privacy-erasure-dead-stock",
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    }
+  },
+  {
+    "uid": "omi-batch-privacy-erasure-stock-stale",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Batch privacy erasure",
+    "title": "Batch privacy erasure dead-letter stock is stale",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "((time() - max((omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} > 0) and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"})) >= bool 900) or vector(1)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "For five minutes, no paired dead-letter stock observation has been younger than 15 minutes.",
+      "user_impact": "Operators cannot verify whether delayed batch erasure has unresolved failures.",
+      "scope": "Agent tier. Production aggregate observation freshness across publishing replicas.",
+      "verification": "In Grafana Explore, check aggregate stock and observation age on gmp-cloud-run.",
+      "safe_next_action": "Hold activation until a fresh observation is available. Check the sampler and metrics ingestion.",
+      "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
+    },
+    "labels": {
+      "alert_identity": "omi-batch-privacy-erasure-stock-stale",
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     }
   }
 ]

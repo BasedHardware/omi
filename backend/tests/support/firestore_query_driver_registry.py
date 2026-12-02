@@ -10,6 +10,7 @@ test time: a newly discovered function has no entry until one is added here.
 from __future__ import annotations
 
 import importlib
+import os
 import unittest.mock
 from itertools import cycle
 
@@ -163,6 +164,8 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
+    'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
@@ -170,9 +173,10 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'f6f6c894b77c617cd877358fc70396033bde60277f1c47af8e2adaf22fe24ae9',
+    'database.conversations_v3.commit_projection': '5510fbdc4259fad62d5b62efecc4cc53d5a7225f41f9ccd8c4e8bfa5c0dd41f6',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
+    'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'bd0c62aeb7bab5e86e3fdbb73bc9b6cb395a1218923110590d0a8fcaacabd5f6',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
@@ -205,6 +209,7 @@ BODY_DIGEST = {
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
     'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '975eabd92f43ba5da3d847439f4d8e3592525ccd31c11dcac6463365535eac10',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
+    'database.batch_pipeline_store.FirestoreStore.aged_ready': '62a1a3b344081e4969960ac69a34824d9e1c78a6082d51ee488474f1aac94665',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
     'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
@@ -216,8 +221,9 @@ BODY_DIGEST = {
     'database.batch_ramp.ramp_admission_policy': '2d702e87308e65426820bbe9b4b89f492a966a01bc056fa39d63ed3a8545d649',
     # Re-reviewed 2026-11-05: forward presentation visibility only; cursor/query/budget bounds unchanged.
     'database.batch_pipeline_store.FirestoreTransaction.ready_predecessor': '345662386754d78758580d321467fcd012838fc0a9ae8194eeb7b3e6ede54f14',
-    'database.batch_pipeline_store.projection_pending': '52cc913cca9086557133a8f7118b9980ce5f13649897207fafcfa221513a5629',
-    'database.batch_pipeline_store.FirestoreStore.projection_page': '4284286d5c06295eaea7b2bd915d0bdc5028bd24534e0426f08fd384b055e628',
+    # SCA-5636 forwards snapshots already read by the same page query.
+    'database.batch_pipeline_store.projection_pending': 'f29f4cb63365f045480c42e81c86a59f7f4aef335442835039d801b6e58fe7de',
+    'database.batch_pipeline_store.FirestoreStore.projection_page': '8d8e799134cfbd6471a820d0a4eb6fdf76162f6c8b93457756a1496aeec45e7d',
     'database.batch_pipeline_store.FirestoreStore.projection_page_with_outbox': 'f13299101963feeb96452b98bd9efa5df4d171133ecbf8179ea00ef2fee69140',
     'database.batch_pipeline_store.FirestoreStore.projection_outbox_page': 'd14bfb2b36919dacd8c818eeaadb5c21120d7de1cd77c7a082b73e09ad0242c5',
     'database.batch_pipeline_store.FirestoreStore.projection_successor': '96adabf372104327c5a8065ef2ff06621648ee242b3415d04b047d50ded9e6b1',
@@ -229,7 +235,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.control_candidate': 'd82ee8b1c03be61b104e25304d6a0a732a9b59453fd302f4e7794a75622d65ad',
     'database.batch_pipeline_store.FirestoreStore.oldest_retry': '8d77904364b37100b5816f0252831ef6cf8807930dba8671cdc56bf603340315',
     'database.batch_pipeline_staging.reap': '39b0e41ad13a7bc50bb8f987b6f78d11253663fd15baf39ca6663fb9f1fde377',
-    'database.batch_pipeline_store.FirestoreStore.projection_pending': '351a3ea949d6033cf3f2003805681af4af223cd0db4a12dc2869e70fb2a74d59',
+    'database.batch_pipeline_store.FirestoreStore.projection_pending': '4f0082bd3a8c3ca62b45d3695d6459a60a9ebe22f076ac95d42867d22ad9f761',
     'database.batch_pipeline_store.FirestoreStore.oldest': 'ce672d79f4c8c453f5096d0ff9a6a074277caff55c0ae5cb80900698125f0327',
     'database.batch_pipeline_store.FirestoreStore.due': '6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
     'database.batch_pipeline_store.FirestoreTransaction.first_pending': '48a4a9544add4433487df790e5884203eec835b9f8b16ed977c4743b88b596ea',
@@ -420,6 +426,18 @@ _add(
     )
 )
 _add(DriverEntry('database._client.get_users_uid'))
+_add(
+    DriverEntry(
+        'database.transcript_multipart.parts_for_removal',
+        base={
+            'transaction': ref_transaction(),
+            'conversations': ref_collection(f'users/{UID}/conversations'),
+            'rows': [('conv-1', {'transcript_parts_present': True})],
+        },
+        neutrals={'limit': _LIMIT},
+    )
+)
+
 # Conversation batch-purge reconciler: one single-field ``due_at`` range, oldest first, over the
 # purge obligations or the accepted-delete erasure obligations.
 _add(
@@ -439,6 +457,16 @@ _add(
         base={'now': T0},
         neutrals={'limit': _LIMIT},
         domains={'execution': [False, True]},
+    )
+)
+_add(DriverEntry('database.batch_privacy_dead_letter_stock.count_dead_letters'))
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock',
+        ('database.batch_privacy_dead_letter_stock.count_dead_letters',),
+        'The Redis-admitted publisher delegates its only Firestore read to the aggregate count.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_dead_letter_stock.publish_dead_letter_stock'],
     )
 )
 _add(
@@ -1218,6 +1246,7 @@ _add(
     )
 )
 _add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
+_add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
 
 _add(
     DriverEntry(
@@ -1470,98 +1499,6 @@ _add(
         neutrals={'diagnostics': (None, 'caller-owned diagnostic sink; no filter, order or projection effect')},
     )
 )
-_add(DriverEntry('database.episode_timeline.between', base={'uid': UID, 'start': T0, 'end': T1}))
-_add(
-    DriverEntry(
-        'database.episode_timeline.check_window',
-        domains={'candidate_limit': [128, 2]},
-        base={
-            'transaction': ref_transaction(),
-            'uid': UID,
-            'episode': {'id': 'recorded-1', 'started_at': T0, 'last_activity_at': T1},
-        },
-        neutrals={
-            'rows': (None, 'preloaded rows reuse the recorded_candidates query shape'),
-            'fence_row': (None, 'preloaded timeline fence document; no query shape effect'),
-        },
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline.recorded_candidates',
-        domains={'candidate_limit': [128, 2]},
-        base={'uid': UID, 'started': T0, 'finished': T1},
-        neutrals={'transaction': (None, 'same query shape inside or outside a transaction')},
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline.attach_recorded',
-        neutrals={
-            'attach_row': (None, 'optional semantic memo; no candidate query effect'),
-            'pending_at': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'deadline_floor': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'detach_from': (None, 'document gets for the old provisional membership; no query shape effect'),
-            'admission': (False, 'member document refusal guard; no query filter or ordering effect'),
-            'finalizing_conversation_id': ('recorded-1', 'transactional deletion document gets only'),
-        },
-        base={
-            'uid': UID,
-            'conversation_id': 'recorded-1',
-            'source': 'omi',
-            'started': T0,
-            'finished': T1,
-            'choose': lambda rows, start, end: None,
-            'new_episode': {'id': 'recorded-1'},
-        },
-        patchers=(_stub('database.episodes.seal', {'id': 'recorded-1'}),),
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline._attach_recorded_window',
-        base={
-            'uid': UID,
-            'conversation_id': 'recorded-1',
-            'source': 'omi',
-            'started': T0,
-            'finished': T1,
-            'choose': lambda rows, start, end: None,
-            'new_episode': {'id': 'recorded-1'},
-        },
-        neutrals={
-            'expected_episode_id': (None, 'membership fence; never changes the recorded-candidates query shape'),
-            'transaction': (None, 'reuse the enclosing transaction read phase; same query shape'),
-            'candidates': (None, 'attempt-local reuse of the registered recorded_candidates builder'),
-            'fence_row': (None, 'preloaded timeline fence document; no query shape effect'),
-            'pending_at': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'deadline_floor': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'detach_from': (None, 'document gets for the old provisional membership; no query shape effect'),
-        },
-        patchers=(_stub('database.episodes.seal', {'id': 'recorded-1'}),),
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline.attach_existing_recorded',
-        base={
-            'uid': UID,
-            'conversation_id': 'recorded-1',
-            'source': 'desktop',
-            'started': T0,
-            'finished': T1,
-            'episode_id': 'owner',
-            'choose': lambda rows, start, end: {'id': 'owner'},
-        },
-        patchers=(
-            _stub(
-                'database.episodes.unseal',
-                {'id': 'owner', 'started_at': T0, 'last_activity_at': T1, 'status': 'live', 'state_version': 1},
-            ),
-            _stub('database.episodes.seal', {'id': 'owner'}),
-        ),
-    )
-)
 _add(
     DriverEntry(
         'database.recording_speakers.scope_conversation_ids',
@@ -1640,6 +1577,44 @@ _add(
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations.get_home_hybrid_conversations',
+        ('database.conversations.get_conversations_without_photos',),
+        'Reads only through get_conversations_without_photos with home_branch recent then tail '
+        '(profiles main-list-home-recent and main-list-home-tail).',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.get_home_hybrid_conversations'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.home_visibility_index.cutoff',
+        base={'uid': UID},
+        neutrals={'now': (T0, 'certification clock; compared after the read, never part of the query')},
+        # The process memo would answer a repeat run without any read; every run certifies fresh.
+        patchers=(
+            lambda client: unittest.mock.patch.object(
+                importlib.import_module('database.home_visibility_index'),
+                '_cutoffs',
+                importlib.import_module('database.home_visibility_index')._Cutoffs(),
+            ),
+            # Before the writer fence cutoff() reads nothing; a fence long past lets it certify.
+            lambda client: unittest.mock.patch.dict(
+                os.environ, {'OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT': '2020-01-01T00:00:00+00:00'}
+            ),
+        ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.home_visibility_index._certify',
+        ('database.home_visibility_index.cutoff',),
+        'The cutoff driver runs certification: one descending created_at probe, limit 1, field mask created_at.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.home_visibility_index._certify'],
     )
 )
 _add(DriverEntry('database.conversations.get_in_progress_conversation', base={'uid': UID}))
@@ -2138,7 +2113,7 @@ _add(DriverEntry('database.goals.get_goal_history', base={'uid': UID, 'goal_id':
 _add(DriverEntry('database.goals.get_user_goal', base={'uid': UID}))
 _add(
     DriverEntry(
-        'utils.episodes.composer_context_io.goals',
+        'utils.summary_context.composer_context_io.goals',
         base={'uid': UID},
         neutrals={
             'budget': (
@@ -2767,6 +2742,9 @@ _add(
         domains={'user_document_loaded': [False, True], 'legacy_token': [None, 'legacy-1']},
     )
 )
+_add(DriverEntry('database.notifications.get_newest_conversation_at', base={'uid': UID}))
+_add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
+_add(DriverEntry('database.notifications.has_omi_device_conversation', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.notifications.get_users_for_daily_summary_indexed',
@@ -3352,8 +3330,6 @@ _add(
     )
 )
 
-_add(DriverEntry('database.tasks.get_task_by_action_request', base={'action': 'act-1', 'request_id': 'req-1'}))
-
 
 def _seed_trends_categories(client, combo, trial):
     """Queue one valid category so the nested ``topics`` streams execute.
@@ -3770,8 +3746,13 @@ for entry in (
     ),
     CoveredByEntry(
         'database.conversations_v3.commit_projection',
-        covered_by=('database.conversations_v3.merge_donors_have_tasks', 'database.memories.linked_conversation_ids'),
-        reason='Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
+        covered_by=(
+            'database.conversations_v3.merge_donors_have_tasks',
+            'database.memories.linked_conversation_ids',
+            'database.transcript_multipart.parts_for_removal',
+        ),
+        reason='Multipart removals enumerate bounded child IDs in the parent transaction. '
+        'Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
         'Backfill uses that task query and scans projected memory links before writing a removal marker and deleting. '
         'The WAL custody guard uses the existing observation rows before donor-task queries or projection writes. '
         'The Home index bit is derived from the flags already present in those writes. '
@@ -3790,7 +3771,20 @@ for entry in (
         'batch cap is decided before any lake upload (no Firestore read); no new query. Re-reviewed 2026-11-27 (Codex r4715443730): a locked-closure batch preloads its transcript '
         'pointers from the lake before its transaction and runs its body at most three times; no new Firestore query. '
         'The locked-closure cap is now decided on one preparation pass with uploads deferred '
-        '(transcript_pointer.deferred_offloads); no new Firestore query.',
+        '(transcript_pointer.deferred_offloads); no new Firestore query. Re-reviewed 2026-11-29 (#26705): the row '
+        'codec moved to encode_row, unchanged and shared with the v3 size check; a checked row commits its checked '
+        'encoding, every staged row and source claim update is size-guarded before it is sent, and a checked row\'s '
+        'speaker-storage telemetry is reported after its write. Re-reviewed 2026-12-01: when published part IDs '
+        'leave the checked manifest, read exactly one reserved marker by document ID in the same transaction. '
+        'The due sweep is registered separately. No new Firestore query inside projection. '
+        'Re-reviewed 2026-11-30 (#26771): the stored settlement deadline uses the source snapshot '
+        'already read by the commit fence, only for owners config.settle_older_enabled admits; a past-deadline '
+        'settlement wake is rotated in preview_wakes before it meets the source\'s other wakes. No new query. '
+        'Re-reviewed 2026-12-01 (experiment tombstone_check_written_rows): the tombstone lookup is the same '
+        'transactional BatchGet of point documents, issued after the unchanged-row decision and only for the rows '
+        'the batch writes; no new query. The changes of those two days were re-read together when they met in one '
+        'body: the planned part-retirement field is dropped where the stored row is staged, before the '
+        'unchanged-row decision and the write.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4349,6 +4343,26 @@ _add(
         neutrals={
             'now': (T0.timestamp(), 'timestamp operand only'),
             'limit': (100, 'per-query ceiling; the tick time budget bounds the pass'),
+        },
+    )
+)
+
+_add(
+    DriverEntry(
+        # SCA-4806 forced close: the same sparse index, bounded to uncounted
+        # first-week conversations whose window closes inside the reserve, and
+        # walked with a keyset bookmark so the page rotates.
+        'database.first_week_queries.approaching_first_week_conversations',
+        neutrals={
+            'now': (T0.timestamp(), 'timestamp operand only'),
+            'until': ((T0 + timedelta(hours=24)).timestamp(), 'bounded reserve end'),
+            'limit': (25, 'per-query ceiling; the per-tick admission cap bounds the pass'),
+        },
+        domains={
+            'after': [
+                None,
+                {'window_end': T0.timestamp(), 'path': 'users/synthetic/conversations/c'},
+            ],
         },
     )
 )

@@ -30,7 +30,6 @@ from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.repair_lineage import lineage_record
 from utils.batch_pipeline.scheduler import owner_key
 from utils.capture import batch_coverage
-from utils.episodes import transcript_receipts
 from utils.stt import batch_language
 from utils.sync import legacy_dark
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
@@ -695,7 +694,6 @@ def projector_for(monkeypatch, segments, **payload_fields):
     )
     monkeypatch.setattr(projection.conversations_db, 'get_closest_conversation_to_timestamps', lambda *a: None)
     monkeypatch.setattr(batch_coverage, 'record_projection', Mock())
-    monkeypatch.setattr(transcript_receipts, 'enqueue', Mock())
     return projector, row
 
 

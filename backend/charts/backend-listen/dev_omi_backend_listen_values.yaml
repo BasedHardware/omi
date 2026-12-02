@@ -117,20 +117,6 @@ env:
     value: "true"
   - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
     value: "true"
-  - name: EPISODE_COMPOSER_CONTEXT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSER_DETAIL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
-    value: "false"
   - name: HOME_SETTLED_EMPTY_WIRE_ENABLED
     value: "true"
   - name: CONVERSATION_NOTES_SCALED_DETAIL_ENABLED
@@ -171,6 +157,8 @@ env:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
   - name: BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED
     value: "true"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
@@ -183,8 +171,6 @@ env:
     value: 'false'
   - name: HOME_TRANSCRIPTION_MAX_AGE_SECONDS
     value: "86400"
-  - name: HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED
-    value: "true"
   - name: HOME_PROCESSING_MAX_AGE_SECONDS
     value: "21600"
   - name: LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED
@@ -257,8 +243,6 @@ env:
     value: ""
   - name: BATCH_PIPELINE_UNIT_SECONDS
     value: "3600"
-  - name: BATCH_PIPELINE_SHARED_LIVE_ENABLED
-    value: "false"
   - name: PLAYBACK_ON_DEMAND_ENABLED
     value: "true"
   - name: STALE_IN_PROGRESS_RECOVERY_ENABLED
@@ -305,15 +289,11 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_STOP_PCM_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_SYNC_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
     value: "false"
   - name: AUDIO_ARCHIVE_PERCENT
-    value: "0"
-  - name: AUDIO_ARCHIVE_STOP_PCM_PERCENT
     value: "0"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
     value: "0"
@@ -359,6 +339,10 @@ env:
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
   - name: CAPTURE_GROUP_CONTAINMENT_MODE
+    value: "off"
+  - name: NOTES_PACKET_V2_MODE
+    value: "off"
+  - name: CALLS_RECAP_MODE
     value: "off"
   # Keep these aligned with the development GitHub environment variables used
   # by the Cloud Run backend; api.omiapi.com is served by backend-listen.

@@ -11,6 +11,44 @@
 
 import 'package:flutter/widgets.dart';
 
+class $AssetsAgentLogosGen {
+  const $AssetsAgentLogosGen();
+
+  /// File path: assets/agent_logos/chatgpt.png
+  AssetGenImage get chatgpt =>
+      const AssetGenImage('assets/agent_logos/chatgpt.png');
+
+  /// File path: assets/agent_logos/claude.png
+  AssetGenImage get claude =>
+      const AssetGenImage('assets/agent_logos/claude.png');
+
+  /// File path: assets/agent_logos/grok_bot.png
+  AssetGenImage get grokBot =>
+      const AssetGenImage('assets/agent_logos/grok_bot.png');
+
+  /// File path: assets/agent_logos/hermes.png
+  AssetGenImage get hermes =>
+      const AssetGenImage('assets/agent_logos/hermes.png');
+
+  /// File path: assets/agent_logos/instinct.png
+  AssetGenImage get instinct =>
+      const AssetGenImage('assets/agent_logos/instinct.png');
+
+  /// File path: assets/agent_logos/muse.png
+  AssetGenImage get muse => const AssetGenImage('assets/agent_logos/muse.png');
+
+  /// File path: assets/agent_logos/omi.png
+  AssetGenImage get omi => const AssetGenImage('assets/agent_logos/omi.png');
+
+  /// File path: assets/agent_logos/openclaw.png
+  AssetGenImage get openclaw =>
+      const AssetGenImage('assets/agent_logos/openclaw.png');
+
+  /// List of all assets
+  List<AssetGenImage> get values =>
+      [chatgpt, claude, grokBot, hermes, instinct, muse, omi, openclaw];
+}
+
 class $AssetsCompetitorLogosGen {
   const $AssetsCompetitorLogosGen();
 
@@ -196,6 +234,10 @@ class $AssetsImagesGen {
   AssetGenImage get omiWithoutRopeGreenCharging =>
       const AssetGenImage('assets/images/omi-without-rope-green-charging.webp');
 
+  /// File path: assets/images/omi-without-rope-red.webp
+  AssetGenImage get omiWithoutRopeRed =>
+      const AssetGenImage('assets/images/omi-without-rope-red.webp');
+
   /// File path: assets/images/omi-without-rope-turned-off.webp
   AssetGenImage get omiWithoutRopeTurnedOff =>
       const AssetGenImage('assets/images/omi-without-rope-turned-off.webp');
@@ -340,6 +382,7 @@ class $AssetsImagesGen {
         omiWithRopeNoPadding,
         omiWithRope,
         omiWithoutRopeGreenCharging,
+        omiWithoutRopeRed,
         omiWithoutRopeTurnedOff,
         omiWithoutRope,
         onboardingBg1,
@@ -461,6 +504,7 @@ class $AssetsTestGen {
 }
 
 abstract final class Assets {
+  static const $AssetsAgentLogosGen agentLogos = $AssetsAgentLogosGen();
   static const $AssetsCompetitorLogosGen competitorLogos =
       $AssetsCompetitorLogosGen();
   static const $AssetsImagesGen images = $AssetsImagesGen();

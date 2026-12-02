@@ -41,8 +41,12 @@ Server-authored `upload_arrived_at` and `upload_entitlement` survive original
 intakes and merged completion. Entitlement labels are only paid/trial/free/unknown.
 `omi_batch_pipeline_created_units_total` counts first non-shadow unit admission;
 `omi_batch_pipeline_upload_to_transcript_seconds` measures each accepted original
-request through first durable transcript publication, not time on the phone,
-pre-accept retries, client receipt or notes. Its bounded `hold_state` label is
+through first durable transcript publication. Select `timing_origin=""` for
+request-arrival counts and latency. With a valid `X-Omi-Upload-Wal-Seal-Age-Ms`
+and explicit hold state, iOS uploads also contribute to `timing_origin="wal_seal"`.
+This includes device time from the oldest WAL's seal to send plus server time
+from HTTP arrival through commit. The `app_platform` label is `ios` or `unknown`.
+Its bounded `hold_state` label is
 `none|bg300|fg_preview300|fg60|unknown`, with absent or unrecognized headers
 reported as `unknown`. It covers ordinary and server-coalesced uploads.
 `omi_batch_pipeline_inter_upload_gap_seconds` records
@@ -57,6 +61,18 @@ packing behavior. Both Cloud Run profiles and worker/sync forwarding retain it.
 Privacy/binding/erasure checks and retention remain the
 existing authority. See the [change note](listen_pusher_pipeline/changes/2026-11-17-tiered-upload-coalescing.md)
 and [rollout/capability schema](runbooks/batch-upload-coalescing.md).
+
+## End checkpoint
+
+An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
+The ordered live frame flushes the current provider utterance and waits for the transcript
+write before returning `end_checkpoint_ack`. The next audio frame opens the successor
+recording. HTTP waits up to five seconds for live audio or thirty seconds for a sealed
+batch. Lane `pending` proceeds without waiting when the app has no receipt to expect. That lane and
+a missing receipt both leave `end_tail_pending` on the recording.
+A request with no checkpoint or lane `none` takes the existing Finish path. Set
+`END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
+See the [wire contract](listen_pusher_pipeline/changes/2026-11-30-end-checkpoint.md).
 
 ## Recording-derived conversations v3
 
@@ -83,9 +99,10 @@ keeps `v3:true` and records a `lookup_cap` fallback). Their Home list reads lega
 shows existing `v3_derived` cards and new legacy pieces held for notes. Unknown membership
 admits and records a `feature_flags`/`v3_holdout` fallback.
 
-`CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE` defaults to `on`. Set it to `off`
-to restore classification-based hiding for derived media and recognized background
-on subsequent projections. The manual-end marker and classification remain stored.
+Finished background with uncertain wearer recognition needs 150 words in its own card.
+Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` to disable this floor.
+A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
+or privacy filters apply.
 
 `CONVERSATIONS_V3_BATCH_MANUAL_END` defaults to `on`. A user finish of an audio-only
 v3 recording (server-batch capture, no transcript yet) stores `v3_manual_end_requested` in the
@@ -98,8 +115,25 @@ capture origin `external_data.recording_origin_id`, a new `recording_session_id`
 name one), the stream gap between them, up to 10 minutes, is missing audio, not silence, for v3 grouping.
 A manual-end cut waits, at most 5 minutes after the cut, while its own recording or a preceding batch
 recording sealed by the Finish that joins the finished speech has no transcript yet. A held cut stays a
-boundary: its window stays open and unlocked, and later speech waits. Set it to `off` on the v3 builder
+boundary: its window stays open and unlocked, and later speech waits. A recording whose server seal
+(`record_sealed_at`, else `home_transcription_pending_at`) came within 90 s of its last line cut live speech,
+such as a reconnect; a quiet seal comes at least 120 s after the last speech. The last stretch holding such a
+recording stays open while the next batch recording from the same `client_device_id`, opened within 90 s of
+that line, is still capturing (at most 15 minutes after it opened) or closed inside that window and not yet
+fully transcribed (at most 15 minutes after its first close, 5 after the Finish request `v3_finish_requested.at`).
+Fully transcribed means proven silent, or `record_units_landed_seal_at` equal to the latest `record_sealed_at`: batch
+projection writes that seal with the sibling completion, once every unit landed. A seal completed before that proof
+existed can still show its ledger `transcribed` transition. A Finish on that recording fences later captures off,
+even once it is discarded. A rotation seal (`v3_rotation_cap_seconds`) is never such a cut: rotation keeps its own
+wait under either setting, and a processing successor holds until 15 minutes after `finished_at`.
+Set it to `off` on the v3 builder
 to restore the previous cut and silence rules; rows already written keep their boundaries.
+
+Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
+held cut can get one immediate wake when its last awaited batch transcript projects. The
+authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
+speech commit); it uses the existing builder queue or the user queue when stage queues are enabled.
+Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./listen_pusher_pipeline/changes/2026-11-30-v3-manual-end-landing-wake.md).
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
 recording lookup misses, an authenticated v3 owner's Finish can acknowledge the
@@ -127,17 +161,58 @@ settlement observes `omi_conversations_v3_finish_to_visible_seconds{path=tail|ne
 a stamp older than 2 hours is dropped. Set it to `off` on the API service to restore the window-tail cut
 and skip the read.
 
+`omi_conversations_v3_end_to_summary_seconds{end=manual|auto}` observes every conversation's first stored
+summary once, measured from the conversation's end: the End a person pressed (`manual`), otherwise its last
+speech (`auto`, so the silence that closed it is included). Rewrites and backfilled rows are not observed.
+It leaves backend-sync with the other builder metrics; `finish_to_visible` above covers only a Finish that
+named a live window, this one covers every way a conversation ends.
+
+`omi_batch_pipeline_capture_to_text_seconds{rollout=all|some|none}` observes each batch unit part whose
+transcript was just committed into a conversation, measured from the end of its captured audio, so it spans
+the phone's upload, admission, transcription and the write. Silence, replays, holds and quarantines are not
+observed. `rollout` is how many of the recording-reliability rollouts
+(`config/reliability_experiments.py`) the owner is admitted to; the flag store buckets each rule separately,
+so a partial percentage reads mostly `some`, and an allow-list stage or a full rollout reads `all` against `none`.
+
+`omi_batch_pipeline_admitted_to_text_seconds{arrival=on_time|late|backlog, rollout, served}` is the server's share of
+that wait for the same units: admission of the upload (`enqueued_at` on the job row) to the commit. `arrival` is
+the age of the audio at admission: `on_time` within the 10-minute fresh bar, `late` up to 6 hours, `backlog`
+older. Read `late` and `backlog` to see how fast audio that a phone or pendant held and then sent together
+becomes text; capture-to-text cannot show it, because for such audio it is almost all time on the device.
+`served` is the queue class on the unit's job row when its transcript is written (`fresh`, `recent`, `deep`), or
+`promoted` for a unit put in the fresh ring while admitted as recent, including one whose promotion ended at a
+retry (see [Fresh class for new audio](#fresh-class-for-new-audio)). It does not say who transcribed the unit: a
+unit on the vendor route, or one the vendor overflow pump moved out of the GPU queue, keeps the class of its row,
+so a promoted unit that a vendor transcribed still reads `promoted`.
+
 `CONVERSATIONS_V3_FAST_FINISH` defaults to `cohort` (the `v3-fast-finish` rollout cohort, empty
 until a member is added). For a member, or for every v3 owner with `on`, a manually
 finished v3 recording of up to 20 minutes is transcribed once through the prerecorded provider
 when record admission stages its sealed audio, and written as a provisional transcript that the
 batch record projection later replaces. `CONVERSATIONS_V3_FAST_FINISH_CHUNKED` (default `on`, an
 ops kill switch) splits every unit into chunks of at most five minutes, sends them concurrently inside
-a 45 s end-to-end deadline and stitches them in order, for recordings of up to nine chunks (about 44
-minutes). Recordings over 20 minutes take that path only for `CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT`
+a 45 s end-to-end deadline and stitches them in order, for recordings of up to 36 chunks (about 2 h
+58 min). Recordings over 20 minutes take that path only for `CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT`
 (default 25) of owners and up to `CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS` (default 7200) of
 their audio per UTC day across the fleet; each chunk retry reserves its own seconds before it sends and
 is skipped (`retry_cap`) when they do not fit. `off` restores one serial request per unit and the 20-minute bound.
+`CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT` (default 0, production 100 on `backend-integration`) sends
+those chunks to the Soniox file API first, which answers in about half the time; after a pass's first
+Soniox failure the rest of that pass uses the default provider.
+
+For a native explicit Finish (`v3_native_manual_stop`), the provisional writer is deliberately skipped:
+notes require the canonical whole-record ledger proof. The same fast-finish mode and Soniox owner bucket
+instead select canonical Soniox provider jobs, split into five-minute units at retained-audio admission.
+The ordinary provider-STT outbox, consent/funding checks, privacy fences, ordered merge and all-sibling
+completion still own the transcript and readiness proof. This replaces GPU transcription rather than
+paying for a duplicate provisional pass. Automatic and partial captures keep their existing route.
+The long-owner canary and three-hour ceiling apply; canonical paid attempts use provider funding and
+vendor caps rather than the provisional duplicate-audio daily budget. Failures follow the canonical
+provider attempt ledger and configured vendor failover/held redrive, never the provisional pass retry.
+The provisional CHUNKED switch does not affect this canonical native route.
+Setting the Soniox percent to zero restores GPU routing for new native admissions; admitted jobs keep
+their immutable provider route. The provider-stt queue is served by backend-integration, so its image
+must contain this change. Measure End to the persisted notes, not the outline's one-line preview.
 
 `CONVERSATIONS_V3_MAX_WINDOW_SECONDS` defaults to 10800. A transcript line
 starting at or after that elapsed time starts a separate v3 stretch. Set the
@@ -164,9 +239,53 @@ processing has separate write attribution.
 
 `CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default
 timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late
-batch of short topics joins its sit-down instead of locking on arrival. Set it to `off` to
-restore the recorded clock at the default timing; custom timing always uses landing. See the
-[short-topic sit-down change note](./listen_pusher_pipeline/changes/2026-11-25-v3-short-topic-sitdown.md).
+batch of short topics joins its sit-down instead of locking on arrival. For owners listed in
+`CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (default empty: off), an older stretch
+of device-sync recordings from one device, followed by newer speech from that same device,
+whose speech is older than the lock delay and whose wait after its latest landing has not
+passed, with no transcribed audio covering the silence gap after it, and that no conversation
+has placed yet, is left out of live passes and its recordings stay pending until that wait has
+passed. The wait is 10 minutes (`policy.SETTLE_OLDER_SYNC_WINDOW`, never less than the lock
+delay) after the latest valid landing of its own recordings when that landing came at least the
+lock delay after its speech ended (a synced backlog), so the next file of an offline-synced
+talk joins it even when its batch transcription takes minutes. A stretch that landed while its
+speech was fresher than that, or that has no readable landing stamp, waits the lock delay as
+before (`outline.settle_older_due`, the one rule the plan and the loader share; a stored stamp
+that is no instant is counted as a `record_fallback` and logged `event=v3_settle_older
+outcome=landing_unreadable`). The window slides and has no cap: every file landing inside the
+wait restarts it, and a held stretch with a pending same-device sibling off the loaded pending
+page waits for it up to `policy.TRANSCRIPT_WAIT` (15 minutes) past its deadline, so a stretch
+can stay pending more than 20 minutes after its first landing. The decision reads one clock the
+pass takes before it reads its recordings, so a file landing while the pass runs is not
+released on the deadline it just moved. On a full pending page the loader's off-page sibling
+query (16 documents a query) is issued for a late-landed file through that same wait, so it can
+run in more passes than under the lock delay. The lookups for stored waits and fresh landings
+keep the pass's 32 documents, 10 seconds and failure flag to themselves, through every bounded
+load attempt and a batch-cap retry. The lookup for a file only the window still holds runs after
+the page's closure checks, in a scope of its own (`SiblingReads.widened`: 16 documents and 3
+seconds a pass, never more documents than the 32 have left); when it fails or runs out the file
+is planned as before, logged `event=v3_settle_siblings outcome=window_unread` and counted as a
+`record_fallback`.
+The combined sibling lookup budget of a pass is therefore: main's lookups keep 32 documents and
+10 seconds for every owner; a pass for an allowlisted owner reads at most 32 documents through an
+ordinary load ladder (32, 8, 1 rows), at most 48 when it re-enters after a commit-time batch cap,
+and spends at most 13 seconds on lookups in all. An owner off the allowlist issues no widened
+lookup, so the 32-document and 10-second ceiling is unchanged for them.
+The loader judges each file by its own capture end and the plan judges the whole stretch, so a
+sibling found only through that wider wait (no stored deadline, past the lock delay after the
+file's landing) defers a stretch only when the whole stretch waits the window; a stretch too
+fresh for it is planned as before.
+Only when the held
+stretch is planned moves, never its boundaries. Every other capture keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
+once the stretch is planned), and the builder is woken at it by a Cloud Task with payload
+`trigger: "settlement_deadline"`, which answers 503 while the builder lease is busy so the
+queue retries it; for an owner off the allowlist that payload is refused with the same 422 main
+gives an unknown trigger. Set it to `off` to
+restore the recorded clock at the default timing; custom timing always uses landing. `off` also
+turns the older-stretch settlement off at any timing, custom timing included. See the
+[short-topic sit-down change note](./listen_pusher_pipeline/changes/2026-11-25-v3-short-topic-sitdown.md)
+and the [older-stretch note](./listen_pusher_pipeline/changes/2026-11-30-v3-older-stretch-settles-on-landing.md)
+and the [sync window note](./listen_pusher_pipeline/changes/2026-12-01-v3-older-sync-window-ten-minutes.md).
 
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags
 (`sha256(uid)[:12]`, the `owner=` tag of the blocked log) or `*`. This repository is public, so the list
@@ -687,26 +806,7 @@ Pusher opcode 101 still commits PCM through
 The lifecycle loop uses accepted local audio activity while capture continues,
 then flushes original custody before finalization. The raw-only finalizer writes
 an idempotent `record_pending` job before completing the capture and its no-effects
-fanout receipt. At the archive-close barrier, eligible batch captures attach to
-their episode by committed audio bounds before finalization is queued. This uses
-the shared fenced recorded-time transaction, without a client-seen or paid-call
-gate. Existing `EPISODES_ENABLED`/cohort admission and
-`EPISODE_RECORDED_TIME_ENABLED` switches gate attachment. The scoped ship-on
-`EPISODE_BATCH_CLOSE_ATTACH_ENABLED` switch (default true; false/off/0/no disables)
-restores attach-after-transcription while preserving every other episode path.
-Membership atomically stamps `episode_transcription_pending_at` and
-`episode_transcription_deadline_at` (entry plus the batch timeliness 2h SLA;
-normal target 30m), once only. Home projects untranscribed members as
-`status=processing`, title “Transcribing…”, with committed audio bounds. A
-finalization dead letter, failed status/upload, or elapsed deadline projects
-`status=failed`, title “Couldn't transcribe”. A durable `record_projection_revision`
-restores normal metadata even after expiry. This is a read projection, never a
-cancellation or deletion of retained audio or retry work. The unlabeled
-`omi_episode_batch_pending_overdue_reads_total` counter records overdue member
-observations; an info rule sits beside batch timeliness rules in the pending
-monitoring catalog (no alert provisioning in this PR). Failure emits shared
-`record_fallback` telemetry (`outcome=degraded`) and leaves finalization as the
-repair path.
+fanout receipt. Batch-close episode attachment, its Home transcription labels and the overdue-member counter were deleted with Episodes (SCA-5535).
 Batch waits for `record_audio_closed`, verifies source generations,
 and derives work-unit bounds from persisted sample spans. It inherits the named
 language and retains ordinary privacy, compute/funding and language guardrails.
@@ -1764,7 +1864,10 @@ logging is unchanged.
 Soniox streams final token deltas whose network-frame boundaries can split a
 word. Its adapter retains the pending word across frames, preserving subword
 text until whitespace, a speaker change, a gap of at least three seconds, or
-the provider's `<end>`/`<fin>` marker establishes a boundary. A 4,096-character
+the provider's `<end>`/`<fin>` marker establishes a boundary. The same response
+can also establish it: a non-final spoken token that starts with whitespace
+right after the finals, or, with no spoken text left non-final,
+`total_audio_proc_ms` at least one second past the retained word. A 4,096-character
 limit bounds accumulation; non-final and translated tokens do not enter the
 spoken transcript. Segment times use the provider's `start_ms` and `end_ms`,
 minus speech-profile preroll, rather than extending to the next token's start.
@@ -1844,23 +1947,7 @@ The realtime mentor producer (v2 `conversation_mentor_v2`) was deleted on
 remaining feed/outcome HTTP surface and its compatibility state are defined in
 the [proactivity v2 contract](proactivity_v2/CONTRACT.md).
 
-Live episodes (`utils/episodes/live.py`, kill switch `EPISODES_ENABLED`) see the
-same realtime batches after the paywall check. They
-buffer final segments per user in process and, when a moment ends (a pause of
-45 seconds, 600 words, or a move to another conversation), schedule one tracked
-background update. The update first requires the client-capability marker
-(`episodes:client_seen:{uid}`, left by the user's app calling `/v1/episodes` from a channel in `EPISODES_CLIENT_CHANNELS`;
-`utils/episodes/client_gate.py`): without it the moment is dropped and counted,
-so users on clients that cannot show episodes cost nothing. It then makes one gpt-5-nano call over the compact episode
-state plus only that moment's text. It never blocks the fan-out, writes no
-conversation, task or memory, and is restarted from durable state by finalization
-(`finalize_persisted_conversation` calls `utils/episodes/service.on_conversation_finalized`
-after `complete_finalization_fanout`, bounded and fail-open). See
-`backend/utils/episodes/ARCHITECTURE.md`. Occasion-member relevance also claims
-recorded-time metadata membership in that same flow, before finalizer fanout,
-including desktop client finalize. Final discard receipts override the sync
-intake keep/review hint for episode attachment, activity and visibility; a
-late discard recomputes episode bounds from retained recorded spans.
+Live episodes, which consumed these realtime batches for running occasion notes, are retired (SCA-5535).
 
 Provider speaker labels are connection-local. Before a live segment enters a
 conversation, listen stamps the actual `stt_provider` and an opaque
@@ -2351,32 +2438,9 @@ UI grouping, transcript merging, multi-capture chain consolidation, and link
 reconciliation after later user edits/discards remain follow-ups.
 
 
-## Occasion conversations (episodes cohort)
+## Occasion conversations (retired)
 
-For the episodes beta cohort, the live conversation is the occasion instead of
-being split on silence and stitched back together by smart merge afterwards
-(`backend/config/occasion_conversations.py`, ruling David 2026-10-22).
-
-- **Admission** happens once per session in `runtime._bootstrap`:
-  `client_gate.occasion_mode(uid, source)` requires `OCCASION_CONVERSATIONS_ENABLED`
-  (on unless set off), the episodes cohort, and the per-user client-seen marker,
-  and fails closed on any read error. Desktop sources and multi-channel
-  (phone-call) sessions are never admitted, so their boundaries are unchanged.
-- **Silence window.** An admitted session's `conversation_creation_timeout` is at
-  least `OCCASION_GAP_SECONDS` (15 min, a constant); a longer user setting wins.
-- **Reconnects.** When a new recording id opens a session, `_occasion_attach_target`
-  proposes the user's open conversation instead of a fresh id when it is
-  `in_progress`, not deleted, discarded or locked, from the same device and an
-  attachable source, under the span cap, and resumable under the extended
-  timeout (`event=occasion_attach`). The recording-session transaction then
-  binds the new recording id to it and restamps
-  `external_data.recording_session_id`, which sync lineage accepts.
-- **Span cap.** `lifecycle_loop` turns `continue_current` into
-  `process_and_create_new` once a conversation has spanned
-  `OCCASION_MAX_SPAN_SECONDS` (3 h, smart merge's cap)
-  (`event=occasion_span_rollover`).
-- **Off** restores the 2-minute split and per-recording conversations at the
-  next session; open sessions keep the timeout they started with.
+Episodes were retired and their engine deleted (SCA-5535, 2026-11-29). `/v1/episodes*` keep their paths for released clients: list, live and by-conversation reads answer `enabled: false`, and by-id and write routes answer 404; `episode_links` still holds the Home feed's dirty receipts and control document. The occasion cohort's longer silence window and reconnect attach went with it; every session uses the normal split.
 
 ## Same-occasion folding across a silence split (smart merge)
 
@@ -3256,8 +3320,8 @@ David locked deterministic selection with C7/no effort override and C6/xhigh at
 1500 speech words and two admitted source kinds. One bounded repair addresses
 vacuity/provenance/presentation; residual violations retain the best usable note.
 Detail reads filter stale claim spans; list/search omit the metadata. Memory and
-app prompts retain their existing gates. See `utils/conversations/EPISODE_EVIDENCE.md`
-and `utils/conversations/EPISODE_ROLLOUT.md` for mapping, acceptance and ramp.
+app prompts retain their existing gates. The episode evidence writer and its rollout docs were deleted
+with Episodes (SCA-5535).
 Extended writer budgets apply only in existing leased finalizers; synchronous
 requests keep their prior bound. C6 is clamped115s by the shared gateway, with
 one C7 fallback. No outer lifecycle, lease or request deadline changes; see
@@ -3465,79 +3529,32 @@ survive, and home read neutralization preserves them including when a blank
 `user_title` is present. `HOME_NEUTRAL_MINIMUM_TITLES` defaults on and affects
 only floor/short server minimums and loaded eight-word lazy placeholders; off
 preserves stored titles. It performs no transcript refetch.
-`HOME_HIDE_EPISODE_MEMBERS=off` restores member visibility, list-version checks
-and caching. `HOME_HIDE_BELOW_FLOOR_ROWS` (default on) controls floor/minimum
+`HOME_HIDE_BELOW_FLOOR_ROWS` (default on) controls floor/minimum
 visibility. `EPISODE_OUTPUT_LANGUAGE_PIN=off` restores preference-then-capture
-resolution for conversation notes and episodes; valid capture tags also survive
+resolution for conversation notes; valid capture tags also survive
 when no transcript segments were supplied.
 
 ### Home processing ownership (default on)
 
-`HOME_LIVE_OWNER_CACHE_ENABLED` defaults true (the same per-call true/false
-pattern as the ownership flags). The acknowledged, unfiltered conversation-list
-path memoizes live owner metadata by UID in Redis for at most 30 seconds from
-before its Firestore read. Positive and negative hits never refresh the expiry;
-a payload deadline also bounds delayed writes. Only IDs, live status and ownership
-timestamps enter this cache. Exact episode/member client acknowledgements still
-gate every omitted recording: stale live metadata can retain an acknowledged
-omission for at most 30 seconds, and cannot hide an unacknowledged recording.
-Redis errors or invalid entries fall back to Firestore; Firestore errors keep rows
-visible. Set `HOME_LIVE_OWNER_CACHE_ENABLED=false` to bypass all cache reads and
-writes and restore the original owner read on each eligible poll. Pending-work,
-detail escalation and writer leases do not consume this cache.
+The live-owner cache and `HOME_LIVE_OWNER_CACHE_ENABLED` were retired with Episodes (SCA-5535).
 
-`HOME_PROCESSING_OWNERSHIP_ENABLED` and `HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED`
-both default true, including notes for closed members of a still-live episode.
-Set either to false as an independent kill switch. `HOME_PROCESSING_OWNERSHIP_UIDS`
-optionally restricts either switch to named accounts; empty admits all eligible accounts. Live Home/pending suppression requires an admitted `X-Omi-App-Channel` and
-`X-Omi-Home-Ownership: 1`. Live conversation-list suppression additionally requires
-the current episode ID in valid client-held `X-Omi-Home-Episode-Ids` pairs. Missing
-or mismatched echoes (including snapshot-fetch failure) keep recordings visible.
-Filtered/date-scoped Home reads retain their recordings;
-version checks are bypassed for live-dependent lists. `X-Omi-Home-Suppressed-Ids`
-continues to name only acknowledged held snapshots. Pending-work fills past
-suppressed pages, removes fully represented jobs, and adds `recording_count`
-(default one) for distinct recordings across the listed jobs, including chunk
-jobs sharing a recording ID. Partially overlapping jobs count only newly
-represented recordings; identity-free jobs remain separate. Non-presentation
-writer-lease probes do not apply suppression.
+`HOME_PROCESSING_OWNERSHIP_ENABLED` defaults true; set it to false as a kill switch.
+`HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED` was retired with Episodes (SCA-5535).
+`HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts the switch to named accounts; empty admits all eligible accounts.
+With the switch on, `/v1/pending-work` drops sync jobs whose conversations are already listed
+and adds `recording_count` (default one) for distinct recordings across the listed jobs,
+including chunk jobs sharing a recording ID. Partially overlapping jobs count only newly
+represented recordings; identity-free jobs remain separate. Nothing is hidden from Home.
+Released apps still send `X-Omi-Home-Ownership` and `X-Omi-Home-Episode-Ids`; with
+Episodes retired (SCA-5535) the server ignores both and sends no `X-Omi-Home-Suppressed-Ids`.
 
 Redis `create_sync_job` stores supplied `recording_ids` and nullable
 `target_conversation_id` before results, with its existing TTL. A session-only
-upload may still have no target at admission; no target is inferred. A recording
-wholly inside the live window without membership is hidden and emits the unlabeled
-`omi_episode_home_attach_gap_total` read-observation counter and an info log with
-`event=episode_attach_gap` and conversation/episode IDs. Repeated polls count again.
+upload may still have no target at admission; no target is inferred.
 
-When the notes switch is true, automatic live-member notes wait without consuming
-finalization retry budget. Batch registration and boundary closure precede the
-wait. Recording detail with `X-Omi-Recording-Detail: 1` queues its durable enrichment obligation before publishing
-a 4,200-second per-recording escalation lease (maximum hold plus one quiet window);
-expired intent restores the wait. Empty-transcript process entry bypasses this notes
-gate, and scheduling deferrals propagate through donor completion unchanged.
-`HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED` defaults on for non-batch pendant members. A durable
-retry settles an idle owner through Home's activity-fenced idle-close transaction,
-including when the member is not last. Otherwise, at 180 seconds since its
-finalization job was created, its own notes may proceed while the owner stays
-live. One extra automatic paid attempt is admitted per finalization/content
-revision; retries cannot consume it twice. A failed or interrupted attempt
-recovers through ordinary closed-owner processing or explicit user reprocessing.
-Set this switch off on every finalization host to restore the original gate;
-existing permit metadata is then inert. There is no startup scan or historical
-recomposition. This is an eligibility bound checked on worker delivery, not a
-new deadline scheduler; the ordinary reconciliation interval still applies.
-The 1,800-second occasion grouping window and the composer's live refusal stay
-unchanged, so this does not promise notes within five minutes of last speech.
-Optional dependency failures preserve
-the detail read and fail eager for processing. Explicit Process Now carries
-`backlog_choice` intent. The [runbook](runbooks/home-processing-ownership.md)
-owns default-on verification, Phase 2 integration checks and rollback.
+Live-member notes, which waited on the live episode owner, were deleted with Episodes (SCA-5535).
 
-Live list omissions require exact client-held episode/member pairs, including
-for current live membership and time-overlap ownership. Newly attached or
-unacknowledged members remain visible until fetched. All acknowledged omissions
-are named in `X-Omi-Home-Suppressed-Ids` for local source restoration. The early
-finalizer notes gate also bypasses empty transcripts, including photo-only rows.
+The early finalizer notes gate bypasses empty transcripts, including photo-only rows.
 
 ### Home transcription presentation
 
@@ -3558,11 +3575,9 @@ new upload revision starts a new window bounded by 24 hours for that revision;
 there is no lifetime bound across genuinely new revisions. Set the queue
 hold switch to `off` / `false` / `0` / `no` to restore the stamped deadlines and
 two-hour unstamped fallback. Explicit failed status, dead letter and upload
-failure still fail immediately. Conversation and episode members show
-`processing` / `Transcribing…` until the effective bound; an episode consisting
-only of these captures shares their title. After the bound the conversation
-shows `completed` / `Couldn't transcribe` with `home_step=failed`; episode
-members show `failed`. Confirmed Home placement hides failures; Activity retains
+failure still fail immediately. A conversation shows
+`processing` / `Transcribing…` until the effective bound. After the bound it
+shows `completed` / `Couldn't transcribe` with `home_step=failed`. Confirmed Home placement hides failures; Activity retains
 them (R-20261110-06). Queued captures suppress `summary_retryable` on the wire.
 Firestore status and custody remain unchanged; populated or unstamped rows keep
 their existing presentation. Main conversation list conditional 304 responses
@@ -6669,24 +6684,26 @@ keeps transcript-only conversations in the account-owned local WAL index.
 `/reprocess` processes the existing transcript and does not re-transcribe audio;
 mobile therefore hides the cloud re-transcription action for these recordings.
 
-### Continued iOS from-segments processing
+### Continued iOS and macOS from-segments processing
 
-`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off`. Release can use
-`shadow` with `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
+`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off` and controls the
+async notes path. Release can use `shadow` with
+`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
 or `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` (default empty)
-to enable the behavior for a cohort. `serve` enables it for keyed iOS uploads.
+to enable the behavior for a cohort. `serve` enables it for keyed iOS and macOS uploads.
 The Backend revision needs CPU available between HTTP requests for the worker
 to continue after a response.
 
 The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
-During continued processing, an admitted worker keeps its existing processing
-claim while enrichment runs under a separate budget. An HTTP budget cut uses
+An admitted continuation worker keeps its existing processing claim while enrichment
+runs under a separate budget. Keyed iOS workers also use a separate budget with the
+continuation rollout off. An HTTP budget cut uses
 `request_budget_exhausted`. A keyed replay that finds a live claim uses
 `from_segments_processing_in_flight` with the same retryable 503 body and
 headers in every rollout mode. A replay of a completed row returns the existing
 conversation response, independent of enrichment capacity. An aged claim can be retaken
 only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-25-from-segments-continued-processing.md).
+See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md).
 
 ### Mobile Standard batch admission (default off)
 
@@ -6746,6 +6763,20 @@ degrade for these sessions by ruling (David, 2026-10-25). The client then
 journals every pendant frame, visible or not, through the mobile Standard batch
 route above (lossless WAL, `/v2/sync-local-files`, batch record), so the batch
 lane owns the transcript.
+
+With reliability experiment `one_capture_transport` on for the account (an Omi
+flag store rule, default off), admission also requires that the server itself
+transcribes the session in batch (`server_batch_only`): a session it recognises
+live is refused with outcome `live_session`, opens its ordinary provider stream
+at once and gets no grant on renewal. `mobile_batch_admission` then also carries
+the boolean `server_batch_only` on every renewal, true or false; off, the field
+is absent there. A client with both this experiment and `end_open_conversation` enabled for the account sends no pendant audio on
+a socket whose latest `server_batch_only` is true when its journal or safety WAL has the frame.
+The Standard cohort grant also requires a batch session, at startup and on renewal.
+An eligible pendant journal then continues across transcript visibility changes. A live session
+keeps its main audio stream and uses its live transcript for display. See the
+[initial transport change](listen_pusher_pipeline/changes/2026-11-30-one-capture-transport.md) and
+[Standard grant follow-up](listen_pusher_pipeline/changes/2026-12-01-standard-grant-session-mode.md).
 
 Listen opens no cloud provider socket at session start. With
 `LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED` (default on), the first decoded audio that
@@ -6934,19 +6965,17 @@ FLAC. v1/v2 offline intake archives original uploaded files before decode and
 acceptance (still behind `AUDIO_ARCHIVE_SYNC_ENABLED`). Raw metadata records
 unknown legacy provenance explicitly; storage consent never authorizes training.
 
-PCM remains available in dual-write. READ prefers complete, checksum-verified
-raw spans; STOP_PCM (default off, ramps on `AUDIO_ARCHIVE_STOP_PCM_PERCENT`,
-never the shared `AUDIO_ARCHIVE_PERCENT` that COALESCE pins at 100) skips a
-batch only when committed raw reconstructs every PCM range, verified by
-capture-PCM hash or byte-identical decode. Missing spans,
-checksum failures or identity mismatches keep today's
-path. Rollback STOP_PCM first; retain READ for raw-only history until verified
-PCM regeneration. Archive tail flushing runs after STT drain, outside its deadline.
+PCM remains available in dual-write: the pusher always writes the decoded PCM16
+chunk, even when committed raw covers it (the dark phase that skipped that write
+was retired on 2026-11-30, superseded by the durable audio outbox and lossless
+PCM compaction). READ prefers complete, checksum-verified raw spans; missing
+spans, checksum failures or identity mismatches keep the PCM path. Retain READ
+for raw-only history. Archive tail flushing runs after STT drain, outside its deadline.
 Regional cache routing never relocates canonical capture. Account and conversation
 deletion purge live and noncurrent generations across configured buckets.
 
 The [archive runbook](runbooks/sync-ingest-archive.md) owns flag phases, bucket
-provisioning, C023 estimates, playback/byte/deletion canaries and the STOP_PCM
+provisioning, C023 estimates, playback/byte/deletion canaries and the per-phase
 ≤5%/≥12h ramp.
 ### Recent LEGACY offline-sync admission
 
@@ -7208,12 +7237,10 @@ rollout gates. See [serving settings](batch-pipeline-serving.md).
 
 ### Dark batch-worker GPU and compaction boundaries (PR 21674)
 
-Conversation-sized compute belongs on dedicated batch GPUs. Shared-live compute
-must use the existing live model arbiter, units and total pulls <=120 audio
-seconds, and one in-flight batch per GPU; dispatch priority cannot preempt a
-running inference. `BATCH_PIPELINE_POOL_KIND` and `BATCH_PIPELINE_UNIT_SECONDS`
-bound worker units independently of durable conversation identity. The local
-multi-model worker factory rejects live co-location.
+Conversation-sized compute runs on dedicated batch GPUs. The shared-live pull
+path is retired. `BATCH_PIPELINE_POOL_KIND` accepts `dedicated_batch`, and
+`BATCH_PIPELINE_UNIT_SECONDS` bounds worker units independently of durable
+conversation identity.
 
 Stored-audio shadow ASR transcribes each bounded audio window and the shared
 pyannote final pass diarizes the complete original PCM; word, turn, overlap and
@@ -7539,6 +7566,22 @@ per unit instead of inheriting the pin. Batch inheritance never takes such a use
 supported pin, so this also holds for a conversation the record lane already gave
 to `batch_sync_v1`, which skips admission (`pin_untrusted`, same switch). Explicit `single_language_mode` and an existing owner win.
 False trusts the pin again (2026-11-26, changes note `2026-11-26-multilingual-profile-routing.md`).
+
+Per-conversation LID decision reuse (`BATCH_LANGUAGE_DECISION_REUSE_ENABLED`, default on): once a fresh
+intake probe for an upload with a conversation id is a confident vendor answer (`audio_lid` evidence only,
+at or above the audio-LID confidence floor) naming a language Parakeet does not serve, intake records that
+decision for the owner and conversation in `batch_pipeline_{stage}_language_decisions` for seven days
+(`expires_at`). The row carries `owner_key` and `conversation_id`, so account and conversation erasure
+delete it like the other batch rows, and it is written in one batch store transaction behind the standard
+batch write fence (`check_privacy`: the authorized owner privacy generation and the source conversations'
+tombstones), after re-reading the row: a purge that finished first refuses the write (`fenced`), and a live
+decision another upload committed first is kept, never overwritten. Both probe sites, the sampled
+pre-pass and the per-unit loop, read it at most once per upload and reuse a live record as the same
+`LanguageDecision` instead of probing, so the frozen `stt_language*` proof is identical to a fresh
+multilingual answer. A Parakeet-safe answer is never recorded or reused, and a stored decision the current
+floors would call safe is probed again. Read or write errors probe as before and never fail the upload.
+False restores per-unit probing with no reads or writes (2026-11-30, changes note
+`2026-11-30-lid-decision-reuse.md`).
 
 Batch self-LID evidence is bound to the authenticated item's owner, segment and
 versioned intake context. The worker requires nonempty job, content and source
@@ -8155,6 +8198,19 @@ There is no early-silence enablement, new wire contract or job-schema migration.
 Details and rollback custody: [worker runtime](../diarizer/batch_pipeline_runtime.md)
 and [worker contract](./batch-pipeline-worker.md).
 
+### Batch worker MPS clients
+
+A multi-process worker pod's supervisor starts one NVIDIA MPS control daemon
+before spawning its pump processes, which become MPS clients and share the L4
+concurrently instead of time-slicing it. `BATCH_PIPELINE_MPS_ENABLED` (default
+on; `false` is the kill switch) and `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`
+(default unset = no cap; e.g. `7G` per client) are worker-only env. A missing
+control binary or failed start keeps two workers time-slicing and records the
+fallback in the supervisor startup log. With MPS enabled, three workers fail
+startup unless the supervisor confirms a valid memory cap. Outputs are unchanged. Rollback:
+`kubectl set env deploy/<worker> BATCH_PIPELINE_MPS_ENABLED=false`. Change note:
+[2026-12-01 batch worker MPS](./listen_pusher_pipeline/changes/2026-12-01-batch-worker-mps.md).
+
 ### Batch worker GPU skips (speech-only diarization, short single speaker)
 
 Two switches decide whether the batch worker runs diarization on the whole
@@ -8311,20 +8367,35 @@ Deduplicate by lane/segment reference within one release window and retain unkno
 inspections separately. Speech / valid inspections measures strict-VAD-positive
 double-empty segments even when recovery later fails; it is not ASR accuracy.
 
+### Sync upload tail GPU priority
+
+The server-only Omi flag `sync_upload_tail_gpu_priority` chooses a stable
+owner cohort at admission. `BATCH_PIPELINE_TAIL_PRIORITY_MODE` defaults to
+`serve`, so the rule decides who receives the promotion. Set the mode to
+`off` to stop new promotions. Eligible work records its arm on the admitted
+job. A promoted unit keeps its RECENT admission priority and returns to that
+class on ordinary retry or allowance release. See the
+[Release readout](listen_pusher_pipeline/changes/2026-11-30-end-unit-priority.md).
+
+At most one unit per original fresh-lane sync upload moves from RECENT to
+FRESH. The latest decoded capture end must be within 600 seconds at admission
+and no later than the server received the upload. Admission requires the
+existing device-bound capture proof and excludes clock repairs and recovery.
+The GPU scheduler uses the existing strict classes and per-owner FIFO.
+
 ### Dark batch projection follow-ups
 
 `BATCH_PIPELINE_HEAD_PRIORITY_ENABLED` (default `false`) prioritizes a ready
 capture-order head within its existing scheduler class using indexed pending-head
 and ready FIFO-predecessor queries (independent of backlog depth);
-duration, eligible unit kind and privacy are checked before any splice, so a
+duration and privacy are checked before any splice, so a
 head this pool cannot lease leaves FIFO intact. A 64-owner lookup budget bounds
 transaction work; it does not limit positions searched within an owner. The
 `head_not_found_total` and `head_budget_exhausted_total` counters plus
 `predecessor_ready_age_seconds` histogram use only priority/release/namespace
 labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
-head it cannot lease (`privacy`, `pool_duration`, `pool_unit_kind`,
-`shared_live_policy`); the whole FIFO waits behind that head, so a steady rate
+head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
 names a parked owner. Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
@@ -8382,12 +8453,19 @@ serving reconciliation loop prepares the existing fenced recovery intent and
 queues a named HTTP task on `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` (falling back
 to `SYNC_TASKS_QUEUE` when unset), using `SYNC_TASKS_INVOKER_SA`. Production
 integration declares `batch-quarantine-recovery`; the existing backend deploy
-action provisions it before the integration revision, with 16 concurrent
+action reads its queue settings from the production ops file before the integration revision. It allows 64 concurrent
 dispatches, eight dispatches/second and five attempts. This keeps accepted-work
 recovery independent of legacy sync queue saturation without changing the paid
 intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
+The maintenance leader can also hand recently admitted, still-held units to the same recovery path
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and
+admit the account to `recovery_fresh_dispatch` to enable this pass. The optional
+`BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to
+the seven-day held expiry. It drains older work in batches of one eighth the configured dispatch size.
+Both windows default to off. The ordinary sweep keeps serving other units.
+
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
 `/v2/batch-pipeline/recover-quarantine`; the audience must be an HTTPS origin.
@@ -8683,7 +8761,7 @@ remain off; this source change does not activate the cap cohort.
 
 ## Operator minimal sync redrive
 
-Operator redrive payloads may carry `redrive_mode: 'minimal'` to re-transcribe preserved legacy sync audio at minimum cost: Parakeet-only pre-recorded STT with no Modulate recovery, attach-first assignment to a compatible row within 10 minutes through the normal lifecycle owner, and one gpt-5-nano title per newly created row instead of conversation processing. Details and the kill switch live in `backend/utils/sync/ARCHITECTURE.md`.
+Operator redrive payloads may carry `redrive_mode: 'minimal'` to re-transcribe preserved legacy sync audio at minimum cost: Parakeet-only pre-recorded STT with no Modulate recovery, attach-first assignment to a compatible row within 10 minutes through the normal lifecycle owner, and one gpt-6-luna title per newly created row instead of conversation processing. Details and the kill switch live in `backend/utils/sync/ARCHITECTURE.md`.
 
 Runtime STT-cap and ladder execution scope shares the 60-second, environment-fenced
 Firestore token cache; session admission does not wait for it. Existing live sessions
@@ -8758,51 +8836,7 @@ no scan or redrive; applying any private plan requires separate authorization.
 
 ## Durable mono pendant/phone quiet checks
 
-### Episode lifecycle and overdue quiet recovery
-
-Retained live speech advances episode `last_activity_at` (coalesced to at most
-one activity write per minute per process/conversation, plus moment/session-end flushes) independently of the
-moment word budget, rate limit and notes provider. Running notes consume unplaced
-segment IDs after a successful compare-and-swap (`audio_alignment=unplaced`,
-`start=end=-1`). Persistence keeps these IDs separate: sentinel timestamps do not
-prove adjacency and must not merge a new segment into an already-consumed ID.
-Retries and later audio placement of a consumed unplaced ID
-do not feed it again. Failures leave IDs unapplied for retry/finalization. Legacy
-offset-only episodes retain their placed-segment cursor; it never excludes
-unplaced IDs. Placed segments may still extend their text/end under the same ID.
-No audio coordinate is synthesized for unplaced moments.
-
-Consumed unplaced IDs are receipts of the conversation, not episode content: a
-conversation spans episode boundaries and its finalization tail replays the
-whole stored transcript, so the receipts must outlive any one episode while no
-document grows with them. They live in
-`users/{uid}/episode_segment_receipts/{conversation_id}` — the base document
-holds the most recent 2,000 IDs, older IDs roll into immutable `s/{index}`
-archive documents of 2,000 each, and episode documents never carry them. The
-receipt write joins the episode compare-and-swap transaction, so a receipt
-exists exactly when the state that consumed the segment was stored. Live
-moments dedupe against the base document alone (their batches are recent); the
-finalization tail reads every archive. Episodes written before the receipts
-collection kept IDs in an `applied_segment_ids` document field: the first
-post-change write adopts that list into the receipts and retires the
-in-document field, so a tail landing across the deploy still dedupes.
-
-Closing the current episode atomically records `episode_links/last_closed` while
-clearing `episode_links/current`. `GET /v1/episodes/live` can return the additive
-`last_closed_episode` field, including alongside a newer live episode; its
-existing `episode` field remains live-only. The recap changes only when an
-episode closes, so while a live episode is on screen the poll serves it from a
-short per-process cache (`LAST_CLOSED_CACHE_SECONDS`); when no live episode is
-on screen — the recovery-navigation answer — it is read fresh. Every wire field
-of `episode` and `last_closed_episode` is always sent; the route's
-`response_model_exclude_unset` omits only the recap itself when there is none.
-`GET /v1/episodes/{episode_id}` reads
-the retained recap within the authenticated account and existing episode channel
-gate. Conversation links and closed notes survive while member finalization is
-pending. Clients must use this closed recap field for recovery navigation; a
-capture timer alone is not evidence of healthy running notes. Older closed
-episodes remain reachable by their conversation/episode IDs; no historical
-pointer backfill is performed.
+### Overdue quiet recovery
 
 Quiet member-conversation recovery uses the shared outbox replay authority:
 its persisted rotating cursor and bounded concurrency prevent an overdue prefix
@@ -8812,28 +8846,7 @@ quiet due query or additional Firestore index. Processing admission still
 requires configured durable dispatch, an expired recording lease, account
 permission and the normal lifecycle fences. Missing dispatch reserves a future
 successor without admitting processing; restoring dispatch lets replay recover
-the member exactly once, including after its episode has closed.
-
-WAL episode membership does not prove the live stream heard every recovered
-word. Intake and sync finalization merge retained member speech into the compact
-episode notes using transactional content receipts, including gaps behind an
-existing placed cursor. Close checks recovered member transcripts again, so
-speech retained after the last moment or during a provider outage can complete
-the recap. Recovery targets the member's existing episode and never opens a new
-one. Sync attachment retries version conflicts three times with jitter and
-fresh reads. Saturated sync intake/finalize hooks enter the same executor's
-bounded deferred admission queue; slot release retries them even after the last
-append. The 64-entry process-local queue backpressures synchronous producers
-when full and is cancelled at shutdown; existing episode/lifecycle flags remain
-unchanged.
-
-Live notes write complete-input content receipts into the same recovery receipt
-namespace. WAL appended to that canonical conversation therefore skips proven
-live speech and keeps novel gaps; donor merges transfer receipts with episode
-membership in the same CAS. Legacy placed cursor-only state has no exact content
-proof, so its first recovery conservatively merges the retained snapshot once.
-The background-task inventory documents the bounded queue's shutdown behavior;
-this remains a best-effort episode overlay over persisted conversations.
+the member exactly once.
 
 Client projection binding keeps transcript hash encoding v5. Because v5 does
 not bind `speaker_id_scope`, the binding helper rejects a stored transcript
@@ -9364,6 +9377,11 @@ The [retention contract](batch-voice-evidence-retention.md) defines the 24h
 capture deadline, completion +1h shortening, privacy fences and physical erasure.
 Expired evidence stays anonymous; manual speaker receipts keep their authority.
 
+The default-on `BATCH_FINAL_PASS_V3_SOURCES_ENABLED` also allows sync-off v3 rows
+to use source recording receipts when the recording's current claim covers the
+whole unit and the privacy and retention fences pass. Setting it to false
+restores direct-receipt eligibility for sync-off centroids.
+
 Vendor-route units (provider STT, `recovery_version: 1`) carry the vendor's own
 unit-local speaker turns in `diarization.turns`; the vendor's labelled utterances
 already name the words. With turns present, projection gives the unit the same
@@ -9784,30 +9802,10 @@ transforms. A reply read/validation failure after the assignment commits skips
 delivery and records degraded telemetry without requeueing committed words.
 Assignment failures still retain the batch for retry with the same dedupe IDs.
 
-Episodes use the recorded-time ownership function and four-hour / thirty-minute
-rules documented in `utils/episodes/ARCHITECTURE.md`. The additive
-`timer_started_at` field fixes Home's elapsed-time anchor without new UI.
-Late-audio intake and occasion-aware discard apply globally; episode storage
-and timer fields retain the existing beta cohort and client-capability gates.
 The default-on `CONVERSATION_OCCASION_RELEVANCE_ENABLED` kill switch retains
-short fragments only when another non-discarded member supports recorded-time
-ownership within the episode gap/cap rules, or a kept conversation is adjacent.
-A clip's self-created singleton never proves relevance. Episode API projections
-hide episodes whose members are all discarded, deleted or absorbed, including
-when a relevance decision arrives after the episode poll cache was populated.
-This visibility rule also applies with occasion relevance disabled. Episode
-activity tracks retained members separately; a later discard removes its clock
-contribution, and known discarded rows never open or refresh an episode.
-
-A confirmed capture-group join schedules episode membership for every member
-(`capture_group` trigger), including desktop captures. The finalizer's completed
-replay repeats the episode hook; metadata attachment precedes short-tail and
-model checks. Membership links are claimed transactionally and cannot move a
-still-bound conversation to another episode. A four-hour cap closes the recorded
-window without duplicating the continuing conversation; the next conversation
-starts the successor. Moment count is a bounded presentation budget, not a close
-clock. Recovery retains the original owner's full evidence and clamps activity
-to recorded time even when a fragment's `finished_at` is an upload timestamp.
+short fragments only when a kept conversation is adjacent. Old episodes are no
+longer relevance evidence (SCA-5535). A clip's self-created singleton never
+proves relevance. Late-audio intake applies globally.
 
 
 ### Occasion step 2 merge-path audit
@@ -10039,29 +10037,6 @@ candidate first-text/POST observations separate from fleet measurements.
 The [g24 operator packet](runbooks/parakeet-g24-canary.md) owns the 15-minute
 watcher, strict matched-load acceptance, ramp and drain sequence.
 
-
-### Closed episode compose cost control
-
-`EPISODE_COMPOSE_SETTLE_ENABLED` defaults on (unset or blank). `off` restores
-full-fingerprint triggering and immediate retries. When enabled, background
-composes wait for `COMPOSER_SETTLE_SECONDS` (two quiet minutes), with a
-`COMPOSER_MAX_SETTLE_SECONDS` cap (five minutes) from the first pending arrival. Foreground read-side schedules and forced composes bypass this window.
-Only changed retained membership, speech text or resolved person names trigger a
-paid recompose; discard, visible notes drift and explicit regeneration remain
-repair triggers. Summaries and speaker labels remain prompt inputs, and the full
-fingerprint still owns leases and composed-state validation. See the
-[change note](listen_pusher_pipeline/changes/2026-11-04-episode-compose-settle.md).
-
-`EPISODE_COMPOSER_THRIFT` also defaults on. A parse failure gets one repair
-retry over the bad output alone; a short episode (at most 15 minutes of recorded
-member time) may ship a title and lede with no chapters; a superseded result is
-stored and the episode marked pending instead of discarded; and paid failures
-stop at two per evidence. `off` restores the previous discard-and-retry behavior
-and the four-failure cap. `omi_episode_compose_total` and
-`omi_episode_compose_seconds` carry a bounded `trigger` label
-(`close|read|member_final|settle`), and `omi_episode_compose_calls_total` counts
-each paid call including `repair`. See the
-[change note](listen_pusher_pipeline/changes/2026-11-10-episode-compose-keep-paid.md).
 
 ### Provisional identities from meeting notes
 
@@ -10388,6 +10363,51 @@ the ordinary wait, with no early hold or fallback. A skip is logged as
 Writers without this code keep the wait.
 [Change note](listen_pusher_pipeline/changes/2026-11-18-merge-stale-head-skip.md).
 
+### Head wait: retry timer and gone-head skip (per-account rules)
+
+Both are parts of Omi flag store rule `commit_wake`, read per owner on every
+ordered-merge commit (`config/reliability_experiments.py`,
+`merge_wait.timer_on` and `merge_wait.skip_on`); no rule or an inactive rule
+is off, and the head wait itself is unchanged. The serving scans' pace has a
+rule of its own, `batch_scan_pace`, which is one switch for every account.
+
+Retry timer: a commit attempt refused only because a ready row is still
+inside the head wait leaves the instant that wait ends
+(`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner
+(at most 4,096) and drains the owner again one to three seconds after that
+instant (timers are spread, and at most two timer drains run at once in a
+process). A timer drain that fails is tried again after 2 s and after 5 s more,
+and a drain that failed after publication gets the same timer two seconds
+later. An owner held at the projection depth gets no timer: maintenance
+re-offers it every pass, and the pass that finds it no longer held sets one.
+The commit rule is the same, so the log is what it would have been. A lost
+timer leaves the owner to ready discovery.
+
+Gone-head skip: a ready row commits without the head wait when every
+pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`
+with `available_at` later than now plus the head wait; or admitted at least
+86,400 s ago (`MERGE_GONE_HEAD_SECONDS`), still without a result, and also that
+long on its own clock: a `ready` or `retry` row due that long ago
+(`available_at`), a `leased` row whose lease expired that long ago. Old
+admission alone never makes such a row gone. A row `leased` with a live lease,
+`provider_running` or `privacy_blocked` is never gone, and neither is a
+`vendor_held` row whose `vendor_hold.redrive_at` falls within the wait or is
+missing, or a `provider_pending` row made eligible within the last day. The
+stale-head canary (`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) takes
+precedence for its listed owners, who commit through it and carry no
+`gone_head_skip`. The rows ahead are
+read once outside the commit transaction (the owner's
+33 earliest pending rows on the strict path, the 32-row fresh probe page on the
+fresh-first path; a longer backlog keeps the wait) and each passed row is read
+again inside it, so the commit locks only those rows and never the owner's
+units still in flight. The committed result row carries
+`gone_head_skip: true` and never `head_wait_bypass`; the passed rows append
+later as `late_capture`, as after an expired wait. Units of one sealed native
+recording still commit in order, and head wait off keeps strict order. A skip
+is logged as `event=batch_merge outcome=gone_head_skip` with `head_state` and
+`reason` (`dead`, `not_due`, `aged`).
+[Change note](listen_pusher_pipeline/changes/2026-12-01-merge-wait-timer-and-gone-head-skip.md).
+
 ### Staged source-frame close protocol
 
 `PUSHER_RECORD_CLOSE_NOTIFY_ENABLED` remains default off. The experimental wire
@@ -10400,13 +10420,43 @@ the pending handshake a thirty-second deadline; expiry preserves custody fences.
 Prepared EOF/deadline recovery still blocks default-on admission. See the
 [Q12-S boundary note](./listen_pusher_pipeline/changes/2026-11-15-q12-s-source-close-boundary.md).
 
+### Fresh class for new audio
+
+A phone upload without server capture proof is filed in the `backfill` sync lane. `priority_for` queues that
+lane as RECENT when the audio's age is known and at most seven days, and as DEEP when it is older or unknown, so
+audio recorded seconds ago shares a class with every owner's catch-up audio of the last week. Flag store rule
+`fresh_class_for_new_audio` (`config/reliability_experiments.py`, default off, read per account in
+`utils/batch_pipeline/fresh_class.py` from batch intake) serves such an upload's new GPU units with the fresh
+class when the upload's age, as the upload route already computes it, is at most `FRESH_CAPTURE_LAG_SECONDS`
+(10 minutes).
+
+Only the class the scheduler serves changes. The job row carries `priority` 0 and `admitted_priority` 1; the
+work item, the sync lane on the intake row, compute admission, the fair-use meter source, the enrichment queue
+binding, the upload hold window and the merge class (`fresh_capture`) read what they read before. A promotion
+covers the first wait: `scheduler._append` puts a row whose `admitted_priority` is behind its `priority` back in
+its admitted class whenever it rejoins a ring (retry, expired lease, allowance release, held requeue), and a unit
+parked at admission is not promoted. Vendor-route uploads, automatic releases, repair re-drives and uploads
+held to be combined are never promoted. The GPU workers requeue too (the pump's recover pass, the
+stale-merge-head requeue), so the whole fleet runs a build with this rule before the flag store rule exists.
+
+Promotion pauses while the fresh ring holds `fresh_class.MAX_READY_UNITS` (600) or more admissible ready units
+and resumes under half of that, from one `ready_for_capacity` count per 30 s per process; an unreadable count
+(a failed one, or one still in flight when the last answer is two windows old) means no promotion and does
+not forget a pause. The pause limits how many promoted units can wait in the fresh ring; it reserves nothing
+for units that are fresh without the rule. Those share the ring with the promoted ones, owner by owner, so one
+of them can wait longer than before: by about the time the fleet needs for the units the pause let in (up to
+the limit, plus what is promoted between two counts).
+`omi_batch_pipeline_fresh_class_promotions_total{outcome=promoted|paused|unavailable}` counts the decisions.
+The rule reorders the queue and adds no capacity: older audio waits longer in proportion to the admitted share.
+See the [change note](./listen_pusher_pipeline/changes/2026-12-01-fresh-class-for-new-audio.md).
+
 ### Protected capture share
 
 `BATCH_PIPELINE_PROTECTED_SHARE_ENABLED` defaults off. Only explicit
 true/1/on/yes enables; unset, invalid and false/0/off/no preserve legacy
 dedicated-batch FRESH/RECENT/DEEP selection, retry discovery (no protected
 queries), and the original per-call Serving factory.
-`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–50; invalid
+`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
 uses 25). After existing FRESH service, that fraction of non-FRESH lease
 opportunities can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.
@@ -10415,7 +10465,7 @@ bounded batches, sharing existing owner duration
 DRR credit. Eligibility is rechecked at lease; holds never grant protected
 compute permission. Retry discovery uses a bounded indexed capture-clock page
 and retains an oldest-due page. Stored priority, merge freshness, admission and
-capture clocks do not change. Shared-live pulls retain legacy ordering.
+capture clocks do not change.
 
 The [protected-share change note](listen_pusher_pipeline/changes/2026-11-16-protected-share.md)
 records query/claim budgets, metrics, mixed-version behavior and Release-owned
@@ -10430,19 +10480,9 @@ stay clean; see the change note for the complete ramp and rollback. Lease
 urgency alone does not establish a two-hour
 transcript/projection/composition outcome.
 
-### Episode transcript-wait repairs
-
-`EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED` defaults on: completed results with a validated STT-empty receipt covering all closed audio are settled for episode composition. Summary exhaustion, below-floor decisions or empty text alone do not qualify. The additive receipt is fenced to projection revision and pending timestamps; historical rows without proof retain the bounded wait. Off restores the prior transcript wait; late transcript evidence still schedules recomposition. The all-members-complete gate and episode boundaries are unchanged. See [rollout contract](listen_pusher_pipeline/changes/2026-11-15-episode-wait-repairs.md).
-
-`EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED` defaults on. `compose_transcript_wait_observations` is an internal member-ID map of pending-generation and first-observed timestamps. Continuing blockers retain their cap across unrelated joins; a new generation gets its own limit. New readers cap legacy waits using those observations; old images ignore the map. Off restores aggregate wait-start renewal.
-
-`EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED` defaults off: only explicit true adds atomic removal of the stub's episode/reverse references to existing guarded empty-live deletion. Dangling-ID read tolerance, membership acknowledgement and registered-audio protection stay active independently of this switch. The quality lead owns a 1% then 100% traffic ramp within 48 hours of this image serving on listen and pusher, gated on clean attach abort/409 lock-timeout logs; see the rollout contract above. This does not finish/discard a recording beyond the cleanup's preexisting status decision, change episode bounds, or repair production history.
-
-`HOME_SETTLED_EMPTY_WIRE_ENABLED` defaults on. Conversation-list and episode-member reads give an empty-title affirmative settled-empty noise row the terminal caption `No summary`, preserving `home_step=noise`, empty notes/transcript, status and action IDs. This prevents released clients' empty-title STT inference across both merged wire shapes. Off restores the prior empty-title wire. No title is persisted and actual pending transcripts remain pending.
-
 ### Native record WAL custody handoff (phase 1)
 
-`RECORD_WAL_HANDOFF_ENABLED` defaults **off** (`config_switch`); unset, false/0/off/no (or an unknown value)
+`RECORD_WAL_HANDOFF_ENABLED` defaults **on** (`ops_kill`, SCA-5807); false/0/off/no
 refuses new handoffs through the existing strict coverage path. Admission is
 limited to consented `batch_live_v1` owners with matching source/device and a
 fresh privacy/deletion fence. It does not enable token leases or provider work.
@@ -10482,10 +10522,65 @@ completed privacy erasure releases phase-1 capacity. Both purge flows sweep all
 conversation-prefix generations and crash orphans in the configured private
 archive bucket before releasing metadata/quota. See the [dated rollout and
 capacity contract](listen_pusher_pipeline/changes/2026-11-15-record-wal-handoff.md).
-No metric label contains an identity. Phase 2 will map source frames, prove
-redundancy/missing intervals, reserve only missing work under the canonical
-owner, and settle status after projection. Custody acceptance alone proves no
+No metric label contains an identity. Custody acceptance alone proves no
 recovered speech.
+
+### Native record WAL custody handoff (phase 2: settlement)
+
+`RECORD_WAL_HANDOFF_SETTLE_ENABLED` defaults **on** in code (`ops_kill`); false/0/off/no
+holds every admitted original exactly as phase 1. Production pins both
+`RECORD_WAL_HANDOFF_ENABLED` and this switch to `false` until Release approves
+activation. Before handoff, the sync route
+decodes the upload and compares 10 ms RMS envelopes with the record's committed
+units (`utils/batch_pipeline/record_wal_settle.py`), on a closed record only.
+Each decoded unit gets one clock offset within 0.3 s; at that offset every
+100 ms upload window above -45 dBFS needs the record's median level over the
+same 100 ms to be above -45 dBFS or within 15 dB of the window. Quiet windows
+need no record audio.
+Outcomes: `covered`, `speech_outside_record`, `record_quiet_where_wal_speech`,
+`no_record_units`, `check_failed` (never memoized; uncovered outcomes are
+memoized under the coverage-wait key with an `envelope_v1:` prefix).
+
+- **Covered:** phase 1 commits every exact original first, then one transaction
+  re-checks owner authority, the privacy generation and data protection level,
+  marks each pending obligation `settled`, drops its outbox and pending-since
+  fields, releases its capacity reservation and stamps the bundle `settled_at`.
+  The route answers the empty covered **200**, and status for the `bp_wh_` handle
+  answers `completed`, reason `source_alignment_settled`. Originals stay
+  retained (no routine TTL; privacy erasure still deletes them and releases
+  nothing twice). A wrong covered answer can cost transcript, never audio.
+- **Uncovered, record closed:** held as phase 1 (202, `processing`).
+- **Record open, or closed with a unit not yet committed:** never settled
+  (`deferred_open_record`, `record_jobs_pending`). Without a prior handoff the
+  upload takes the existing strict path, unchanged: an exact byte match still
+  aliases, anything else gets the 503 that keeps phone custody. With one, the
+  route answers that 503 directly. Either way the phone's retry settles once
+  the record is closed and committed.
+- **Source positions present:** when the upload carries source positions
+  (`RECORD_WAL_SOURCE_POSITIONS_ENABLED`) and that proof is in settle mode or
+  found a conflicting span, the envelope check never runs and never settles
+  (`position_proof_required`). With a prior handoff the route answers the
+  pending 503. Without one the upload takes the existing strict path,
+  unchanged: only a byte-identical match against committed record audio can
+  alias and answer covered; anything else gets the 503 that keeps phone
+  custody. A failed position proof never reaches an envelope settlement.
+- **Partially covered bundle:** every file of the bundle must be covered; one
+  uncovered file keeps the whole bundle held and the phone copy unreleased.
+- A privacy or authority change between handoff and settlement leaves the
+  files held.
+
+Uncovered held originals are recovered by the phone, not the server: the 202
+`processing` receipt is non-terminal, so the phone keeps its WAL until the
+receipt settles, and until then nothing is released. Server-side transcription
+of uncovered spans (phase 2b) is not built; until it is, the switches stay off
+in production.
+
+`omi_record_wal_handoff_settlements_total{outcome}` counts settlement outcomes
+(plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending`, `position_proof_required` and `write_failed`), and
+`omi_record_wal_handoff_settled_speech_seconds_total` the speech the record
+already heard. Transcribing uncovered gaps of held originals is not built yet;
+they hold capacity until erased. See the
+[settlement change note](listen_pusher_pipeline/changes/2026-11-30-record-wal-handoff-settlement.md).
 
 ### Mobile server-batch reconnect grace
 
@@ -10522,25 +10617,33 @@ Details, aggregate readback query and ramp:
 [change note](listen_pusher_pipeline/changes/2026-11-16-batch-reconnect-grace.md).
 
 
-### Closed episodes and still-capturing live members
-
-`EPISODE_LIVE_MEMBER_CLOSE_ENABLED` defaults on; `false` restores legacy placement
-and all-member readiness. A live capture starting at or after a gap boundary
-opens or joins the successor under the existing recorded-timeline fence. Closed
-episodes compose finished members while an open live capture remains excluded;
-finish/read recovery includes it again. No custody or billing contract changes.
-See [the change note](./listen_pusher_pipeline/changes/2026-11-16-live-member-close.md).
-
 ### Batch vendor overflow priorities
 
-`BATCH_VENDOR_OVERFLOW_PRIORITIES` is a comma-separated list of `fresh`, `recent`, and `deep`,
-read at each admission. Unset, empty, or malformed lists allow only `fresh`; FRESH is always
-included. `fresh,recent` also permits RECENT units to overflow from GPU to the route table's
-next healthy primary vendor, inside the existing vendor-routing cohort with legacy sync draining
-or dark. Each priority must independently pass the backlog age and admissible-ready count gates.
-`BATCH_VENDOR_OVERFLOW_ENABLED` remains the kill switch. The legacy-sync capacity fallback remains
-FRESH-only. Saturation gauges retain their names and add the bounded `priority=fresh|recent|deep`
-label. No production setting is changed; expanding the list requires a separate spend decision.
+Since 2026-11-30 (SCA-5986) overflow follows one rule for every stamped recording: inside the
+vendor-routing cohort, a GPU unit that has waited past `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves to
+a vendor, oldest first and whatever its priority, only into a free fleet-wide vendor in-flight slot
+(`max_in_flight` in `BATCH_VENDOR_HEALTH_THRESHOLDS`). `BATCH_VENDOR_OVERFLOW_ENABLED` remains the
+kill switch. So RECENT and DEEP units that carry the stamp reach a vendor through the pump; only the
+legacy-sync capacity fallback and the upload gate below are tied to one priority class at a time (the
+fallback to FRESH).
+
+`BATCH_VENDOR_OVERFLOW_PRIORITIES` is read only by the backend-sync upload gate (SCA-5315, restored
+2026-11-30): a FRESH-lane upload admitted there is not stamped; while its priority class reads
+saturated it starts on a vendor at admission and waits in `provider_pending` for a slot. The gate and
+the capacity fallback read saturation from the same `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (on at that
+backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half of each).
+
+| Setting | Code default | Production (target until applied, 2026-12-01) |
+| --- | --- | --- |
+| `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` | 1200 | 600 |
+| `max_in_flight`, Modulate | 16 | 64 |
+| `max_in_flight`, Soniox | 6 | 20 |
+
+The production values are set on backend-sync, backend-sync-backfill and backend-integration
+(backend-projection-pump inherits) and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
+keeps it. See the
+[change note](listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
 See the [capacity runbook](./runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
 
 ### Conversation deletion owner-scan switch

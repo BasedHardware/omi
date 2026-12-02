@@ -78,7 +78,7 @@ Production data/account documents are not part of the inventory.
 counts non-shadow unit creation only after durable admission, not transaction
 retries or receipt re-ACKs. Unclassified/native adapters report unknown rather
 than guessing. This is a post-commit observation and can undercount a lost reply.
-`omi_batch_pipeline_upload_to_transcript_seconds{entitlement=...,hold_state=...,recovered=...}` retains each
+`omi_batch_pipeline_upload_to_transcript_seconds{timing_origin=""}` retains each
 original sync request-arrival timestamp (before multipart parsing) through a hold, merged admission
 and completion. It observes one sample per first original terminal receipt,
 including server hold, queue and processing time; replays do not refresh the clock or
@@ -87,6 +87,11 @@ Deleted sources and legacy uploads lacking the original clock do not contribute.
 The endpoint is durable server transcript publication, not notes completion or
 proof of a client receiving a response. Check actual client receipt separately;
 watch oldest unfinished/held obligations as well as completed-sample p90.
+Filter all arrival totals and quantiles with `timing_origin=""`. This also
+selects the legacy exporter series where the label is absent. The server-only
+iOS comparison also selects `app_platform="ios"`. The paired comparison uses
+`timing_origin="wal_seal",app_platform="ios",recovered="false"` for both held and
+explicit `none` traffic in the same service and entitlement.
 
 For the SCA-4372 mobile ramp, read p90 per `hold_state`. The explicit states are
 `none`, `bg300`, `fg_preview300`, and `fg60`. `unknown` includes absent headers
@@ -95,7 +100,7 @@ explicit states. Older revisions lack the label and the new 360-second bucket,
 so their samples would mix bucket layouts in an aggregate. A ramp cohort
 without measurements for its expected state leaves the guard blind. The
 rollback expression per state is
-`p90(omi_batch_pipeline_upload_hold_age_seconds) + p90(omi_batch_pipeline_upload_to_transcript_seconds) > H + 300 s`.
+`p90(omi_batch_pipeline_upload_hold_age_seconds) + p90(omi_batch_pipeline_upload_to_transcript_seconds{timing_origin=""}) > H + 300 s`.
 Use H = 60 s for `fg60` and H = 300 s for `bg300` or `fg_preview300`.
 For both histograms, filter to `recovered="false"` for the guard and chart
 `recovered="true"` separately. During the exporter rollout, wait for both

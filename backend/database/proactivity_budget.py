@@ -153,7 +153,7 @@ class BudgetAuthority:
         ):
             raise ProactivityDenied('settlement_identity')
         # Same event ID as the normal gateway sink. Failure retains the entire hold.
-        record_llm_gateway_attempt(payload, firestore_client=self.client)
+        record_llm_gateway_attempt(payload, firestore_client=self.client, fence_account_deletion=True)
         cost = payload['estimated_cost_micro_usd'] if payload['cost_status'] == 'estimated' else None
         return self._settle(
             reservation,

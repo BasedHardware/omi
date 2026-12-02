@@ -42,10 +42,6 @@
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
     {
-      "key": "no-uid-literals|prod|gke/backend-listen/SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST|uids=1",
-      "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
-    },
-    {
       "key": "no-uid-literals|prod|gke/backend-listen/STT_LIVE_DEMAND_UID_ALLOWLIST|uids=1",
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
@@ -58,19 +54,17 @@
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
     {
-      "key": "no-uid-literals|prod|gke/pusher/SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST|uids=1",
-      "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
-    },
-    {
       "key": "no-uid-literals|prod|gke/pusher/TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST|uids=1",
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
     {
-      "key": "no-uid-literals|prod|gke/pusher/TRANSCRIPTION_SHADOW_UID_ALLOWLIST|uids=1",
-      "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED",
+      "why": "Reviewed 2026-11-21 (SCA-3544): only ProjectionFollowups reads it, constructed by Projector.start_followups and ProjectionOutbox on the Cloud Run serving/pump loops; diarizer/ never constructs a Projector or outbox, so the worker never executes it. Activated 'true' on every Cloud Run role on 2026-11-22 (David, SCA-3544); backend and backend-integration now pin an explicit 'false' (integration rolled back 16:16Z, closed by Shipping), backend-sync keeps 'true'."
     },
-    {"key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED", "why": "Reviewed 2026-11-21 (SCA-3544): only ProjectionFollowups reads it, constructed by Projector.start_followups and ProjectionOutbox on the Cloud Run serving/pump loops; diarizer/ never constructs a Projector or outbox, so the worker never executes it. Activated 'true' on every Cloud Run role on 2026-11-22 (David, SCA-3544); backend and backend-integration now pin an explicit 'false' (integration rolled back 16:16Z, closed by Shipping), backend-sync keeps 'true'."},
-    {"key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_SERVING_PROJECTION_SWEEP", "why": "Reviewed 2026-11-22 (SCA-3318): only the Cloud Run serving loops read it; the helm GPU worker never executes this path. backend-integration owns the recurring sweep with an explicit 'true' after the step-3 sweep-off was rolled back, and the projection pump is dark. Only the literal 'off' disables it."},
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_SERVING_PROJECTION_SWEEP",
+      "why": "Reviewed 2026-11-22 (SCA-3318): only the Cloud Run serving loops read it; the helm GPU worker never executes this path. backend-integration owns the recurring sweep with an explicit 'true' after the step-3 sweep-off was rolled back, and the projection pump is dark. Only the literal 'off' disables it."
+    },
     {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED",
       "why": "Reviewed 2026-10-18: the worker imports projection only transitively (Pump/Scheduler never call Projection); the flag is not executed there."
@@ -132,6 +126,10 @@
       "why": "Reviewed 2026-10-19: only QuarantineRecovery.sweep reads it, and only the integration serving loop (utils/batch_pipeline/serving.py) runs that sweep; the worker imports config transitively and never sweeps."
     },
     {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS",
+      "why": "2026-12-01: only the recovery window pass reads it (QuarantineRecovery.plan_windows, started by Serving.dispatch_fresh_recovery on the integration maintenance leader); the worker imports config transitively and never runs that pass."
+    },
+    {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS",
       "why": "Margin-40 PR25539 panel F4 requires integration-only cadence, 2026-11-17: this cadence belongs only to the integration projection sweep/supervisor. The worker entrypoint runs Pump/Scheduler, not Projection.sweep or Serving.supervise; the import-closure inventory over-approximates execution. Retain the excluded worker defaults. The deploy-contract test pins this exact integration/worker distinction; no general reader-split exemption."
     },
@@ -142,6 +140,14 @@
     {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED",
       "why": "SCA-3664/3888: successful projection phase timing sampling is enabled on backend-integration only. The GPU worker does not execute the Cloud Run projection phase emitter; the import-closure inventory over-approximates this reader. Keep the worker unset so the control remains Integration-scoped."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH",
+      "why": "Adopted 2026-11-28 from the serving Cloud Run revisions when the repo became the source of truth (omi-deployer cutover, anx ev-221a40c4d35bc94497c8). The GKE batch worker has never set it; the split predates the adoption and is recorded so the cutover changes no behavior. Wire the worker or remove the Cloud Run value, then delete this entry."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_RECORD_PROTOCOL_READY",
+      "why": "Adopted 2026-11-28 from the serving Cloud Run revisions when the repo became the source of truth (omi-deployer cutover, anx ev-221a40c4d35bc94497c8). The GKE batch worker has never set it; the split predates the adoption and is recorded so the cutover changes no behavior. Wire the worker or remove the Cloud Run value, then delete this entry."
     }
   ]
 }

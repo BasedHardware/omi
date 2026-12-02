@@ -16,11 +16,13 @@
 #   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
 #   recover-pump-cap    SCA-3318 one-time service-level cap correction on the dark pump.
-#   recover-split       Restore the admitted inverse from a failed bound promotion receipt.
+#   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
 
 name: Deploy Backend to Cloud RUN
 
+# The immutable Select title records the dispatch input before jobs run. Deploy
+# and rollback use only the validated boundary outputs.
 run-name: >-
   ${{ inputs.mode == 'recover-split' && format('Recover split from run {0}/1 by {1}', inputs.split_recovery_run_id, inputs.requested_by) ||
     inputs.mode == 'probe-app-icon' && format('Probe Backend app icon revision={0} sha={1} by {2}',
@@ -38,7 +40,8 @@ run-name: >-
       inputs.mode || github.event_name,
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
-      github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
+      inputs.environment == 'prod' && inputs.mode == 'build-only' && 'build' ||
+        github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
       inputs.requested_by || github.actor) }}
@@ -100,6 +103,7 @@ on:
         default: 'all'
         type: choice
         options: [all, backend, backend-sync, backend-sync-backfill, backend-integration, backend-projection-pump]
+      # Named standard Integration and Sync dispatches may append ` max=<n>` to the revision.
       selected_rollback_revision:
         description: 'Named standard deploy only. Exact revision admitted at 100% serving before dispatch.'
         required: false
@@ -192,8 +196,12 @@ on:
 # prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Build-only writes no prod surface (it only pushes an immutable <sha7> image), so it takes
+# no deploy lock: one group per source commit, which serializes only duplicate builds of
+# that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
+# closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -242,6 +250,7 @@ jobs:
       integration_image: ${{ steps.boundary.outputs.integration_image }}
       post_wrap_guard: ${{ steps.boundary.outputs.post_wrap_guard }}
       rollback_revision: ${{ steps.boundary.outputs.rollback_revision }}
+      registered_max_instances: ${{ steps.boundary.outputs.registered_max_instances }}
     if: >-
       github.event.inputs.mode == 'deploy' ||
       github.event.inputs.mode == 'build-only' ||
@@ -290,7 +299,7 @@ jobs:
             fi
             if [[ "$DEPLOY_ENVIRONMENT" != prod || "$DEPLOY_TARGETS" != cloud-run-only ||
                   "$CLOUD_RUN_SERVICE" != all || "$SERVICE" != backend || "$DEPLOY_GATEWAY" != false ||
-                  -n "$SERVICE_IMAGES" || -n "$SELECTED_ROLLBACK_REVISION" ||
+                  -n "$SERVICE_IMAGES" || -n "${SELECTED_ROLLBACK_REVISION:-}" ||
                   "$SKIP_ELIGIBILITY" != false || "$BREAK_GLASS_LOCK" != false ]]; then
               echo '::error::Digest promotion requires the four-service Cloud Run scope and normal admission.' >&2
               exit 1
@@ -339,6 +348,7 @@ jobs:
           INTEGRATION_IMAGE=''
           POST_WRAP_GUARD=internal
           ROLLBACK_REVISION=backend-integration-provfix-off1114
+          REGISTERED_MAX_INSTANCES=''
           if [[ "$SERVICE_IMAGES" == integration-canary=* ]]; then
             INTEGRATION_IMAGE="${SERVICE_IMAGES#integration-canary=}"
             if [[ "$INTEGRATION_IMAGE" == *,rollback_revision=* ]]; then
@@ -380,17 +390,40 @@ jobs:
             fi
             ROLLBACK_REVISION="$donor"
           elif [[ "$CLOUD_RUN_SERVICE" != all && "$CLOUD_RUN_SERVICE" != backend-projection-pump && "$INTEGRATION_ONLY" != true ]]; then
-            if [[ ! "$SELECTED_ROLLBACK_REVISION" =~ ^${CLOUD_RUN_SERVICE}-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ||
-                  ${#SELECTED_ROLLBACK_REVISION} -gt 63 ]]; then
+            selected_revision="$SELECTED_ROLLBACK_REVISION"
+            if [[ "$SELECTED_ROLLBACK_REVISION" == *$'\n'* || "$SELECTED_ROLLBACK_REVISION" == *$'\r'* ]]; then
+              echo 'selected_rollback_revision must be on one line.' >&2
+              exit 1
+            fi
+            if [[ "$SELECTED_ROLLBACK_REVISION" == *' '* ]]; then
+              cap_pattern='^([^ ]+) +max=([1-9][0-9]{0,2})$'
+              if [[ ! "$SELECTED_ROLLBACK_REVISION" =~ $cap_pattern ]]; then
+                echo 'selected_rollback_revision must be a revision followed by an optional max=<n> token.' >&2
+                exit 1
+              fi
+              selected_revision="${BASH_REMATCH[1]}"
+              REGISTERED_MAX_INSTANCES="${BASH_REMATCH[2]}"
+              if (( REGISTERED_MAX_INSTANCES > 500 )); then
+                echo 'The registered max instances must be between 1 and 500.' >&2
+                exit 1
+              fi
+              # Source admission binds this same release_sha as admitted_sha for the composite.
+              if [[ ( "$CLOUD_RUN_SERVICE" != backend-integration && "$CLOUD_RUN_SERVICE" != backend-sync ) ||
+                    "$RELEASE_SHA" == 0714c5198be8f0183c8fd7dd3810d53c91af17a4 ]]; then
+                echo 'max=<n> applies only to named standard Integration and Sync deploys.' >&2
+                exit 1
+              fi
+            fi
+            if [[ ! "$selected_revision" =~ ^${CLOUD_RUN_SERVICE}-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ||
+                  ${#selected_revision} -gt 63 ]]; then
               echo 'Named deploy requires the admitted selected_rollback_revision.' >&2
               exit 1
             fi
-            ROLLBACK_REVISION="$SELECTED_ROLLBACK_REVISION"
+            ROLLBACK_REVISION="$selected_revision"
           elif [[ -n "$SELECTED_ROLLBACK_REVISION" ]]; then
             echo 'selected_rollback_revision applies only to a named standard deploy.' >&2
             exit 1
           fi
-          printf 'integration_only=%s\nintegration_image=%s\npost_wrap_guard=%s\nrollback_revision=%s\n' "$INTEGRATION_ONLY" "$INTEGRATION_IMAGE" "$POST_WRAP_GUARD" "$ROLLBACK_REVISION" >> "$GITHUB_OUTPUT"
           if [[ "$DEPLOY_ENVIRONMENT" == prod && "$WORKFLOW_MODE" == deploy &&
                 "$RELEASE_SHA" == 0714c5198be8f0183c8fd7dd3810d53c91af17a4 ]]; then
             [[ "$DEPLOY_TARGETS" == cloud-run-only && "$SKIP_ELIGIBILITY" != true &&
@@ -434,6 +467,8 @@ jobs:
             echo "service_images applies only to mode=deploy." >&2
             exit 1
           fi
+          printf 'integration_only=%s\nintegration_image=%s\npost_wrap_guard=%s\nrollback_revision=%s\nregistered_max_instances=%s\n' \
+            "$INTEGRATION_ONLY" "$INTEGRATION_IMAGE" "$POST_WRAP_GUARD" "$ROLLBACK_REVISION" "$REGISTERED_MAX_INSTANCES" >> "$GITHUB_OUTPUT"
 
       - name: Bind SCA-3318 recovery approval inputs
         if: inputs.mode == 'recover-pump-cap'
@@ -1394,6 +1429,10 @@ jobs:
         timeout-minutes: ${{ needs.firestore_readiness.outputs.admitted_sha == '0714c5198be8f0183c8fd7dd3810d53c91af17a4' && 90 || 360 }}
         uses: ./.github/actions/deploy-backend-stack
         env:
+          # SCA-4463: set these only in the prod environment. Unset both to
+          # restore the baseline. Shared lease inputs below still feed GKE.
+          BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE: ${{ inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true' && contains(fromJSON('["all","backend","backend-sync"]'), inputs.cloud_run_service || 'all') && vars.BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE || '' }}
+          BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT: ${{ inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true' && contains(fromJSON('["all","backend","backend-sync"]'), inputs.cloud_run_service || 'all') && vars.BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT || '' }}
           LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
           LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
           LADDER_V1_PRO_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PRO_MONTH_PRICE_ID }}
@@ -1414,7 +1453,7 @@ jobs:
           integration_only: ${{ needs.validate-production-boundary.outputs.integration_only || 'false' }}
           integration_image: ${{ needs.validate-production-boundary.outputs.integration_image }}
           post_wrap_guard: ${{ needs.validate-production-boundary.outputs.post_wrap_guard || 'internal' }}
-          rollback_revision: ${{ needs.validate-production-boundary.outputs.rollback_revision || 'backend-integration-provfix-off1114' }}
+          rollback_revision: ${{ needs.validate-production-boundary.outputs.rollback_revision }}
           selected_split_plan: ${{ inputs.selected_split_plan }}
           selected_split_binding: ${{ inputs.selected_split_binding }}
           # 2026-10-24 costcut (live 22:45Z): prod backend-sync runs 6Gi; dev keeps 8Gi.
@@ -1424,6 +1463,7 @@ jobs:
           environment: ${{ github.event.inputs.environment }}
           deploy_targets: ${{ github.event.inputs.deploy_targets }}
           cloud_run_service: ${{ github.event.inputs.cloud_run_service || 'all' }}
+          selected_registered_max_instances: ${{ needs.validate-production-boundary.outputs.registered_max_instances }}
           deploy_gateway: ${{ github.event.inputs.deploy_gateway }}
           service_images: ${{ github.event.inputs.service_images }}
           release_version: ${{ github.event.inputs.release_version }}
@@ -1575,12 +1615,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Checkout immutable recovery controls
+      - name: Checkout immutable recovery controls and release-floor history
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Fetch the original attempt and its completed promotion receipt
+      - name: Fetch the original attempt and any completed promotion receipt
         env:
           GH_TOKEN: ${{ github.token }}
           ORIGINAL_RUN: ${{ inputs.split_recovery_run_id }}
@@ -1595,9 +1636,18 @@ jobs:
             .status == "completed" and (.display_title | startswith("Holdback prod/"))' "$evidence/run.json" >/dev/null
           deploy_conclusion="$(gh api --paginate "$original/jobs" --jq '.jobs[] | select(.name == "deploy") | .conclusion')"
           case "$deploy_conclusion" in failure|cancelled|timed_out) ;; *) exit 1 ;; esac
-          gh run download "$ORIGINAL_RUN" --repo "$GITHUB_REPOSITORY" \
-            --name "backend-holdback-promotion-$ORIGINAL_RUN-1" --dir "$evidence/artifact"
-          test -s "$evidence/artifact/backend-holdback-promotion.json"
+          artifact="backend-holdback-promotion-$ORIGINAL_RUN-1"
+          count="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL_RUN/artifacts" \
+            -f name="$artifact" --jq '.total_count')"
+          case "$count" in
+            0) ;;
+            1)
+              gh run download "$ORIGINAL_RUN" --repo "$GITHUB_REPOSITORY" \
+                --name "$artifact" --dir "$evidence/artifact"
+              test -s "$evidence/artifact/backend-holdback-promotion.json"
+              ;;
+            *) exit 1 ;;
+          esac
           printf 'SPLIT_RECOVERY_EVIDENCE=%s\n' "$evidence" >> "$GITHUB_ENV"
       - name: Authenticate existing production workflow identity
         uses: google-github-actions/auth@v3
@@ -1627,11 +1677,15 @@ jobs:
           ORIGINAL_RUN: ${{ inputs.split_recovery_run_id }}
           PROJECT: ${{ vars.GCP_PROJECT_ID }}
         run: |
+          set -euo pipefail
+          receipt=()
+          if [[ -f "$SPLIT_RECOVERY_EVIDENCE/artifact/backend-holdback-promotion.json" ]]; then
+            receipt=(--promotion-receipt "$SPLIT_RECOVERY_EVIDENCE/artifact/backend-holdback-promotion.json")
+          fi
           python3 backend/scripts/cloud_run_split_canary.py recover-run \
             --project "$PROJECT" --region "$REGION" --run-id "$ORIGINAL_RUN" \
             --run-metadata "$SPLIT_RECOVERY_EVIDENCE/run.json" \
-            --promotion-receipt "$SPLIT_RECOVERY_EVIDENCE/artifact/backend-holdback-promotion.json" \
-            --release-floor-check .github/scripts/verify_backend_release_floor.py
+            --release-floor-check .github/scripts/verify_backend_release_floor.py "${receipt[@]}"
 
   recover-projection-pump-cap:
     needs: validate-production-boundary

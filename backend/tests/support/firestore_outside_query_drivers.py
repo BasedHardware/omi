@@ -538,15 +538,6 @@ _driver(
 )
 
 
-_driver(
-    'utils.episodes.home_read.list_episode_window',
-    base={'uid': UID, 'start': T0},
-    domains={'end': (T0, T1)},
-    neutrals={'limit': LIMIT, 'cursor': (None, 'snapshot continuation changes the position only')},
-    profile='request-episode-home',
-)
-
-
 def _enrichment_redrive_rows(client, combo, trial):
     cid = 'redrive-conversation'
     key = sha256(f'{UID}\0{cid}'.encode()).hexdigest()

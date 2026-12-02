@@ -13,7 +13,10 @@ from utils.conversations import phase_shadow
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import home_visibility_index, pipeline_ledger
+from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
+from utils.conversations.end_checkpoint_receipt import late_tail_patch
+from utils.conversations.v3 import metrics as v3_metrics
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
@@ -39,7 +42,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter, REGISTRY
 from threading import Lock
-import utils.other.hume as hume
 from models.audio_file import AudioFile
 from models.structured import Structured
 from utils.summary_quality import clean_structured, stable_title, content_units, title_basis, valid_title
@@ -89,7 +91,7 @@ from utils.conversations.home_titles import (
 from utils.conversations import transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
-from database import transcript_pointer
+from database import transcript_multipart, transcript_part_retirement, transcript_pointer
 from utils.home_feed.projection import DISPLAY_FIELDS, stamp as stamp_home_display
 from database.transcript_pointer import (
     TranscriptSegmentsDecodeError,
@@ -109,7 +111,7 @@ from database.sync_conversation_snapshot import read_redirected, resolve_snapsho
 from database.sync_live_overlap import find_sync_live_overlap_candidates
 from utils.sync.live_overlap import live_overlap_enabled
 from .conversation_status_transitions import recovery_discard_payload
-from .notes_identity import stage_notes_identity
+from .notes_identity import plan_notes_identity, stage_notes_identity, stage_notes_people
 from .audio_timeline import group_chunks_by_coverage
 from .capture_groups import CAPTURE_GROUP_FIELD, leave_capture_group, preserve_duplicate_hint, transcript_fingerprint
 from .firestore_index_registry import (
@@ -125,6 +127,7 @@ from database.account_deletion_policy import account_deletion_blocks_access, nor
 from utils.other.list_budget import (
     ListReadBudget,
     ListReadBudgetExhausted,
+    budgeted_document_get,
     budgeted_get_all,
     budgeted_stream_iter,
     indexed_list_reads_enabled,
@@ -179,7 +182,7 @@ def get_conversation_ids(uid: str) -> List[str]:
 
 
 def _decrypt_conversation_data(
-    conversation_data: Dict[str, Any], uid: str, *, firestore_client=None
+    conversation_data: Dict[str, Any], uid: str, *, firestore_client=None, read_budget: Optional[ListReadBudget] = None
 ) -> Optional[Dict[str, Any]]:
     data = copy.deepcopy(conversation_data)
     if isinstance(data.get('transcript_segments'), dict):
@@ -207,7 +210,7 @@ def _decrypt_conversation_data(
         _reveal_manual_speaker_assignments_for_read(data, uid)
         from database.recurring_voice_privacy import filter_segments
 
-        filter_segments(uid, data['transcript_segments'], firestore_client=firestore_client)
+        filter_segments(uid, data['transcript_segments'], firestore_client=firestore_client, read_budget=read_budget)
         return data
 
     if isinstance(data['transcript_segments'], str):
@@ -240,7 +243,7 @@ def _decrypt_conversation_data(
         reveal_segments(segments, uid)
         from database.recurring_voice_privacy import filter_segments
 
-        filter_segments(uid, segments, firestore_client=firestore_client)
+        filter_segments(uid, segments, firestore_client=firestore_client, read_budget=read_budget)
     _reveal_manual_speaker_assignments_for_read(data, uid)
     return data
 
@@ -567,6 +570,7 @@ def encode_conversation_for_write(
     level: str = 'standard',
     *,
     conversation_state: Optional[Mapping[str, Any]] = None,
+    allow_offload: bool = True,
 ) -> Dict[str, Any]:
     """Encode a conversation exactly as the write path stores it.
 
@@ -574,7 +578,9 @@ def encode_conversation_for_write(
     document with a plain ``transcript_segments`` list is a state production
     never writes, and seeding one hides encoding-aware guard bugs.
     """
-    return _prepare_conversation_for_write(conversation_data, uid, level, conversation_state=conversation_state)
+    return _prepare_conversation_for_write(
+        conversation_data, uid, level, conversation_state=conversation_state, allow_offload=allow_offload
+    )
 
 
 def _offload_processing_transcript(uid: str, data: dict, current: Optional[Mapping[str, Any]] = None) -> None:
@@ -799,7 +805,8 @@ def prepare_conversation_for_read(
         data.pop(field, None)
     if isinstance(data.get('transcript_segments'), dict):
         try:
-            data['transcript_segments'] = decode_transcript_segments_blob(uid, data['transcript_segments'], True)
+            with transcript_multipart.use_document_budget(read_budget):
+                data['transcript_segments'] = decode_transcript_segments_blob(uid, data['transcript_segments'], True)
         except transcript_pointer.TranscriptBlobAbsent:
             return None
         except TranscriptSegmentsDecodeError:
@@ -814,7 +821,8 @@ def prepare_conversation_for_read(
     level = data.get('data_protection_level')
 
     if level == 'enhanced':
-        decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client)
+        budget_kwargs = {'read_budget': read_budget} if read_budget is not None else {}
+        decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, **budget_kwargs)
         if decrypted is None:
             return None
         return project_home(
@@ -840,7 +848,7 @@ def prepare_conversation_for_read(
         reveal_segments(segments, uid)
         from database.recurring_voice_privacy import filter_segments
 
-        filter_segments(uid, segments, firestore_client=firestore_client)
+        filter_segments(uid, segments, firestore_client=firestore_client, read_budget=read_budget)
     _reveal_manual_speaker_assignments_for_read(data, uid)
     _reveal_match_scores_for_read(data, uid)
 
@@ -1022,8 +1030,9 @@ def _batch_identity_membership_current(uid, incoming, existing):
     return expected == transcript_membership(current)
 
 
-def _stage_notes_identity(transaction, user_ref, write_data, existing):
-    return stage_notes_identity(
+def _stage_notes_identity(transaction, user_ref, write_data, existing, *, defer=False):
+    identity = plan_notes_identity if defer else stage_notes_identity
+    return identity(
         transaction,
         user_ref,
         write_data,
@@ -1034,6 +1043,40 @@ def _stage_notes_identity(transaction, user_ref, write_data, existing):
             data, owner, level, conversation_id=write_data.get('id'), allow_offload=False
         ),
     )
+
+
+def _plan_multipart_processing(tx, user, ref, payload, existing):
+    from database.recurring_voice_privacy import filter_processing_write
+
+    _, people = _stage_notes_identity(tx, user, payload, existing, defer=True)
+    if 'transcript_segments' not in payload:
+        return people, None
+    raw = payload['transcript_segments']
+    if raw == existing.get('transcript_segments'):
+        payload.pop('transcript_segments')
+        payload.pop('transcript_segments_compressed', None)
+        return people, None
+    filter_processing_write(tx, user, payload)
+    segments = _decode_transcript_segments_strict(
+        user.id,
+        payload['transcript_segments'],
+        bool(payload.get('transcript_segments_compressed')),
+        require_decryption=True,
+    )
+    if not segments:
+        raise transcript_multipart.InvalidMultipartTranscript('processing cannot empty a multipart transcript')
+    return people, transcript_part_retirement.plan_replacement(
+        tx, ref, user.id, existing, segments, payload, firestore_client=db, preserve_unchanged=True
+    )
+
+
+def _stage_multipart_processing(tx, user, ref, plan):
+    if plan is None:
+        return
+    people, replacement = plan
+    stage_notes_people(tx, user, people)
+    if replacement is not None:
+        replacement.stage(tx, ref)
 
 
 def is_soft_deleted(conversation: Optional[Mapping[str, Any]]) -> bool:
@@ -1417,6 +1460,8 @@ def _collect_visible_conversation_page(
     hydrate_fields: Optional[List[str]] = None,
     indexed_home: bool = False,
     on_prepared=None,
+    strict_cursor: bool = False,
+    first_page_ref: Any = None,
 ) -> List[Dict[str, Any]]:
     """Page visible rows.
 
@@ -1432,8 +1477,11 @@ def _collect_visible_conversation_page(
     stopped before the end of the query. A short page is not the end: a long
     hidden run can cut a page short while more visible rows remain behind it.
     With the cursor lever on it also receives ``next_cursor``.
+
+    ``strict_cursor`` raises :class:`HomeCursorInvalid` for a cursor this scope did not issue,
+    and ``first_page_ref`` (a positioned query) replaces the offset query for a cursorless page.
     """
-    cursor_enabled = indexed_home or _conversation_list_cursor_enabled(uid)
+    cursor_enabled = indexed_home or strict_cursor or _conversation_list_cursor_enabled(uid)
     scope = None
     if cursor_enabled:
         filters = dict(uid=uid, sort_field=sort_field, include_discarded=include_discarded, **(cursor_filters or {}))
@@ -1498,6 +1546,8 @@ def _collect_visible_conversation_page(
         try:
             stamp, doc_id = decode_cursor(cursor, scope)
         except ValueError:
+            if strict_cursor:
+                raise HomeCursorInvalid('cursor was not issued for this Home branch')
             record_fallback(
                 component='firestore_read',
                 from_mode='cursor',
@@ -1569,16 +1619,20 @@ def _collect_visible_conversation_page(
         # This scan's offset counts visible rows, so the advance is the page size.
         return finish(conversations, last_doc, storage_rows=len(conversations), has_more=has_more)
 
-    if budget is not None and offset > 0:
-        try:
-            budget.charge(offset)
-        except ListReadBudgetExhausted:
-            # Nothing was read, so there is no position to resume from; a retry
-            # would pay the same charge and stop here again.
-            return finish([], None, storage_rows=0, has_more=False)
+    if first_page_ref is not None:
+        first_query = first_page_ref.limit(limit)
+    else:
+        if budget is not None and offset > 0:
+            try:
+                budget.charge(offset)
+            except ListReadBudgetExhausted:
+                # Nothing was read, so there is no position to resume from; a retry
+                # would pay the same charge and stop here again.
+                return finish([], None, storage_rows=0, has_more=False)
+        first_query = conversations_ref.limit(limit).offset(offset)
     fill = _PageFill(
         conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row
-    ).run(conversations_ref.limit(limit).offset(offset), limit)
+    ).run(first_query, limit)
     return finish(
         fill.rows, fill.last_doc, storage_rows=fill.consumed, has_more=fill.has_more, hidden_rows=fill.skipped
     )
@@ -1601,6 +1655,7 @@ def _drop_summary_memo(uid: str) -> None:
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
+    from database.conversation_processing_result import privacy_neutral_update
     from database.recurring_voice_privacy import filter_processing_write
 
     # `updated_at` is Firestore document metadata exposed by reads, never an
@@ -1631,13 +1686,15 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         write_data.pop('record_audio_partial', None)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
-        conversation_recorded_time.adopt_membership(transaction, user_ref, write_data)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
             if existing.get('deleted'):
                 return
+            multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
+            if multipart and existing.get('is_locked'):
+                raise transcript_multipart.InvalidMultipartTranscript('multipart processing target is locked')
             preserve_duplicate_hint(write_data, existing)
             if existing.get('arrival_at'):
                 write_data['arrival_at'] = existing['arrival_at']
@@ -1690,11 +1747,15 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
             _quality_processing_notes(uid, write_data, existing)
             _reapply_current_manual_assignments(uid, write_data, existing)
-            _stage_notes_identity(transaction, user_ref, write_data, existing)
-            filter_processing_write(transaction, user_ref, write_data)
+            plan = None
+            if multipart:
+                plan = _plan_multipart_processing(transaction, user_ref, conversation_ref, write_data, existing)
+            else:
+                _stage_notes_identity(transaction, user_ref, write_data, existing)
+                filter_processing_write(transaction, user_ref, write_data)
             guard_match_score_size(write_data, existing, getattr(conversation_ref, 'path', None))
-
-            _offload_processing_transcript(uid, write_data, existing)
+            if not multipart:
+                _offload_processing_transcript(uid, write_data, existing)
 
             summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
             ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
@@ -1703,7 +1764,14 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
             )
             terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
-            transaction.set(conversation_ref, home_visibility_index.stamp(write_data, existing), merge=True)
+            _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
+            stamped = home_visibility_index.stamp(write_data, existing)
+            if masked_writes_enabled():
+                # The row exists in this transaction's read; a masked update of
+                # unchanged authority fields keeps the privacy token (SCA-3508).
+                transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
+            else:
+                transaction.set(conversation_ref, stamped, merge=True)
             return
 
         write_data.setdefault('has_photos', False)
@@ -1814,7 +1882,7 @@ def persist_processing_result_with_lifecycle(
     independent of observers.
     """
     from database.conversations_v3_fence import permits, wake_repairs
-    from database.conversation_processing_result import stamp_native_visibility, update_fields
+    from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility, update_fields
     from database.recurring_voice_privacy import filter_processing_write
 
     conversation_data.pop('updated_at', None)
@@ -1835,12 +1903,15 @@ def persist_processing_result_with_lifecycle(
     terminal_refusal = None
     ledger_stages: tuple[str, ...] = ()
     source_revision = 0
+    first_v3_summary = None
     family_enabled = terminal_settled.serving(uid)
     repairs = []
 
     @firestore.transactional
     def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
+        nonlocal first_v3_summary
+        first_v3_summary = None
         repairs.clear()
         terminal_refusal = None
         summary_changed = False
@@ -1872,6 +1943,9 @@ def persist_processing_result_with_lifecycle(
         existing = existing_snapshot.to_dict() or {}
         if not python_owns_finalization(existing):
             return declined('foreign_owner')
+        multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
+        if multipart and existing.get('is_locked'):
+            return declined('locked', transient=True)
         if existing.get('arrival_at'):
             write_data['arrival_at'] = existing['arrival_at']
         if expected_capture_group is not None:
@@ -2033,8 +2107,15 @@ def persist_processing_result_with_lifecycle(
                 structured['events'] = stored.get('events', [])
 
         _reapply_current_manual_assignments(uid, write_data, existing)
-        _stage_notes_identity(transaction, user_ref, write_data, existing)
-        filter_processing_write(transaction, user_ref, write_data)
+        plan = None
+        if multipart:
+            try:
+                plan = _plan_multipart_processing(transaction, user_ref, conversation_ref, write_data, existing)
+            except transcript_multipart.InvalidMultipartTranscript:
+                return declined('multipart_transcript_unavailable', transient=True)
+        else:
+            _stage_notes_identity(transaction, user_ref, write_data, existing)
+            filter_processing_write(transaction, user_ref, write_data)
         guard_match_score_size(write_data, existing, getattr(conversation_ref, 'path', None))
 
         if family_enabled:
@@ -2091,17 +2172,31 @@ def persist_processing_result_with_lifecycle(
         else:
             _settle_discarded_finalization_projection(existing, write_data)
 
-        _offload_processing_transcript(uid, write_data, existing)
+        if not multipart:
+            _offload_processing_transcript(uid, write_data, existing)
         stamp_native_visibility(existing, write_data)
+        # merge_result may restore a stored outline to an empty processing write.
+        has_summary = write_data.get('summary_output_present')
         summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
+        if has_summary and v3_metrics.first_summary_store(existing):
+            write_data[v3_metrics.FIRST_SUMMARY_STORED_FIELD] = True
+            first_v3_summary = existing
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
         )
-        if any(flag in write_data for flag in home_visibility_index.FLAGS):
+        # A created_at move can carry a row across an owner's Home index cutoff, so it restamps too.
+        # Unchanged results write no bit (SCA-4102 F4).
+        if any(flag in write_data for flag in home_visibility_index.FLAGS) or (
+            'created_at' in write_data and write_data['created_at'] != existing.get('created_at')
+        ):
             home_visibility_index.stamp(write_data, existing)
-        if family_enabled:
+        _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
+        if masked_writes_enabled():
+            # Existence was checked above in this transaction (SCA-3508 step a).
+            transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
+        elif family_enabled:
             transaction.update(conversation_ref, update_fields(write_data))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
@@ -2136,6 +2231,10 @@ def persist_processing_result_with_lifecycle(
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
         )
     persisted = outcome == 'stored'
+    if persisted and first_v3_summary is not None:
+        v3_metrics.safe_metric(
+            lambda: v3_metrics.observe_server_to_summary(first_v3_summary, datetime.now(timezone.utc))
+        )
     if persisted and ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
         pipeline_ledger.record_summary(
@@ -2226,6 +2325,7 @@ def _mark_transcript_decode_status(uid: str, conversation_data: dict) -> None:
         conversation_data['transcript_segments'] = []
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_conversation(
@@ -2255,6 +2355,7 @@ def get_conversation_raw_snapshot(
     firestore_client: Any = None,
     field_paths: Optional[List[str]] = None,
     timeout: float | None = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return the stored conversation document with no read-path decoding.
 
@@ -2263,13 +2364,20 @@ def get_conversation_raw_snapshot(
     admission. The decoded ``get_conversation`` path would decompress it and
     make every correct recovery look like content drift, so this read is the
     raw ``to_dict()`` snapshot only.
+
+    With a request ``budget`` the read takes the budget's per-RPC timeout and no
+    retry and is charged to it, so one blocked document read surfaces as
+    :class:`ListReadBudgetExhausted` at the budget's deadline.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
-    kwargs = {} if field_paths is None else {'field_paths': field_paths}
-    if timeout is not None:
-        kwargs.update(timeout=timeout, retry=None)
-    snapshot = ref.get(**kwargs)
+    if budget is not None:
+        snapshot = budgeted_document_get(ref, budget, field_paths=field_paths)
+    else:
+        kwargs = {} if field_paths is None else {'field_paths': field_paths}
+        if timeout is not None:
+            kwargs.update(timeout=timeout, retry=None)
+        snapshot = ref.get(**kwargs)
     if not getattr(snapshot, 'exists', False):
         return None
     return snapshot.to_dict()
@@ -2487,6 +2595,7 @@ def get_conversation_audio_stamp(uid: str, conversation_id: str) -> Optional[dic
     return (snapshot.to_dict() or {}).get('conversation_audio')
 
 
+@transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
@@ -2652,6 +2761,7 @@ def count_conversations_with_geolocation(uid: str, *, firestore_client: Any = No
     return max(0, int(result[0][0].value or 0) - int(recording_count[0][0].value or 0))
 
 
+@transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 def get_conversations_without_photos(
@@ -2680,6 +2790,8 @@ def get_conversations_without_photos(
     indexed_home: bool = False,
     metadata_only: bool = False,
     on_prepared=None,
+    home_cutoff: Optional[datetime] = None,
+    home_branch: Optional[str] = None,
 ):
     """
     Same as get_conversations but without loading photos.
@@ -2691,7 +2803,14 @@ def get_conversations_without_photos(
     the budget's per-RPC timeout with each fetched row charged. An offset
     that exhausts the allowance returns an empty, explicitly truncated page
     instead of pretending to be complete.
+
+    ``home_branch`` reads one side of the default v3 Home's certified ``home_cutoff``
+    (:mod:`database.home_visibility_index`): ``'recent'`` is the indexed ``created_at > cutoff``
+    slice, ``'tail'`` the legacy scan from the cutoff down. Both bind the branch and cutoff into
+    their cursor scope and reject a cursor from any other scope instead of falling back to offset.
     """
+    if home_branch not in (None, 'recent', 'tail') or (home_branch is None) != (home_cutoff is None):
+        raise ValueError('home_branch and home_cutoff are set together')
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
     hydrate_fields: Optional[List[str]] = None
     if list_fields_only and indexed_list_reads_enabled():
@@ -2720,6 +2839,8 @@ def get_conversations_without_photos(
                 'folder_user_set',
                 'episode_id',
                 'finalization_status',
+                # The stored index bit, read so a legacy page can audit it (never returned to clients).
+                home_visibility_index.FIELD,
                 'notes_written_at',
                 'v3_notes_written',
                 *SETTLING_FIELDS,
@@ -2731,8 +2852,10 @@ def get_conversations_without_photos(
         hydrate_fields = sorted(fields)
     if not include_discarded:
         conversations_ref = conversations_ref.where(filter=FieldFilter('discarded', '==', False))
-    if indexed_home:
+    if indexed_home or home_branch == 'recent':
         conversations_ref = conversations_ref.where(filter=FieldFilter(home_visibility_index.FIELD, '==', True))
+    if home_branch == 'recent':
+        conversations_ref = conversations_ref.where(filter=FieldFilter('created_at', '>', home_cutoff))
     if sources:
         # Keep the paginated list semantically identical to the count query;
         # see `get_conversations_count` for why a singleton is equality.
@@ -2763,6 +2886,11 @@ def get_conversations_without_photos(
 
     # Sort
     conversations_ref = conversations_ref.order_by('created_at', direction=firestore.Query.DESCENDING)
+    first_page_ref = None
+    if home_branch == 'tail':
+        # Position at the cutoff, inclusive, instead of a range filter: the tail is exactly the
+        # legacy query's order from there down, including any rows whose key is not a timestamp.
+        first_page_ref = conversations_ref.start_at({'created_at': home_cutoff})
 
     rows = _collect_visible_conversation_page(
         conversations_ref,
@@ -2779,7 +2907,7 @@ def get_conversations_without_photos(
         cursor=cursor,
         cursor_page=cursor_page,
         hydrate_fields=hydrate_fields,
-        indexed_home=indexed_home,
+        indexed_home=indexed_home or home_branch == 'recent',
         on_prepared=on_prepared,
         cursor_filters=dict(
             statuses=statuses,
@@ -2789,13 +2917,216 @@ def get_conversations_without_photos(
             categories=categories,
             folder_id=folder_id,
             starred=starred,
+            **({'home_branch': home_branch, 'home_cutoff': home_cutoff} if home_branch else {}),
         ),
+        strict_cursor=home_branch is not None,
+        first_page_ref=first_page_ref,
     )
 
     return rows
 
 
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+class HomeCursorInvalid(ValueError):
+    """An indexed Home continuation whose cursor no branch of this owner's cutoff issued."""
+
+
+def get_home_hybrid_conversations(
+    uid: str,
+    *,
+    limit: int,
+    cutoff_at: datetime,
+    cursor: Optional[str],
+    cursor_page: Dict[str, Any],
+    on_prepared=None,
+    **options,
+):
+    """One default v3 Home page: the indexed slice above ``cutoff_at``, then the legacy tail.
+
+    A cursorless page reads ``created_at > cutoff_at`` through ``home_list_visible`` and, once
+    that slice is exhausted, fills the rest of the page from the legacy scan positioned at the
+    cutoff. A continuation resumes whichever branch issued its cursor. ``cursor_page`` receives
+    ``storage_rows``/``has_more``/``next_cursor``/``hidden_rows`` like a single read, plus
+    ``home_branch`` (``recent``, ``tail`` or ``both``). Raises :class:`HomeCursorInvalid` for a
+    cursor neither branch issued, so the caller restarts the client at page one.
+    """
+    common = dict(options, home_cutoff=cutoff_at)
+
+    def read(branch, branch_limit, branch_cursor, report, consumed_before=0):
+        prepared = None
+        if on_prepared is not None:
+
+            def prepared(row, checkpoint):
+                checkpoint = dict(checkpoint, home_branch=branch)
+                if isinstance(checkpoint.get('storage_rows'), int):
+                    checkpoint['storage_rows'] += consumed_before
+                on_prepared(row, checkpoint)
+
+        return get_conversations_without_photos(
+            uid,
+            branch_limit,
+            0,
+            cursor=branch_cursor,
+            cursor_page=report,
+            home_branch=branch,
+            on_prepared=prepared,
+            **common,
+        )
+
+    branch = 'recent'
+    if cursor is not None:
+        # Each branch rejects the other's cursor before reading anything.
+        report: Dict[str, Any] = {}
+        try:
+            rows = read('recent', limit, cursor, report)
+        except HomeCursorInvalid:
+            branch = 'tail'
+        else:
+            if report.get('has_more') or len(rows) >= limit:
+                cursor_page.update(report, home_branch='recent')
+                return rows
+            recent_rows, recent_report = rows, report
+    if cursor is None:
+        recent_report = {}
+        recent_rows = read('recent', limit, None, recent_report)
+        if recent_report.get('has_more') or len(recent_rows) >= limit:
+            cursor_page.update(recent_report, home_branch='recent')
+            return recent_rows
+    if branch == 'tail':
+        report = {}
+        rows = read('tail', limit, cursor, report)
+        cursor_page.update(report, home_branch='tail')
+        return rows
+
+    # The recent slice is exhausted: fill the rest of this page from the top of the tail.
+    consumed = recent_report.get('storage_rows') or 0
+    tail_report: Dict[str, Any] = {}
+    tail_rows = read('tail', limit - len(recent_rows), None, tail_report, consumed_before=consumed)
+    cursor_page.update(
+        storage_rows=consumed + (tail_report.get('storage_rows') or 0),
+        has_more=bool(tail_report.get('has_more')),
+        hidden_rows=(recent_report.get('hidden_rows') or 0) + (tail_report.get('hidden_rows') or 0),
+        next_cursor=tail_report.get('next_cursor'),
+        home_branch='both' if recent_rows or not cursor else 'tail',
+    )
+    return [*recent_rows, *tail_rows]
+
+
+def _prepare_mcp_conversation_for_read(data, uid):
+    deadline = data.pop('_mcp_multipart_read_deadline', None)
+    fence = data.pop('_mcp_multipart_fence', None)
+    raw = data.get('transcript_segments')
+    if transcript_multipart.is_multipart(raw):
+        from google.api_core.exceptions import GoogleAPICallError
+
+        try:
+            # Resolve explicitly so an unavailable child cannot become an empty page.
+            with transcript_multipart.use_read_deadline(deadline):
+                data['transcript_segments'] = decode_transcript_segments_blob(uid, raw, True)
+        except (
+            transcript_pointer.TranscriptPointerError,
+            TranscriptSegmentsDecodeError,
+            GoogleAPICallError,
+            transcript_multipart.MultipartReadExpired,
+        ):
+            data.pop('transcript_segments')
+            data['_mcp_transcript_unavailable'] = True
+    prepared = prepare_conversation_for_read(data, uid)
+    if prepared is None:
+        return None
+    prepared.pop('transcript_correction_overlay', None)
+    if deadline is not None and 'transcript_segments' in prepared:
+        return _fence_mcp_multipart_read(uid, prepared, deadline, fence)
+    return prepared
+
+
+def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
+    from google.api_core.exceptions import GoogleAPICallError
+
+    from database.account_deletion_marker import account_deletion_document
+
+    client, cid, fields, include_discarded, legacy_overlay = fence
+    card = client.collection('users').document(uid).collection(conversations_collection).document(cid)
+    marker = account_deletion_document(uid, firestore_client=client)
+    try:
+        snapshots = {
+            snap.reference.path: snap
+            for snap in client.get_all(
+                [card, marker],
+                field_paths=fields,
+                timeout=deadline.remaining(),
+                retry=None,
+            )
+        }
+        deadline.remaining()
+    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired):
+        snapshots = {}
+    if card.path not in snapshots or marker.path not in snapshots:
+        prepared.pop('transcript_segments')
+        prepared['_mcp_transcript_unavailable'] = True
+        return prepared
+
+    deletion = snapshots[marker.path]
+    if account_deletion_marker_blocks_access(
+        marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
+    ):
+        return None
+    current = snapshots[card.path].to_dict()
+    if not current or not is_visible_conversation(current, include_discarded=include_discarded, presentation=True):
+        return None
+    if current.get('is_locked'):
+        prepared.pop('transcript_segments')
+        prepared['is_locked'] = True
+        return prepared
+
+    # Current correction writers update the parent and the side doc together.
+    # A legacy side-only snapshot stays pinned unless the parent acquires an inline overlay.
+    raw = current.get('transcript_segments')
+    revision = None
+    valid_revision = not transcript_multipart.is_multipart(raw)
+    if not valid_revision:
+        if current.get('has_transcript_corrections') and current.get('transcript_correction_overlay') is None:
+            current['transcript_correction_overlay'] = legacy_overlay
+        if not current.get('has_transcript_corrections') or current.get('transcript_correction_overlay') is not None:
+            revision = _mcp_multipart_revision(uid, client, cid, current, raw)
+        valid_revision = revision is not None
+    if not valid_revision or revision != prepared['_mcp_multipart_revision'] or deadline.expired():
+        prepared.pop('transcript_segments')
+        prepared['_mcp_transcript_unavailable'] = True
+        if valid_revision:
+            prepared['_mcp_multipart_revision'] = revision
+    else:
+        prepared['_mcp_multipart_read_deadline'] = deadline
+    return prepared
+
+
+def _mcp_multipart_revision(uid: str, client: Any, doc_id: str, data: Dict[str, Any], raw: Any) -> Optional[str]:
+    from google.api_core.exceptions import GoogleAPICallError
+
+    from database import review_store
+    from utils.agent_capabilities.transcripts import load_overlay_document
+
+    try:
+        manifest = transcript_multipart.Manifest.parse(raw)
+        if manifest.conversation_id != doc_id:
+            return None
+        correction_digest = None
+        if data.get('has_transcript_corrections'):
+            overlay = data.get('transcript_correction_overlay')
+            if overlay is None:
+                # Bind and render from the same legacy side document snapshot.
+                overlay = load_overlay_document(uid, doc_id, firestore_client=client)
+                data['transcript_correction_overlay'] = overlay
+            correction_digest = review_store.fingerprint(overlay)
+    except (transcript_multipart.InvalidMultipartTranscript, review_store.ReviewConflict, GoogleAPICallError):
+        return None
+    return manifest.paging_revision(
+        enhanced=data.get('data_protection_level') == 'enhanced',
+        compressed=bool(data.get('transcript_segments_compressed')),
+        correction_digest=correction_digest,
+    )
+
+
+@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read)
 def get_mcp_conversations_by_id(
     uid: str,
     conversation_ids: List[str],
@@ -2804,8 +3135,9 @@ def get_mcp_conversations_by_id(
     include_discarded: bool = False,
     firestore_client: Any = None,
     extra_field_paths: Optional[List[str]] = None,
+    expected_transcript_revision: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Return MCP card fields, optionally with transcript blobs, without photos or other result payloads."""
+    """Return MCP card fields and transcript. An empty expected revision is a legacy inline cursor."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     conversations_ref = client.collection('users').document(uid).collection(conversations_collection)
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversation_ids]
@@ -2816,6 +3148,7 @@ def get_mcp_conversations_by_id(
         field_paths.extend(transcribing_hold.READ_FIELDS)
     if extra_field_paths:
         field_paths.extend(extra_field_paths)
+    deadline = transcript_multipart.ReadDeadline.start()
     docs = client.get_all(doc_refs, field_paths=list(dict.fromkeys(field_paths)))
     conversations_by_id: Dict[str, Dict[str, Any]] = {}
     for doc in docs:
@@ -2826,6 +3159,32 @@ def get_mcp_conversations_by_id(
             continue
         if not is_visible_conversation(data, include_discarded=include_discarded, presentation=True):
             continue
+        raw = data.get('transcript_segments')
+        revision = None
+        if transcript_multipart.is_multipart(raw):
+            if not data.get('is_locked'):
+                legacy = data.get('transcript_correction_overlay') is None
+                if not deadline.expired():
+                    revision = _mcp_multipart_revision(uid, client, doc.id, data, raw)
+                if revision is None:
+                    data['_mcp_transcript_unavailable'] = True
+                elif expected_transcript_revision is None or expected_transcript_revision == revision:
+                    data['_mcp_multipart_revision'] = revision
+                    data['_mcp_multipart_read_deadline'] = deadline
+                    data['_mcp_multipart_fence'] = (
+                        firestore_client or transcript_multipart.get_data_plane_firestore_client(),
+                        doc.id,
+                        [*dict.fromkeys(field_paths), 'wipe_status'],
+                        include_discarded,
+                        data.get('transcript_correction_overlay') if legacy else None,
+                    )
+                else:
+                    data['_mcp_multipart_revision'] = revision
+            if revision is None:
+                data.pop('transcript_segments')
+        if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
+            # The handler still checks current visibility and access before it returns restart.
+            data.pop('transcript_segments', None)
         data.setdefault('id', doc.id)
         conversations_by_id[str(data['id'])] = data
     return [
@@ -2833,6 +3192,30 @@ def get_mcp_conversations_by_id(
         for conversation_id in conversation_ids
         if str(conversation_id) in conversations_by_id
     ]
+
+
+def _read_export_conversation(doc, uid, deadline):
+    raw = doc.to_dict()
+    if not transcript_multipart.is_multipart((raw or {}).get('transcript_segments')):
+        return prepare_conversation_for_read(raw, uid)
+
+    try:
+        with transcript_multipart.use_read_deadline(deadline):
+            deadline.remaining()
+            prepared = prepare_conversation_for_read(raw, uid)
+            deadline.remaining()
+            return prepared
+    except (transcript_multipart.MultipartReadExpired, transcript_pointer.MultipartPointerReadExpired):
+        # An expired page snapshot cannot authorize another attempt. Refresh
+        # just this row and use its new lifetime; a second failure aborts export.
+        check_portability_read()
+        transcript_pointer.clear_memo()
+        deadline = transcript_multipart.ReadDeadline.start()
+        with transcript_multipart.use_read_deadline(deadline):
+            latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
+            prepared = prepare_conversation_for_read(latest, uid)
+            deadline.remaining()
+            return prepared
 
 
 def iter_all_conversations(
@@ -2848,20 +3231,19 @@ def iter_all_conversations(
         batch_ref = conversations_ref.limit(batch_size)
         if cursor is not None:
             batch_ref = batch_ref.start_after(cursor)
-        batch = []
+        deadline = transcript_multipart.ReadDeadline.start()
         snapshots = list(iter_portability_guarded(batch_ref.stream()))
         for doc in snapshots:
             check_portability_read()
-            conv = doc.to_dict()
-            conv = prepare_conversation_for_read(conv, uid)
+            conv = _read_export_conversation(doc, uid, deadline)
             if conv is None:
                 continue
             if not is_visible_conversation(
                 conv, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            batch.append(conv)
-        yield from batch
+            check_portability_read()
+            yield conv
         if len(snapshots) < batch_size:
             break
         cursor = snapshots[-1]
@@ -2907,9 +3289,80 @@ def update_conversation(
             + ', '.join(sorted(lifecycle_fields))
         )
     doc_ref = db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
+    for attempt in range(_VISIBILITY_PATCH_ATTEMPTS):
+        try:
+            committed = _update_conversation_once(
+                uid,
+                conversation_id,
+                doc_ref,
+                update_data,
+                record_owner_out=record_owner_out,
+                expected_audio_files=expected_audio_files,
+            )
+            break
+        except _VisibilityPatchRaced:
+            # The index bit is computed from the snapshot this write was fenced on. A concurrent
+            # write moved the row: re-read, restamp from the new state, and try again.
+            if attempt + 1 == _VISIBILITY_PATCH_ATTEMPTS:
+                raise FailedPrecondition('conversation kept changing during a visibility update')
+    if committed is None:
+        return False
+    doc_snapshot = committed
+    invalidate_people_stats_cache(uid)
+    if _SEARCH_INDEXED_FIELD_ROOTS.intersection(str(key).split('.', 1)[0] for key in update_data):
+        _sync_conversation_search_index(uid, conversation_id)
+    before = doc_snapshot.to_dict() or {}
+    if (
+        update_data.get('audio_files')
+        and before.get('recording') is True
+        and not before.get('deleted')
+        and not before.get('v3_pending')
+    ):
+        # Audio metadata can land after a v3 recording was reconciled (sync finalize, merges,
+        # projection repair). Re-arm the builder so its conversation gains the recording pieces.
+        from utils.conversations.v3.triggers import changed
+
+        try:
+            changed(uid, conversation_id)
+        except Exception as error:  # the write committed; opening the conversation rebuilds its pieces
+            logger.warning('v3 audio re-arm deferred exception_type=%s', type(error).__name__)
+    return True
+
+
+_VISIBILITY_PATCH_ATTEMPTS = 3
+
+
+class _VisibilityPatchRaced(Exception):
+    pass
+
+
+def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files):
+    """One fenced attempt; returns the pre-write snapshot, or None when the row is gone."""
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
-        return False
+        return None
+    current = doc_snapshot.to_dict() or {}
+    changes_transcript = 'transcript_segments' in update_data
+
+    if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
+        raise transcript_multipart.InvalidMultipartTranscript('multipart updates require a transcript transaction')
+
+    if changes_transcript:
+        update_data = dict(update_data)
+        update_data.pop('manual_speaker_assignments', None)
+        update_data.pop('manual_speaker_assignments_compressed', None)
+        if current.get('has_transcript_corrections'):
+            update_data.pop('transcript_segments')
+            update_data.pop('transcript_segments_compressed', None)
+        elif current.get('manual_speaker_assignments') is not None:
+            receipt = decode_manual_speaker_assignments(
+                uid, current['manual_speaker_assignments'], bool(current.get('manual_speaker_assignments_compressed'))
+            )
+            if receipt:
+                segments = _decode_transcript_segments_strict(
+                    uid, update_data['transcript_segments'], bool(update_data.get('transcript_segments_compressed'))
+                )
+                update_data['transcript_segments'] = apply_manual_assignments(segments, receipt)
 
     if expected_audio_files is not None and audio_files_revision(
         doc_snapshot.to_dict().get('audio_files') or []
@@ -2930,11 +3383,16 @@ def update_conversation(
         update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
     )
     guard_match_score_size(prepared_data, doc_snapshot.to_dict(), getattr(doc_ref, 'path', None))
-    changes_visibility = any(flag in prepared_data for flag in home_visibility_index.FLAGS)
+    # A created_at move can carry an unstamped row above an owner's Home index cutoff, so it
+    # restamps (from the fenced snapshot) like a change to either source flag. Callers that
+    # echo the stored created_at back keep the plain, unfenced write.
+    changes_visibility = any(flag in prepared_data for flag in home_visibility_index.FLAGS) or (
+        'created_at' in prepared_data and prepared_data['created_at'] != current.get('created_at')
+    )
     if changes_visibility:
         home_visibility_index.stamp(prepared_data, doc_snapshot.to_dict())
     try:
-        if expected_audio_files is None and not changes_visibility:
+        if expected_audio_files is None and not changes_visibility and not changes_transcript:
             doc_ref.update(prepared_data)
         else:
             # Fence the source flags and audio inventory against concurrent updates.
@@ -2944,33 +3402,17 @@ def update_conversation(
     except FailedPrecondition as exc:
         if expected_audio_files is not None:
             raise AudioFilesChanged('audio projection changed during update') from exc
-        raise
+        if not changes_visibility and not changes_transcript:
+            raise
+        raise _VisibilityPatchRaced() from exc
     except NotFound:
         # The conversation was deleted between the existence read above and
         # this commit. The contract of this function is to report a gone owner
         # as False — not to raise — so callers like the pusher's private-cloud
         # audio sync take their designed gone-owner path (stop syncing, release
         # the audio budget) instead of logging an ERROR and retrying forever.
-        return False
-    invalidate_people_stats_cache(uid)
-    if _SEARCH_INDEXED_FIELD_ROOTS.intersection(str(key).split('.', 1)[0] for key in update_data):
-        _sync_conversation_search_index(uid, conversation_id)
-    before = doc_snapshot.to_dict() or {}
-    if (
-        update_data.get('audio_files')
-        and before.get('recording') is True
-        and not before.get('deleted')
-        and not before.get('v3_pending')
-    ):
-        # Audio metadata can land after a v3 recording was reconciled (sync finalize, merges,
-        # projection repair). Re-arm the builder so its conversation gains the recording pieces.
-        from utils.conversations.v3.triggers import changed
-
-        try:
-            changed(uid, conversation_id)
-        except Exception as error:  # the write committed; opening the conversation rebuilds its pieces
-            logger.warning('v3 audio re-arm deferred exception_type=%s', type(error).__name__)
-    return True
+        return None
+    return doc_snapshot
 
 
 def claim_record_lane_owner(uid: str, conversation_id: str, owner: str, expected_updated_at, *, firestore_client=None):
@@ -3268,6 +3710,7 @@ def delete_conversation(uid, conversation_id):
     _delete_conversation_search_index(uid, conversation_id)
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_conversations_by_id(
@@ -3287,6 +3730,7 @@ def get_conversations_by_id(
     )
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read, read_budget_arg='read_budget')
 def get_conversations_by_id_without_photos(
     uid,
@@ -3414,6 +3858,16 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
                 return False
             payload = {'data_protection_level': target_level}
             had_match_scores = match_scores.FIELD in current
+            raw = current.get('transcript_segments')
+            if transcript_multipart.is_multipart(raw):
+                manifest = transcript_multipart.Manifest.parse(raw)
+                live = transcript_part_retirement.live_ids(raw, cid=doc_snapshot.id)
+                if not manifest.uses_encrypted_codec() or current.get(
+                    transcript_part_retirement.TRACKED_FIELD
+                ) != transcript_part_retirement.live_fingerprint(live):
+                    raise transcript_multipart.InvalidMultipartTranscript(
+                        'multipart transcript protection cannot be verified for migration'
+                    )
             if 'transcript_segments' in current and not isinstance(current['transcript_segments'], dict):
                 payload['transcript_segments'] = _decode_transcript_segments_strict(
                     uid, current['transcript_segments'], bool(current.get('transcript_segments_compressed'))
@@ -3496,6 +3950,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
 # **************************************
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_in_progress_conversation(uid: str):
@@ -3514,6 +3969,7 @@ def get_in_progress_conversation(uid: str):
     return conversation
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_processing_conversations(uid: str):
@@ -3531,6 +3987,7 @@ def get_processing_conversations(uid: str):
     return conversations
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 def get_conversations_finished_after(
     uid: str,
@@ -4377,6 +4834,7 @@ def assign_conversation_speaker(
     expected_voices=None,
     decided_at=None,
     recording_voice_defaults=False,
+    person_to_create=None,
 ):
     """Commit the manual edit, provenance, label evidence and invalidation in one transaction."""
     from database import recording_speakers as recording_decisions
@@ -4485,6 +4943,19 @@ def assign_conversation_speaker(
             decided_at,
             recording_voice_defaults,
         )
+        level = raw.get('data_protection_level', 'standard')
+        payload = _prepare_conversation_for_write(
+            {'transcript_segments': segments, **owner_updates},
+            uid,
+            level,
+            preserve_transcript_identity=bool(raw.get('has_transcript_corrections')),
+            conversation_id=current_id,
+            conversation_state=raw,
+            allow_offload=not transcript_multipart.is_multipart(raw.get('transcript_segments')),
+        )
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction, ref, uid, raw, segments, payload, firestore_client=client
+        )
         removed, relabeled = persist_assignment_effects(
             transaction,
             user_ref,
@@ -4503,20 +4974,16 @@ def assign_conversation_speaker(
             donor_ids=(current_id, *seen),
             bookkeeping=bookkeeping,
             owner_segment_ids=owner_segment_ids,
+            person_to_create=person_to_create,
         )
         extract_learning_receipt_markers(receipt, current)
-        written = {'transcript_segments': segments, 'manual_speaker_assignments': receipt, **owner_updates}
-        current.update(owner_updates)
-        payload = _prepare_conversation_for_write(
-            written,
-            uid,
-            raw.get('data_protection_level', 'standard'),
-            preserve_transcript_identity=bool(raw.get('has_transcript_corrections')),
-            conversation_id=current_id,
-            conversation_state=raw,
-        )
+        # Effects add durable label evidence to the receipt after the multipart reads.
+        payload.update(_prepare_conversation_for_write({'manual_speaker_assignments': receipt}, uid, level))
         clear_client_processing(payload)
         guard_match_score_size(payload, raw, getattr(ref, 'path', None))
+        current.update(owner_updates)
+        if replacement is not None:
+            replacement.stage(transaction, ref)
         transaction.update(ref, payload)
         for decision_ref, decision_payload in decision_writes:
             transaction.set(decision_ref, decision_payload)
@@ -4564,6 +5031,7 @@ def update_conversation_segments(
     owner_recognition_diagnostics: Optional[dict] = None,
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
+    on_end_tail: Optional[Callable[[str], None]] = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
 
@@ -4592,6 +5060,7 @@ def update_conversation_segments(
     doc_ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
 
     v3_recording = [False]
+    tail_language: list[str | None] = [None]
 
     @firestore.transactional
     def _write_segments(transaction):
@@ -4599,6 +5068,7 @@ def update_conversation_segments(
         if not getattr(doc_snapshot, 'exists', False):
             return False
         current = doc_snapshot.to_dict() or {}
+        tail_language[0] = None
         v3_recording[0] = bool(current.get('recording'))
         if current.get('record_projection_revision') and segment_update_fields is None:
             # The durable record owns the finalized capture. A delayed socket
@@ -4710,6 +5180,24 @@ def update_conversation_segments(
             # not invalidate a current processor. Adoption is fleet-wide, so
             # this fence must not depend on the lineage rollout allowlist.
             update_payload['sync_content_revision'] = (current.get('sync_content_revision') or 0) + 1
+        if live_segments and current.get('end_checkpoint_at') and accepted != persisted:
+            origin = started_at or current.get('started_at')
+            if isinstance(origin, datetime):
+                starts = (
+                    (
+                        seg['audio_capture_start']
+                        if seg.get('audio_capture_start') is not None
+                        else origin.timestamp() + seg['start']
+                    )
+                    for seg in live_segments
+                    if seg.get('audio_capture_start') is not None or seg.get('audio_alignment') != 'unplaced'
+                )
+                revision = (current.get('sync_content_revision') or 0) + 1
+                patch = late_tail_patch(current, starts, revision)
+                if patch:
+                    update_payload.update(patch, sync_content_revision=revision)
+                    if not current.get('recording'):
+                        tail_language[0] = current.get('language') or 'en'
         summary_delivery.rearm_on_revision_change(current, update_payload)
         if score_updates:
             try:
@@ -4792,6 +5280,10 @@ def update_conversation_segments(
             preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
             conversation_id=conversation_id,
             conversation_state=current,
+            allow_offload=not transcript_multipart.is_multipart(current.get('transcript_segments')),
+        )
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction, doc_ref, uid, current, accepted, prepared_payload, firestore_client=client
         )
         if invalidate_client_processing:
             clear_client_processing(prepared_payload)
@@ -4802,6 +5294,8 @@ def update_conversation_segments(
             clear_client_processing(prepared_payload)
         guard_match_score_size(prepared_payload, current, getattr(doc_ref, 'path', None))
         _merge_owner_diagnostics(prepared_payload, current, getattr(doc_ref, 'path', None))
+        if replacement is not None:
+            replacement.stage(transaction, doc_ref)
         transaction.update(doc_ref, prepared_payload)
         if planned is not None:
             return planned.with_segments(accepted)
@@ -4809,9 +5303,17 @@ def update_conversation_segments(
 
     try:
         result = run_preloaded_transactional(client, _write_segments)
-    except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+    except (
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
         return False
     if result is not False:
+        if tail_language[0] is not None and on_end_tail is not None:
+            # Pre-End speech landed after this conversation was finalized. The caller queues the
+            # summary rewrite; this layer stays free of enrichment imports (worker image closure).
+            on_end_tail(tail_language[0])
         invalidate_people_stats_cache(uid)
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed
@@ -4959,12 +5461,24 @@ def materialize_translation(
             preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
             conversation_id=conversation_id,
             conversation_state=current,
+            allow_offload=not transcript_multipart.is_multipart(current.get('transcript_segments')),
         )
         payload['translation_materializations'] = _protect_json_value(metadata, uid, 'enhanced')
         payload['translation_materializations_compressed'] = True
         if reservation is not None and not reservation_is_current(reservation):
             return None
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction,
+            doc_ref,
+            uid,
+            current,
+            segments,
+            payload,
+            firestore_client=client,
+        )
         guard_match_score_size(payload, current, getattr(doc_ref, 'path', None))
+        if replacement is not None:
+            replacement.stage(transaction, doc_ref)
         transaction.update(doc_ref, payload)
         return {
             **selected,
@@ -4974,7 +5488,11 @@ def materialize_translation(
 
     try:
         return run_preloaded_transactional(client, _write)
-    except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+    except (
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
         return None
 
 
@@ -5215,36 +5733,6 @@ def store_model_segments_result(uid: str, conversation_id: str, model_name: str,
         batch.set(segment_ref, segment.model_dump())
         count += 1
         if count >= 400:
-            batch.commit()
-            batch = db.batch()
-            count = 0
-    if count > 0:
-        batch.commit()
-
-
-def store_model_emotion_predictions_result(
-    uid: str, conversation_id: str, model_name: str, predictions: List[hume.HumeJobModelPredictionResponseModel]
-):
-    now = datetime.now()
-    user_ref = db.collection('users').document(uid)
-    conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    predictions_ref = conversation_ref.collection(model_name)
-    batch = db.batch()
-    count = 0
-    for prediction in predictions:
-        prediction_id = str(uuid.uuid4())
-        prediction_ref = predictions_ref.document(prediction_id)
-        batch.set(
-            prediction_ref,
-            {
-                "created_at": now,
-                "start": prediction.time[0],
-                "end": prediction.time[1],
-                "emotions": json.dumps(hume.HumePredictionEmotionResponseModel.to_multi_dict(prediction.emotions)),
-            },
-        )
-        count = count + 1
-        if count >= 100:
             batch.commit()
             batch = db.batch()
             count = 0
@@ -5514,6 +6002,7 @@ def select_closest_conversation(conversations, start_timestamp: int, end_timesta
     return closest_conversation
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_closest_conversation_to_timestamps(
@@ -5555,6 +6044,7 @@ def get_closest_conversation_to_timestamps(
     return closest_conversation
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_last_completed_conversation(uid: str) -> Optional[dict]:
@@ -5642,14 +6132,31 @@ def promote_final_pass_if_current(
             preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
             conversation_id=conversation_id,
             conversation_state=current,
+            allow_offload=not transcript_multipart.is_multipart(current.get('transcript_segments')),
+        )
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction,
+            parent,
+            uid,
+            current,
+            patch['transcript_segments'],
+            prepared,
+            firestore_client=client,
+            deletion=deleting,
         )
         guard_match_score_size(prepared, current, getattr(parent, 'path', None))
+        if replacement is not None:
+            replacement.stage(transaction, parent)
         transaction.update(parent, prepared)
         return True
 
     try:
         written = run_preloaded_transactional(client, commit)
-    except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+    except (
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
         return False
     if written:
         invalidate_people_stats_cache(uid)

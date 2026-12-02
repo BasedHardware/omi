@@ -4,11 +4,14 @@ from types import SimpleNamespace
 import asyncio
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from importlib import import_module
 from zoneinfo import ZoneInfo
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, TYPE_CHECKING, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, cast
+
+from google.api_core.exceptions import DeadlineExceeded
 
 try:
     from langchain_core.exceptions import OutputParserException
@@ -39,9 +42,7 @@ from .discard_parser import DiscardConversation, LenientDiscardParser
 from .gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.byok import has_byok_keys
 from utils.conversations.meeting_participants import MeetingRoster
-
-if TYPE_CHECKING:
-    from utils.conversations.episode_evidence import EvidenceItem
+from utils.conversations.reprocess_contract import EmptyAppResult
 
 from utils.llm.conversation_notes_prompts import (
     ACTION_ITEM_EXTRACTION_RULES,
@@ -76,11 +77,12 @@ from utils.llm.notes_output_contract import finish_notes_contract, OUTPUT_RULES
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     capped_deadline_seconds,
+    request_deadline_absolute,
     request_deadline_exceeded,
 )
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_output import NotesOutput, OpenLoopNotesOutput
-from utils.llm.notes_observability import current_run, notes_observation, observe_notes_output
+from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
 from utils.conversations.processing_steps import AsyncStep, Steps, run_inline
 from utils.llm.notes_effort import bind_notes_effort
 
@@ -505,7 +507,18 @@ def conversation_notes_steps(prefix: ConversationPromptPrefix, *, uid: Optional[
 
 def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> Steps[Structured]:
     with notes_observation() as run:
-        result = yield from _shaped_conversation_notes_steps(prefix, **kwargs)
+        try:
+            result = yield from _shaped_conversation_notes_steps(prefix, **kwargs)
+        except DeadlineExceeded as error:
+            if request_deadline_absolute() is None:
+                raise
+            # The notes chain can raise a dependency RPC's deadline. Keep the
+            # synchronous HTTP retry policy scoped to from-segments.
+            raise TimeoutError('notes dependency timed out') from error
+        except TimeoutError as error:
+            if not isinstance(error, RequestDeadlineExceeded) and request_deadline_exceeded():
+                raise RequestDeadlineExceeded('notes exhausted its processing budget') from error
+            raise
         observe_notes_output(run, result)
         return result
 
@@ -596,6 +609,7 @@ def _shaped_conversation_notes_steps(
         agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
+        mark_notes_stage('agentic_notes')
         if async_agent and _serve_agentic_notes_steps is not None:
             agent_payload = yield from _serve_agentic_notes_steps(**agent_inputs)
         elif not async_agent:
@@ -620,6 +634,7 @@ def _shaped_conversation_notes_steps(
         # fallback now would hold the request past the client's own deadline, so
         # answer the retryable 503 instead of buying a second stalled call.
         raise RequestDeadlineExceeded('notes fallback started after the request budget was spent')
+    mark_notes_stage('one_shot_notes')
     one_shot_packet = packet if serving_for('NOTES_PACKET_V2_MODE', uid) else legacy_packet
     one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
     evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
@@ -720,13 +735,20 @@ def _finish_shaped_notes(
     return structured
 
 
+def _app_result_content(response: Any) -> str | EmptyAppResult:
+    if not response.content:
+        return EmptyAppResult.MODEL_OUTPUT
+    content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
+    return content if content.strip() else EmptyAppResult.MODEL_OUTPUT
+
+
 def get_app_result(
     transcript: str,
     photos: List[ConversationPhoto],
     app: App,
     language_code: str = 'en',
     prompt_prefix: Optional[ConversationPromptPrefix] = None,
-) -> str:
+) -> str | EmptyAppResult:
     context_parts: List[str] = []
     if transcript and transcript.strip():
         context_parts.append(f"Transcript: ```{transcript.strip()}```")
@@ -737,7 +759,7 @@ def get_app_result(
             context_parts.append(f"Photo Descriptions from a wearable camera:\n{photo_descriptions}")
 
     if not context_parts:
-        return ""
+        return EmptyAppResult.CONTEXT
 
     full_context = "\n\n".join(context_parts)
 
@@ -758,6 +780,18 @@ def get_app_result(
     '''
     prompt = f'{app_framing}{app_conversation_block}'
 
+    def app_result_request_timeout() -> int:
+        # Provider clients are cached by request_timeout. Keep request-budget
+        # caps in a finite set of whole-second configurations instead of
+        # retaining one client per remaining-time float in the process cache.
+        return math.ceil(capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS))
+
+    def app_result_max_retries() -> int | None:
+        # Each SDK retry gets a fresh request_timeout. Under an absolute request
+        # deadline that can spend the same remaining budget twice (notably on
+        # direct BYOK routes), so keep this call to one provider attempt.
+        return 0 if request_deadline_absolute() is not None else None
+
     # Both branches run a user-authored prompt over a whole conversation while the user waits, so
     # they need the foreground deadline get_llm gives the conv_app_result feature (see model_config);
     # on the background one they returned `openai.APITimeoutError` and the reprocess lost its summary.
@@ -772,6 +806,10 @@ Task: {app.memory_prompt}'''
             'conv_app_result',
             cache_key=prefix_cache_key(APP_RESULT_CACHE_NAMESPACE, instructions) if cache_enabled else None,
             prompt_cache_options=GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled else None,
+            # Bound the app call by the caller's request budget so a slow template cannot
+            # push the answer past the client's own deadline.
+            request_timeout=app_result_request_timeout(),
+            max_retries=app_result_max_retries(),
         )
         response = model.invoke(
             [
@@ -782,7 +820,7 @@ Task: {app.memory_prompt}'''
         )
         # apps_results render on the summary card like notes; strip diarization
         # placeholders the same way (SCA-454) — getSummarizedApp shows this verbatim.
-        return strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
+        return _app_result_content(response)
 
     gateway_mode_enabled = should_route_features_through_gateway()
     explicit_cache_enabled = _gpt56_explicit_cache_enabled()
@@ -801,10 +839,16 @@ Task: {app.memory_prompt}'''
     # gateway-on requests never fall back to a legacy implicit routing key.
     cache_key = marked_key or (None if gateway_mode_enabled else 'omi-app-result')
     cache_options = GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled and not has_byok_keys() else None
-    app_result_llm = get_llm('conv_app_result', cache_key=cache_key, prompt_cache_options=cache_options)
+    app_result_llm = get_llm(
+        'conv_app_result',
+        cache_key=cache_key,
+        prompt_cache_options=cache_options,
+        # Same request-budget cap as the explicit-prefix branch above.
+        request_timeout=app_result_request_timeout(),
+        max_retries=app_result_max_retries(),
+    )
     response = app_result_llm.invoke(marked_messages or prompt)
-    content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
-    return content
+    return _app_result_content(response)
 
 
 class BestAppSelection(BaseModel):

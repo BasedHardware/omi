@@ -17,19 +17,27 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
-from concurrent.futures import TimeoutError as FuturesTimeoutError
-from typing import Any, AsyncIterator, Callable, Coroutine, TypeVar
+from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
+from typing import Any, AsyncIterator, Callable, Coroutine, ParamSpec, TypeVar
 
 # The client's own HTTP pool gives up at 30 s per attempt; answering a retryable
 # error before that is what makes the retry useful. Leave headroom for response
 # serialization and the middleware.
 FROM_SEGMENTS_REQUEST_BUDGET_SECONDS = 25.0
+# A user reprocess runs the whole summary pipeline synchronously, and the mobile
+# client's own request pool gives up at 180 s (``reprocessRequestTimeout`` in
+# app/lib/backend/http/api/conversations.dart). Answer the typed retryable error
+# before that. The headroom covers the failure-settlement write, attention
+# settlement, response serialization and the transport.
+REPROCESS_REQUEST_BUDGET_SECONDS = 165.0
 # A spent budget must still produce a deadline the notes loop accepts (> 0).
 MINIMUM_DEADLINE_SECONDS = 0.05
 
+P = ParamSpec('P')
 T = TypeVar('T')
 
 _deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar('omi_request_deadline_monotonic', default=None)
+_from_segments = contextvars.ContextVar('omi_from_segments_budget_active', default=False)
 
 
 class RequestDeadlineExceeded(TimeoutError):
@@ -38,6 +46,10 @@ class RequestDeadlineExceeded(TimeoutError):
     A ``TimeoutError`` so the existing processing boundary maps it to the
     retryable 503 contract instead of a generic 500.
     """
+
+
+class FromSegmentsEnrichmentSaturated(RuntimeError):
+    """The bounded read-only enrichment pool had no admission capacity."""
 
 
 def set_request_deadline(seconds: float) -> contextvars.Token:
@@ -69,6 +81,24 @@ def request_deadline_exceeded() -> bool:
 def require_request_budget() -> None:
     if request_deadline_exceeded():
         raise RequestDeadlineExceeded('request budget spent before the next step')
+
+
+def future_result_within_request_deadline(future: Future[T]) -> T:
+    """Wait for a worker only while the current request budget remains."""
+    remaining = request_deadline_remaining_seconds()
+    if remaining is None:
+        return future.result()
+    if remaining <= 0.0:
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker')
+
+    try:
+        return future.result(timeout=remaining)
+    except FuturesTimeoutError as error:
+        # A worker can itself raise TimeoutError. If it completed at the same
+        # instant the wait expired, preserve that result or exception.
+        if future.done():
+            return future.result()
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker') from error
 
 
 async def await_within_request_deadline(awaitable_factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
@@ -143,6 +173,45 @@ def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: 
         raise RequestDeadlineExceeded('request budget spent while the call was in flight') from error
 
 
+def call_from_segments_enrichment(fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """Bound a read-only enrichment step even when notes has a longer worker budget.
+
+    A synchronous dependency can outlive the wait. Keep it in a bounded pool
+    and use this only for work that can finish safely after the caller leaves.
+    """
+    if not _from_segments.get():
+        return fn(*args, **kwargs)
+
+    from utils.executors import ExecutorSaturatedError, from_segments_enrichment_executor
+
+    require_request_budget()
+    step_deadline = time.monotonic() + FROM_SEGMENTS_REQUEST_BUDGET_SECONDS
+    parent_deadline = request_deadline_absolute()
+    token = _deadline.set(min(step_deadline, parent_deadline) if parent_deadline is not None else step_deadline)
+    try:
+        context = contextvars.copy_context()
+
+        def run() -> T:
+            require_request_budget()
+            return fn(*args, **kwargs)
+
+        def run_in_context() -> T:
+            return context.run(run)
+
+        try:
+            future = from_segments_enrichment_executor.submit(run_in_context)
+        except ExecutorSaturatedError as error:
+            raise FromSegmentsEnrichmentSaturated('from-segments enrichment pool saturated') from error
+        try:
+            result = future_result_within_request_deadline(future)
+            require_request_budget()
+            return result
+        finally:
+            future.cancel()
+    finally:
+        reset_request_deadline(token)
+
+
 async def from_segments_request_deadline() -> AsyncIterator[None]:
     """Set the from-segments budget before the auth dependency resolves.
 
@@ -151,7 +220,9 @@ async def from_segments_request_deadline() -> AsyncIterator[None]:
     that dependency's threadpool copy.
     """
     token = set_request_deadline(FROM_SEGMENTS_REQUEST_BUDGET_SECONDS)
+    route_token = _from_segments.set(True)
     try:
         yield
     finally:
+        _from_segments.reset(route_token)
         reset_request_deadline(token)

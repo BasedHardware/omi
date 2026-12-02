@@ -29,7 +29,9 @@ keep the WAL+socket carve-out below.
 
 ## Routing
 
-While admitted, `MobileStandardBatch.eligible` ignores transcript visibility and
+With single transport active, a confirmed batch session may journal across transcript visibility changes.
+Live sessions and sessions awaiting their mode bypass the journal. Under legacy routing,
+a preview grant ignores transcript visibility. While preview is admitted,
 voice-command sessions no longer force frames to the socket. Every other
 realtime-consumer clause is unchanged; a frame the journal refuses still goes to
 the safety WAL and the socket. Any audio reaching an admitted socket opens the
@@ -72,7 +74,7 @@ Known gaps:
 `LivePreviewEngine` over `com.omi/live_preview` (+ `/events`), separate from the
 single-flight `com.omi/on_device`. iOS (`ios/Runner/LivePreviewPlugin.swift`):
 SpeechAnalyzer/SpeechTranscriber with volatile results on iOS 26+ when the locale
-asset is already installed (never downloads), else on-device SFSpeech with
+asset is already installed (capture never downloads), else on-device SFSpeech with
 existing permission (never prompts), rotated every 50 s, else none. Omi's own
 Parakeet model is not used for streaming yet (`bundled_not_built`). A running
 engine that dies reports a typed runtime failure (`engine_error`); the
@@ -182,3 +184,13 @@ held_frames and hold_timeout_replayed; `live-preview-verdict.sql` reads p50/p95
 latency by verdict and platform and the timeout-replay rate. No text,
 audio or locale leaves the phone. Preview-to-record disagreement is a follow-up:
 it needs an on-device span match against the batch record.
+
+## iOS live-text setup
+
+An admitted iOS batch preview resolves an automatic language using the device
+preference, then an installed US English model. An explicit request prefers its
+requested region or script. Preparing a missing SpeechAnalyzer asset is separate
+from legacy Speech Recognition authorization. Opening the affected live page
+can offer iOS permission once and queue asset setup over unconstrained Wi-Fi.
+Settings → Permissions offers recovery. An interrupted install retries on the
+next launch or foreground return. Setup does not restart a refused capture.

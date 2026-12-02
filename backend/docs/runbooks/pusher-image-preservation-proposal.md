@@ -93,7 +93,18 @@ that would revert the image or apply the held config drift.
 Use the existing production Pusher canary and semantic probe framework. Derive
 the canary Pod from the same preserved live template and exact candidate
 digest, in the same namespace, with the same environment and external
-references. Changes needed to isolate the canary's traffic must pass the
+references. For the isolated image-only producer,
+`backend/scripts/pusher_canary_from_live.py` does this literally:
+it copies the live Deployment's PodTemplate and the live runtime ConfigMap,
+changes only the Pusher image, the canary identity labels and the ConfigMap
+references (redirected to the copied map), and creates a plain ClusterIP that
+selects only the canary. Nothing is rendered from the dispatching main. A
+canary rendered from main carries chart and ConfigMap values an image-only
+promote never applies, which is exactly why the first protected canary
+verification refused with `effective_environment_differs` (run 46139487564).
+An ordinary full deploy keeps the previous behaviour: its canary renders and
+exercises the proposed configuration that the deploy will apply.
+Changes needed to isolate the canary's traffic must pass the
 same environment and admission proof. The canary must restrict work to the
 canonical synthetic probe without changing custody, retention, lease behavior,
 privacy policy or access. If isolation would require a config or reference
@@ -303,7 +314,7 @@ input `pusher_image_only_evidence`, a JSON object of ids only (schema 2):
   "schema": 2,
   "mode": "promote",
   "source_sha": "<full qualified source SHA>",
-  "prior_image": "gcr.io/based-hardware/pusher@sha256:f26e8757759fe6907a9ef0e4c31d0a08a8ed527d777db5f472b33bffcff6d925",
+  "prior_image": "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f",
   "candidate_image": "gcr.io/based-hardware/pusher@sha256:<candidate digest>",
   "qualification_run_id": 1234,
   "reviewed_preview": {"run_id": 5678},
@@ -481,7 +492,7 @@ python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-s
 ```
 
 Required serving readback: the Pusher container image reads
-`gcr.io/based-hardware/pusher@sha256:f26e8757759fe6907a9ef0e4c31d0a08a8ed527d777db5f472b33bffcff6d925`,
+`gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f`,
 the rollout reports the new ReplicaSet ready with no active old-replicaset pods,
 and `deploy_status_report.py` exits clean. If the restore is refused or the
 readback does not match, leave traffic as it is and escalate to Release; do not

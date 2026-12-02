@@ -207,9 +207,14 @@ async def _deliver_task(request: Request, kind: str, task: tuple[str, str], budg
 def maintain(now: float) -> dict[str, int]:
     """One maintenance pass: re-wake lost obligations, then admit overdue first-summary debt (C4).
 
-    Both halves are safe beside the legacy sequencer sweep: the outbox sweep is per-row CAS and the
-    summary-debt tick holds its own cursor lease, so a second owner never double-admits.
+    The first-week close-out and forced close (SCA-6268) run last behind
+    ``first_week_enabled()``; each keeps its own cursor lease, so the phase never
+    spends the outbox or summary-debt budgets. Both halves of the C4 move are safe
+    beside the legacy sequencer sweep: the outbox sweep is per-row CAS and the
+    summary-debt tick holds its own cursor lease, so a second owner never
+    double-admits.
     """
+    from config.summary_guarantee import first_week_enabled
     from services import summary_debt_repair
 
     from utils.conversations import final_pass_retry
@@ -245,6 +250,14 @@ def maintain(now: float) -> dict[str, int]:
         'summary_debt_near_expiry_admitted': 0,
         'summary_debt_errors': 0,
         'summary_debt_expired_seen': 0,
+        'first_week_scanned': 0,
+        'first_week_closed': 0,
+        'first_week_errors': 0,
+        'first_week_lease_busy': 0,
+        'first_week_forced': 0,
+        'first_week_force_skipped': 0,
+        'first_week_force_errors': 0,
+        'first_week_force_disabled': 0,
     }
     # C8 provider-STT units rely on this sweep when a post-commit wake is lost (contract (b),
     # invariant 4); it shares the enrichment maintenance schedule (M3 review). Its own failure
@@ -278,6 +291,16 @@ def maintain(now: float) -> dict[str, int]:
         logger.error('event=provider_stt_held_sweep outcome=error exception_type=%s', type(error).__name__)
         counts['provider_stt_held_errors'] = 1
     try:
+        # Bootstrap for GPU-capacity overflow: the pump otherwise runs after provider deliveries, so
+        # with idle vendors this is what first fills their free slots (paced fleet-wide; never raises).
+        from utils.batch_pipeline.overflow_pump import maybe_pump
+
+        moved = maybe_pump().moved
+        if moved:
+            counts['provider_stt_overflow_moved'] = moved
+    except Exception as error:
+        logger.error('event=provider_stt_overflow_pump outcome=error exception_type=%s', type(error).__name__)
+    try:
         summary = summary_debt_repair.tick(now=now)
     except Exception as error:
         logger.error('event=summary_debt_repair outcome=error exception_type=%s', type(error).__name__)
@@ -288,6 +311,47 @@ def maintain(now: float) -> dict[str, int]:
         summary_debt_near_expiry_admitted=summary.get('near_expiry_admitted', 0),
         summary_debt_errors=summary['errors'],
         summary_debt_expired_seen=summary['expired_seen'],
+    )
+    # SCA-6268: the first-week close-out (SCA-4790) and forced close (SCA-4806)
+    # moved here from the retired sequencer sweep. Both keep their own lease and
+    # budgets; this gate is env-only, so flag-off costs no Firestore read.
+    first_week = first_week_enabled()
+    if first_week:
+        from services import first_week_forced_close, first_week_summary_closeout
+
+        try:
+            closed = first_week_summary_closeout.tick(now=now)
+            counts.update(
+                first_week_scanned=closed['scanned'],
+                first_week_closed=closed['closed'],
+                first_week_errors=closed['errors'],
+                first_week_lease_busy=closed.get('lease_busy', 0),
+            )
+        except Exception as error:
+            logger.error('event=first_week_closeout outcome=error exception_type=%s', type(error).__name__)
+            counts['first_week_errors'] = 1
+        try:
+            forced = first_week_forced_close.tick(now=now)
+            counts.update(
+                first_week_forced=forced.get('forced', 0),
+                first_week_force_skipped=forced.get('skipped', 0),
+                first_week_force_errors=forced.get('errors', 0),
+                first_week_force_disabled=forced.get('disabled', 0),
+            )
+        except Exception as error:
+            logger.error('event=first_week_forced_close outcome=error exception_type=%s', type(error).__name__)
+            counts['first_week_force_errors'] = 1
+    # Unconditional so the flag-off readback proves the phase reached the tick.
+    logger.info(
+        'event=enrichment_maintenance phase=first_week_closeout enabled=%d scanned=%d closed=%d errors=%d '
+        'lease_busy=%d forced=%d force_disabled=%d',
+        int(first_week),
+        counts['first_week_scanned'],
+        counts['first_week_closed'],
+        counts['first_week_errors'],
+        counts['first_week_lease_busy'],
+        counts['first_week_forced'],
+        counts['first_week_force_disabled'],
     )
     return counts
 

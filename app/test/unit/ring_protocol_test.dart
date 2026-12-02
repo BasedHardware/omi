@@ -5,6 +5,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 
 void main() {
+  group('storage protocol by firmware', () {
+    const cases = <String?, DeviceStorageProtocol?>{
+      '2.10.50': DeviceStorageProtocol.legacySdcard,
+      '3.0.16': DeviceStorageProtocol.legacySdcard,
+      '3.0.17': DeviceStorageProtocol.multiFile,
+      '3.0.18': DeviceStorageProtocol.multiFile,
+      '3.0.19': DeviceStorageProtocol.multiFile,
+      '3.0.20': DeviceStorageProtocol.ringBuffer,
+      '3.1.0': DeviceStorageProtocol.ringBuffer,
+      '4.0.0': DeviceStorageProtocol.ringBuffer,
+      null: null,
+      'Unknown': null,
+      '': null,
+      '3.0': null,
+      '3.0.bad': null,
+      '3.bad.20': null,
+      '3.0.-1': null,
+    };
+    for (final MapEntry(:key, :value) in cases.entries) {
+      test('$key selects $value', () {
+        expect(RingProtocol.storageProtocolForFirmware(key), value);
+        expect(RingProtocol.isRingBufferFirmware(key), value == DeviceStorageProtocol.ringBuffer);
+      });
+    }
+  });
+
   group('RingProtocol.parseStatus', () {
     test('decodes 16-byte status with four LE u32 fields', () {
       // used=1234, unread=42, free=99999, rtcValid=1

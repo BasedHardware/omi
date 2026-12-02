@@ -290,7 +290,6 @@ def test_sweep_reports_repair_errors_without_failing_successful_retirement(
     if repair_raises:
         repair.side_effect = RuntimeError('query failed')
     monkeypatch.setattr(reprocess, 'sweep', repair)
-    monkeypatch.setattr(sync_router, 'first_week_enabled', lambda: False)
     response = asyncio.run(sync_router.sweep_sync_backfill_sequencer(0))
     assert response.status_code == status
     assert json.loads(response.body)['outcomes'] == {
@@ -867,7 +866,6 @@ def test_only_scheduled_owner_runs_bounded_summary_scan(sync_router, monkeypatch
         tick_counts['near_expiry_admitted'] = near_expiry
     scan = Mock(return_value=tick_counts)
     monkeypatch.setattr(sync_router.summary_debt_repair, 'tick', scan)
-    monkeypatch.setattr(sync_router, 'first_week_enabled', lambda: False)
     response = asyncio.run(sync_router.sweep_sync_backfill_sequencer(0))
     outcomes = json.loads(response.body)['outcomes']
     if enabled:
@@ -878,32 +876,6 @@ def test_only_scheduled_owner_runs_bounded_summary_scan(sync_router, monkeypatch
     else:
         scan.assert_not_called()
         assert 'summary_debt_scanned' not in outcomes
-
-
-def test_first_week_closeout_runs_when_summary_repair_is_disabled(sync_router, monkeypatch):
-    import asyncio
-    import json
-
-    async def run(_executor, fn):
-        return fn()
-
-    monkeypatch.setattr(sync_router, 'run_blocking', run)
-    monkeypatch.setattr(sync_router.uid_sequencer, 'sweep', Mock(return_value={'error': 0}))
-    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
-    monkeypatch.setattr(reprocess, 'sweep', Mock(return_value={'repaired': 0, 'error': 0}))
-    monkeypatch.setattr(sync_router, 'summary_repair_enabled', lambda: False)
-    monkeypatch.setattr(sync_router, 'first_week_enabled', lambda: True)
-    closeout = Mock(return_value={'scanned': 2, 'closed': 1, 'errors': 0, 'lease_busy': 0})
-    monkeypatch.setattr(sync_router.first_week_summary_closeout, 'tick', closeout)
-
-    response = asyncio.run(sync_router.sweep_sync_backfill_sequencer(0))
-
-    outcomes = json.loads(response.body)['outcomes']
-    assert 'summary_debt_scanned' not in outcomes
-    assert outcomes['first_week_scanned'] == 2
-    assert outcomes['first_week_closed'] == 1
-    assert outcomes['first_week_lease_busy'] == 0
-    closeout.assert_called_once_with()
 
 
 def test_discard_is_terminal_but_does_not_count_as_a_first_summary(state, monkeypatch):
@@ -1194,78 +1166,6 @@ def test_later_summary_keeps_legacy_callback_validation_and_completion(state, mo
         # is not a delivery failure: settle it instead of raising out of the request.
         assert reprocess.run(key, token, callback, now=120) == 'processed'
         assert key not in rows
-
-
-@pytest.mark.parametrize(
-    'change', ['none', 'timestamps', 'text', 'span', 'visibility', 'missing_owner', 'off', 'finalize_owed', 'disabled']
-)
-def test_episode_schedule_only_for_changed_reprocess_or_unattached(pipeline, monkeypatch, change):
-    from datetime import datetime, timedelta, timezone
-    from copy import deepcopy
-    from types import SimpleNamespace
-
-    start = datetime(2026, 11, 4, tzinfo=timezone.utc)
-    row = {
-        'id': 'c',
-        'source': 'omi',
-        'status': 'completed',
-        'episode_id': 'e',
-        'started_at': start,
-        'finished_at': start + timedelta(minutes=1),
-        'recorded_start': start,
-        'recorded_end': start + timedelta(minutes=1),
-        'discarded': False,
-        'transcript_segments': [{'id': 's', 'text': 'retained speech', 'start': 0, 'end': 60}],
-        'relevance_decision': {'trigger': 'sync_update', 'verdict': 'keep'},
-    }
-    if change == 'missing_owner':
-        row.pop('episode_id')
-    model = SimpleNamespace(**deepcopy(row), structured={}, language='en')
-    model.model_dump = lambda: {k: v for k, v in vars(model).items() if k != 'model_dump'}
-    monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', lambda *_, **_kwargs: row)
-    monkeypatch.setattr(pipeline, 'deserialize_conversation', lambda *_: model)
-    monkeypatch.setattr(pipeline, 'repair_fenced', lambda *_: False)
-    monkeypatch.setattr(pipeline.bridge_pending, 'live_finalization_owns', lambda *_: False)
-    monkeypatch.setattr(pipeline, 'occasion_relevance_enabled', lambda: True)
-    monkeypatch.setattr(pipeline, 'is_silent_redrive', lambda *_: False)
-    features = Mock()
-    monkeypatch.setattr(pipeline, 'record_feature', features)
-    monkeypatch.setenv('EPISODE_ATTACH_NOOP_SCHEDULE_ENABLED', 'false' if change == 'off' else 'true')
-    from utils.episodes import finalize
-
-    monkeypatch.setattr(finalize, 'episodes_enabled_for', lambda _: change != 'disabled')
-    monkeypatch.setattr(pipeline, 'episodes_enabled_for', lambda _: change != 'disabled')
-    if change in {'off', 'disabled'}:
-        monkeypatch.setattr(pipeline, 'process_snapshot', Mock(side_effect=AssertionError('comparison is disabled')))
-    monkeypatch.setattr(finalize, 'lifecycle_executor', lambda *a, **kw: object())
-    # An equal processing pass may skip only with completed current finalize proof.
-    proof = Mock(return_value=change in {'none', 'timestamps', 'off'})
-    monkeypatch.setattr(finalize, 'skip_unchanged_schedule', proof)
-    schedule = Mock()
-    monkeypatch.setattr(finalize, 'submit_with_context', schedule)
-    monkeypatch.setattr(pipeline, 'schedule_after_finalization', finalize.schedule_after_finalization)
-
-    def process(**kw):
-        # Deliberately mutate the exact object passed by the caller.
-        if change == 'text':
-            model.transcript_segments[0]['text'] = 'new retained speech'
-        elif change == 'span':
-            model.recorded_end += timedelta(minutes=1)
-        elif change == 'visibility':
-            model.discarded = True
-        elif change == 'timestamps':
-            model.finished_at += timedelta(minutes=1)
-        return model
-
-    monkeypatch.setattr(pipeline, 'process_conversation', process)
-    token = pipeline.PROCESS_CONTEXT.set(None)
-    try:
-        pipeline._reprocess_conversation_after_update('u', 'c', 'en')
-    finally:
-        pipeline.PROCESS_CONTEXT.reset(token)
-    assert schedule.call_count == (0 if change in {'none', 'timestamps', 'disabled'} else 1)
-
-    assert features.call_count == (0 if change == 'disabled' else 1)
 
 
 @pytest.mark.parametrize('demand,ceiling', [(False, 4600), (True, 3540)])

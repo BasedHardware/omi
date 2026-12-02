@@ -2,7 +2,7 @@
 
 import copy
 import inspect
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from google.cloud.firestore_v1 import _helpers
@@ -249,6 +249,42 @@ def test_persist_writes_home_visibility_with_its_source_flags(store, monkeypatch
     assert payload['home_list_visible'] is visible
 
 
+@pytest.mark.parametrize('mode', ['off', 'on'])
+def test_persist_without_a_source_flag_writes_no_home_visibility(store, monkeypatch, mode):
+    """A processing result that changes neither flag must not restamp (SCA-4102 F4)."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+
+    assert persist({'status': 'completed', 'title': 'new content'})
+    [(path, payload)] = tx.sets + tx.updates
+    assert path == PATH
+    assert 'home_list_visible' not in payload
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+@pytest.mark.parametrize('moved', [False, True])
+def test_persist_restamps_only_when_created_at_moves(store, monkeypatch, mode, moved):
+    """A moved created_at can cross the Home index cutoff; an echoed one must not write the bit."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+    created_at = store.rows[PATH].get('created_at') or NOW
+    store.rows[PATH]['created_at'] = created_at
+    assert persist({'title': 'new content', 'created_at': created_at + timedelta(seconds=30) if moved else created_at})
+    [(_, payload)] = tx.sets + tx.updates
+    if moved:
+        assert payload['home_list_visible'] is False
+    else:
+        assert 'home_list_visible' not in payload
+
+
 @pytest.mark.parametrize(
     'existing',
     [
@@ -259,6 +295,8 @@ def test_persist_writes_home_visibility_with_its_source_flags(store, monkeypatch
 )
 def test_flag_off_persist_write_golden(store, monkeypatch, existing):
     monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', 'off')
+    # The legacy merge is also what the SCA-3508 kill switch restores.
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')
     captured = []
     # StrictFirestore deliberately does not simulate general merge=True. Record
     # the exact legacy storage call rather than weakening its semantics.
@@ -439,6 +477,7 @@ def test_completed_row_cannot_regress_but_flag_off_keeps_legacy_write(store, mon
     before = metric._value.get()
     payload = {'status': status, 'title': 'deferred content'}
     if mode == 'off':
+        monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')  # pins the legacy merge (SCA-3508 kill switch)
         captured = []
         tx = store.transaction()
         monkeypatch.setattr(store, 'transaction', lambda: tx)
@@ -474,3 +513,12 @@ def test_refusal_metric_reason_is_a_closed_vocabulary():
     before = metric._value.get()
     db._record_terminal_claim_refusal('success', 'unexpected free text')
     assert metric._value.get() == before + 1
+
+
+def test_flag_off_with_masked_writes_uses_existing_row_update(store, monkeypatch):
+    """SCA-3508 step a: flag off, kill switch on -> masked update with merge leaves."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', 'off')
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    store.rows[PATH]['status'] = 'in_progress'
+    assert persist({'status': 'processing', 'title': 'masked'})
+    assert store.rows[PATH]['title'] == 'masked' and store.rows[PATH]['status'] == 'processing'
