@@ -895,6 +895,12 @@ def test_racer_aliases_while_canonical_upload_still_processes_other_units(status
     assert store.ref(reuse.TABLE, reuse.receipt_id(KEY)).get().to_dict()['segment_id'] == SOURCE
 
 
+def test_racer_partial_status_matches_the_ledger_writer():
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    assert BATCH_PARTIAL_STATUS in reuse.RACER_LEDGER_STATUSES
+
+
 @pytest.mark.parametrize('defect', ['switch_off', 'other_job', 'dead_letter'])
 def test_racer_still_waits_without_matching_live_canonical_ledger(defect, monkeypatch):
     store, original = setup_store()
