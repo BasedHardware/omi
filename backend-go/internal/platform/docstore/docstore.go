@@ -201,8 +201,9 @@ func (s *Store) ReadGuarded(ctx context.Context, live Live, owner, collection, i
 
 // Tx is one fenced transaction. Its methods are valid only inside the callback.
 type Tx struct {
-	store *Store
-	tx    *firestore.Transaction
+	store        *Store
+	tx           *firestore.Transaction
+	privacyPaths map[string]struct{}
 }
 
 // Fenced runs fn in one transaction that has first read owner's deletion marker. It
@@ -249,6 +250,9 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
 		}
+		if rotateErr := fenced.rotatePrivacyTokens(); rotateErr != nil {
+			return rotateErr
+		}
 		return live.Err()
 	}, options...)
 	return attempts, classify(err)
@@ -263,16 +267,25 @@ func (t *Tx) Get(ref Ref, dst any) (bool, error) {
 
 // Create writes a new document. The transaction fails with ErrExists if one is there.
 func (t *Tx) Create(ref Ref, value any) error {
+	if err := t.notePrivacyWrite(ref, true, false, value); err != nil {
+		return err
+	}
 	return t.tx.Create(t.store.client.Doc(ref.path), value)
 }
 
 // Set writes a document, replacing any that is there.
 func (t *Tx) Set(ref Ref, value any) error {
+	if err := t.notePrivacyWrite(ref, true, false, value); err != nil {
+		return err
+	}
 	return t.tx.Set(t.store.client.Doc(ref.path), value)
 }
 
 // Merge writes the supplied fields, creating the document if absent.
 func (t *Tx) Merge(ref Ref, fields map[string]any) error {
+	if err := t.notePrivacyWrite(ref, true, true, fields); err != nil {
+		return err
+	}
 	return t.tx.Set(t.store.client.Doc(ref.path), fields, firestore.MergeAll)
 }
 
@@ -288,6 +301,11 @@ func (t *Tx) Update(ref Ref, fields map[string]any) error {
 // UpdateAtVersion additionally requires the server version observed by the caller.
 // A zero version uses the ordinary existence precondition.
 func (t *Tx) UpdateAtVersion(ref Ref, fields map[string]any, version time.Time) error {
+	if len(fields) != 0 {
+		if err := t.notePrivacyWrite(ref, false, true, fields); err != nil {
+			return err
+		}
+	}
 	updates := make([]firestore.Update, 0, len(fields))
 	for path, value := range fields {
 		updates = append(updates, firestore.Update{Path: path, Value: value})

@@ -1,0 +1,127 @@
+package docstore
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"strings"
+
+	"cloud.google.com/go/firestore"
+)
+
+const privacyCollection = "batch_pipeline_privacy"
+
+// These are the top-level fields and root collections used by Python's
+// batch_privacy_write_fence.authority_tokens. Unmasked and upsert writes can
+// change existence or remove omitted fields, so their payload cannot narrow it.
+var privacyConversationFields = []string{"deleted", "sync_merged_into", "record_lane_owner", "uses_custom_stt", "private_cloud_sync_enabled"}
+var privacyUserFields = []string{"data_protection_level", "migration_status", "private_cloud_sync_enabled", "speaker_auto_enroll_privacy_version", "store_recording_permission"}
+var privacyRootAuthorities = []string{"account_deletions", "legal_holds", "legal_hold_deletion_gates"}
+
+func privacyTopLevelField(path string) string {
+	head, _, _ := strings.Cut(path, ".")
+	return strings.Trim(head, "`")
+}
+
+func touchesPrivacyFields(fields map[string]any, authority []string) bool {
+	for path := range fields {
+		if slices.Contains(authority, privacyTopLevelField(path)) {
+			return true
+		}
+	}
+	return false
+}
+
+func privacyTokenPath(ref Ref, mayChangeExistence bool, fields map[string]any) string {
+	parts := strings.Split(ref.path, "/")
+	if len(parts) == 2 {
+		if parts[0] == privacyCollection {
+			return ref.path
+		}
+		if !slices.Contains(privacyRootAuthorities, parts[0]) &&
+			!(parts[0] == "users" && (mayChangeExistence || touchesPrivacyFields(fields, privacyUserFields))) {
+			return ""
+		}
+	} else if len(parts) != 4 || parts[0] != "users" ||
+		(parts[2] != "deleted_conversations" &&
+			!(parts[2] == "conversations" && (mayChangeExistence || touchesPrivacyFields(fields, privacyConversationFields)))) {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(parts[1]))
+	return privacyCollection + "/" + hex.EncodeToString(digest[:])
+}
+
+// A Go transaction must never erase or replace the durable purge state with
+// metadata alone. The token-only merge below bypasses this entry point.
+func validatePrivacyAuthority(fields map[string]any, masked bool) error {
+	invalid := errors.New("docstore: privacy authority requires explicit, typed purge state")
+	if fields == nil {
+		return invalid
+	}
+	for _, field := range []string{"generation", "blocked", "purging"} {
+		for path := range fields {
+			if privacyTopLevelField(path) == field && path != field {
+				return invalid
+			}
+		}
+		value, present := fields[field]
+		if masked && !present {
+			continue
+		}
+		if field == "generation" {
+			switch generation := value.(type) {
+			case int:
+				present = generation >= 0
+			case int64:
+				present = generation >= 0
+			default:
+				present = false
+			}
+		} else {
+			_, present = value.(bool)
+		}
+		if !present {
+			return invalid
+		}
+	}
+	return nil
+}
+
+func (t *Tx) notePrivacyWrite(ref Ref, mayChangeExistence, masked bool, value any) error {
+	fields, _ := value.(map[string]any)
+	path := privacyTokenPath(ref, mayChangeExistence, fields)
+	if path == "" {
+		return nil
+	}
+	if path == ref.path {
+		if err := validatePrivacyAuthority(fields, masked); err != nil {
+			return err
+		}
+	}
+	if t.privacyPaths == nil {
+		t.privacyPaths = make(map[string]struct{})
+	}
+	t.privacyPaths[path] = struct{}{}
+	return nil
+}
+
+// Append one masked owner token write after all writes that affect it. Firestore
+// commits them together; each SDK retry builds a new set and a fresh opaque token.
+func (t *Tx) rotatePrivacyTokens() error {
+	for path := range t.privacyPaths {
+		var token [16]byte
+		if _, err := rand.Read(token[:]); err != nil {
+			return err
+		}
+		// Match uuid4().hex, including the version and variant bits.
+		token[6] = token[6]&0x0f | 0x40
+		token[8] = token[8]&0x3f | 0x80
+		fields := map[string]any{"memo_token": hex.EncodeToString(token[:]), "memo_schema": 1}
+		if err := t.tx.Set(t.store.client.Doc(path), fields, firestore.MergeAll); err != nil {
+			return err
+		}
+	}
+	return nil
+}
