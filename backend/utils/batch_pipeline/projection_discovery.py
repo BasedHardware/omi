@@ -35,6 +35,9 @@ class ProjectionDiscovery:
         self.recent = recent
         # segment -> time offered by the recent read; one offer per row per process.
         self.offered: dict[str, float] = {}
+        # Rows of the last page that the newest-commits read offered (the rest came from the main
+        # cursor). Observation only: the sweep labels what it writes with the read that found it.
+        self.newest_rows: frozenset[str] = frozenset()
         self.random = random.random
         self.pass_started = time.time()
         # None keeps the store's default drain states and its exact legacy call.
@@ -132,6 +135,7 @@ class ProjectionDiscovery:
         self.seeded = True
         if after is None or seeding:
             self.pass_started = time.time()
+        self.newest_rows = frozenset(newest)
         if newest:
             now = time.time()
             for segment in newest:
@@ -165,6 +169,7 @@ class ProjectionDiscovery:
         now = time.time()
         for segment in rows:
             self.offered[segment] = now
+        self.newest_rows = frozenset(rows)
         return rows
 
     def observe(self, rows: list[str], scope: dict) -> None:
