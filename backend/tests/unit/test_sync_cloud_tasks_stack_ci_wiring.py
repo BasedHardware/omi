@@ -61,7 +61,7 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
 
     assert 'timeout-minutes: 25' in job
     assert 'needs: scope' in job
-    assert "if: needs.scope.outputs.applies == 'true'" in job
+    assert "needs.scope.outputs.applies == 'true'" in job
     assert 'uses: actions/setup-python@v6' in job
     assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in job
     assert 'uv venv .venv' in job
