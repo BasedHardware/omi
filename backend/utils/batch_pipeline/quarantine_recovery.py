@@ -572,6 +572,7 @@ class QuarantineRecovery:
                 self.clock(),
                 provider='modulate' if multilingual else 'legacy_sync',
                 local_silence=local_payload is not None,
+                legacy_usage_period=waiver.period,
             ):
                 return 'held'
             from database.batch_pipeline_projection_protocol import normalized_binding

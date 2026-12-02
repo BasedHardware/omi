@@ -23,6 +23,7 @@ from config.batch_language_recovery import (
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import normalized_binding
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
+from database.batch_pipeline_legacy_period import legacy_period
 from database.batch_pipeline_speech_redrive import (
     SpeechRedriveStore,
     independent_redrive,
@@ -239,7 +240,7 @@ def redrive_one(
     # changes neither the explicit paid epoch nor its ownership/privacy fences.
     if independent and not protocol.observe_vad(sid, token, plan_digest, measured):
         return 'fenced'
-    if not protocol.start(sid, token, plan_digest, clock()):
+    if not protocol.start(sid, token, plan_digest, clock(), legacy_usage_period=legacy_period(job)):
         return 'fenced'
     record_fallback(component='stt_selection', from_mode='batch', to_mode=provider, reason='other', outcome='degraded')
     payload, billable_independent = None, False
@@ -476,7 +477,8 @@ def prepared_independent_one(
     # The allowance is rechecked against the independent provider, exactly as
     # the runtime independent route does; the take-over never bypasses it.
     # Pre-rollover stock skips it on every batch route alike (SCA-6157).
-    if not LegacyWaiver(job, DispatchPath.QUARANTINE)() and not sync_allowed(
+    waiver = LegacyWaiver(job, DispatchPath.QUARANTINE)
+    if not waiver() and not sync_allowed(
         uid, item.duration_seconds, 'soniox', lane='batch', path=DispatchPath.QUARANTINE
     ):
         return 'allowance_held'
@@ -486,7 +488,7 @@ def prepared_independent_one(
     if not takeover_admitted(duration, max_seconds):
         return 'independent_budget_held'
     if retry:
-        started = protocol.retry_paid_takeover(sid, token, clock())
+        started = protocol.retry_paid_takeover(sid, token, clock(), legacy_usage_period=waiver.period)
         if started:
             token = started
     else:
@@ -498,9 +500,17 @@ def prepared_independent_one(
                 audio_uri=item.audio_uri,
                 audio_seconds=duration,
                 operator_paid_attempt=True,
+                legacy_usage_period=waiver.period,
             )
             if reopen
-            else protocol.start(sid, token, clock(), provider='modulate', operator_paid_attempt=True)
+            else protocol.start(
+                sid,
+                token,
+                clock(),
+                provider='modulate',
+                operator_paid_attempt=True,
+                legacy_usage_period=waiver.period,
+            )
         )
     if not started:
         return 'fenced'

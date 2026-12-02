@@ -79,6 +79,12 @@ def stamped_period(job: Any) -> str | None:
     return value if match is not None and 1 <= int(match.group(2)) <= 12 else None
 
 
+def record_period(job: dict, period: str | None) -> None:
+    """Record a legacy billing month in the transaction that mints a paid intent; never clears one."""
+    if period is not None:
+        job[FIELD] = period
+
+
 def binding_period(jobs: list[dict]) -> str | None:
     """One billing month for a projection binding, or None to keep the intake's period.
 
