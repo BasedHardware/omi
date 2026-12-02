@@ -343,6 +343,18 @@
       "reviewed": "2026-11-23"
     },
     {
+      "site": "backend/utils/batch_pipeline/live_ready.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline (SCA-6048)",
+      "unit": "five-minute elected live-ready sample",
+      "reads_per_unit_budget": 2500,
+      "reads_per_day_budget": 720000,
+      "basis": "planning-bound",
+      "source": "SCA-6048 ro-prod read: budget covers the due and measured count scans over about 488k ready / 600k clocked rows (about 1,100 index-read equivalents), a sparse untrusted-clock count bounded by the ready population (up to 489), and up to 500 candidate document reads within the six-hour window plus two-hour duration bound. One pass every five minutes (288/day); revisit if the stock, candidate volume, or cadence grows.",
+      "reviewed": "2026-12-01"
+    },
+    {
       "site": "backend/utils/batch_pipeline/parked_sweep.py",
       "expression": "f'{self.store.namespace}_leases'",
       "collection_pattern": "batch_pipeline_*_leases",

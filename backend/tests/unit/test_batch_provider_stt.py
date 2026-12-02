@@ -328,6 +328,25 @@ def test_funding_reeligibility_uses_the_persisted_due_boundary(world, monkeypatc
     assert row['provider_attempts'][0]['started_at'] == 2050.0
 
 
+def test_legacy_pending_row_without_eligibility_stays_unpaired_at_start(world, monkeypatch):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    legacy = job(store, 'p1')
+    legacy.pop('provider_eligible_at')
+    legacy.pop('provider_eligibility_source')
+    store.run(lambda tx: tx.put('jobs', 'p1', legacy))
+
+    outcome = stage(store, Artifacts(), Vendor(), now=2050.0).run('p1')
+
+    assert outcome.reason == 'processed'
+    row = job(store, 'p1')
+    attempt = row['provider_attempts'][0]
+    assert attempt['started_at'] == 2050.0
+    assert 'eligible_at' not in attempt
+    assert 'eligibility_source' not in attempt
+    assert 'eligible_at' not in row['provider_intent']
+
+
 @pytest.mark.parametrize('reason', ['allowance_exhausted', 'budget_exhausted'])
 def test_exhausted_allowance_parks_for_the_hold_window_not_a_minute(world, monkeypatch, reason):
     """A durable denial must not re-wake every minute: those loops starved entitled owners (2026-11-12)."""
