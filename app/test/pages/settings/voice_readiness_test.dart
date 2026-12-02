@@ -29,7 +29,16 @@ Person _person(String name, {String readiness = 'unknown', String state = 'unkno
 
 /// The three settings, read the way the app reads them (fetched through each provider).
 class _Settings {
-  _Settings({this.ownVoice = true, this.cloudAudio = true, this.rememberVoices = true, this.loaded = true});
+  _Settings({
+    this.ownVoice = true,
+    this.cloudAudio = true,
+    this.rememberVoices = true,
+    this.loaded = true,
+    this.ownVoiceRead = true,
+  });
+
+  /// Whether the owner's voice profile was read from the server (false: the startup read failed).
+  final bool ownVoiceRead;
 
   final bool ownVoice;
   bool cloudAudio;
@@ -55,7 +64,11 @@ class _Settings {
     },
     emit: (_) {},
   );
-  late final home = HomeProvider()..hasSpeakerProfile = ownVoice;
+  late final home = HomeProvider()
+    ..hasSpeakerProfile = ownVoice
+    ..speakerProfileKnown = ownVoiceRead
+    // The retry read fails too while [ownVoiceRead] is false.
+    ..speakerProfileStatus = () async => ownVoiceRead ? ownVoice : null;
 
   Widget app(Widget child) => MultiProvider(
         providers: [
@@ -155,6 +168,14 @@ void main() {
       expect(find.byKey(const Key('voice_setup_step_cloudAudio')), findsNothing);
     });
 
+    testWidgets('a failed owner-profile read is not taken as the owner voice being set up', (tester) async {
+      // HomeProvider keeps hasSpeakerProfile true after a failed read so no banner nags; setup must not
+      // read that as done. (The retry read has no server here, so it stays unknown.)
+      await _pump(tester, _Settings(ownVoiceRead: false), VoiceSetupCard(people: [_person('Peter')]));
+      expect(find.byKey(const Key('voice_setup_ready')), findsNothing);
+      expect(find.byKey(const Key('voice_setup_card')), findsNothing);
+    });
+
     testWidgets('shows nothing while the settings cannot be read', (tester) async {
       await _pump(tester, _Settings(loaded: false), VoiceSetupCard(people: [_person('Peter')]));
       expect(find.byKey(const Key('voice_setup_card')), findsNothing);
@@ -247,6 +268,16 @@ void main() {
       expect(find.byType(OmiSpinner), findsNothing, reason: 'a failed read must not spin forever');
       expect(find.byKey(const Key('voice_readiness_retry')), findsOneWidget);
       expect(find.text('Voice saving is off'), findsNothing, reason: 'no guessed cause');
+    });
+
+    testWidgets('a stored sample with no running job says so without a spinner', (tester) async {
+      await _pump(
+        tester,
+        _Settings(),
+        PersonVoiceStatus(person: _person('Sam', readiness: 'saved_sample_awaiting_embedding')),
+      );
+      expect(find.byKey(const Key('person_voice_sample_saved')), findsOneWidget);
+      expect(find.byType(OmiSpinner), findsNothing);
     });
 
     testWidgets('a person never labeled with everything on is invited to label them', (tester) async {

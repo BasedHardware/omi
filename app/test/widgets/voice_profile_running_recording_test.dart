@@ -123,6 +123,11 @@ class _Capture extends CaptureProvider {
   /// End clears the conversation the way the real close does once the audio is handed over.
   bool endClears = false;
 
+  /// The real capture clears its local conversation before the request goes out, so even a failed
+  /// End leaves nothing local.
+  bool clearsBeforeAnswer = false;
+  int finishes = 0;
+
   /// The server's answer to Finish; defaults to a saved conversation.
   InProgressProcessOutcome Function() finishAnswer = () => InProgressProcessOutcome(
         response: CreateConversationResponse(
@@ -139,8 +144,9 @@ class _Capture extends CaptureProvider {
   @override
   Future<InProgressProcessOutcome> finishCaptureWithOutcome({String? liveConversationId}) async {
     calls.add('finish');
+    finishes++;
     final answer = finishAnswer();
-    if (endClears && answer.response?.conversation != null) {
+    if (clearsBeforeAnswer || (endClears && answer.response?.conversation != null)) {
       segments = [];
       conversationStartedAt = null;
     }
@@ -220,6 +226,22 @@ void main() {
       final page = _page(capture, expectDevice: true);
       expect(await page.endRecordingInProgress(), isFalse);
       expect(await page.start(), ActivationStart.busy, reason: 'the conversation is still open');
+    });
+
+    test('a retry after a failed End sends again instead of trusting the cleared capture', () async {
+      var fail = true;
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true)
+        ..clearsBeforeAnswer = true;
+      capture.finishAnswer = () => fail
+          ? const InProgressProcessOutcome(absence: ProcessAbsence.transport)
+          : const InProgressProcessOutcome(absence: ProcessAbsence.notFound);
+      final page = _page(capture, expectDevice: true);
+      expect(await page.endRecordingInProgress(), isFalse);
+      expect(capture.segments, isEmpty, reason: 'the local capture is cleared even though End failed');
+
+      fail = false;
+      expect(await page.endRecordingInProgress(), isTrue);
+      expect(capture.finishes, 2, reason: 'the retry asked the server again');
     });
 
     test('a conversation the server left open is not treated as ended', () async {

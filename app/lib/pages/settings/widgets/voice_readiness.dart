@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
@@ -51,7 +52,8 @@ class VoiceReadiness {
   final bool cloudAudio;
   final bool rememberVoices;
 
-  /// False until the cloud audio and Remember voices settings have been read from the server.
+  /// False until the cloud audio and Remember voices settings, and the owner's voice profile, have
+  /// been read from the server.
   final bool known;
 
   /// Watches the providers that own each setting. Missing providers (an isolated widget test) read
@@ -65,7 +67,7 @@ class VoiceReadiness {
       ownVoice: home?.hasSpeakerProfile ?? true,
       cloudAudio: user.privateCloudSyncEnabled,
       rememberVoices: tags.saveOtherVoiceProfiles,
-      known: user.privateCloudSyncKnown && tags.settingsLoaded,
+      known: user.privateCloudSyncKnown && tags.settingsLoaded && (home?.speakerProfileKnown ?? true),
     );
   }
 
@@ -95,6 +97,14 @@ class VoiceReadiness {
   }
 }
 
+T? _maybeRead<T>(BuildContext context) {
+  try {
+    return context.read<T>();
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
+
 T? _maybeWatch<T>(BuildContext context) {
   try {
     return Provider.of<T>(context);
@@ -110,11 +120,13 @@ Future<bool> loadVoiceReadiness(BuildContext context) async {
   try {
     final tags = context.read<SpeakerTagPromptsProvider>();
     final user = context.read<UserProvider>();
+    final home = _maybeRead<HomeProvider>(context);
     await Future.wait([
       if (!tags.settingsLoaded) tags.loadSettings(),
       if (!user.privateCloudSyncKnown) user.loadPrivateCloudSyncStatus(),
+      if (home != null && !home.speakerProfileKnown) home.refreshSpeakerProfile(),
     ]);
-    return tags.settingsLoaded && user.privateCloudSyncKnown;
+    return tags.settingsLoaded && user.privateCloudSyncKnown && (home?.speakerProfileKnown ?? true);
   } on ProviderNotFoundException {
     // An isolated host; readiness stays unknown.
     return false;
@@ -165,20 +177,23 @@ String setupActionLabel(BuildContext context, VoiceSetupStep step) =>
 /// for the write and never behind the question. True when the step is done afterwards.
 Future<bool> completeVoiceSetupStep(BuildContext context, VoiceSetupStep step, {ValueChanged<bool>? busy}) async {
   final l10n = context.l10n;
+  // The page's navigator outlives the button: an optimistic write can replace the line that started
+  // it before the write fails, and the failure must still be reported.
+  final host = Navigator.maybeOf(context, rootNavigator: true)?.context ?? context;
   switch (step) {
     case VoiceSetupStep.rememberVoices:
       final tags = context.read<SpeakerTagPromptsProvider>();
       busy?.call(true);
       final ok = await tags.setSaveOtherVoiceProfiles(true, fromFirstPrompt: false);
       busy?.call(false);
-      if (!ok && context.mounted) {
+      if (!ok && host.mounted) {
         // The switch reads from the provider, so a retry that succeeds updates every surface showing it.
         OmiFeedback.error(
-          context,
+          host,
           l10n.somethingWentWrongTryAgain,
           actionLabel: l10n.tryAgain,
           onAction: () {
-            if (context.mounted) completeVoiceSetupStep(context, step, busy: busy);
+            if (host.mounted) completeVoiceSetupStep(host, step);
           },
         );
       }
@@ -197,7 +212,7 @@ Future<bool> completeVoiceSetupStep(BuildContext context, VoiceSetupStep step, {
         await user.setPrivateCloudSync(true);
         return true;
       } catch (e) {
-        if (context.mounted) OmiFeedback.error(context, l10n.failedToUpdateSettings(readableError(e)));
+        if (host.mounted) OmiFeedback.error(host, l10n.failedToUpdateSettings(readableError(e)));
         return false;
       } finally {
         busy?.call(false);
@@ -206,6 +221,7 @@ Future<bool> completeVoiceSetupStep(BuildContext context, VoiceSetupStep step, {
       final home = context.read<HomeProvider>();
       await openVoiceProfile(context);
       // The voice flow records the profile in preferences; pick it up.
+      if (SharedPreferencesUtil().hasSpeakerProfile) home.speakerProfileKnown = true;
       home.setSpeakerProfile(null);
       return home.hasSpeakerProfile;
   }

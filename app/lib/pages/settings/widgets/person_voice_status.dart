@@ -46,7 +46,8 @@ class _PersonVoiceStatusState extends State<PersonVoiceStatus> {
         title: l10n.personVoiceRecognized(name),
       );
     }
-    if (state == 'pending' || person.voiceReadiness == 'saved_sample_awaiting_embedding') {
+    // Only a running teaching job spins; a stored sample still waiting for processing is shown below.
+    if (state == 'pending') {
       return VoiceStatusLine(
         key: const Key('person_voice_pending'),
         leading: const OmiSpinner(size: OmiSpinnerSize.small),
@@ -71,6 +72,14 @@ class _PersonVoiceStatusState extends State<PersonVoiceStatus> {
     if (state == 'disabled') {
       // The server said no and the settings that say why are not read (yet, or the read failed).
       return unreadVoiceLine(context, key: const Key('person_voice_checking'), failed: _readFailed, onRetry: _read);
+    }
+    if (person.voiceReadiness == 'saved_sample_awaiting_embedding') {
+      // A sample is stored but not processed, and no job is running for it: say so, no spinner.
+      return VoiceStatusLine(
+        key: const Key('person_voice_sample_saved'),
+        leading: Icon(Icons.graphic_eq, size: 18, color: OmiColors.textSecondary),
+        title: l10n.voiceRecognitionStatus('saved_sample_awaiting_embedding'),
+      );
     }
     return VoiceStatusLine(
       key: const Key('person_voice_no_sample'),

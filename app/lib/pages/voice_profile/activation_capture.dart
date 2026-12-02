@@ -419,10 +419,16 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   @override
   bool get canEndRecordingInProgress => _isDeviceRecording;
 
+  /// An End was sent and not confirmed closed. The capture clears its local conversation before the
+  /// request goes out, so after a failure "nothing running" here is not evidence the server closed
+  /// it: the next End sends again.
+  bool _endUnconfirmed = false;
+
   @override
   Future<bool> endRecordingInProgress() async {
-    if (!recordingInProgress(_capture)) return true;
+    if (!_endUnconfirmed && !recordingInProgress(_capture)) return true;
     if (!canEndRecordingInProgress) return false;
+    _endUnconfirmed = true;
     final FinishOutcome outcome;
     try {
       // The Finish path's typed answer: the page moves on only once the server has closed the
@@ -439,6 +445,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       FinishAwaitingResult() || FinishNotReceived() || FinishSavedForLater() || FinishFailed() => false,
     };
     if (!closed) return false;
+    _endUnconfirmed = false;
     // The close clears the conversation from capture once the audio on disk is handed over.
     final deadline = DateTime.now().add(endTimeout);
     while (recordingInProgress(_capture)) {

@@ -133,7 +133,10 @@ List<SingleChildWidget> auditVoiceSettings({bool ownVoice = true, bool cloudAudi
         emit: (_) {},
       ),
     ),
-    ChangeNotifierProvider<HomeProvider>(create: (_) => HomeProvider()..hasSpeakerProfile = ownVoice),
+    ChangeNotifierProvider<HomeProvider>(
+        create: (_) => HomeProvider()
+          ..hasSpeakerProfile = ownVoice
+          ..speakerProfileKnown = true),
   ];
 }
 
