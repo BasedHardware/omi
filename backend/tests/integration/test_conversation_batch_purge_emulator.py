@@ -1924,6 +1924,17 @@ def test_account_recording_erasures_require_a_denial_at_the_policy_commit(plane,
     [intent] = client.collection(late_intents.COLLECTION).stream()
     assert intent.get('reason') == 'recording_policy' and intent.get('conversation_id') == ''
     assert receipt.get().create_time <= intent.create_time <= pending
+    if path == 'later-restore':
+        # A request-time stamp is written on a millisecond floor, so the stored
+        # changed_at can land just below the artifact's Commit even though the
+        # artifact was registered first. Pin that shape: the intent's own
+        # Commit time, not the stamp's grain, bounds the window (SCA-6247).
+        committed = receipt.get().create_time
+        floored = committed.replace(microsecond=(committed.microsecond // 1000) * 1000)
+        intent.reference.update(
+            {'changed_at': floored if floored < committed else committed - timedelta(microseconds=1)}
+        )
+        intent = intent.reference.get()
 
     clock = [max(intent.get('due_at'), pending) + timedelta(seconds=1)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])

@@ -42,6 +42,12 @@ def _contains(field_path: str) -> FirestoreIndexField:
 # callers migrate one compound serving query at a time into QUERY_SPECS.
 INDEX_ONLY_REQUIREMENTS = (
     FirestoreIndexRequirement(
+        'native_finish_transcript_coverage',
+        'conversation_finalization_jobs',
+        'COLLECTION',
+        (_asc('native_finish_transcript.state'), _asc('native_finish_transcript.updated_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'enrichment_age_gate_unpark_newest',
         'sync_reprocess_outbox',
         'COLLECTION',

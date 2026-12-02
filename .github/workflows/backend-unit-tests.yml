@@ -53,6 +53,10 @@ on:
       - '.github/scripts/verify_auto_backend_release_admission.py'
       - '.github/scripts/verify_backend_release_admission.py'
       - '.github/scripts/verify_release_eligibility.py'
+      - '.github/scripts/listen_helm_env_overrides.py'
+      - '.github/scripts/listen_overlay_evidence.py'
+      - '.github/scripts/listen_runtime.py'
+      - '.github/scripts/listen_runtime_manifest.json'
       - '.github/workflows/sync_ledger_fence_cutover.yml'
       - '.github/workflows/**'
       - 'scripts/changed-files'
@@ -186,8 +190,12 @@ jobs:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
 
@@ -369,8 +377,12 @@ jobs:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
 

@@ -97,6 +97,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
     ),
+    'utils.batch_pipeline.allowance_legacy_release.firestore_held_page': _legacy(
+        'SCA-6157 one-time legacy release walks each held owner once; the transaction fences every row',
+        100,
+        'operator-paced one-off owner walk',
+        'Delete the legacy release tool after the 2026-12 pass completes',
+        '715c9b47ddbe3ca8a7f639ae6e5acb12dd0e2f18d5ed89e87f77331f2c3ae9d3',
+        owner='omi-pipeline',
+    ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
         5000,
@@ -161,7 +169,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         128,
         'held input expiry pass per clock',
         'Qualify a stamped input expiry deadline',
-        '09da7b2912e046db6f0f12cd3a97f317827a24ec958d107bcc07a8d733a8eb9d',
+        'ce5a7c3e966669ffff824897515e0f37e8e5f70e87e3a4540a6c3a21acc0d0a4',
     ),
     'database.batch_pipeline_quarantine_recovery.recovery_candidates': _legacy(
         'Legacy quarantine state page precedes execution fences',
@@ -301,7 +309,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         20,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        'bb1b9b5e5078d9411d6e413d0e8f21d5fb69698dcfd61b2865c130ccca5b9a97',
+        'fe8a8aaa10e39fa28b10c41f042ce35790e550ebbe25e28cdc8e2f7a41b9c609',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.committed_walk': _legacy(
         'Bounded committed cohort samples projection debt',

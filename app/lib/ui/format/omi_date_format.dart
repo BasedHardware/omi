@@ -72,6 +72,9 @@ class OmiDateFormat {
 
   String date(DateTime value) => DateFormat.yMMMd(localeName).format(value);
 
+  /// A day without its year, e.g. "Jan 1": for a date the reader knows is near.
+  String monthDay(DateTime value) => DateFormat.MMMd(localeName).format(value);
+
   /// An absolute moment: "Sep 23, 2026 10:43 AM" (locale order and separators).
   String dateTime(DateTime value) {
     final format = DateFormat.yMMMd(localeName);

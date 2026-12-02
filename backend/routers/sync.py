@@ -36,8 +36,8 @@ from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, 
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from config.summary_guarantee import first_week_enabled, repair_enabled as summary_repair_enabled
-from services import first_week_forced_close, first_week_summary_closeout, summary_debt_repair
+from config.summary_guarantee import repair_enabled as summary_repair_enabled
+from services import summary_debt_repair
 from config.policy import resolve_batch_policy
 from config.reliability_experiments import enabled as experiment, warm as warm_experiments
 from config.policy.ramp import audio_span
@@ -2608,7 +2608,8 @@ async def _maintain_uid_sequencer_lease(
 @read_origin('job:sync_backfill_sequencer')
 async def sweep_sync_backfill_sequencer(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
     # Legacy-dark: ``dark`` stops claiming/dispatching only. Enrichment repair and
-    # summary-debt repair below keep running until C4 moves them (lead ruling 10-19).
+    # summary-debt repair below keep running until C4 moves them (lead ruling 10-19);
+    # the first-week close-out already moved to enrichment-maintenance (SCA-6268).
     if legacy_dark.sequencer_dispatch_allowed():
         outcomes = await run_blocking(db_executor, uid_sequencer.sweep)
     else:
@@ -2637,30 +2638,6 @@ async def sweep_sync_backfill_sequencer(_retry_count: int = Depends(verify_cloud
             outcomes['summary_debt_near_expiry_admitted'] = summary.get('near_expiry_admitted', 0)
             outcomes['summary_debt_errors'] = summary['errors']
             outcomes['summary_debt_expired_seen'] = summary['expired_seen']
-        if first_week_enabled():
-            # SCA-4790: its own lease and scan budget, so a slow or unindexed
-            # first-week page never consumes the repair phases' budget. It is
-            # independent of the unrelated summary-repair rollout switch.
-            try:
-                first_week = await run_blocking(db_executor, first_week_summary_closeout.tick)
-            except Exception as error:
-                logger.error('event=first_week_closeout outcome=error exception_type=%s', type(error).__name__)
-                first_week = {'scanned': 0, 'closed': 0, 'errors': 1}
-            outcomes['first_week_scanned'] = first_week['scanned']
-            outcomes['first_week_closed'] = first_week['closed']
-            outcomes['first_week_errors'] = first_week['errors']
-            outcomes['first_week_lease_busy'] = first_week.get('lease_busy', 0)
-            # SCA-4806: forced attempt for a capacity-refused row, before its
-            # window closes. Its own admission cap; ships off.
-            try:
-                forced = await run_blocking(db_executor, first_week_forced_close.tick)
-            except Exception as error:
-                logger.error('event=first_week_forced_close outcome=error exception_type=%s', type(error).__name__)
-                forced = {'forced': 0, 'skipped': 0, 'errors': 1, 'disabled': 0}
-            outcomes['first_week_forced'] = forced['forced']
-            outcomes['first_week_force_skipped'] = forced['skipped']
-            outcomes['first_week_force_errors'] = forced['errors']
-            outcomes['first_week_force_disabled'] = forced.get('disabled', 0)
     return JSONResponse(status_code=500 if outcomes.get('error') else 200, content={'outcomes': outcomes})
 
 

@@ -71,6 +71,7 @@ def test_summary_commit_preserves_record_lane_owner(writer, monkeypatch, record_
     writer.document['record_lane_owner'] = record_owner
     assert db.persist_processing_result_with_lifecycle('u', {**payload(), 'record_lane_owner': 'legacy_final_pass_v1'})
     assert 'record_lane_owner' not in writer.commits[0]
+    assert writer.document['record_lane_owner'] == record_owner
     assert writer.commits[0]['summary_completed_at']
 
 
