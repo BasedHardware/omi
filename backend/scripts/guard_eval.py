@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score Cloud Run 5xx for two revisions in one settled window."""
+"""Score Cloud Run 5xx in one settled window."""
 
 import argparse
 from collections import Counter
@@ -22,6 +22,8 @@ from train_readback import Reader, Refused
 CONFIG = Path(__file__).resolve().parents[1] / "cloud-run-guard.json"
 EXIT = {"PASS": 0, "TRIP": 1, "NO_COMPARATOR": 3, "INSUFFICIENT_DATA": 4}
 CLASSES = {"1xx", "2xx", "3xx", "4xx", "5xx"}
+REQUEST_COUNT = "run.googleapis.com/request_count"
+MONITORING_PAGE_BUDGET = 8
 NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
 LOG_PAGE_SIZE = 10_000
 LOG_PAGE_BUDGET = 24
@@ -72,6 +74,11 @@ def designed_refusals(route):
 def policy_for(service, route_names=None):
     policy = json.loads(CONFIG.read_text(encoding="utf-8"))
     routes = policy.pop("services")[service]
+    plugins_cap = policy.pop("plugins_maximum_5xx_rate", None)
+    if service == "plugins":
+        if type(plugins_cap) not in (int, float) or not 0 < plugins_cap < 1:
+            raise ValueError("invalid plugins 5xx cap")
+        policy["maximum_5xx_rate"] = plugins_cap
     budgets = policy.pop("log_page_budgets", {})
     if not isinstance(budgets, dict) or any(
         type(pages) is not int or not 0 < pages <= 200 for pages in budgets.values()
@@ -250,6 +257,26 @@ def compare(candidate, inverse, policy, alpha):
     return dict(row, p_value=p_value, verdict="TRIP" if p_value <= alpha else "PASS")
 
 
+def evaluate_plugins(policy, candidate, inverse=None):
+    candidate = service_population({"service": candidate}, log_weights(policy))
+    absolute = {"candidate": candidate.report(), "maximum_5xx_rate": policy["maximum_5xx_rate"]}
+    if candidate.requests < policy["minimum_requests"]:
+        absolute["verdict"] = "INSUFFICIENT_DATA"
+    else:
+        absolute["verdict"] = "TRIP" if candidate.rate > policy["maximum_5xx_rate"] else "PASS"
+    checks = {"absolute": absolute}
+    if inverse is not None:
+        inverse = service_population({"service": inverse}, log_weights(policy))
+        checks["service"] = compare(candidate, inverse, policy, policy["alpha"])
+    # A sufficiently sampled candidate can trip its cap even with no donor.
+    verdict = next(
+        verdict
+        for verdict in ("TRIP", "NO_COMPARATOR", "INSUFFICIENT_DATA", "PASS")
+        if any(check["verdict"] == verdict for check in checks.values())
+    )
+    return {"verdict": verdict, "checks": checks}
+
+
 def evaluate(policy, candidate, inverse):
     """Evaluate aggregate inputs in candidate/inverse order.
 
@@ -338,6 +365,7 @@ class Telemetry:
         self.region = region
         self.token = None
         self.log_pages_left = log_page_budget
+        self.monitoring_pages_left = MONITORING_PAGE_BUDGET
 
     def request(self, url, params, body=None):
         if self.token is None:
@@ -376,6 +404,67 @@ class Telemetry:
                 raise ValueError("unexpected GMP series")
             result[revision][status] = count(value)
         return result
+
+    def plugins_counts(self, revision, start, end):
+        """Read native DELTA counts, assigning each point by its end timestamp."""
+        result = Counter()
+        filter_parts = (
+            f'metric.type = "{REQUEST_COUNT}"',
+            'resource.type = "cloud_run_revision"',
+            f'resource.labels.project_id = "{self.project}"',
+            f'resource.labels.location = "{self.region}"',
+            'resource.labels.service_name = "plugins"',
+            f'resource.labels.revision_name = "{revision}"',
+        )
+        url = f"https://monitoring.googleapis.com/v3/projects/{self.project}/timeSeries"
+        params = {
+            "filter": " AND ".join(filter_parts),
+            "interval.startTime": stamp(start),
+            "interval.endTime": stamp(end),
+            "view": "FULL",
+            "pageSize": 10_000,
+        }
+        seen_tokens, seen_points = set(), set()
+        while self.monitoring_pages_left:
+            self.monitoring_pages_left -= 1
+            response = self.request(url, params)
+            if response.get("executionErrors") or response.get("unreachable"):
+                raise ValueError("incomplete Monitoring response")
+            for series in response.get("timeSeries", []):
+                resource, metric = series["resource"], series["metric"]
+                labels = resource["labels"]
+                status = metric["labels"]["response_code_class"]
+                if (
+                    resource["type"] != "cloud_run_revision"
+                    or (labels["project_id"], labels["location"], labels["service_name"])
+                    != (self.project, self.region, "plugins")
+                    or labels["revision_name"] != revision
+                    or metric["type"] != REQUEST_COUNT
+                    or status not in CLASSES
+                ):
+                    raise ValueError("unexpected Monitoring series")
+                series_key = (tuple(sorted(labels.items())), tuple(sorted(metric["labels"].items())))
+                for point in series["points"]:
+                    interval = point["interval"]
+                    point_start = parse_time(interval["startTime"])
+                    point_end = parse_time(interval["endTime"])
+                    key = (series_key, point_end)
+                    value = int(point["value"]["int64Value"])
+                    # The first point can start before the window by one sample period.
+                    if not (start < point_end <= end and 0 < point_end - point_start <= 60) or value < 0:
+                        raise ValueError("unexpected Monitoring point")
+                    if key in seen_points:
+                        raise ValueError("duplicate Monitoring point")
+                    seen_points.add(key)
+                    result[status] += value
+            token = response.get("nextPageToken")
+            if not token:
+                return result
+            if token in seen_tokens:
+                raise ValueError("repeated Monitoring page")
+            seen_tokens.add(token)
+            params["pageToken"] = token
+        raise ValueError("Monitoring page budget exhausted")
 
     def route_counts(self, service, candidate, inverse, start, end, route):
         return self.log_counts(service, (candidate, inverse), start, end, 200, 600, route=route)
@@ -522,6 +611,7 @@ def read_window(
     region="us-central1",
     route_names=None,
     reader=None,
+    absolute=False,
 ):
     policy = policy_for(service, route_names)
     if (
@@ -532,6 +622,8 @@ def read_window(
         raise ValueError("invalid project, region or revision pair")
     if start % 60 or end % 60 or not 300 <= end - start <= 3600:
         raise ValueError("invalid window")
+    if absolute and (service != "plugins" or end - start != 1800):
+        raise ValueError("absolute mode needs a 30-minute plugins window")
     identity = {
         "service": service,
         "project": project,
@@ -540,6 +632,9 @@ def read_window(
         "inverse": inverse,
         "window": f"{stamp(start)}/{stamp(end)}",
     }
+    if service == "plugins":
+        identity["mode"] = "absolute" if absolute else "comparative"
+        identity["metric"] = REQUEST_COUNT
     unavailable = dict(identity, verdict="INSUFFICIENT_DATA", checks={})
     if end + policy["settle_seconds"] > time.time():
         return dict(unavailable, reason="window_not_settled")
@@ -547,6 +642,10 @@ def read_window(
         reader or Reader("/dev/null", "", time.monotonic() + 120), project, region, policy["log_page_budget"]
     )
     try:
+        if service == "plugins":
+            candidate_counts = telemetry.plugins_counts(candidate, start, end)
+            inverse_counts = None if absolute else telemetry.plugins_counts(inverse, start, end)
+            return dict(identity, **evaluate_plugins(policy, candidate_counts, inverse_counts))
         counts = telemetry.service_counts(service, candidate, inverse, start, end)
         logs = telemetry.log_counts(service, (candidate, inverse), start, end, 400, 600)
         needs_log_total = tuple(
@@ -594,11 +693,22 @@ def print_summary(result, stream):
     print(f'{result["service"]} {result["window"]} {result["verdict"]}', file=stream)
     if result.get("reason"):
         print(result["reason"], file=stream)
-    if result["verdict"] == "NO_COMPARATOR":
+    if result["verdict"] == "NO_COMPARATOR" and result["service"] != "plugins":
         print("Service counts before refusal adjustment", file=stream)
-    if result["checks"]:
+    checks = result["checks"]
+    if "absolute" in checks:
+        cap = checks["absolute"]
+        c = cap["candidate"]
+        print(
+            f'Absolute 5xx {rate(c["5xx_rate"])} / cap {rate(cap["maximum_5xx_rate"])} '
+            f'({c["5xx"]:.0f}/{c["requests"]:.0f}) {cap["verdict"]}',
+            file=stream,
+        )
+    if any("inverse" in row for row in checks.values()):
         print("Scope                 Cand req   Inv req  Cand 5xx   Inv 5xx  Cand 4xx   Inv 4xx  Verdict", file=stream)
-    for name, row in result["checks"].items():
+    for name, row in checks.items():
+        if "inverse" not in row:
+            continue
         c, i = row["candidate"], row["inverse"]
         print(
             f'{name:21} {c["requests"]:8.0f} {i["requests"]:9.0f} '
@@ -618,6 +728,9 @@ def main(argv=None, *, reader=None):
     parser.add_argument("--inverse", required=True)
     parser.add_argument("--window", required=True, metavar="START/END")
     parser.add_argument("--routes", nargs="*", help="required route names from cloud-run-guard.json")
+    parser.add_argument(
+        "--absolute", action="store_true", help="score the plugins 100%% readback in a 30-minute window"
+    )
     parser.add_argument("--project", default="based-hardware")
     parser.add_argument("--region", default="us-central1")
     args = parser.parse_args(argv)
@@ -633,6 +746,7 @@ def main(argv=None, *, reader=None):
             region=args.region,
             route_names=args.routes,
             reader=reader,
+            absolute=args.absolute,
         )
     except (KeyError, ValueError, TypeError, OSError, OverflowError):
         parser.error("invalid service, revision pair, routes, window or policy")
