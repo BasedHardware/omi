@@ -1019,6 +1019,23 @@ test('strings that reached main leave the PR without a new approval; new or edit
     assert.equal(f.statuses.at(-1).state,'failure',label);
   }
 });
+test('reordering the supported locales after approval requires approval again', async () => {
+  const registry = 'app/lib/l10n/app_localizations.dart';
+  const locales = ["    Locale('en'),", "    Locale('es'),", "    Locale('fr'),"];
+  const localePatch = (order) => [
+    '@@ -10,5 +10,5 @@',
+    '   static const supportedLocales = <Locale>[',
+    ...locales.map(line => '-' + line),
+    ...order.map(index => '+' + locales[index]),
+    '   ];',
+  ].join('\n');
+  const approvedFiles = [arb(localePatch([1, 2, 0]), registry)];
+  for (const [order, expected] of [[[1, 2, 0], 'success'], [[2, 0, 1], 'failure']]) {
+    const f = contentFixture({approvedFiles, headFiles:[arb(localePatch(order), registry)]});
+    await run(f);
+    assert.equal(f.statuses.at(-1).state, expected);
+  }
+});
 test('code UI hunks still carry only at the same place: identical lines under new context refuse', async () => {
   const f = contentFixture({approvedFiles:[home('@@ -1,2 +1,3 @@\n header()\n+Text(a)')],
     headFiles:[home('@@ -1,2 +1,3 @@\n footer()\n+Text(a)')]});

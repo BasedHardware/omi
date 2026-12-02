@@ -211,11 +211,12 @@ async function unchangedUI(github, repo, approvedSha, headSha) {
 // patch against the merge base, with hunk line numbers removed (main moving the
 // file shifts them). A UI file without a readable patch keys as null.
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
-// String tables (.arb and their generated Dart) are unordered, so they key as the
+// String tables (.arb and per-locale Dart) are unordered, so they key as the
 // multiset of changed entries with JSON trailing commas dropped. A merge from main
 // that appends a key rewrites the PR's last entry with a comma and moves context;
 // neither changes a string. An entry removed and re-added unchanged nets out.
-const L10N_TABLE = /^app\/lib\/l10n\/[^/]+\.(arb|dart)$/;
+// The shared Dart registry contains the ordered supportedLocales list.
+const L10N_TABLE = /^app\/lib\/l10n\/(?:[^/]+\.arb|app_localizations_[A-Za-z0-9_]+\.dart)$/;
 function l10nEntries(patch) {
   const counts = new Map();
   for (const line of patch.split('\n')) {
