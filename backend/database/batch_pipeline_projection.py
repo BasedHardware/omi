@@ -66,6 +66,7 @@ from utils.sync.processing_hold import MAX_HOLD_SECONDS
 from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
 from database.batch_pipeline_projection_usage import charge_chain, extend_chain, usage_stamp
+from database.batch_pipeline_legacy_period import split_charge, unit_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -726,6 +727,7 @@ class ProjectionStore:
         source = 'sync_backfill'
         source_deleted = False
         sibling_jobs = []
+        bound_jobs = []
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -751,6 +753,7 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
+            bound_jobs.append((unit_period(job), value))
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
@@ -794,26 +797,39 @@ class ProjectionStore:
                 ),
             }
         stamp = datetime.fromtimestamp(now, timezone.utc)
-        updates = {}
+        updates, extra_usage = {}, []
         if int(seconds) - int(charged) > 0 and ledger.get('status') != 'completed':
             # Lane 6 ruling B(a): bill a cap-hold unit to its funded month across a rollover.
-            stamp = usage_stamp(stamp, intake.get('usage_period'))
+            # SCA-6157: pre-rollover stock bills its own capture month, split per unit (panel F1).
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
 
-            delta = int(seconds) - int(charged)
-            updates = prepare_hourly_usage_updates(
-                stamp,
-                {'transcription_seconds': delta, 'speech_seconds': delta},
-                resolve_usage_plan_id(binding.owner_id, firestore_client=self.client),
-                usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
-            )
+            weights: dict[datetime, float] = {}
+            for period, value in bound_jobs:
+                at = usage_stamp(stamp, period or intake.get('usage_period'))
+                weights[at] = weights.get(at, 0.0) + value
+            plan = resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
+            charges = [
+                (
+                    at,
+                    prepare_hourly_usage_updates(
+                        at,
+                        {'transcription_seconds': part, 'speech_seconds': part},
+                        plan,
+                        usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
+                    ),
+                )
+                for at, part in split_charge(weights, int(seconds) - int(charged)).items()
+            ]
+            (stamp, updates), *rest = charges
+            extra_usage = [{'hour': at.strftime('%Y-%m-%d-%H'), 'updates': more} for at, more in rest]
         return {
             'seconds': seconds,
             'source': source,
             'tail_sibling_order': tail_priority_metrics.sibling_order(sibling_jobs),
             'updates': updates,
             'hour': f'{stamp.year}-{stamp.month:02d}-{stamp.day:02d}-{stamp.hour:02d}',
+            'extra_usage': extra_usage,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,
@@ -1427,20 +1443,12 @@ class ProjectionStore:
             raise ProjectionBlocked('usage accounting changed during completion')
         if ledger.get('usage_committed_at') is not None and not partial:
             return
-        if accounting['updates']:
-            usage_ref = (
-                self.client.collection('users')
-                .document(binding.owner_id)
-                .collection('hourly_usage')
-                .document(accounting['hour'])
-            )
-            transaction.set(usage_ref, accounting['updates'], merge=True)
-            queue_increment(
-                transaction,
-                self.client.collection('users').document(binding.owner_id),
-                datetime.strptime(accounting['hour'], '%Y-%m-%d-%H'),
-                accounting['updates'],
-            )
+        # One hourly doc per billing month; a binding mixing months is split (SCA-6157 F1).
+        slices = [accounting, *accounting.get('extra_usage', ())] if accounting['updates'] else []
+        for usage in slices:
+            user_ref = self.client.collection('users').document(binding.owner_id)
+            transaction.set(user_ref.collection('hourly_usage').document(usage['hour']), usage['updates'], merge=True)
+            queue_increment(transaction, user_ref, datetime.strptime(usage['hour'], '%Y-%m-%d-%H'), usage['updates'])
         # Every charge boundary and when it committed, so fair use can re-issue
         # each recent step's once-key: a write lost after any earlier commit
         # still lands on a later attempt while that key is live.
