@@ -795,3 +795,250 @@ async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, hea
     assert 'keyed_notes_result' not in attempt.to_dict()
     rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
     assert len(calls) == rollup.get().get('attempts') == 1
+
+
+def test_v2_physical_expiry_is_dormant_and_preserves_the_attempt_fence(db, headers, monkeypatch):
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
+    from llm_gateway.gateway.notes_result_sweep import ACTIVATION_ENV, sweep_expired_notes_results
+    from llm_gateway.gateway.notes_operation_store import CLEANUP_AT_FIELD, SEALED_RESULT_FIELD
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
+
+    provider = FakeChatCompletionProvider()
+    use_providers(monkeypatch, provider)
+    with TestClient(app) as http:
+        original = http.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        assert original.status_code == 200
+        other_headers = {**headers, 'Idempotency-Key': str(uuid4())}
+        assert http.post(NOTES_V2_ROUTE, json=BODY, headers=other_headers).status_code == 200
+
+        rows = list(
+            db.collection(ATTEMPTS_COLLECTION)
+            .where(filter=firestore.FieldFilter('keyed_notes_owner', '==', headers['X-Omi-User-Uid']))
+            .stream()
+        )
+        caller = idempotency.ServiceCaller(name='backend', user_uid=headers['X-Omi-User-Uid'])
+        expired_op = idempotency_store.Operation.for_caller(caller, headers['Idempotency-Key'], 'prod')
+        expired = next(row for row in rows if row.id == f'notes_v2_{expired_op.document_id}')
+        fresh = next(row for row in rows if row.id != expired.id)
+        before = expired.to_dict()
+        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+        expired.reference.update({'result_expires_at': yesterday, CLEANUP_AT_FIELD: yesterday})
+        monkeypatch.delenv(ACTIVATION_ENV, raising=False)
+        assert sweep_expired_notes_results(client=db) == 0
+        assert SEALED_RESULT_FIELD in expired.reference.get().to_dict()
+        monkeypatch.setenv(ACTIVATION_ENV, 'on')
+        assert sweep_expired_notes_results(client=db) >= 1
+        after = expired.reference.get().to_dict()
+        assert SEALED_RESULT_FIELD not in after and CLEANUP_AT_FIELD not in after
+        assert after['state'] == before['state'] == 'committed'
+        assert after['fingerprint'] == before['fingerprint']
+        assert SEALED_RESULT_FIELD in fresh.reference.get().to_dict()
+        assert http.post(NOTES_V2_ROUTE, json=BODY, headers=headers).status_code == 410
+    assert len(provider.calls) == 2
+
+
+def test_interrupted_go_to_python_handback_uses_one_gateway_receipt(db, headers, monkeypatch):
+    import json
+    from pathlib import Path
+    import socket
+    import subprocess
+    from threading import Thread
+    import time
+
+    import httpx
+    import uvicorn
+
+    from database import conversation_finalization_jobs as jobs
+    from database import conversations as conversations_db
+    from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
+    from database.llm_gateway_accounting import USER_DAYS_COLLECTION, _hashed_uid
+    from models.finalization_owner import CUSTODY_FIELD, EPOCH_FIELD
+    from testing.hermetic_network import block_outbound_network
+    from utils.llm import conversation_processing as notes
+    from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
+    from utils.llm.finalization_notes_operation import (
+        INTERRUPTED_APPLIED_REVISION_FIELD,
+        INTERRUPTED_RECEIPT_FIELD,
+        finalization_notes_operation,
+        notes_input_revision,
+        notes_v2_operation_id,
+        recover_interrupted_notes,
+    )
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
+    from utils.llm.providers import get_or_create_omi_gateway_llm
+    from utils.llm.usage_tracker import Features, track_usage
+
+    if not os.getenv('TEST_DATABASE_URL'):
+        pytest.skip('run with backend-go/scripts/with-postgres.sh')
+
+    now = datetime.now(timezone.utc)
+    uid = headers['X-Omi-User-Uid']
+    user = db.collection('users').document(uid)
+    user.set({'data_protection_level': 'standard'})
+    row = user.collection('conversations').document('interrupted')
+    original_text = 'The fixture original notes input. ' * 20
+    row.set(
+        {
+            'id': row.id,
+            'status': 'completed',
+            'data_protection_level': 'standard',
+            'finalization_engine': 'pending',
+            EPOCH_FIELD: 1,
+            'sync_content_revision': 4,
+            'transcript_segments': [{'text': original_text}],
+            'created_at': now,
+        }
+    )
+
+    def completion(title):
+        return fake_success_response(
+            ProviderRef(provider='openai', model='fixture'),
+            content=json.dumps({'title': title, 'overview': f'The test fixture produced the {title.lower()} summary.'}),
+        )
+
+    provider = FakeChatCompletionProvider([completion('Original receipt'), completion('Revised receipt')])
+    use_providers(monkeypatch, provider)
+    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{now.date()}_{_hashed_uid(uid)}')
+    monkeypatch.setattr(conversations_db, 'db', db)
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_ENABLED', 'on')
+    monkeypatch.setenv('GOFLAGS', '-mod=readonly')
+
+    observed = []
+
+    async def gateway(scope, receive, send):
+        if scope['type'] == 'http':
+            from starlette.datastructures import Headers
+
+            gateway_headers = Headers(scope=scope)
+            observed.append(
+                (
+                    scope['method'],
+                    scope['path'],
+                    gateway_headers.get('x-omi-user-uid'),
+                    gateway_headers.get('x-omi-tenant-id'),
+                    gateway_headers.get('x-omi-service-caller'),
+                    gateway_headers.get('idempotency-key'),
+                )
+            )
+        await app(scope, receive, send)
+
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    origin = f'http://127.0.0.1:{listener.getsockname()[1]}'
+    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', origin)
+    server = uvicorn.Server(uvicorn.Config(gateway, lifespan='off', log_level='warning'))
+    thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
+
+    def assert_counts(dispatches, attempts):
+        assert (len(provider.calls), rollup.get().get('attempts')) == (dispatches, attempts)
+
+    def apply(revision, text, expected_title):
+        claim = jobs.claim_finalization_job(job_id, 1, firestore_client=db)
+        assert claim['status'] == 'claimed', claim
+        lease = claim['lease_epoch']
+        marker = claim['interrupted_notes_receipt']
+        assert marker.input_revision == 4 and marker.operation_id == notes_v2_operation_id(job_id, 4)
+        prefix = build_conversation_prompt_prefix(
+            conversation_id=row.id, transcript=text, started_at=now, timezone_name='UTC', language_code='en'
+        )
+
+        async def resume():
+            with finalization_notes_operation(job_id, 2, claim['created_at'], handback=marker):
+                async with recover_interrupted_notes(uid, revision):
+                    with notes_input_revision(revision), track_usage(uid, Features.CONVERSATION_STRUCTURE):
+                        return await asyncio.to_thread(
+                            notes._get_shaped_conversation_notes,
+                            prefix,
+                            uid=uid,
+                            started_at=now,
+                            language_code='en',
+                            tz='UTC',
+                            task_intelligence_capture=False,
+                        )
+
+        output = asyncio.run(resume())
+        assert output.title == expected_title
+        assert conversations_db.persist_processing_result_with_lifecycle(
+            uid,
+            {'id': row.id, 'status': 'completed', 'structured': output.model_dump(), 'sync_content_revision': revision},
+            interrupted_notes_fence=(job_id, 1, lease),
+        )
+        current = row.get().to_dict()
+        assert current['structured']['overview'] == output.overview
+        assert expected_title.lower() in current['structured']['overview']
+        assert current[CUSTODY_FIELD][INTERRUPTED_APPLIED_REVISION_FIELD] == revision
+        return lease
+
+    with block_outbound_network():
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert server.started
+            monkeypatch.setattr(
+                notes,
+                'get_llm',
+                lambda *_args, **_kwargs: get_or_create_omi_gateway_llm(
+                    'omi:auto:conv-structure', feature='conv_structure'
+                ),
+            )
+            result = subprocess.run(
+                [
+                    'go',
+                    'test',
+                    '-race',
+                    '-count=1',
+                    '-timeout=90s',
+                    '-run=^TestInterruptedNotesWithLiveGateway$',
+                    './cmd/workerd',
+                ],
+                cwd=Path(__file__).resolve().parents[3] / 'backend-go',
+                env={
+                    **os.environ,
+                    'OMI_HANDOFF_TEST_GATEWAY': origin,
+                    'OMI_HANDOFF_TEST_PROJECT': db.project,
+                    'OMI_HANDOFF_TEST_OWNER': uid,
+                    'GOPROXY': 'off',
+                },
+                capture_output=True,
+                text=True,
+                timeout=240,
+                check=False,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert_counts(1, 1)
+            transferred = row.get().to_dict()
+            job_id = transferred['finalization_job_id']
+            assert not transferred.get('structured', {}).get('title')
+            job = db.collection(FINALIZATION_JOBS_COLLECTION).document(job_id)
+            assert job.get().get(INTERRUPTED_RECEIPT_FIELD) == transferred[CUSTODY_FIELD][INTERRUPTED_RECEIPT_FIELD]
+            row.update({EPOCH_FIELD: 4})
+            assert (
+                jobs.claim_finalization_job(job_id, 1, firestore_client=db)['status'] == 'finalization_owned_elsewhere'
+            )
+            row.update({EPOCH_FIELD: 3})
+            old_key = notes_v2_operation_id(job_id, 4)
+            with httpx.Client(base_url=origin, timeout=5) as http:
+                foreign = {**headers, 'X-Omi-User-Uid': 'foreign-' + uid}
+                assert http.get(f'{NOTES_V2_ROUTE}/{old_key}', headers=foreign).status_code == 404
+                conflict = http.post(NOTES_V2_ROUTE, json=BODY, headers={**headers, 'Idempotency-Key': old_key})
+                assert conflict.status_code == 409 and conflict.json()['error']['code'] == 'idempotency_conflict'
+            lease = apply(4, original_text, 'Original receipt')
+            assert_counts(1, 1)
+            # A new sync append arrives before this interrupted job's fanout is acknowledged.
+            changed = original_text + ' Additional transcript evidence changed the source revision.'
+            row.update({'sync_content_revision': 5, 'transcript_segments': [{'text': changed}]})
+            assert jobs.mark_finalization_retryable(job_id, 1, lease, firestore_client=db)
+            apply(5, changed, 'Revised receipt')
+            assert_counts(2, 2)
+            own = [event for event in observed if event[2] == uid]
+            assert all(event[3:5] == (None, 'backend') for event in own)
+            assert ('GET', f'{NOTES_V2_ROUTE}/{old_key}', uid, None, 'backend', None) in own
+            assert own[-1] == ('POST', NOTES_V2_ROUTE, uid, None, 'backend', notes_v2_operation_id(job_id, 5))
+            print('interrupted handback: 1 provider dispatch, 1 rollup increment; changed revision totals: 2 and 2')
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            listener.close()
+            assert not thread.is_alive()

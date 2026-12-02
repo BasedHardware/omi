@@ -13,6 +13,7 @@ import (
 type Service struct {
 	InterruptedHandback InterruptedNotesHandback
 	ConfirmNotesReceipt CommittedNotesLookup
+	AdmitNotesV2        bool
 
 	Queue        *queue.Store
 	Outbox       Outbox

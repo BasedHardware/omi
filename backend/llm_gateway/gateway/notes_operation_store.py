@@ -24,6 +24,9 @@ from llm_gateway.gateway.idempotency_store import (
     StoredResponse,
 )
 
+CLEANUP_AT_FIELD = 'keyed_notes_cleanup_at'
+SEALED_RESULT_FIELD = 'keyed_notes_result'
+
 
 class NotesOperationStore(Store):
     """One attempt doc is both the create-first claim and encrypted receipt."""
@@ -91,7 +94,7 @@ class NotesOperationStore(Store):
                 raise IdempotencyError(409, 'idempotency_indeterminate')
             if now >= row['result_expires_at']:
                 raise IdempotencyError(410, 'idempotency_expired')
-            packed = row['keyed_notes_result']
+            packed = row[SEALED_RESULT_FIELD]
             plain = AESGCM(self.keys.key(version, b'result')).decrypt(
                 packed[:12], packed[12:], self.operation.document_id.encode()
             )
@@ -109,13 +112,15 @@ class NotesOperationStore(Store):
         if response is not None and event and not oversized:
             nonce = os.urandom(12)
             plaintext = response.status.to_bytes(2, 'big') + response.body
+            expiry = min(now + RESULT_TTL, self.deadline)
             update = {
                 'state': 'committed',
-                'keyed_notes_result': nonce
+                SEALED_RESULT_FIELD: nonce
                 + AESGCM(self.keys.key(self.keys.active_version, b'result')).encrypt(
                     nonce, plaintext, self.operation.document_id.encode()
                 ),
-                'result_expires_at': min(now + RESULT_TTL, self.deadline),
+                'result_expires_at': expiry,
+                CLEANUP_AT_FIELD: expiry,
             }
 
         @firestore.transactional

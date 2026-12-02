@@ -242,11 +242,12 @@ func (n NotesMinimum) EmptyTranscriptDiscard() bool {
 
 // CompletionRequest describes one guarded text call.
 type CompletionRequest struct {
-	Step, Feature string
-	JobCreatedAt  time.Time
-	Messages      []Message
-	AppPlatform   string
-	BYOK          *BYOK
+	Step, Feature      string
+	JobCreatedAt       time.Time
+	Messages           []Message
+	AppPlatform        string
+	NotesV2OperationID string
+	BYOK               *BYOK
 }
 
 // BYOK contains a live provider credential.
@@ -262,6 +263,7 @@ type Gateway interface {
 	OperationID(g queue.Guarded, step string) string
 	Complete(ctx context.Context, g queue.Guarded, req CompletionRequest) (string, error)
 	Recover(ctx context.Context, g queue.Guarded, step string) (string, error)
+	RecoverNotesV2(ctx context.Context, g queue.Guarded, operationID string) (string, error)
 }
 
 // Effects run only after ownership has been acquired. Implementations deduplicate

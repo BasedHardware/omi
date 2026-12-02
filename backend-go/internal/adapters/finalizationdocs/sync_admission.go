@@ -23,6 +23,7 @@ const (
 // ErrFoldedSize is a serving admission refusal before Go takes custody.
 var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds size budget")
 
+// PlanFoldedSync reads the owner and source revision before queue admission.
 func (s Store) PlanFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref) (finalization.Intent, bool, error) {
 	var intent finalization.Intent
 	var bound bool
@@ -67,6 +68,8 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 		Protected: field[bool](row, "is_locked") || (protection != "standard" && protection != "enhanced"),
 	}
 	switch rules.Admission(rules.SyncUpdate, time.Time{}, false, facts) {
+	case rules.Refuse:
+		return finalization.Intent{}
 	case rules.UseBound:
 		return bound
 	case rules.BindNext:
@@ -78,6 +81,7 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	return finalization.Intent{}
 }
 
+// BindFoldedSync commits the planned ownership epoch and folded metadata.
 func (s Store) BindFoldedSync(ctx context.Context, a queue.Admitting, intent finalization.Intent) error {
 	if s.StageSyncBind == nil || !intent.FoldedSync() {
 		return finalization.ErrInvalid
@@ -152,14 +156,14 @@ func (s Store) foldedAdmissionTxn(ctx context.Context, live docstore.Live, ref f
 		return err
 	}
 	attempts, err := s.Docs.FencedLimited(ctx, live, ref.Owner, foldedTxnAttempts, func(tx *docstore.Tx) error {
-		deleted, err := conversationTombstoned(tx, ref)
-		if err != nil {
-			return err
+		deleted, tombstoneErr := conversationTombstoned(tx, ref)
+		if tombstoneErr != nil {
+			return tombstoneErr
 		}
 		var row document
 		if !deleted {
-			if _, err := tx.Get(path, &row); err != nil {
-				return err
+			if _, readErr := tx.Get(path, &row); readErr != nil {
+				return readErr
 			}
 		}
 		return fn(tx, path, row)

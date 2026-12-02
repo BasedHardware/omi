@@ -22,6 +22,7 @@ func wireFinalizationDocuments(service *finalization.Service, store finalization
 		store.StageSyncBind = conversations.StageSyncBind
 		service.Folded = store
 		service.Handback = store
+		service.InterruptedHandback = store
 	}
 	service.Outbox = store
 	service.Lifecycle = store

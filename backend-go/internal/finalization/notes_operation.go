@@ -34,13 +34,19 @@ func (s *Service) recoverNotes(ctx context.Context, run *queue.Run, claim Claim)
 		return pending, queue.Classify(ErrInvalid, queue.Fail(CauseInvalid))
 	}
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		if s.Gateway.OperationID(g, op.Step) != op.ID {
+		if !s.validNotesOperation(g, claim, *op) {
 			return queue.Classify(ErrInvalid, queue.Fail(CauseInvalid))
 		}
 		if err := s.Documents.CheckNotesRecovery(ctx, g, claim.Intent); err != nil {
 			return err
 		}
-		text, err := s.Gateway.Recover(ctx, g, op.Step)
+		var text string
+		var err error
+		if op.Protocol == 2 {
+			text, err = s.Gateway.RecoverNotesV2(ctx, g, op.ID)
+		} else {
+			text, err = s.Gateway.Recover(ctx, g, op.Step)
+		}
 		pending.text, pending.committed = text, err == nil
 		return err
 	})
@@ -50,16 +56,30 @@ func (s *Service) recoverNotes(ctx context.Context, run *queue.Run, claim Claim)
 	return pending, err
 }
 
+func (s *Service) validNotesOperation(g queue.Guarded, claim Claim, op notesOperation) bool {
+	switch op.Protocol {
+	case 0:
+		return s.Gateway.OperationID(g, op.Step) == op.ID
+	case 2:
+		return claim.Intent.FoldedSync() && op.SyncRevision > 0 && NotesV2OperationID(claim.Intent.JobID, op.SyncRevision) == op.ID
+	default:
+		return false
+	}
+}
+
 func (s *Service) resumeNotes(ctx context.Context, run *queue.Run, claim Claim, snapshot Conversation, req CompletionRequest, hash string, pending recoveredNotes, claimed *Fanout) error {
 	op := pending.operation
 	if op.ID == "" {
 		return s.recoverLegacyNotes(ctx, run, claim, snapshot, req, hash, claimed)
 	}
-	if op.InputHash == hash {
+	if op.InputHash == hash && (op.Protocol != 2 || op.SyncRevision == snapshot.SyncRevision) {
 		if pending.committed {
 			return s.applyNotes(ctx, run, claim, snapshot, pending.text, hash, claimed)
 		}
 		req.Step = op.Step
+		if op.Protocol == 2 {
+			req.NotesV2OperationID = op.ID
+		}
 		return s.postNotes(ctx, run, claim, snapshot, req, hash, claimed)
 	}
 	if !pending.committed {
@@ -98,8 +118,15 @@ func (s *Service) recoverLegacyNotes(ctx context.Context, run *queue.Run, claim 
 
 func (s *Service) submitNotes(ctx context.Context, run *queue.Run, claim Claim, snapshot Conversation, req CompletionRequest, hash string, claimed *Fanout) error {
 	op := notesOperation{Step: req.Step, InputHash: hash, SyncRevision: snapshot.SyncRevision}
+	if s.AdmitNotesV2 && s.usesServingNotes(claim) && claim.Intent.FoldedSync() && snapshot.SyncRevision > 0 && req.BYOK == nil {
+		op.Protocol = 2
+		op.ID = NotesV2OperationID(claim.Intent.JobID, snapshot.SyncRevision)
+		req.NotesV2OperationID = op.ID
+	}
 	err := run.Guard(ctx, func(_ context.Context, g queue.Guarded) error {
-		op.ID = s.Gateway.OperationID(g, op.Step)
+		if op.Protocol == 0 {
+			op.ID = s.Gateway.OperationID(g, op.Step)
+		}
 		return g.Err()
 	})
 	if err != nil {

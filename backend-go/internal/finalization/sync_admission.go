@@ -11,41 +11,45 @@ func (s *Service) admitFoldedSync(ctx context.Context, req AdmissionRequest) (In
 	var intent Intent
 	err := s.Queue.Tenant(ctx, ref.Owner, func(scope *queue.Scope) error {
 		return scope.Subject(ctx, Kind, ref.ID, func() error {
-			var bound bool
 			var err error
-			intent, bound, err = s.Folded.PlanFoldedSync(ctx, scope.Admitting(), ref)
-			if err != nil || intent == (Intent{}) {
-				return err
-			}
-			if intent.Ref != ref || !intent.FoldedSync() {
-				return ErrInvalid
-			}
-			if req.PendingOwnerEpoch > 0 && intent.OwnerEpoch-1 != req.PendingOwnerEpoch {
-				return ErrStale
-			}
-			if !bound && req.ExpectedSourceRevision > 0 && intent.SourceRevision != req.ExpectedSourceRevision {
-				return ErrSourceChanged
-			}
-			job, err := enqueueIntent(ctx, scope, intent)
-			if err != nil {
-				return err
-			}
-			if job.Outcome != nil {
-				if bound && *job.Outcome == queue.TerminalSuccess {
-					return nil
-				}
-				return queue.ErrState
-			}
-			if err := s.Folded.BindFoldedSync(ctx, scope.Admitting(), intent); err != nil {
-				return err
-			}
-			return scope.Activate(ctx, intent.JobID)
+			intent, err = s.bindFoldedSync(ctx, scope, req)
+			return err
 		})
 	})
 	if err != nil {
 		return Intent{}, err
 	}
 	return intent, nil
+}
+
+func (s *Service) bindFoldedSync(ctx context.Context, scope *queue.Scope, req AdmissionRequest) (Intent, error) {
+	intent, bound, err := s.Folded.PlanFoldedSync(ctx, scope.Admitting(), req.Ref)
+	if err != nil || intent == (Intent{}) {
+		return intent, err
+	}
+	if intent.Ref != req.Ref || !intent.FoldedSync() {
+		return Intent{}, ErrInvalid
+	}
+	if req.PendingOwnerEpoch > 0 && intent.OwnerEpoch-1 != req.PendingOwnerEpoch {
+		return Intent{}, ErrStale
+	}
+	if !bound && req.ExpectedSourceRevision > 0 && intent.SourceRevision != req.ExpectedSourceRevision {
+		return Intent{}, ErrSourceChanged
+	}
+	job, err := enqueueIntent(ctx, scope, intent)
+	if err != nil {
+		return Intent{}, err
+	}
+	if job.Outcome != nil {
+		if bound && *job.Outcome == queue.TerminalSuccess {
+			return intent, nil
+		}
+		return Intent{}, queue.ErrState
+	}
+	if err := s.Folded.BindFoldedSync(ctx, scope.Admitting(), intent); err != nil {
+		return Intent{}, err
+	}
+	return intent, scope.Activate(ctx, intent.JobID)
 }
 
 func (s *Service) expireFoldedSync(ctx context.Context, run *queue.Reconcile, intent Intent) (bool, error) {

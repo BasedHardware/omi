@@ -101,7 +101,7 @@ from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import l1_admission
-from utils.llm.finalization_notes_operation import notes_input_revision
+from utils.llm.finalization_notes_operation import interrupted_notes_active, notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum
@@ -3005,6 +3005,12 @@ def _process_conversation_steps(
             return lifecycle_service.persist_processed_conversation(
                 uid, payload, smart_merge_refresh=smart_merge_refresh
             )
+        if interrupted_notes_active():
+            if finalization_fence is None:
+                raise RuntimeError('interrupted notes requires a finalization lease')
+            return lifecycle_service.persist_processed_conversation(
+                uid, payload, interrupted_notes_fence=finalization_fence
+            )
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
     if historical_minimum.short_circuits(conversation, trigger):
@@ -3149,7 +3155,9 @@ def _process_conversation_steps(
         relevance_observer=decisions.append,
         recovery_transcript_decoded=recovery_transcript_decoded,
         recovery_minimum_fallback_observer=_mark_recovery_minimum_fallback,
-        llm_hashes=None if v3_policy.explicit_retry(conversation, trigger) else llm_hashes,
+        llm_hashes=(
+            None if interrupted_notes_active() or v3_policy.explicit_retry(conversation, trigger) else llm_hashes
+        ),
         open_loop_out=open_loop_sink,
         meeting_context_override=meeting_context_override,
         finalization_fence=finalization_fence,

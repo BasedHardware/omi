@@ -95,7 +95,7 @@ except ImportError:  # pragma: no cover - file-loading harnesses exec this modul
     _serve_agentic_notes = None
     _serve_agentic_notes_steps = None
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
-from utils.llm.finalization_notes_operation import notes_operation_active
+from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_content
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 from utils.llm.prompt_cache import (
@@ -685,6 +685,9 @@ def _shaped_conversation_notes_steps(
     mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs)
 
     async def invoke():
+        recovered = recovered_notes_content()
+        if recovered is not None:
+            return Turn(value=_parse_notes_model_output(extraction_parser, recovered))
         if managed_one_shot:
             manager = isolated_notes_model(model, finalization_notes=True)
         else:

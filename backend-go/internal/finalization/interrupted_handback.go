@@ -31,6 +31,13 @@ func NotesV2OperationID(jobID string, inputRevision int64) string {
 // scope. It succeeds only for an acknowledged, decodable committed v2 result.
 type CommittedNotesLookup func(context.Context, queue.Admitting, NotesReceipt) error
 
+// ValidateNotesReceipt checks that the gateway returned usable notes JSON.
+func ValidateNotesReceipt(text string) error {
+	_, _, err := parseNotes(text, sectionKindPreserve)
+	return err
+}
+
+// InterruptedNotesHandback transfers the parked operation and its receipt to Python.
 type InterruptedNotesHandback interface {
 	TransferInterruptedNotes(context.Context, queue.Admitting, Intent, int64, NotesReceipt, CommittedNotesLookup) error
 }

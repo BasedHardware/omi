@@ -65,6 +65,8 @@ func (h syncAdmissionEndpoint) recoverCustody(w http.ResponseWriter, r *http.Req
 	switch {
 	case r.URL.Path == syncHandbackPath && req.QueueEpoch == 0:
 		err = h.family.HandbackCompletedSync(ctx, ref, req.Revision, req.Epoch)
+	case r.URL.Path == syncHandbackPath && req.QueueEpoch > 0:
+		err = h.family.HandbackInterruptedSync(ctx, ref, req.Revision, req.Epoch, req.QueueEpoch)
 	case r.URL.Path == syncRedrivePath && req.QueueEpoch > 0:
 		err = h.family.RedriveFoldedSync(ctx, ref, req.Revision, req.Epoch, req.QueueEpoch)
 	default:
@@ -114,6 +116,8 @@ func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(syncAdmissionResponse{JobID: intent.JobID, Revision: intent.Revision, Epoch: intent.OwnerEpoch})
+		if err := json.NewEncoder(w).Encode(syncAdmissionResponse{JobID: intent.JobID, Revision: intent.Revision, Epoch: intent.OwnerEpoch}); err != nil {
+			return
+		}
 	}
 }
