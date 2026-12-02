@@ -438,11 +438,17 @@ one oldest-first rule).
   (about 285 calls a minute) that is any day whose mean unit is longer than
   7.3 s. Soniox overflow is not in this alert.
 - `gpu_floor_percent` 0. Overflow throughput is capped by the vendors' in-flight slots.
-- Triggers (defaults): saturated when the oldest admissible fresh unit is
-  `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (1200 s) old with at least
-  `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting; released below half of
-  each. Only fresh units overflow, at admission. The existing recent/deep
-  backlog is never routed to a vendor.
+- Triggers. Two paths reach a vendor, and they are not the same rule:
+  - Stamped overflow (the pump): any stamped unit, whatever its priority, that
+    has waited `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves into a free vendor
+    slot. Recent and deep units admitted with the stamp do reach a vendor this
+    way. Units admitted before the stamp existed (2026-11-30) never move.
+  - The backend-sync upload gate (FRESH-lane uploads only): a priority class
+    reads saturated when its oldest admissible unit is
+    `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` old with at least
+    `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting, and is released below
+    half of each. While it reads saturated, a new upload of that class starts
+    on a vendor at admission.
 
 **Served durably** from the prod runtime overlay as `BATCH_VENDOR_ROUTE_TABLE`
 on backend-sync, backend-sync-backfill and backend-integration, so every

@@ -30,7 +30,7 @@ overlay serves, these are targets, not the running state.
   to 284 jobs a minute on 30 Nov).
 
 64 Modulate slots are about 285 calls a minute, the rate already served cleanly, and 13% of Modulate's
-concurrency limit. 20 Soniox slots are about 80 jobs a minute, 400 to 500 requests, under half of
+concurrency limit. 20 Soniox slots are about 80 jobs a minute, 320 to 400 requests, under half of
 Soniox's request limit.
 
 ## What each setting changes, by reader

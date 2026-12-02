@@ -30,6 +30,18 @@ OVERFLOW_SETTINGS = ('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', 'BATCH_VENDOR_HEALTH
 # Concurrent requests each vendor allows our account (their consoles, read 2026-12-01): Modulate's batch
 # model 500, Soniox 50 transcriptions. A slot bound at or above these is refused by the vendor, not by us.
 VENDOR_CONCURRENCY_CAPS = {'modulate': 500, 'soniox': 50}
+# The overlay may use at most this share of a vendor's own concurrency cap, so a burst or a slow hour on
+# the vendor's side has room before the vendor refuses us.
+VENDOR_CAP_HEADROOM_SHARE = 0.5
+# Why 64 and 20 are pinned although config/batch_pipeline_vendor_health.py records trouble on 2026-11-30
+# near 35-45 calls in flight (Modulate) and near 7 (Soniox). Those points were read during an unbounded
+# admission-time ramp: Modulate's breaker then used a flat 30 s latency bound (it now grows with audio
+# length), and Soniox's refusals came in three one-minute bursts of 244-284 new jobs, i.e. at its
+# requests-a-minute limit, not at 7 in flight. A slot is held from mint to settle (about 14 s), so 64 and
+# 20 slots are about 285 Modulate calls and 80 Soniox jobs a minute; production served 243-283 Modulate
+# calls a minute (25 and 30 Nov) and 100-140 Soniox jobs a minute (24 and 25 Nov) without a refusal. The
+# real vendors were not exercised at 64 and 20 in flight; a change of either number must restate this.
+OVERLAY_SLOT_BOUNDS = {'modulate': 64, 'soniox': 20}
 SUPPORTED = 'en'  # deployed Parakeet serves it, and it is the one overflow language
 OTHER_SUPPORTED = 'de'  # Parakeet serves it; English-only overflow keeps it on GPU
 UNSUPPORTED = 'ja'  # deployed Parakeet cannot; Modulate can
@@ -205,15 +217,15 @@ def test_the_overlay_serves_a_ten_minute_wait_the_reader_accepts(service, monkey
 
 
 @pytest.mark.parametrize('service', SYNC_SERVICES)
-def test_the_overlay_slot_bounds_parse_and_stay_below_the_vendor_caps(service):
+def test_the_overlay_slot_bounds_parse_and_keep_half_of_each_vendor_cap_free(service):
     value = _overlay_env(service)['BATCH_VENDOR_HEALTH_THRESHOLDS']['value']
     settings = health_config.parse_settings(json.loads(value))  # raises ThresholdsInvalid when unusable
     # The serving ladder returns the same settings; a fresh ladder, so no other test sees this text.
     assert health_config._Ladder().resolve(value) == settings
     limits = {v: health_config.in_flight_limit(v, settings.for_vendor(v)) for v in VENDOR_CONCURRENCY_CAPS}
-    assert limits == {'modulate': 64, 'soniox': 20}
+    assert limits == OVERLAY_SLOT_BOUNDS
     for vendor, cap in VENDOR_CONCURRENCY_CAPS.items():
-        assert health_config.DEFAULT_MAX_IN_FLIGHT[vendor] <= limits[vendor] <= cap // 2, vendor
+        assert health_config.DEFAULT_MAX_IN_FLIGHT[vendor] <= limits[vendor] <= cap * VENDOR_CAP_HEADROOM_SHARE, vendor
     # Slots only: every breaker threshold stays at its default and no runway balance is entered.
     assert settings.default == health_config.Thresholds() and not settings.runway
     for vendor in VENDOR_CONCURRENCY_CAPS:
