@@ -58,7 +58,7 @@ def test_invalid_clocks_use_previous_closed_month_and_count(monkeypatch):
     monkeypatch.setattr(idle_promote, 'candidates', lambda *args: [('bad', 0)])
     counter = Mock()
     monkeypatch.setattr(idle_promote, 'PROMOTED', counter)
-    idle_promote.promote_page(store, NOW, {}, Mock())
+    idle_promote.promote_page(store, NOW, Mock())
     row = store.rows['jobs', 'bad']
     assert row['idle_backlog']['period'] == '2026-11'
     assert row['priority'] == Priority.DEEP
@@ -126,8 +126,8 @@ def test_day45_promotes_once_at_threshold_and_preserves_capture_period(monkeypat
     counter = Mock()
     monkeypatch.setattr(idle_promote, 'PROMOTED', counter)
     assert policy.promotion_reason(job, NOW - 1) is None
-    idle_promote.promote_page(store, NOW, {}, Mock())
-    idle_promote.promote_page(store, NOW + 1, {}, Mock())
+    idle_promote.promote_page(store, NOW, Mock())
+    idle_promote.promote_page(store, NOW + 1, Mock())
     promoted = store.rows['jobs', 'old']
     assert promoted['state'] == 'ready' and promoted['priority'] == Priority.DEEP
     assert promoted['idle_backlog']['period'] == '2026-09'
@@ -237,3 +237,51 @@ def test_batch_registry_covers_each_idle_discovery_order(stage):
             fields = (*prefix, clock) if clock == '__name__' else (*prefix, clock, '__name__')
             signature = tuple((f, 'ASCENDING') for f in fields)
             assert (f'batch_pipeline_{stage}_jobs', 'COLLECTION', signature) in signatures
+
+
+def test_missing_clock_cursor_survives_leader_restart(monkeypatch):
+    from utils.batch_pipeline import idle_promote
+
+    store = MemoryStore()
+    observed = []
+
+    def candidates(_store, backlog, field, cutoff, after, limit):
+        if backlog or field != '__name__':
+            return []
+        observed.append(after)
+        start = 0 if after is None else int(after[1]) + 1
+        return [(str(i), str(i)) for i in range(start, min(start + limit, 12))]
+
+    monkeypatch.setattr(idle_promote, 'candidates', candidates)
+    for tick in range(4):
+        idle_promote.promote_page(store, NOW + 600 * tick, None)
+    assert observed == [None, ['4', '4'], ['9', '9'], None]
+
+
+def test_custody_census_resumes_without_disclosing_ids_or_rereading_jobs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts import batch_idle_backlog_repark as audit
+
+    private_id = 'private-segment'
+    pages = [
+        [(private_id + str(i), dict(audio_staged_at=NOW - 54 * 86400)) for i in range(100)],
+        [(private_id, dict(capture_at=NOW - 86400))],
+    ]
+    calls = []
+
+    def candidates(store, backlog, field, until, after, limit, *, census):
+        assert census and limit == 100 and field == '__name__'
+        calls.append(after)
+        return pages.pop(0)
+
+    monkeypatch.setattr(audit.batch_idle_backlog, 'candidates', candidates)
+    checkpoint = tmp_path / 'private.json'
+    store = SimpleNamespace(namespace='synthetic')
+    first = audit.census_page(store, 'held', checkpoint, NOW)
+    assert first['rows_scanned'] == 100 and not first['done']
+    second = audit.census_page(store, 'held', checkpoint, NOW + 60)
+    assert second['done'] and second['totals']['staged_days_54'] == 100
+    assert second['totals']['unknown_staging_age'] == 1 and second['as_of'] == NOW
+    assert calls == [None, (None, private_id + '99')]
+    assert private_id not in str(first) + str(second)
+    assert checkpoint.stat().st_mode & 0o077 == 0

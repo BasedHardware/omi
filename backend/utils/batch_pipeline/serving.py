@@ -129,7 +129,6 @@ class Serving:
         self.idle_sample_due = 0.0
         self.idle_until = 0.0
         self.idle_promote_due = 0.0
-        self.idle_promote_cursors = {}
         self.allowance_hold_lock = Lock()
         # (monotonic instant, reads charged) pairs: the hourly read governor.
         # Per serving instance; the maintenance lease usually pins one leader.
@@ -280,7 +279,7 @@ class Serving:
         ):
             self.idle_promote_due = clock + 600
             try:
-                promote_page(self.store, clock, self.idle_promote_cursors, self.metrics)
+                promote_page(self.store, clock, self.metrics)
             except Exception as error:
                 # A missing age index must never interrupt normal upgrade releases.
                 logging.getLogger(__name__).warning('event=idle_backlog_promote error=%s', type(error).__name__)

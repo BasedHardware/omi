@@ -3,6 +3,10 @@
 """Bounded rollback page and legacy capture census. Default is read-only."""
 
 import argparse
+from collections import Counter
+import fcntl
+import math
+import tempfile
 from datetime import datetime, timezone
 import json
 import os
@@ -33,12 +37,68 @@ def repark(tx, sid, now):
     return True
 
 
+def age_buckets(job, as_of):
+    def valid(value):
+        return type(value) in (float, int) and math.isfinite(value) and 0 < value <= as_of
+
+    staged = job.get('audio_staged_at')
+    enqueued = job.get('enqueued_at')
+    clock = staged if valid(staged) else enqueued
+    if valid(clock):
+        days = int((as_of - clock) // 86400)
+        bucket = '<45' if days < 45 else str(days) if days < 60 else '60+'
+        yield ('staged' if valid(staged) else 'enqueue_proxy') + '_days_' + bucket
+    else:
+        yield 'unknown_staging_age'
+    if not valid(staged) and not valid(enqueued) and not valid(job.get('idle_clock_check_at')):
+        yield 'no_usable_age_or_repair_clock'
+    if not valid(staged) and ('invalid_capture_at' in job or not valid(job.get('capture_at'))):
+        yield 'no_valid_explicit_stage_or_capture'
+
+
+def census_page(store, leg, path, now):
+    # Keep document cursors on the operator host. Commit totals and cursor together.
+    with open(str(path) + '.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(path.read_text()) if path.exists() else dict(namespace=store.namespace, as_of=now, legs={})
+        if data['namespace'] != store.namespace:
+            raise ValueError('checkpoint belongs to a different namespace')
+        day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+        if data.get('day') != day:
+            data.update(day=day, pages=0)
+        progress = data['legs'].setdefault(leg, dict(done=False, after=None, totals={}))
+        scanned = 0
+        if not progress['done'] and data['pages'] < 20000:
+            after = (None, progress['after']) if progress['after'] else None
+            rows = batch_idle_backlog.candidates(store, leg == 'backlog', '__name__', now, after, 100, census=True)
+            scanned = len(rows)
+            counts = Counter(progress['totals'])
+            for _, job in rows:
+                counts.update(age_buckets(job, data['as_of']))
+            progress.update(done=scanned < 100, after=rows[-1][0] if rows else None, totals=dict(counts))
+            data['pages'] += 1
+            with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as saved:
+                json.dump(data, saved)
+                saved.flush()
+                os.fsync(saved.fileno())
+            os.replace(saved.name, path)
+        return dict(
+            as_of=data['as_of'],
+            leg=leg,
+            rows_scanned=scanned,
+            pages_today=data['pages'],
+            day_limit=data['pages'] >= 20000,
+            done=progress['done'],
+            totals=progress['totals'],
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stage', choices=['prod', 'dev'], required=True)
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--day45-census', choices=['held', 'backlog'], help='count one clock-independent audit page')
-    parser.add_argument('--after', help='resume the census after the previous document ID')
+    parser.add_argument('--checkpoint', type=Path, help='private local census checkpoint shared by both legs')
     args = parser.parse_args()
     if args.apply and args.day45_census:
         parser.error('the day-45 census is read-only')
@@ -49,25 +109,9 @@ def main():
     os.environ['OMI_ENV_STAGE'] = args.stage
     store = FirestoreStore(f'batch_pipeline_{args.stage}')
     if args.day45_census:
-        from collections import Counter
-        from config.batch_idle_backlog import promotion_reason
-
-        now = time.time()
-        cursor = (None, args.after) if args.after else None
-        batch = batch_idle_backlog.candidates(store, args.day45_census == 'backlog', '__name__', now, cursor, 100)
-        counts = Counter()
-        for sid, _ in batch:
-            job = store.run(lambda tx: tx.get('jobs', sid))
-            reason = promotion_reason(job, now)
-            if reason and (
-                job.get('state') == 'allowance_held' or (job.get('state') == 'ready' and job.get('priority') == 3)
-            ):
-                counts[reason] += 1
-        print(
-            json.dumps(
-                dict(rows_scanned=len(batch), reasons=counts, next_after=batch[-1][0] if len(batch) == 100 else None)
-            )
-        )
+        if args.checkpoint is None:
+            parser.error('--day45-census requires --checkpoint')
+        print(json.dumps(census_page(store, args.day45_census, args.checkpoint, time.time())))
         return
     ids = batch_idle_backlog.rollback_page(store, 100)
     legacy = batch_idle_backlog.legacy_stock(store, datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())

@@ -15,13 +15,18 @@ CHURN = Counter('omi_batch_idle_backlog_churn_skipped_total', 'Held idle work ob
 WAITING = Counter('omi_batch_idle_backlog_clock_wait_total', 'Invalid clock observations retained until rollover')
 
 
-def promote_page(store, now, cursors, metrics):
+CHECKPOINT = 'idle_retention_scan_v1'
+
+
+def promote_page(store, now, metrics):
+    previous = store.run(lambda tx: tx.get('control', CHECKPOINT))
+    cursors = dict(previous.get('positions', {}))
     seen = set()
     oldest = 0.0
     scanned = 0
     for backlog in (False, True):
         for field, limit in (('audio_staged_at', 18), ('enqueued_at', 18), ('idle_clock_check_at', 9), ('__name__', 5)):
-            key = backlog, field
+            key = f'{int(backlog)}_{field}'
             cutoff = now if field == 'idle_clock_check_at' else now - PROMOTE_AGE
             heads = []
             if field in ('audio_staged_at', 'enqueued_at'):
@@ -58,7 +63,18 @@ def promote_page(store, now, cursors, metrics):
                     WAITING.inc()
                 elif reason:
                     PROMOTED.labels(reason).inc()
-            cursors[key] = (rows[-1][1], rows[-1][0]) if len(rows) == limit else None
+            if len(rows) == limit:
+                cursors[key] = [rows[-1][1], rows[-1][0]]
+            else:
+                cursors.pop(key, None)
+    if cursors != previous.get('positions', {}):
+
+        def checkpoint(tx):
+            # A former leader must never rewind a later generation, even across EOF.
+            if tx.get('control', CHECKPOINT) == previous:
+                tx.put('control', CHECKPOINT, dict(generation=previous.get('generation', 0) + 1, positions=cursors))
+
+        store.run(checkpoint)
     if metrics:
         metrics.held_age.labels('idle_backlog').set(oldest)
         metrics.idle_age_expires = time.monotonic() + 1200

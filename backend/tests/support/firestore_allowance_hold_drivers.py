@@ -63,6 +63,7 @@ def entries():
             domains={
                 'store': stores,
                 'backlog': [False, True],
+                'census': [False, True],
                 'clock_field': ['enqueued_at', 'audio_staged_at', 'idle_clock_check_at', '__name__'],
                 'after': [None, [1.0, 'old']],
             },

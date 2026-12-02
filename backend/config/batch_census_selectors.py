@@ -87,7 +87,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         100,
         'SCA-6157 bounded page',
         'Replace with a due projection',
-        'c0773b233f9cb61011c890fa738803ddc0589415a6f088181c491de063b378be',
+        '7e33ecc142aefb570582c06963f8dc42be1bacf900e044d0350396011f2a256d',
     ),
     'database.batch_idle_backlog.owner_processing': _legacy(
         'Subscription detail for one owner',

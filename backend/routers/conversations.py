@@ -418,6 +418,7 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
             conv_obj = deserialize_conversation(conversation)
             conv_obj.deferred = False
             conv_obj.status = ConversationStatus.processing
+            persisted = []
             with lifecycle_service.processing_admission_guard(uid, conversation_id, rollback_on_failure=False):
                 enriched = process_conversation(
                     uid,
@@ -425,8 +426,14 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
                     conv_obj,
                     app_usage_attribution=AppUsageAttribution.NON_USER_REPROCESS,
                     trigger=ProcessingTrigger.FIRST_OPEN,
-                    **({'idle_first_open_at': admitted_at} if idle_first else {}),
+                    **(
+                        {'idle_first_open_at': admitted_at, 'persistence_observer': persisted.append}
+                        if idle_first
+                        else {}
+                    ),
                 )
+            if idle_first and not any(persisted):
+                raise RuntimeError('idle first-open enrichment was not persisted')
             # The enrichment itself succeeded here; count it now so a receipt
             # publish failure below is not misattributed to enrichment and does
             # not skew the stored-vs-enrich_complete reconciliation.
@@ -445,7 +452,9 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
             logger.error(f"lazy enrich failed uid={uid} conv={conversation_id}: {e}")
             record_lazy_desktop_deferral(event='enrich_failed')
             try:
-                recovered = lifecycle_service.recover_deferred_processing_failure(uid, conversation_id)
+                recovered = lifecycle_service.recover_deferred_processing_failure(
+                    uid, conversation_id, **({'expected_idle_open_at': admitted_at} if idle_first else {})
+                )
                 if not recovered:
                     logger.warning(
                         'lazy enrich recovery lost ownership uid=%s conv=%s',
@@ -470,7 +479,9 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
             recovery_attempted = True
             try:
                 lifecycle_service.recover_deferred_processing_failure(
-                    uid, conversation_id, expected_admitted_at=admitted_at
+                    uid,
+                    conversation_id,
+                    **({'expected_idle_open_at': admitted_at} if idle_first else {'expected_admitted_at': admitted_at}),
                 )
             except Exception as error:
                 logger.error(
