@@ -4266,6 +4266,7 @@ environments:
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
