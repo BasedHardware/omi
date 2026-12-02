@@ -111,7 +111,14 @@ def _outbox():
 class _VersionedClaim(Claim):
     write_version: tuple[DocumentReference, datetime] = dataclasses.field(repr=False, compare=False)
     held_source: DocumentSnapshot | None = dataclasses.field(default=None, repr=False, compare=False)
-    held_go_pin: dict | Literal[False] | None = dataclasses.field(default=None, repr=False, compare=False)
+    held_go_pin: Literal[False] | None = dataclasses.field(default=None, repr=False, compare=False)
+
+
+@dataclasses.dataclass(frozen=True)
+class StagedGoAdmission:
+    uid: str
+    conversation_id: str
+    pin: dict
 
 
 def _claim(
@@ -119,7 +126,7 @@ def _claim(
     row_id: str,
     write_version: tuple[DocumentReference, datetime] | None = None,
     held_source: DocumentSnapshot | None = None,
-    held_go_pin: dict | Literal[False] | None = None,
+    held_go_pin: Literal[False] | None = None,
 ) -> Claim:
     fields = (
         _PAYLOAD_FIELDS
@@ -416,7 +423,7 @@ class FirestoreEnrichmentOutbox:
     # --- consumers ------------------------------------------------------------------------------
     def claim_key(
         self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: bool = False
-    ) -> Claim | Outcome:
+    ) -> Claim | Outcome | StagedGoAdmission:
         if not _DOCUMENT_ID.fullmatch(row_id or '') or not _TOKEN.fullmatch(wake_token or ''):
             return Outcome.STALE  # No row can hold this binding (invariant 2: unknown rows are stale).
         from utils.conversations.demand_processing import admit
@@ -545,12 +552,20 @@ class FirestoreEnrichmentOutbox:
                 if (
                     pin_ready_go
                     and eligible
+                    # Acquiring a new lease fences an expired owner.
+                    and not old.get('owner')
                     and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
                     and not row.get('record_notes_producers')
                 ):
-                    held_go_pin = stage_ready_hold(
+                    pin = stage_ready_hold(
                         transaction, row, source_snapshot, now=now, user_snapshot=live_user[0] if live_user else None
                     )
+                    if isinstance(pin, dict):
+                        # The committed source pin serializes admission. Leave
+                        # the wake available while Workerd resolves that pin.
+                        stamps.clear()
+                        return old, StagedGoAdmission(row['uid'], row['conversation_id'], pin)
+                    held_go_pin = pin
             row.update(lease_until=now + lease_seconds, owner=owner)
             return row, (None, row)
 
@@ -567,7 +582,7 @@ class FirestoreEnrichmentOutbox:
                 committed_version=committed_version,
                 live_user_out=live_user,
             )
-            if isinstance(result, Outcome):
+            if isinstance(result, (Outcome, StagedGoAdmission)):
                 return result
             outcome, row = result
         else:

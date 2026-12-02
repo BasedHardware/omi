@@ -625,11 +625,14 @@ def test_held_delivery_reuses_the_authorized_source_version(outbox, monkeypatch)
     assert len(reads) == 1 and reads[0] is not None
 
 
-@pytest.mark.parametrize('authority', ['active', 'byok', 'expired_byok', 'account_deletion', 'tombstone'])
+@pytest.mark.parametrize(
+    'authority', ['active', 'byok', 'expired_byok', 'account_deletion', 'tombstone', 'expired_lease']
+)
 def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, authority):
     import httpx
     from google.cloud.firestore_v1.document import DocumentReference
 
+    from database.outbox import Claim
     from utils.enrichment.consumer import EnrichmentConsumer
     from utils.sync import go_finalization, processing_hold
 
@@ -678,7 +681,12 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
 
     def lost_response(*args):
         assert source.get().get('finalization_engine') == 'pending'
-        assert row(client, uid, 'c')['owner']
+        observed = row(client, uid, 'c')
+        assert observed['task_token'] == original['task_token']
+        if post.call_count == 1:
+            assert observed.get('owner') is None
+        else:
+            assert observed['owner']
         assert args[-1]['source_revision'] == 1
         raise httpx.ReadTimeout('fixture lost the admission response')
 
@@ -697,6 +705,13 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
 
     monkeypatch.setattr('utils.enrichment.callback.enrich_conversation', process)
     store = FirestoreEnrichmentOutbox(client)
+    if authority == 'expired_lease':
+        client.collection(reprocess.COLLECTION).document(key).update({'owner': 'previous', 'lease_until': 1})
+        claim = store.claim_key(key, original['task_token'], 120, now=max(1000, original['due_at']), pin_ready_go=True)
+        assert isinstance(claim, Claim) and claim.lease_token != 'previous'
+        assert row(client, uid, 'c')['owner'] == claim.lease_token
+        assert source.get().get(processing_hold.FIELD)['held'] is True
+        return
     try:
         result = EnrichmentConsumer(store).run_push(key, original['task_token'], now=max(1000, original['due_at']))
     finally:
@@ -708,9 +723,15 @@ def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, auth
         assert result.outcome is Outcome.RETRY
         assert pending['finalization_engine'] == 'pending'
         assert pending[processing_hold.FIELD]['held'] is False
-        assert row(client, uid, 'c')['owner'] is None
+        assert row(client, uid, 'c').get('owner') is None
         assert reads == [marker, tombstone]
         assert len(user_transactions) == 1 and user_transactions[0] is not None
+        assert row(client, uid, 'c') == original
+        retry = EnrichmentConsumer(store).run_push(key, original['task_token'], now=max(1000, original['due_at']) + 1)
+        assert retry.outcome is Outcome.RETRY
+        assert post.call_count == 2
+        assert post.call_args_list[0] == post.call_args_list[1]
+        assert row(client, uid, 'c')['owner'] is None
     else:
         post.assert_not_called()
         assert 'finalization_engine' not in pending

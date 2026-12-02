@@ -154,10 +154,12 @@ def run_push(
     wake_token: str,
     *,
     now: float,
-    claim_key: Callable[..., Claim | Outcome] | None = None,
+    claim_key: Callable[..., Claim | Outcome | Result] | None = None,
 ) -> Result:
     """Handle one Cloud Tasks wake: claim by key, process, settle the row."""
     claimed = (claim_key or outbox.claim_key)(row_id, wake_token, consumer.lease_seconds, now=now)
+    if isinstance(claimed, Result):
+        return _count(consumer, claimed)
     if not isinstance(claimed, Claim):
         return _unclaimed(consumer, claimed)
     return _count(consumer, _process(consumer, outbox, claimed, now))

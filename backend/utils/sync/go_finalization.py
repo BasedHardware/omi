@@ -225,14 +225,6 @@ def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dic
 
     context = PROCESS_CONTEXT.get()
     snapshot = context.pop('held_source_snapshot', None) if context is not None else None
-    pin = context.get('held_go_pin') if context is not None else None
-    if isinstance(pin, dict):
-        processing_hold.record(pin['hold_outcome'])
-        record_admission('go', 'admitted')
-        release_for_python(uid, conversation_id, pin)
-        from utils.enrichment.retry_reason import FirstSummaryCallbackPending
-
-        raise FirstSummaryCallbackPending('Go hold admission declined')
     if snapshot is not None:
         try:
             engine = snapshot.get(ENGINE_FIELD)
