@@ -133,7 +133,17 @@ Future<bool> completeVoiceSetupStep(BuildContext context, VoiceSetupStep step, {
       busy?.call(true);
       final ok = await tags.setSaveOtherVoiceProfiles(true, fromFirstPrompt: false);
       busy?.call(false);
-      if (!ok && context.mounted) OmiFeedback.error(context, l10n.somethingWentWrongTryAgain);
+      if (!ok && context.mounted) {
+        // The switch reads from the provider, so a retry that succeeds updates every surface showing it.
+        OmiFeedback.error(
+          context,
+          l10n.somethingWentWrongTryAgain,
+          actionLabel: l10n.tryAgain,
+          onAction: () {
+            if (context.mounted) completeVoiceSetupStep(context, step, busy: busy);
+          },
+        );
+      }
       return ok;
     case VoiceSetupStep.cloudAudio:
       final confirmed = await showOmiConfirm(
