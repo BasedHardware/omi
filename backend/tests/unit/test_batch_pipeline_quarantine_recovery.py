@@ -932,7 +932,9 @@ def test_asgi_recovery_delivery_spends_one_fenced_intent(setup, monkeypatch):
     assert client.post('/v2/batch-pipeline/recover-quarantine', json=payload).json() == {'status': 'recovered'}
     assert client.post('/v2/batch-pipeline/recover-quarantine', json=payload).json() == {'status': 'held'}
     assert stt.call_count == 1
-    service.reconcile_async.assert_awaited_once_with(owner_id=binding.owner_id, recovered='bad', owner_only=True)
+    service.reconcile_async.assert_awaited_once_with(
+        owner_id=binding.owner_id, recovered='bad', owner_only=True, run_held_expiry=False
+    )
 
 
 @pytest.mark.parametrize('delivery_wins', [False, True])
@@ -2258,3 +2260,27 @@ def test_recovery_candidates_skip_committed_units_held_by_projection():
     assert recovery_candidates(client, 'test', None, limit=64) == [('q-held', 'o'), ('q-prepared', 'o')]
     assert recovery_candidates(client, 'test', 'o', limit=64) == [('q-held', 'o'), ('q-prepared', 'o')]
     assert recovery_candidates(client, 'test', None, limit=64, after_id='q-held') == [('q-prepared', 'o')]
+
+
+LEGACY_ENQUEUED_AT = 1795161600.0  # 2026-11-20T08:00Z, before the 2026-12-01 rollover
+
+
+def _legacy_decisions():
+    from utils.observability.stt_cap_dispatch import DISPATCH_DECISIONS
+
+    return DISPATCH_DECISIONS.labels('batch_quarantine', 'allowed', 'legacy_period')._value.get()
+
+
+def test_legacy_recovery_pass_counts_its_waiver_once(setup, monkeypatch):
+    """SCA-6157 F7: the pre-download and pre-call allowance checks share one legacy decision."""
+    from utils.batch_pipeline import quarantine_recovery as module
+
+    client, _, binding, _, stt, recovery = setup
+    row(client)['enqueued_at'] = LEGACY_ENQUEUED_AT
+    funding = Mock(return_value=False)
+    monkeypatch.setattr(module, 'sync_allowed', funding)
+    before = _legacy_decisions()
+    recovery.recover('bad', binding.owner_id)
+    stt.assert_called_once()
+    funding.assert_not_called()
+    assert _legacy_decisions() == before + 1

@@ -1,0 +1,234 @@
+{
+  "name": "outline_kept_across_passes",
+  "description": "Synthetic. Recording A holds two stretches (speech 1-300 s and 900-1490 s, ten minutes of silence between); both are outlined and published. Recordings B, C and D are later stretches of their own. Before C, before D and once more at the end a device sync delivers a late line (F, G, H at 5000, 8000 and 11000 s) that continues A's second stretch, so the builder loads recording A again with its unchanged first stretch. On main the passes for B, C and D wrote the stored outline list without A's stretches: the first stretch was sent to the model again with the same prompt at 5000 s and, with both attempts of its cache key spent, took the fallback outline at 8000 s and 11000 s. Under outline_keep_stored its stored outline is reused each time.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        1500
+      ],
+      "transcript_at": 1560,
+      "speech": [
+        {
+          "fill": [
+            1,
+            300
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        },
+        {
+          "fill": [
+            900,
+            1490
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S2",
+      "audio": [
+        3000,
+        3300
+      ],
+      "transcript_at": 3360,
+      "speech": [
+        {
+          "fill": [
+            3001,
+            3295
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C",
+      "origin": "O",
+      "session": "S3",
+      "audio": [
+        6000,
+        6300
+      ],
+      "transcript_at": 6360,
+      "speech": [
+        {
+          "fill": [
+            6001,
+            6295
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "D",
+      "origin": "O",
+      "session": "S4",
+      "audio": [
+        9000,
+        9300
+      ],
+      "transcript_at": 9360,
+      "speech": [
+        {
+          "fill": [
+            9001,
+            9295
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F",
+      "origin": "O",
+      "audio": [
+        1492,
+        1530
+      ],
+      "arrives_at": 5000,
+      "speech": [
+        {
+          "fill": [
+            1492.5,
+            1529
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G",
+      "origin": "O",
+      "audio": [
+        1532,
+        1570
+      ],
+      "arrives_at": 8000,
+      "speech": [
+        {
+          "fill": [
+            1532.5,
+            1569
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "H",
+      "origin": "O",
+      "audio": [
+        1572,
+        1610
+      ],
+      "arrives_at": 11000,
+      "speech": [
+        {
+          "fill": [
+            1572.5,
+            1609
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "label": "first_stretch_still_published",
+      "conversation_of": "A",
+      "max_words": 600,
+      "visible": true,
+      "titled": true,
+      "has_notes": true
+    },
+    {
+      "label": "second_stretch_still_published",
+      "conversation_of": "A",
+      "min_words": 1100,
+      "visible": true,
+      "titled": true,
+      "has_notes": true
+    },
+    {
+      "label": "later_stretch_published",
+      "conversation_of": "D",
+      "recordings": [
+        "D"
+      ],
+      "visible": true,
+      "titled": true,
+      "holders": 1
+    }
+  ],
+  "tail_seconds": 1800,
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "outline_keep_stored"
+  },
+  "budget": {
+    "reads": 1385,
+    "writes": 358,
+    "deletes": 9,
+    "noop_writes": 37,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 46
+    },
+    "note": "Measured 2026-12-01 after the lab began running profile refresh at its scripted trigger (1269 reads, 329 writes, 8 deletes, 37 no-op writes, 0 STT, 46 LLM). With outline reuse off, the same scenario takes 47 LLM calls, 1274 reads and 332 writes. The LLM cap still catches the repeated outline call. The 37 no-op writes come from renewing reconcile leases at the same instant they were claimed on the frozen lab clock."
+  }
+}

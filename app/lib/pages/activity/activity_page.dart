@@ -15,10 +15,13 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
+import 'package:omi/pages/activity/on_this_phone_section.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
+import 'package:omi/pages/held_audio/processing_backlog_view.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
+import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/pages/conversations/widgets/capture_continuity_dogfood_banner.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/home/widgets/home_daily_recaps.dart';
@@ -26,6 +29,7 @@ import 'package:omi/pages/review/recent_changes_page.dart';
 import 'package:omi/pages/review/review_page.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/recap_events.dart';
@@ -36,13 +40,15 @@ import 'package:omi/utils/other/temp.dart';
 Future<({List<DailySummary> items, bool ok})> _loadActivityRecaps() => getDailySummaries(limit: 7, offset: 0);
 
 /// What Omi did for the user, newest first: daily recaps and the changes it made on its own, each
-/// with a way back to the full record. Questions stay in Review; this page asks for nothing.
+/// with a way back to the full record. Review questions stay in Review.
 ///
 /// Opening or leaving the page marks everything seen. A dot marks what arrived since the last visit,
 /// and only for the delight items that light Home's bell.
 ///
 /// Work that could not finish sits above the feed in a Needs attention section; showing it marks it
-/// seen on every device.
+/// seen on every device. Recordings kept only on this phone (waiting to be transcribed, or that
+/// could not be sent) follow in On this phone. The server's waiting recordings have their own
+/// processing choice once the plan has room.
 class ActivityPage extends StatefulWidget {
   const ActivityPage({
     super.key,
@@ -138,6 +144,10 @@ class _ActivityPageState extends State<ActivityPage> with WidgetsBindingObserver
     // A daily-summary notification while Activity is on screen shows here, not only on Home.
     _arrivals = recapArrivals.listen((_) => _refresh());
     _refresh();
+    // On this phone reads the recordings ledger: make it current for this visit.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<LocalRecordingsProvider?>()?.refresh());
+    });
   }
 
   /// A recap made while the app was in the background shows here on return, not just on Home.
@@ -221,9 +231,11 @@ class _ActivityPageState extends State<ActivityPage> with WidgetsBindingObserver
 
   Future<void> _refreshManually() async {
     final conversations = context.read<ConversationProvider?>();
+    final recordings = context.read<LocalRecordingsProvider?>();
     await Future.wait<void>([
       _refresh(),
       if (conversations != null) conversations.forceRefreshConversations(reconcileHeldRecordings: true),
+      if (recordings != null) recordings.refresh(),
     ]);
   }
 
@@ -278,9 +290,13 @@ class _ActivityPageState extends State<ActivityPage> with WidgetsBindingObserver
       attentionIds: _pendingWork.attentionConversationIds,
       includeFailures: _pendingWork.homeProcessingToday || v3,
     );
-    if (failures.isNotEmpty) {
+    // Seen once a frame has drawn their rows: not under the loading spinner, which would clear the
+    // bell's dot for failures the reader never saw.
+    if (failures.isNotEmpty && !_loading) {
       final ids = [for (final c in failures) c.id];
-      WidgetsBinding.instance.addPostFrameCallback((_) => _pendingWork.markFailedConversationsSeen(ids));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) _pendingWork.markFailedConversationsSeen(ids);
+      });
     }
     final attention = NeedsAttentionSection(
         store: _pendingWork,
@@ -301,8 +317,11 @@ class _ActivityPageState extends State<ActivityPage> with WidgetsBindingObserver
           : processingCandidates.where((conversation) => conversation.isAdmittedForTranscription),
       attentionIds: _pendingWork.attentionConversationIds,
     );
-    final hasAttention = processing.isNotEmpty ||
-        NeedsAttentionSection.hasContent(_pendingWork, context.watch<SyncProvider?>(), _captureMonitor, failures);
+    final hasWaitingRecordings = context.select<UsageProvider?, bool>(ProcessingBacklogChoiceCard.hasContent);
+    final hasAttention = hasWaitingRecordings ||
+        processing.isNotEmpty ||
+        NeedsAttentionSection.hasContent(_pendingWork, context.watch<SyncProvider?>(), _captureMonitor, failures) ||
+        OnThisPhoneSection.hasContent(context.watch<LocalRecordingsProvider?>());
     final Widget body;
     if (_loading) {
       body = const OmiLoadingState();
@@ -372,6 +391,8 @@ class _ActivityPageState extends State<ActivityPage> with WidgetsBindingObserver
                 child: OmiPartialNotice(message: l.activityLoadFailed, onRetry: _refreshManually),
               ),
             attention,
+            if (hasWaitingRecordings) const ProcessingBacklogChoiceCard(),
+            const OnThisPhoneSection(),
             PastProcessingSection(conversations: processing),
             for (final (header, items) in groups) ...[
               _DayHeader(label: header),

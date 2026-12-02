@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded
 
-from config.episodes import (
+from config.home import (
     home_transcription_deadline_seconds,
     home_transcription_max_age_seconds,
     home_transcription_presentation_gate_enabled,
@@ -25,7 +25,6 @@ from tests.unit.test_sync_donor_tombstone_visibility import _install_listing
 from utils.batch_pipeline.live_projection import replace_record
 from utils.conversations import home_step, transcribing_hold
 from utils.developer_item_reads import read_conversation_item
-from utils.episodes import home_membership
 from utils.other.list_budget import ListReadBudget
 
 NOW = datetime.now(timezone.utc)
@@ -150,7 +149,6 @@ def api(monkeypatch):
     monkeypatch.setattr(routes.conversations_db, 'get_conversations_without_photos', lambda *a, **k: [deepcopy(row)])
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a, **k: deepcopy(row))
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
-    monkeypatch.setattr(home_membership, 'project_list', lambda uid, rows, *a, **k: rows)
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'

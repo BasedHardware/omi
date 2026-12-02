@@ -396,6 +396,7 @@ class ConsumerReason(StrEnum):
     LEASE_HELD = 'lease_held'
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
 
 
 class RampReason(StrEnum):
@@ -818,7 +819,18 @@ class LocalPreviewOutcome(StrEnum):
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
     NOT_BATCH_LANE = 'not_batch_lane'
+    LIVE_SESSION = 'live_session'
     POLICY_ERROR = 'policy_error'
+
+
+class PreviewCustodyFallbackReason(StrEnum):
+    """Why a local-preview custody promotion opened a live transport instead (routers/listen/preview_custody.py)."""
+
+    UNKNOWN = 'unknown'
+    NONE = 'none'
+    POLICY = 'policy'
+    ARCHIVE = 'archive'
+    CLAIM = 'claim'
 
 
 class ServiceWindowOutcome(StrEnum):
@@ -886,8 +898,17 @@ class RecoveryFailureReason(StrEnum):
     ABANDONED_RUNNING = 'abandoned_running'
 
 
+class FlexFirstOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    ATTEMPT = 'attempt'
+    FLEX = 'flex'
+    UNCONFIRMED_TIER = 'unconfirmed_tier'
+    STOPPED_AFTER_ERROR = 'stopped_after_error'
+    FALLBACK_STANDARD = 'fallback_standard'
+
+
 class ConvStructureFlexFallbackReason(StrEnum):
-    """Why a conversation structure request fell back from Flex to Standard."""
+    """Why a request fell back from Flex to Standard."""
 
     UNKNOWN = 'unknown'
     TIMEOUT = 'timeout'
@@ -964,6 +985,7 @@ class FallbackReason(StrEnum):
     AUTHORIZATION_UNAVAILABLE = 'authorization_unavailable'
     UNMIGRATED_PRINCIPAL = 'unmigrated_principal'
     DOCUMENT_SIZE_LIMIT = 'document_size_limit'
+    TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
     KEPT_OVER_80PCT = 'kept_over_80pct'
     NONE = 'none'
     DEFERRALS_EXHAUSTED = 'deferrals_exhausted'
@@ -977,6 +999,8 @@ class FallbackReason(StrEnum):
     PREAMBLE_TIMEOUT = 'preamble_timeout'
     STORE_CREDENTIALS_UNAVAILABLE = 'store_credentials_unavailable'
     STORE_API_ERROR = 'store_api_error'
+    # A bounded lookup stopped at its read cap before it could prove absence (v3 holdout /live).
+    LOOKUP_CAP = 'lookup_cap'
 
 
 class NotesAgentForceReason(StrEnum):

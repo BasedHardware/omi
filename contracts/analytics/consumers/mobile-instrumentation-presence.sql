@@ -146,6 +146,7 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Paywall Monthly Fallback Shown',
     'Paywall Monthly Fallback Accepted',
     'Paywall Monthly Fallback Dismissed',
+    'Paywall Proof Shown',
     'Onboarding Webview Shown',
     'Onboarding Webview Completed',
     'Onboarding Webview Fallback'

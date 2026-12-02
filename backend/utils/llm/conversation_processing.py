@@ -4,11 +4,14 @@ from types import SimpleNamespace
 import asyncio
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from importlib import import_module
 from zoneinfo import ZoneInfo
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, TYPE_CHECKING, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, cast
+
+from google.api_core.exceptions import DeadlineExceeded
 
 try:
     from langchain_core.exceptions import OutputParserException
@@ -39,9 +42,7 @@ from .discard_parser import DiscardConversation, LenientDiscardParser
 from .gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.byok import has_byok_keys
 from utils.conversations.meeting_participants import MeetingRoster
-
-if TYPE_CHECKING:
-    from utils.conversations.episode_evidence import EvidenceItem
+from utils.conversations.reprocess_contract import EmptyAppResult
 
 from utils.llm.conversation_notes_prompts import (
     ACTION_ITEM_EXTRACTION_RULES,
@@ -76,17 +77,23 @@ from utils.llm.notes_output_contract import finish_notes_contract, OUTPUT_RULES
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     capped_deadline_seconds,
+    request_deadline_absolute,
     request_deadline_exceeded,
 )
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_output import NotesOutput, OpenLoopNotesOutput
-from utils.llm.notes_observability import current_run, observe_notes
+from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
+from utils.conversations.processing_steps import AsyncStep, Steps, run_inline
 from utils.llm.notes_effort import bind_notes_effort
 
 try:
-    from utils.llm.notes_agent_serving import agentic_notes_payload as _serve_agentic_notes
+    from utils.llm.notes_agent_serving import (
+        agentic_notes_payload as _serve_agentic_notes,
+        agentic_notes_steps as _serve_agentic_notes_steps,
+    )
 except ImportError:  # pragma: no cover - file-loading harnesses exec this module with stubbed packages
     _serve_agentic_notes = None
+    _serve_agentic_notes_steps = None
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
@@ -488,14 +495,42 @@ def get_conversation_notes(
     return _get_shaped_conversation_notes(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs)
 
 
-@observe_notes
-def _get_shaped_conversation_notes(
+def _get_shaped_conversation_notes(prefix: ConversationPromptPrefix, **kwargs: Any) -> Structured:
+    return run_inline(_observed_notes_steps(prefix, **kwargs))
+
+
+def conversation_notes_steps(prefix: ConversationPromptPrefix, *, uid: Optional[str] = None, **kwargs: Any):
+    if route_for_uid(uid) != 'new':
+        raise RuntimeError('Shaped notes disabled; restore the previous image for legacy serving')
+    return (yield from _observed_notes_steps(prefix, uid=uid, async_agent=True, **kwargs))
+
+
+def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> Steps[Structured]:
+    with notes_observation() as run:
+        try:
+            result = yield from _shaped_conversation_notes_steps(prefix, **kwargs)
+        except DeadlineExceeded as error:
+            if request_deadline_absolute() is None:
+                raise
+            # The notes chain can raise a dependency RPC's deadline. Keep the
+            # synchronous HTTP retry policy scoped to from-segments.
+            raise TimeoutError('notes dependency timed out') from error
+        except TimeoutError as error:
+            if not isinstance(error, RequestDeadlineExceeded) and request_deadline_exceeded():
+                raise RequestDeadlineExceeded('notes exhausted its processing budget') from error
+            raise
+        observe_notes_output(run, result)
+        return result
+
+
+def _shaped_conversation_notes_steps(
     prefix: ConversationPromptPrefix,
     *,
     uid: Optional[str] = None,
     open_loop_out: Optional[dict[str, Any]] = None,
+    async_agent: bool = False,
     **kwargs: Any,
-) -> Structured:
+) -> Steps[Structured]:
     frames = kwargs.get('screen_frames') or ()
     # Never reuse the old prefix metadata: it may already have bound a roster.
     context = prefix.shaped_context or ('FULL TRANSCRIPT\n' + prefix.context.split('FULL TRANSCRIPT\n', 1)[-1])
@@ -569,13 +604,16 @@ def _get_shaped_conversation_notes(
     )
     # Long or meeting-like conversations get the agentic writer; it returns None
     # (one-shot below, unchanged) when ineligible, disabled, or on any failure.
-    agent_payload = (
-        None
-        if v3_models.active()
-        else agentic_notes_payload(
+    agent_payload = None
+    if not v3_models.active():
+        agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
-    )
+        mark_notes_stage('agentic_notes')
+        if async_agent and _serve_agentic_notes_steps is not None:
+            agent_payload = yield from _serve_agentic_notes_steps(**agent_inputs)
+        elif not async_agent:
+            agent_payload = agentic_notes_payload(**agent_inputs)
     if agent_payload is not None:
         validated_agent_output = _notes_output_schema(uid, agent=True).model_validate(agent_payload)
         # The agent's submit tool does not request open-loop fields yet: leave the
@@ -596,6 +634,7 @@ def _get_shaped_conversation_notes(
         # fallback now would hold the request past the client's own deadline, so
         # answer the retryable 503 instead of buying a second stalled call.
         raise RequestDeadlineExceeded('notes fallback started after the request budget was spent')
+    mark_notes_stage('one_shot_notes')
     one_shot_packet = packet if serving_for('NOTES_PACKET_V2_MODE', uid) else legacy_packet
     one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
     evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
@@ -620,7 +659,8 @@ def _get_shaped_conversation_notes(
                 call_model = isolated_model
 
             async def model_turn(shape: Mount, messages: list[Any]) -> Turn:
-                response = await call_model.ainvoke(messages)
+                async with v3_models.summary_model_attempt():
+                    response = await call_model.ainvoke(messages)
                 content = getattr(response, 'content', response)
                 if isinstance(content, list):
                     content = ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)
@@ -628,7 +668,15 @@ def _get_shaped_conversation_notes(
 
             return await run_loop(_bounded_notes_mount(mount), evidence, model_turn)
 
-    result = asyncio.run(invoke())
+    async def invoke_with_admission():
+        return await v3_models.within_notes_admission(invoke)
+
+    result = yield AsyncStep(
+        invoke_with_admission,
+        # The synchronous v3 backfill path starts the model under its
+        # account-deletion transaction. Continued from-segments uses legacy notes.
+        run_sync=lambda: v3_models.dispatch_notes_model(lambda: asyncio.run(invoke_with_admission())),
+    )
     output_schema = _notes_output_schema(uid)
     validated_output = output_schema.model_validate(result.value)
     capture_into_sink(validated_output, open_loop_out)
@@ -687,13 +735,20 @@ def _finish_shaped_notes(
     return structured
 
 
+def _app_result_content(response: Any) -> str | EmptyAppResult:
+    if not response.content:
+        return EmptyAppResult.MODEL_OUTPUT
+    content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
+    return content if content.strip() else EmptyAppResult.MODEL_OUTPUT
+
+
 def get_app_result(
     transcript: str,
     photos: List[ConversationPhoto],
     app: App,
     language_code: str = 'en',
     prompt_prefix: Optional[ConversationPromptPrefix] = None,
-) -> str:
+) -> str | EmptyAppResult:
     context_parts: List[str] = []
     if transcript and transcript.strip():
         context_parts.append(f"Transcript: ```{transcript.strip()}```")
@@ -704,7 +759,7 @@ def get_app_result(
             context_parts.append(f"Photo Descriptions from a wearable camera:\n{photo_descriptions}")
 
     if not context_parts:
-        return ""
+        return EmptyAppResult.CONTEXT
 
     full_context = "\n\n".join(context_parts)
 
@@ -725,6 +780,18 @@ def get_app_result(
     '''
     prompt = f'{app_framing}{app_conversation_block}'
 
+    def app_result_request_timeout() -> int:
+        # Provider clients are cached by request_timeout. Keep request-budget
+        # caps in a finite set of whole-second configurations instead of
+        # retaining one client per remaining-time float in the process cache.
+        return math.ceil(capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS))
+
+    def app_result_max_retries() -> int | None:
+        # Each SDK retry gets a fresh request_timeout. Under an absolute request
+        # deadline that can spend the same remaining budget twice (notably on
+        # direct BYOK routes), so keep this call to one provider attempt.
+        return 0 if request_deadline_absolute() is not None else None
+
     # Both branches run a user-authored prompt over a whole conversation while the user waits, so
     # they need the foreground deadline get_llm gives the conv_app_result feature (see model_config);
     # on the background one they returned `openai.APITimeoutError` and the reprocess lost its summary.
@@ -739,6 +806,10 @@ Task: {app.memory_prompt}'''
             'conv_app_result',
             cache_key=prefix_cache_key(APP_RESULT_CACHE_NAMESPACE, instructions) if cache_enabled else None,
             prompt_cache_options=GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled else None,
+            # Bound the app call by the caller's request budget so a slow template cannot
+            # push the answer past the client's own deadline.
+            request_timeout=app_result_request_timeout(),
+            max_retries=app_result_max_retries(),
         )
         response = model.invoke(
             [
@@ -749,7 +820,7 @@ Task: {app.memory_prompt}'''
         )
         # apps_results render on the summary card like notes; strip diarization
         # placeholders the same way (SCA-454) — getSummarizedApp shows this verbatim.
-        return strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
+        return _app_result_content(response)
 
     gateway_mode_enabled = should_route_features_through_gateway()
     explicit_cache_enabled = _gpt56_explicit_cache_enabled()
@@ -768,10 +839,16 @@ Task: {app.memory_prompt}'''
     # gateway-on requests never fall back to a legacy implicit routing key.
     cache_key = marked_key or (None if gateway_mode_enabled else 'omi-app-result')
     cache_options = GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled and not has_byok_keys() else None
-    app_result_llm = get_llm('conv_app_result', cache_key=cache_key, prompt_cache_options=cache_options)
+    app_result_llm = get_llm(
+        'conv_app_result',
+        cache_key=cache_key,
+        prompt_cache_options=cache_options,
+        # Same request-budget cap as the explicit-prefix branch above.
+        request_timeout=app_result_request_timeout(),
+        max_retries=app_result_max_retries(),
+    )
     response = app_result_llm.invoke(marked_messages or prompt)
-    content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
-    return content
+    return _app_result_content(response)
 
 
 class BestAppSelection(BaseModel):

@@ -86,6 +86,21 @@ subtree walk, its generation-helper calls and their order unchanged; the new ste
 touches no People document and adds or removes no generation bump. Only this scope
 is re-pinned, regenerated with the backend Python 3.11 environment.
 
+## New-person assignment scope audit 2026-12-02
+
+#26568 (SCA-4949) changes `speaker_assignment_effects.persist_assignment_effects`:
+with `person_to_create` it now creates the assigned person inside the assignment
+transaction instead of expecting the document to exist. Re-audit found one new
+People write, `transaction.create` on the new person, followed directly by
+`bump_people_generation` on the same reference in the same transaction. The new
+existence read of that person runs in the existing read loop, before any write.
+The update of the new person is folded into the create, so it is written once and
+bumped once; every other People update keeps its own bump, unchanged.
+`test_new_person_is_created_with_assignment_and_generation_in_one_transaction`
+asserts the create and the generation write in one transaction. Only this scope
+is re-pinned, regenerated with the backend Python 3.11 environment. The merge had
+left the pinned fingerprint behind, which kept the inventory test red on main.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

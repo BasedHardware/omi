@@ -53,6 +53,10 @@ REST_FINALIZATION_RACE_ENV = (
 )
 RECORDING_LIFECYCLE_FAULT_ENV = 'OMI_STACK_RECORDING_LIFECYCLE_FAULT'
 RECORDING_LIFECYCLE_FAULT_KEYS = frozenset({'uid', 'recording_session_id', 'conversation_id', 'phase'})
+# Client budget for the concurrent REST finalization burst: four parties race
+# one deliberately contended Firestore transaction through the bounded retry
+# chain (5 attempts, 0.2-1s backoff), which measured 4-13s on an idle machine.
+REST_FINALIZATION_RACE_TIMEOUT_SECONDS = 60.0
 
 
 class StackFailure(AssertionError):
@@ -865,22 +869,45 @@ async def _assert_live_stt_attempt_metrics(stack: Stack) -> None:
 async def _request_rest_finalization(
     stack: Stack, conversation_id: str, uid: str, *, requests: int = 4
 ) -> list[httpx.Response]:
-    """Issue one or more public REST admissions through the durable outbox."""
+    """Issue one or more public REST admissions through the durable outbox.
+
+    The burst is deliberately contended (see REST_FINALIZATION_RACE_TIMEOUT_SECONDS), so its
+    duration is reported rather than asserted: the scenario owns durable behavior, and the log
+    line keeps a route-latency regression visible without letting runner speed fail a run.
+    """
     if requests < 1:
         raise ValueError('REST finalization requires at least one request')
     limits = httpx.Limits(max_connections=requests, max_keepalive_connections=requests)
-    async with httpx.AsyncClient(timeout=15.0, trust_env=False, limits=limits) as client:
-        return list(
-            await asyncio.gather(
-                *(
-                    client.post(
-                        f'http://127.0.0.1:{stack.backend_port}/v1/conversations/{conversation_id}/finalize',
-                        headers={'Authorization': f'Bearer {ADMIN_KEY}{uid}'},
+    started = time.monotonic()
+    async with httpx.AsyncClient(
+        timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS, trust_env=False, limits=limits
+    ) as client:
+        try:
+            responses = list(
+                await asyncio.gather(
+                    *(
+                        client.post(
+                            f'http://127.0.0.1:{stack.backend_port}/v1/conversations/{conversation_id}/finalize',
+                            headers={'Authorization': f'Bearer {ADMIN_KEY}{uid}'},
+                        )
+                        for _ in range(requests)
                     )
-                    for _ in range(requests)
                 )
             )
-        )
+        except httpx.TimeoutException as error:
+            # Keep a stall this scenario's own failure: the emulator supervisor
+            # retries a raw httpx timeout as a transport fault and burns its
+            # wall-clock budget re-running a gauntlet that already reached this
+            # point.
+            raise StackFailure(
+                f'REST finalization burst of {requests} parties failed with {type(error).__name__} '
+                f'(budget {REST_FINALIZATION_RACE_TIMEOUT_SECONDS:.0f}s)'
+            ) from error
+    print(
+        f'rest_finalization_burst parties={requests} elapsed_seconds={time.monotonic() - started:.2f}',
+        flush=True,
+    )
+    return responses
 
 
 def _wait_for_job(

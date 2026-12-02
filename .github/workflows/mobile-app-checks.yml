@@ -15,6 +15,8 @@ on:
   # made GitHub skip the entire workflow — the iOS job never existed, which
   # reads as "green" and proves nothing.
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     - cron: '41 4 * * *'
@@ -800,11 +802,11 @@ jobs:
       # desktop-swift-ci.yml relies on). Nightly 39586610411 failed the iOS
       # job at that check's setup with neither present.
       - name: Install uv for manifest checks
-        uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
-          # Exact version resolves locally; an unset version means "latest",
-          # which fetches the astral-sh/versions manifest and has hard-failed
-          # CI on that network call. Matches desktop-swift-ci.yml and
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches desktop-swift-ci.yml and
           # backend/Dockerfile UV_VERSION.
           version: "0.11.13"
 

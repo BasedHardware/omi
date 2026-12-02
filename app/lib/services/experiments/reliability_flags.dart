@@ -12,6 +12,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 abstract final class ReliabilityFlags {
   static const Map<String, String> keys = {
     'end_open_conversation': _EndOpenConversation.enabledFlag,
+    'end_checkpoint': _EndCheckpoint.enabledFlag,
     'fast_end_feedback': _FastEndFeedback.enabledFlag,
     'end_button_by_device': _EndButtonByDevice.enabledFlag,
     'instant_live_text': _InstantLiveText.enabledFlag,
@@ -19,6 +20,10 @@ abstract final class ReliabilityFlags {
     'receipt_long_poll': _ReceiptLongPoll.enabledFlag,
     'receipt_finished_note': _ReceiptFinishedNote.enabledFlag,
     'vendor_recognizer_on_opened_app': _VendorRecognizerOnOpenedApp.enabledFlag,
+    'no_live_player': _NoLivePlayer.enabledFlag,
+    'title_at_end': _TitleAtEnd.enabledFlag,
+    'live_words_cascade': _LiveWordsCascade.enabledFlag,
+    'one_capture_transport': _OneCaptureTransport.enabledFlag,
   };
 
   /// The cached answer for [name]; never throws and never waits. False before the account's
@@ -37,6 +42,10 @@ abstract final class ReliabilityFlags {
 // One class per key: the flag registry check reads `enabledFlag` literals in this folder.
 abstract final class _EndOpenConversation {
   static const enabledFlag = 'end_open_conversation';
+}
+
+abstract final class _EndCheckpoint {
+  static const enabledFlag = 'end_checkpoint';
 }
 
 abstract final class _FastEndFeedback {
@@ -65,4 +74,20 @@ abstract final class _ReceiptFinishedNote {
 
 abstract final class _VendorRecognizerOnOpenedApp {
   static const enabledFlag = 'vendor_recognizer_on_opened_app';
+}
+
+abstract final class _NoLivePlayer {
+  static const enabledFlag = 'no_live_player';
+}
+
+abstract final class _TitleAtEnd {
+  static const enabledFlag = 'title_at_end';
+}
+
+abstract final class _LiveWordsCascade {
+  static const enabledFlag = 'live_words_cascade';
+}
+
+abstract final class _OneCaptureTransport {
+  static const enabledFlag = 'one_capture_transport';
 }

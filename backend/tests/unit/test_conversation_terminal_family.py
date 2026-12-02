@@ -2,12 +2,13 @@
 
 import copy
 import inspect
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from google.cloud.firestore_v1 import _helpers
 
 from database import conversations as db, recurring_voice_privacy
+from database.conversation_processing_result import update_fields
 from models.conversation_enums import ConversationStatus as Status
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import lifecycle, terminal_relevance
@@ -154,6 +155,33 @@ def test_core_does_not_mutate_inputs_or_run_hooks(store, monkeypatch):
     assert db.claim_conversation_status_in_txn(current, expected_status='merging', claimed_status='completed') is None
 
 
+@pytest.mark.parametrize(
+    'current_status,updates,expected',
+    [
+        ('queued', {}, 'completed'),
+        ('leased', {}, 'completed'),
+        ('dead_letter', {}, None),
+        ('blocked_byok', {}, None),
+        ('queued', {'discarded': False}, None),
+        ('queued', {'finalization_revision': 3}, None),
+    ],
+)
+def test_discard_settles_only_its_queued_finalization_projection(store, current_status, updates, expected):
+    current = {
+        **store.rows[PATH],
+        'discarded': True,
+        'finalization_job_id': 'bound-job',
+        'finalization_revision': 2,
+        'finalization_status': current_status,
+    }
+    patch = db.claim_conversation_status_in_txn(
+        current, expected_status='processing', claimed_status='completed', extra_updates=updates, allow_discarded=True
+    )
+    assert patch is not None
+    assert patch.get('finalization_status') == expected
+    assert current['finalization_status'] == current_status
+
+
 @pytest.mark.parametrize('family', sorted(db.TERMINAL_FAILURE_FAMILIES) + [None])
 @pytest.mark.parametrize('status', ['processing', 'completed', 'failed'])
 def test_late_persist_keeps_failure_and_merges_content(store, family, status):
@@ -219,6 +247,42 @@ def test_persist_writes_home_visibility_with_its_source_flags(store, monkeypatch
     assert path == PATH
     assert {key: payload[key] for key in patch} == patch
     assert payload['home_list_visible'] is visible
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+def test_persist_without_a_source_flag_writes_no_home_visibility(store, monkeypatch, mode):
+    """A processing result that changes neither flag must not restamp (SCA-4102 F4)."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+
+    assert persist({'status': 'completed', 'title': 'new content'})
+    [(path, payload)] = tx.sets + tx.updates
+    assert path == PATH
+    assert 'home_list_visible' not in payload
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+@pytest.mark.parametrize('moved', [False, True])
+def test_persist_restamps_only_when_created_at_moves(store, monkeypatch, mode, moved):
+    """A moved created_at can cross the Home index cutoff; an echoed one must not write the bit."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+    created_at = store.rows[PATH].get('created_at') or NOW
+    store.rows[PATH]['created_at'] = created_at
+    assert persist({'title': 'new content', 'created_at': created_at + timedelta(seconds=30) if moved else created_at})
+    [(_, payload)] = tx.sets + tx.updates
+    if moved:
+        assert payload['home_list_visible'] is False
+    else:
+        assert 'home_list_visible' not in payload
 
 
 @pytest.mark.parametrize(
@@ -334,7 +398,7 @@ def test_update_mask_matches_legacy_merge_including_empty_maps_and_literal_keys(
     payload = {'structured': {'title': 'notes', 'kept': {}}, 'literal.dot': {'back`tick': 2}, 'list': [1, 2]}
     merge = _helpers.pbs_for_set_with_merge('projects/demo/databases/(default)/documents/users/u', payload, True)[0]
     update = _helpers.pbs_for_update(
-        'projects/demo/databases/(default)/documents/users/u', db._processing_result_update_fields(payload), None
+        'projects/demo/databases/(default)/documents/users/u', update_fields(payload), None
     )[0]
     assert set(merge.update_mask.field_paths) == set(update.update_mask.field_paths)
     assert merge.update.fields == update.update.fields

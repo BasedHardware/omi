@@ -56,9 +56,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -66,6 +65,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -156,9 +156,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -166,6 +165,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -266,9 +266,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -276,6 +275,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -366,9 +366,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -376,6 +375,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -476,9 +476,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -486,6 +485,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -576,9 +576,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -586,6 +585,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"
@@ -676,9 +676,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -686,6 +685,7 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "record_origin": false,
     "requires_compute_admission": true,
     "result": {
      "outcome": "success"

@@ -32,6 +32,9 @@ podAnnotations:
   prometheus.io/path: "/metrics"
 podLabels: {}
 
+podMonitoring:
+  enabled: true
+
 service:
   type: ClusterIP
   backendConfig: prod-llm-gateway-backend-config

@@ -1,6 +1,11 @@
+from types import SimpleNamespace
+
+import pytest
+
 from database import action_items as action_items_db
 from database import chat as chat_db
 from database import conversations as conversations_db
+from database import transcript_multipart, transcript_pointer
 
 
 class _Doc:
@@ -71,6 +76,69 @@ def test_iter_all_conversations_uses_snapshot_cursor_pages(monkeypatch):
         'cursors': ['doc-1', 'doc-3'],
         'page_sizes': [2, 2, 1],
     }
+
+
+@pytest.mark.parametrize('expired_before_hydration', [True, False])
+def test_export_refreshes_only_the_expired_multipart_row(monkeypatch, expired_before_hydration):
+    client = _Firestore(3)
+    stale = client.query.docs[1]
+    stale.fields['transcript_segments'] = {'format': transcript_multipart.FORMAT}
+    latest = _Doc(stale.id)
+    latest.fields['transcript_segments'] = [{'text': 'latest revision'}]
+    rereads = []
+    hydrated = []
+    now = [0.0]
+
+    def refresh(*, timeout, retry):
+        assert 0 < timeout <= transcript_multipart.READ_ATTEMPT_SECONDS
+        assert retry is None
+        rereads.append(stale.id)
+        return latest
+
+    def hydrate(data, _uid):
+        hydrated.append(data['id'])
+        if data.get('transcript_segments') == stale.fields['transcript_segments']:
+            now[0] += transcript_multipart.READ_ATTEMPT_SECONDS
+            raise transcript_pointer.MultipartPointerReadExpired('expired while hydrating')
+        return data
+
+    stale.reference = SimpleNamespace(get=refresh)
+    monkeypatch.setattr(transcript_multipart, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(conversations_db, 'db', client)
+    monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', hydrate)
+
+    export = conversations_db.iter_all_conversations('uid')
+    first = next(export)
+    if expired_before_hydration:
+        now[0] += transcript_multipart.READ_ATTEMPT_SECONDS
+    rows = [first, *export]
+
+    assert [row['id'] for row in rows] == ['doc-0', 'doc-1', 'doc-2']
+    assert rows[1]['transcript_segments'] == [{'text': 'latest revision'}]
+    assert rereads == ['doc-1']
+    assert hydrated.count('doc-1') == (1 if expired_before_hydration else 2)
+
+
+def test_export_fails_explicitly_when_refreshed_multipart_row_cannot_be_read(monkeypatch):
+    client = _Firestore(2)
+    multipart = client.query.docs[1]
+    multipart.fields['transcript_segments'] = {'format': transcript_multipart.FORMAT}
+    rereads = []
+    multipart.reference = SimpleNamespace(get=lambda **_opts: rereads.append(multipart.id) or multipart)
+
+    def hydrate(data, _uid):
+        if data['id'] == multipart.id:
+            raise transcript_pointer.MultipartPointerReadExpired('expired while hydrating')
+        return data
+
+    monkeypatch.setattr(conversations_db, 'db', client)
+    monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', hydrate)
+
+    export = conversations_db.iter_all_conversations('uid')
+    assert next(export)['id'] == 'doc-0'
+    with pytest.raises(transcript_pointer.MultipartPointerReadExpired):
+        next(export)
+    assert rereads == ['doc-1']
 
 
 def test_iter_all_messages_uses_snapshot_cursor_pages(monkeypatch):
