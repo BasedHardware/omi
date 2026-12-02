@@ -50,11 +50,15 @@ void main() {
   });
 
   group('the flag read', () {
-    test('default off: no rule, an error or a slow read keeps the sign-up order', () async {
-      expect(await OnboardingTrialPaywallPlacement.afterConnect(readFlag: (_) async => false), isFalse);
-      expect(await OnboardingTrialPaywallPlacement.afterConnect(readFlag: (_) async => throw StateError('x')), isFalse);
+    test('default off: no rule, no answer, an error or a slow read keeps the sign-up order', () async {
+      expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => false), isFalse);
+      expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => null), isFalse);
       expect(
-        await OnboardingTrialPaywallPlacement.afterConnect(readFlag: (_) => Completer<bool>().future)
+        await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => throw StateError('x')),
+        isFalse,
+      );
+      expect(
+        await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) => Completer<bool?>().future)
             .timeout(const Duration(seconds: 3)),
         isFalse,
       );
@@ -63,13 +67,48 @@ void main() {
     test('an admitted account gets the order after the Connect step, read under its own key', () async {
       String? asked;
       expect(
-        await OnboardingTrialPaywallPlacement.afterConnect(readFlag: (key) async {
+        await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (key) async {
           asked = key;
           return true;
         }),
         isTrue,
       );
       expect(asked, 'onboarding-trial-paywall-after-connect');
+    });
+
+    test('the read started on the consent screen answers without a second read', () async {
+      OnboardingTrialPaywallPlacement.warm('u1', readFlag: (_) async => true);
+      expect(
+        await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => fail('read again')),
+        isTrue,
+      );
+      OnboardingTrialPaywallPlacement.warm('u1', readFlag: (_) async => false);
+      expect(
+        await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => fail('read again')),
+        isFalse,
+      );
+      // Used once: the next decision reads again.
+      expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => true), isTrue);
+    });
+
+    test('a warm read for another account is not used', () async {
+      OnboardingTrialPaywallPlacement.warm('u1', readFlag: (_) async => true);
+      expect(await OnboardingTrialPaywallPlacement.afterConnect('u2', readFlag: (_) async => false), isFalse);
+    });
+
+    test('a warm read with no answer or an error reads again; one still running keeps the sign-up order', () async {
+      OnboardingTrialPaywallPlacement.warm('u1', readFlag: (_) async => null);
+      expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => true), isTrue);
+
+      OnboardingTrialPaywallPlacement.warm('u1', readFlag: (_) async => throw StateError('x'));
+      expect(await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => true), isTrue);
+
+      OnboardingTrialPaywallPlacement.warm('u1', readFlag: (_) => Completer<bool?>().future);
+      expect(
+        await OnboardingTrialPaywallPlacement.afterConnect('u1', readFlag: (_) async => fail('read again'))
+            .timeout(const Duration(seconds: 3)),
+        isFalse,
+      );
     });
 
     test('exposure names the order under the flag key', () {

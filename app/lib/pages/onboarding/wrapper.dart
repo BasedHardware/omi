@@ -135,6 +135,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   }
 
   void _showConsent() {
+    OnboardingTrialPaywallPlacement.warm(SharedPreferencesUtil().uid);
     if (_entryPage == kAiConsentPage) return;
     _stepTelemetry.enter(kAiConsentPage);
     setState(() => _entryPage = kAiConsentPage);
@@ -244,8 +245,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   Future<bool> _offersAfterConnect() async {
     final config = PaywallExperiment.current;
     if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return false;
-    final after = await SignupOffers.offeredAfterConnect(
-        SharedPreferencesUtil().uid, OnboardingTrialPaywallPlacement.afterConnect);
+    final uid = SharedPreferencesUtil().uid;
+    final after = await SignupOffers.offeredAfterConnect(uid, () => OnboardingTrialPaywallPlacement.afterConnect(uid));
     OnboardingTrialPaywallPlacement.recordExposure(after ? SignupOffers.afterConnect : SignupOffers.atSignup);
     return after;
   }

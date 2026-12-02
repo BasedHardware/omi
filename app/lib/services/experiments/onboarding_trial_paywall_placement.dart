@@ -21,13 +21,35 @@ abstract final class OnboardingTrialPaywallPlacement {
   @visibleForTesting
   static bool? debugAnswer;
 
-  /// The account's answer, read fresh for the signed-in identity. [readFlag] is injectable for tests.
-  static Future<bool> afterConnect({Future<bool> Function(String key)? readFlag}) async {
+  static const _wait = Duration(seconds: 2);
+  static Future<bool?>? _warm;
+  static String _warmUid = '';
+
+  static Future<bool?> _read(String key) => AnalyticsManager().resolvedBooleanFeatureFlag(key, refresh: true);
+
+  /// Starts the read for [uid] while the reader is on the consent screen, so the first step does
+  /// not wait for the network.
+  static void warm(String uid, {Future<bool?> Function(String key)? readFlag}) {
+    if (uid.isEmpty || debugAnswer != null || debugOverrideActive) return;
+    _warmUid = uid;
+    _warm = (readFlag ?? _read)(enabledFlag).then<bool?>((answer) => answer, onError: (_) => null);
+  }
+
+  /// The answer for [uid], from the read [warm] started for the same account, else read now.
+  /// [readFlag] returns null when no answer for the signed-in identity is available. Injectable
+  /// for tests.
+  static Future<bool> afterConnect(String uid, {Future<bool?> Function(String key)? readFlag}) async {
     if (debugAnswer case final answer?) return answer;
     if (debugOverrideActive) return true;
+    final warmed = _warmUid == uid ? _warm : null;
+    _warm = null;
     try {
-      return await (readFlag ?? AnalyticsManager().refreshBooleanFeatureFlag)(enabledFlag)
-          .timeout(const Duration(seconds: 2));
+      if (warmed != null) {
+        // A warm read that is still running after the wait keeps the sign-up order.
+        final answer = await warmed.timeout(_wait, onTimeout: () => false);
+        if (answer != null) return answer;
+      }
+      return await (readFlag ?? _read)(enabledFlag).timeout(_wait) ?? false;
     } catch (_) {
       return false;
     }
