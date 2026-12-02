@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -5,70 +9,100 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 /// Where first-run onboarding offers the trial paywall and its 30-day downsell: right after
 /// sign-up and consent (shipped), or after the Connect step, whether an Omi was paired or not.
 ///
-/// Lifecycle: experiment; default off. An account the Omi flag [enabledFlag] admits gets the offer
-/// after the Connect step. No rule, an inactive rule, a slow read or an error all keep the sign-up
-/// order, and only a rule's answer counts as an experiment exposure.
-/// `SignupOffers.offeredAfterConnect` keeps the answer for the onboarding run.
+/// Lifecycle: experiment; default off. The Omi flag [enabledFlag] enrolls an account; the phone
+/// splits enrolled accounts in two by a stable hash of the account id ([armFor]). Only a fresh
+/// `true` from an active rule enrolls: no rule, an inactive rule, an account the rule leaves out,
+/// a failed or slow read all leave the account out, in the sign-up order, with no exposure.
+///
+/// The lookup never sits on the path to the first step. [lookUp] runs while the reader is on the
+/// consent screen and hands the arm to `SignupOffers.assign`, which keeps it for the run; the
+/// transition into the steps only reads what is stored (`SignupOffers.offeredAfterConnect`).
 abstract final class OnboardingTrialPaywallPlacement {
   /// Omi flag store key. Registered in `config/feature-flags.yaml`.
   static const enabledFlag = 'onboarding-trial-paywall-after-connect';
 
-  /// Debug builds only: `--dart-define=OMI_ONBOARDING_TRIAL_PAYWALL_AFTER_CONNECT=1`.
+  /// The two arms, as stored for the run and as sent to analytics.
+  static const atSignup = 'signup';
+  static const afterConnect = 'after_connect';
+
+  /// Debug builds only: `--dart-define=OMI_ONBOARDING_TRIAL_PAYWALL_AFTER_CONNECT=1` puts every
+  /// run in the after-Connect arm.
   static const _debugOverride = String.fromEnvironment('OMI_ONBOARDING_TRIAL_PAYWALL_AFTER_CONNECT');
 
   static bool get debugOverrideActive => kDebugMode && _debugOverride == '1';
 
-  /// Tests set this to exercise either order.
-  @visibleForTesting
-  static bool? debugAnswer;
+  static String _lookupUid = '';
+  static ValueListenable<String?>? _watched;
+  static VoidCallback? _watcher;
 
-  static const _wait = Duration(seconds: 2);
-  static Future<bool?>? _warm;
-  static String _warmUid = '';
+  /// True only after a successful reload for the signed-in identity that answers enabled; a failed
+  /// reload is false, never the answer kept from an earlier one.
+  static Future<bool> _readFresh(String key) =>
+      AnalyticsManager().refreshBooleanFeatureFlag(key, requireSuccessfulReload: true);
 
-  /// The rule's answer for the signed-in identity, or null when there is none: no rule for the key
-  /// (the reload answers false for an absent key, the cached read tells it apart), a failed reload,
-  /// analytics off or an identity that has not settled.
-  static Future<bool?> _read(String key) async {
-    final flags = AnalyticsManager();
-    if (await flags.resolvedBooleanFeatureFlag(key, refresh: true) == null) return null;
-    return flags.resolvedBooleanFeatureFlag(key, refresh: false);
-  }
+  /// The arm of an enrolled account: half after the Connect step, half at sign-up (the measured
+  /// control). A pure function of the account id, independent of the rule's own rollout hash.
+  static String armFor(String uid) =>
+      sha256.convert(utf8.encode('$enabledFlag:arm:$uid')).bytes.first.isEven ? afterConnect : atSignup;
 
-  /// Starts the read for [uid] while the reader is on the consent screen, so the first step does
-  /// not wait for the network.
-  static void warm(String uid, {Future<bool?> Function(String key)? readFlag}) {
-    if (uid.isEmpty || debugAnswer != null || debugOverrideActive) return;
-    _warmUid = uid;
-    _warm = (readFlag ?? _read)(enabledFlag).then<bool?>((answer) => answer, onError: (_) => null);
-  }
-
-  /// The rule's answer for [uid]: true after the Connect step, false at sign-up, null when no rule
-  /// assigned the account (the caller keeps the sign-up order). Uses the read [warm] started for
-  /// the same account; a warm read without an answer is read once more, and one still running
-  /// after the wait counts as no answer. [readFlag] is injectable for tests.
-  static Future<bool?> afterConnect(String uid, {Future<bool?> Function(String key)? readFlag}) async {
-    if (debugAnswer case final answer?) return answer;
-    if (debugOverrideActive) return true;
-    final warmed = _warmUid == uid ? _warm : null;
-    _warm = null;
-    try {
-      if (warmed != null) {
-        var late = false;
-        final answer = await warmed.timeout(_wait, onTimeout: () {
-          late = true;
-          return null;
-        });
-        if (answer != null || late) return answer;
-      }
-      return await (readFlag ?? _read)(enabledFlag).timeout(_wait);
-    } catch (_) {
-      return null;
+  /// Asks, off the critical path, whether an active rule enrolls [uid], and hands the arm to
+  /// [assign] when it does. Waits for the analytics identity to settle on [uid] first, and drops
+  /// the answer when the identity or the looked-up account changed while the read was running.
+  /// [identity] and [readFresh] are injectable for tests.
+  static void lookUp(
+    String uid, {
+    required Future<void> Function(String uid, String arm) assign,
+    ValueListenable<String?>? identity,
+    Future<bool> Function(String key)? readFresh,
+  }) {
+    _stopWatching();
+    _lookupUid = uid;
+    if (uid.isEmpty) return;
+    if (debugOverrideActive) {
+      unawaited(assign(uid, afterConnect));
+      return;
     }
+    final settled = identity ?? AnalyticsManager.settledIdentity;
+    var asked = false;
+    void ask() {
+      if (asked || _lookupUid != uid || settled.value != uid) return;
+      asked = true;
+      _stopWatching();
+      unawaited(_enroll(uid, settled, readFresh ?? _readFresh, assign));
+    }
+
+    _watched = settled;
+    _watcher = ask;
+    settled.addListener(ask);
+    ask();
   }
 
-  /// Records which order the run uses (`$feature_flag_called`, once per identity and order) and
-  /// tags the reader's later events, the paywall and upgrade ones included, with
+  static Future<void> _enroll(
+    String uid,
+    ValueListenable<String?> settled,
+    Future<bool> Function(String key) readFresh,
+    Future<void> Function(String uid, String arm) assign,
+  ) async {
+    bool enrolled;
+    try {
+      enrolled = await readFresh(enabledFlag);
+    } catch (_) {
+      return;
+    }
+    // One identity fence: this account was the settled identity before the read and still is.
+    if (!enrolled || _lookupUid != uid || settled.value != uid) return;
+    await assign(uid, armFor(uid));
+  }
+
+  static void _stopWatching() {
+    final watcher = _watcher;
+    if (watcher != null) _watched?.removeListener(watcher);
+    _watched = null;
+    _watcher = null;
+  }
+
+  /// Records the arm of an enrolled run (`$feature_flag_called`, once per identity and arm, with
+  /// the arm as the response) and tags the session's later events with
   /// `$feature/onboarding-trial-paywall-after-connect`.
   static bool recordExposure(String placement, {bool Function(String key, String variant)? record}) =>
       (record ?? AnalyticsManager().recordFeatureFlagExposure)(enabledFlag, placement);

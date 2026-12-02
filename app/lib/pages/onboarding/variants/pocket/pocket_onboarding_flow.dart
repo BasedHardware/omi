@@ -113,11 +113,22 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     return DeviceUtils.isOmiCv1(modelNumber: devices.pairedDevice?.modelNumber, deviceName: device.name);
   }
 
+  bool _afterPairingRunning = false;
+
   Future<void> _leavePairing(bool connected) async {
     PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
     _deviceConnected = connected;
     final afterPairing = widget.afterPairing;
-    if (afterPairing != null) await afterPairing();
+    if (afterPairing != null) {
+      // The step stays on screen while this runs: a second tap must not start it again.
+      if (_afterPairingRunning) return;
+      _afterPairingRunning = true;
+      // Connect is done whatever happens to the offer: a relaunch from here resumes at the offer
+      // the reader has not answered and then the next step, never at Connect again.
+      await SharedPreferencesUtil().saveInt(resumeKey(SharedPreferencesUtil().uid), kFirstMemoryPage);
+      if (!mounted) return;
+      await afterPairing();
+    }
     _show(kFirstMemoryPage);
   }
 

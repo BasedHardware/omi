@@ -17,14 +17,18 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// UI hidden) never get a variant page.
 abstract final class PaywallRouter {
   /// True when a variant paywall was shown and the opener must not open the `PlansSheet`.
-  /// [record] replaces the exposure sink for tests.
+  /// [record] replaces the exposure sink for tests. [restored]: the same paywall is coming back
+  /// after the app was killed on it, so it is not counted as a second impression.
+  /// [onOfferPresented] (trial page): the page rendered an offer the reader can buy.
   static Future<bool> openVariant(
     BuildContext context, {
     required String source,
     bool trackOpen = true,
+    bool restored = false,
     PaywallExperimentConfig? config,
     bool Function(String key, String variant)? record,
     void Function(Object? result)? onResult,
+    VoidCallback? onOfferPresented,
   }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
@@ -41,10 +45,12 @@ abstract final class PaywallRouter {
     // The reader is about to see a paywall: the variant page below, or the sheet the opener shows
     // right after a false return. Either way they count for their arm.
     PaywallExperiment.recordExposure(resolved, record: record);
-    const TypedEvents().emit(PaywallVariantShown(variant: variantWire(resolved.variant), source: sourceWire(source)));
+    if (!restored) {
+      const TypedEvents().emit(PaywallVariantShown(variant: variantWire(resolved.variant), source: sourceWire(source)));
+    }
     if (resolved.isControl || trialBlocked) return false;
 
-    if (trackOpen) {
+    if (trackOpen && !restored) {
       final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
       PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
     }
@@ -54,7 +60,7 @@ abstract final class PaywallRouter {
       PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
         OutlinePaywallPage(source: source),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
-      PaywallVariant.trial => TrialPaywallPage(source: source),
+      PaywallVariant.trial => TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
       PaywallVariant.control => null,
     };
     if (page == null) return false;

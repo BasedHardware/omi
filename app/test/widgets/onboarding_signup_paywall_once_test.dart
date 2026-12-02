@@ -127,19 +127,17 @@ void main() {
   });
 
   group('what a closed sign-up paywall counts as', () {
-    test('a page that could not load the plans is not stored, so the next launch shows it', () {
-      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: true, purchased: false, plans: null), isNull);
-      expect(
-          OnboardingWrapper.signupPaywallAnswerForTesting(shown: true, purchased: false, plans: {'plans': []}), isNull);
+    test('a page that never rendered an offer the reader could buy is not stored, so the next launch shows it', () {
+      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: true, purchased: false, offered: false), isNull);
     });
 
-    test('a page with prices that was closed is stored as left', () {
-      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: true, purchased: false, plans: _plans), isFalse);
+    test('a page that rendered its offer and was closed is stored as left', () {
+      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: true, purchased: false, offered: true), isFalse);
     });
 
     test('a purchase is always stored; no page shown is never stored', () {
-      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: true, purchased: true, plans: null), isTrue);
-      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: false, purchased: false, plans: _plans), isNull);
+      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: true, purchased: true, offered: false), isTrue);
+      expect(OnboardingWrapper.signupPaywallAnswerForTesting(shown: false, purchased: false, offered: true), isNull);
     });
   });
 }
