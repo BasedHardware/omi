@@ -451,6 +451,10 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
         'models/conversation.py',
         'routers/conversations.py',
         'utils/conversations/process_conversation.py',
+        # end_open_conversation's record: counts the words and reads their times to write the ended
+        # conversation's row; the words themselves go nowhere from there
+        # (tests/unit/test_reliability_experiment_end_record.py).
+        'utils/conversations/v3/end_record.py',
         'utils/conversations/v3/end_title.py',
         'utils/conversations/v3/live_tail.py',
         'utils/conversations/v3/manual_cuts.py',

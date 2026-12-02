@@ -368,6 +368,19 @@ def speech_end(row):
     return end
 
 
+def id_free(uid, cid, *, firestore_client=None) -> bool:
+    """Whether no conversation holds the id ``cid``: none stored, deleted ones included, and no tombstone.
+
+    Two reads at most. For a row planned under an id of its own (utils/conversations/v3/end_record.py),
+    which the loaded closure does not name.
+    """
+    client = firestore_client or get_firestore_client()
+    if user_conversations(client, uid).document(cid).get().exists:
+        return False
+    tombstones = client.collection('users').document(uid).collection('deleted_conversations')
+    return not tombstones.document(cid).get().exists
+
+
 def adoptable(uid, ids, *, batched=False, firestore_client=None):
     """Derived rows that already own a planned id but were outside the loaded closure.
 
