@@ -16144,12 +16144,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get voiceSetupReadyEmpty => '대화 중 누군가의 이름을 말하면 Omi가 그 사람의 목소리를 학습합니다';
 
   @override
-  String get selectPeople => '사람 선택';
-
-  @override
-  String get cleanUpEllipsis => '정리…';
-
-  @override
   String get storageOnThisPhone => '이 휴대전화에 있음';
 
   @override

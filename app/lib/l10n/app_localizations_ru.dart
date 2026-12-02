@@ -16441,12 +16441,6 @@ class AppLocalizationsRu extends AppLocalizations {
       'Назовите чьё-нибудь имя во время разговора, и Omi научится распознавать голос этого человека';
 
   @override
-  String get selectPeople => 'Выбрать людей';
-
-  @override
-  String get cleanUpEllipsis => 'Очистка…';
-
-  @override
   String get storageOnThisPhone => 'На этом телефоне';
 
   @override

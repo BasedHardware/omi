@@ -16136,12 +16136,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get voiceSetupReadyEmpty => '会話の中で誰かの名前を言うと、Omiがその人の声を学習します';
 
   @override
-  String get selectPeople => '人を選択';
-
-  @override
-  String get cleanUpEllipsis => '整理…';
-
-  @override
   String get storageOnThisPhone => 'このスマホ上';
 
   @override

@@ -28851,18 +28851,6 @@ abstract class AppLocalizations {
   /// **'Name someone in a conversation and Omi will learn their voice'**
   String get voiceSetupReadyEmpty;
 
-  /// Menu item that starts picking people to delete (Title Case).
-  ///
-  /// In en, this message translates to:
-  /// **'Select People'**
-  String get selectPeople;
-
-  /// Menu item that reviews people Omi is unsure about for deletion (Title Case, one-character ellipsis because it opens a review).
-  ///
-  /// In en, this message translates to:
-  /// **'Clean Up…'**
-  String get cleanUpEllipsis;
-
   /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
   ///
   /// In en, this message translates to:

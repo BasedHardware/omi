@@ -12450,8 +12450,6 @@
     "voiceProfileEndAndTeach": "Завршите разговор и научите Omi",
     "voiceProfileCouldNotEnd": "Није могуће завршити разговор. Покушајте поново.",
     "voiceSetupReadyEmpty": "Изговорите нечије име током разговора и Omi ће научити да препознаје глас те особе",
-    "selectPeople": "Изабери људе",
-    "cleanUpEllipsis": "Почисти…",
     "storageOnThisPhone": "На овом телефону",
     "storageOnYourOmi": "На вашем Omi",
     "storageOnPhoneAndOmi": "На овом телефону {phone} · На вашем Omi {device}",

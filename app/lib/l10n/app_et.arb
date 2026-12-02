@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Lõpeta vestlus ja õpeta",
     "voiceProfileCouldNotEnd": "Vestlust ei õnnestunud lõpetada. Proovi uuesti.",
     "voiceSetupReadyEmpty": "Nimeta vestluses keegi ja Omi õpib tema häält ära tundma",
-    "selectPeople": "Vali inimesed",
-    "cleanUpEllipsis": "Puhasta…",
     "storageOnThisPhone": "Selles telefonis",
     "storageOnYourOmi": "Teie Omis",
     "storageOnPhoneAndOmi": "Selles telefonis {phone} · Teie Omis {device}",

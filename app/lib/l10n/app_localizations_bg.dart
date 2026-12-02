@@ -16443,12 +16443,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Назовете човек в разговор и Omi ще научи гласа';
 
   @override
-  String get selectPeople => 'Избери хора';
-
-  @override
-  String get cleanUpEllipsis => 'Почистване…';
-
-  @override
   String get storageOnThisPhone => 'На този телефон';
 
   @override

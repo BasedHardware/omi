@@ -12450,8 +12450,6 @@
     "voiceProfileEndAndTeach": "உரையாடலை முடித்து Omi-க்குப் பயிற்சி அளி",
     "voiceProfileCouldNotEnd": "உரையாடலை முடிக்க முடியவில்லை. மீண்டும் முயலவும்.",
     "voiceSetupReadyEmpty": "உரையாடலில் ஒருவரின் பெயரைக் குறிப்பிடுங்கள்; Omi அந்தக் குரலை அடையாளம் காணக் கற்றுக்கொள்ளும்",
-    "selectPeople": "நபர்களைத் தேர்ந்தெடு",
-    "cleanUpEllipsis": "சுத்தம் செய்…",
     "storageOnThisPhone": "இந்த ஃபோனில்",
     "storageOnYourOmi": "உங்கள் Omi இல்",
     "storageOnPhoneAndOmi": "இந்த ஃபோனில் {phone} · உங்கள் Omi இல் {device}",

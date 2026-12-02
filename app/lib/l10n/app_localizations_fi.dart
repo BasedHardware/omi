@@ -16392,12 +16392,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Mainitse jonkun nimi keskustelussa, niin Omi oppii tunnistamaan hänen äänensä';
 
   @override
-  String get selectPeople => 'Valitse ihmisiä';
-
-  @override
-  String get cleanUpEllipsis => 'Siivoa…';
-
-  @override
   String get storageOnThisPhone => 'Tässä puhelimessa';
 
   @override

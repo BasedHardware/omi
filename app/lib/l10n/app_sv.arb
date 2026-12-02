@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Avsluta samtalet och lär Omi",
     "voiceProfileCouldNotEnd": "Det gick inte att avsluta samtalet. Försök igen.",
     "voiceSetupReadyEmpty": "Nämn någon i ett samtal så lär sig Omi känna igen rösten",
-    "selectPeople": "Välj personer",
-    "cleanUpEllipsis": "Rensa upp…",
     "storageOnThisPhone": "På den här telefonen",
     "storageOnYourOmi": "På din Omi",
     "storageOnPhoneAndOmi": "På den här telefonen {phone} · På din Omi {device}",

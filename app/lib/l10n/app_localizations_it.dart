@@ -16472,12 +16472,6 @@ class AppLocalizationsIt extends AppLocalizations {
       'Pronuncia il nome di qualcuno durante una conversazione e Omi imparerà a riconoscerne la voce';
 
   @override
-  String get selectPeople => 'Seleziona persone';
-
-  @override
-  String get cleanUpEllipsis => 'Riordina…';
-
-  @override
   String get storageOnThisPhone => 'Su questo telefono';
 
   @override

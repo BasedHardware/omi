@@ -16447,12 +16447,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját';
 
   @override
-  String get selectPeople => 'Személyek kiválasztása';
-
-  @override
-  String get cleanUpEllipsis => 'Takarítás…';
-
-  @override
   String get storageOnThisPhone => 'Ezen a telefonon';
 
   @override

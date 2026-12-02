@@ -5040,8 +5040,6 @@
     "voiceProfileEndAndTeach": "Beszélgetés befejezése és tanítás",
     "voiceProfileCouldNotEnd": "Nem sikerült befejezni a beszélgetést. Próbáld újra.",
     "voiceSetupReadyEmpty": "Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját",
-    "selectPeople": "Személyek kiválasztása",
-    "cleanUpEllipsis": "Takarítás…",
     "storageOnThisPhone": "Ezen a telefonon",
     "storageOnYourOmi": "Az Omi eszközödön",
     "storageOnPhoneAndOmi": "Ezen a telefonon {phone} · Az Omi eszközödön {device}",

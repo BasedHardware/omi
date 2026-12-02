@@ -16423,12 +16423,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Navedite ime osobe u razgovoru i Omi će naučiti prepoznavati glas';
 
   @override
-  String get selectPeople => 'Odaberi osobe';
-
-  @override
-  String get cleanUpEllipsis => 'Očisti…';
-
-  @override
   String get storageOnThisPhone => 'Na ovom telefonu';
 
   @override

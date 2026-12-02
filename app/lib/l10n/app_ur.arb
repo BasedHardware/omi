@@ -12450,8 +12450,6 @@
     "voiceProfileEndAndTeach": "گفتگو ختم کریں اور سکھائیں",
     "voiceProfileCouldNotEnd": "گفتگو ختم نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
     "voiceSetupReadyEmpty": "گفتگو میں کسی کا نام لیں، Omi اس شخص کی آواز سیکھے گا",
-    "selectPeople": "لوگوں کو منتخب کریں",
-    "cleanUpEllipsis": "صفائی…",
     "storageOnThisPhone": "اس فون پر",
     "storageOnYourOmi": "آپ کے Omi پر",
     "storageOnPhoneAndOmi": "اس فون پر {phone} · آپ کے Omi پر {device}",

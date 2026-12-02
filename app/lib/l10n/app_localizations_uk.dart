@@ -16420,12 +16420,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Назвіть когось у розмові, і Omi вивчить голос цієї людини';
 
   @override
-  String get selectPeople => 'Вибрати людей';
-
-  @override
-  String get cleanUpEllipsis => 'Очистити…';
-
-  @override
   String get storageOnThisPhone => 'На цьому телефоні';
 
   @override

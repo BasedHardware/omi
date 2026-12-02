@@ -16414,12 +16414,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'V pogovoru izgovorite ime nekoga in Omi se bo naučil prepoznati glas te osebe';
 
   @override
-  String get selectPeople => 'Izberi ljudi';
-
-  @override
-  String get cleanUpEllipsis => 'Počisti…';
-
-  @override
   String get storageOnThisPhone => 'Na tem telefonu';
 
   @override

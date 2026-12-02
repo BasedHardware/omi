@@ -16395,12 +16395,6 @@ class AppLocalizationsSr extends AppLocalizations {
       'Изговорите нечије име током разговора и Omi ће научити да препознаје глас те особе';
 
   @override
-  String get selectPeople => 'Изабери људе';
-
-  @override
-  String get cleanUpEllipsis => 'Почисти…';
-
-  @override
   String get storageOnThisPhone => 'На овом телефону';
 
   @override

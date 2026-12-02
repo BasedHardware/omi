@@ -16384,12 +16384,6 @@ class AppLocalizationsSk extends AppLocalizations {
       'Vyslovte meno niekoho počas rozhovoru a Omi sa naučí rozpoznávať hlas tejto osoby';
 
   @override
-  String get selectPeople => 'Vybrať osoby';
-
-  @override
-  String get cleanUpEllipsis => 'Vyčistiť…';
-
-  @override
   String get storageOnThisPhone => 'V tomto telefóne';
 
   @override

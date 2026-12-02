@@ -16383,12 +16383,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Během konverzace vyslovte něčí jméno a Omi se naučí daný hlas';
 
   @override
-  String get selectPeople => 'Vybrat osoby';
-
-  @override
-  String get cleanUpEllipsis => 'Vyčistit…';
-
-  @override
   String get storageOnThisPhone => 'V tomto telefonu';
 
   @override

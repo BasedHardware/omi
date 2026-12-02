@@ -16438,12 +16438,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Di el nombre de alguien en una conversación y Omi aprenderá a reconocer su voz';
 
   @override
-  String get selectPeople => 'Seleccionar personas';
-
-  @override
-  String get cleanUpEllipsis => 'Limpiar…';
-
-  @override
   String get storageOnThisPhone => 'En este teléfono';
 
   @override

@@ -16424,12 +16424,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Назавіце кагосьці ў размове, і Omi вывучыць голас';
 
   @override
-  String get selectPeople => 'Выбраць людзей';
-
-  @override
-  String get cleanUpEllipsis => 'Ачысціць…';
-
-  @override
   String get storageOnThisPhone => 'На гэтым тэлефоне';
 
   @override

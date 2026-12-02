@@ -16377,12 +16377,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'কথোপকথনে কারও নাম বলুন, Omi কণ্ঠ চিনে নেবে';
 
   @override
-  String get selectPeople => 'মানুষ বেছে নিন';
-
-  @override
-  String get cleanUpEllipsis => 'পরিষ্কার করুন…';
-
-  @override
   String get storageOnThisPhone => 'এই ফোনে';
 
   @override

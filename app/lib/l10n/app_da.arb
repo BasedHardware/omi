@@ -4986,8 +4986,6 @@
     "voiceProfileEndAndTeach": "Afslut samtale og lær",
     "voiceProfileCouldNotEnd": "Samtalen kunne ikke afsluttes. Prøv igen.",
     "voiceSetupReadyEmpty": "Nævn en person i en samtale, så lærer Omi stemmen",
-    "selectPeople": "Vælg personer",
-    "cleanUpEllipsis": "Ryd op…",
     "storageOnThisPhone": "På denne telefon",
     "storageOnYourOmi": "På din Omi",
     "storageOnPhoneAndOmi": "På denne telefon {phone} · På din Omi {device}",

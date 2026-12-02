@@ -16391,12 +16391,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'संभाषणात कोणाचे तरी नाव घ्या आणि Omi त्यांचा आवाज शिकेल';
 
   @override
-  String get selectPeople => 'लोक निवडा';
-
-  @override
-  String get cleanUpEllipsis => 'स्वच्छ करा…';
-
-  @override
   String get storageOnThisPhone => 'या फोनवर';
 
   @override

@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Beigt sarunu un mācīt",
     "voiceProfileCouldNotEnd": "Neizdevās beigt sarunu. Mēģiniet vēlreiz.",
     "voiceSetupReadyEmpty": "Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi",
-    "selectPeople": "Atlasīt cilvēkus",
-    "cleanUpEllipsis": "Sakopt…",
     "storageOnThisPhone": "Šajā tālrunī",
     "storageOnYourOmi": "Jūsu Omi ierīcē",
     "storageOnPhoneAndOmi": "Šajā tālrunī {phone} · Jūsu Omi ierīcē {device}",

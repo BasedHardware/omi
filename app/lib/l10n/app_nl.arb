@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Gesprek beëindigen en leren",
     "voiceProfileCouldNotEnd": "Het gesprek kon niet worden beëindigd. Probeer het opnieuw.",
     "voiceSetupReadyEmpty": "Noem iemand in een gesprek, dan leert Omi de stem van die persoon herkennen",
-    "selectPeople": "Mensen selecteren",
-    "cleanUpEllipsis": "Opruimen…",
     "storageOnThisPhone": "Op deze telefoon",
     "storageOnYourOmi": "Op je Omi",
     "storageOnPhoneAndOmi": "Op deze telefoon {phone} · Op je Omi {device}",

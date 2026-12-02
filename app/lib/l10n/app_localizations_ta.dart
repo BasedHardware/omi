@@ -16511,12 +16511,6 @@ class AppLocalizationsTa extends AppLocalizations {
       'உரையாடலில் ஒருவரின் பெயரைக் குறிப்பிடுங்கள்; Omi அந்தக் குரலை அடையாளம் காணக் கற்றுக்கொள்ளும்';
 
   @override
-  String get selectPeople => 'நபர்களைத் தேர்ந்தெடு';
-
-  @override
-  String get cleanUpEllipsis => 'சுத்தம் செய்…';
-
-  @override
   String get storageOnThisPhone => 'இந்த ஃபோனில்';
 
   @override

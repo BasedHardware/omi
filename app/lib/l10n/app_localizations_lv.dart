@@ -16421,12 +16421,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi';
 
   @override
-  String get selectPeople => 'Atlasīt cilvēkus';
-
-  @override
-  String get cleanUpEllipsis => 'Sakopt…';
-
-  @override
   String get storageOnThisPhone => 'Šajā tālrunī';
 
   @override

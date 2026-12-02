@@ -16380,12 +16380,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'در یک گفتگو نام کسی را بگویید تا Omi یاد بگیرد صدای او را تشخیص دهد';
 
   @override
-  String get selectPeople => 'انتخاب افراد';
-
-  @override
-  String get cleanUpEllipsis => 'پاک‌سازی…';
-
-  @override
   String get storageOnThisPhone => 'روی این گوشی';
 
   @override

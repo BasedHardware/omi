@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "结束对话并教学",
     "voiceProfileCouldNotEnd": "无法结束对话。请重试。",
     "voiceSetupReadyEmpty": "在对话中说出某个人的名字，Omi 就会学习对方的声音",
-    "selectPeople": "选择人物",
-    "cleanUpEllipsis": "清理…",
     "storageOnThisPhone": "在此手机上",
     "storageOnYourOmi": "在你的 Omi 上",
     "storageOnPhoneAndOmi": "在此手机上 {phone} · 在你的 Omi 上 {device}",

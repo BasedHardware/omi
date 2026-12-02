@@ -4979,8 +4979,6 @@
     "voiceProfileEndAndTeach": "Завершить разговор и обучить Omi",
     "voiceProfileCouldNotEnd": "Не удалось завершить разговор. Попробуйте ещё раз.",
     "voiceSetupReadyEmpty": "Назовите чьё-нибудь имя во время разговора, и Omi научится распознавать голос этого человека",
-    "selectPeople": "Выбрать людей",
-    "cleanUpEllipsis": "Очистка…",
     "storageOnThisPhone": "На этом телефоне",
     "storageOnYourOmi": "На вашем Omi",
     "storageOnPhoneAndOmi": "На этом телефоне {phone} · На вашем Omi {device}",

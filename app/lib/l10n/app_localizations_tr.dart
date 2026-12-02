@@ -16397,12 +16397,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Bir konuşmada birinin adını söyleyin, Omi sesini öğrenir';
 
   @override
-  String get selectPeople => 'Kişileri seç';
-
-  @override
-  String get cleanUpEllipsis => 'Temizle…';
-
-  @override
   String get storageOnThisPhone => 'Bu telefonda';
 
   @override

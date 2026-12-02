@@ -16375,12 +16375,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Nævn en person i en samtale, så lærer Omi stemmen';
 
   @override
-  String get selectPeople => 'Vælg personer';
-
-  @override
-  String get cleanUpEllipsis => 'Ryd op…';
-
-  @override
   String get storageOnThisPhone => 'På denne telefon';
 
   @override

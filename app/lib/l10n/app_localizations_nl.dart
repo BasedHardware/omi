@@ -16429,12 +16429,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Noem iemand in een gesprek, dan leert Omi de stem van die persoon herkennen';
 
   @override
-  String get selectPeople => 'Mensen selecteren';
-
-  @override
-  String get cleanUpEllipsis => 'Opruimen…';
-
-  @override
   String get storageOnThisPhone => 'Op deze telefoon';
 
   @override

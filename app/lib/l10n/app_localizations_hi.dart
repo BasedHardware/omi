@@ -16366,12 +16366,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'बातचीत में किसी व्यक्ति का नाम बताएं और Omi उस आवाज़ को पहचानना सीख जाएगा';
 
   @override
-  String get selectPeople => 'लोगों को चुनें';
-
-  @override
-  String get cleanUpEllipsis => 'साफ़ करें…';
-
-  @override
   String get storageOnThisPhone => 'इस फ़ोन पर';
 
   @override

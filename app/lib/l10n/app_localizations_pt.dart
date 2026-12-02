@@ -16422,12 +16422,6 @@ class AppLocalizationsPt extends AppLocalizations {
       'Diga o nome de alguém em uma conversa e o Omi aprenderá a reconhecer a voz dessa pessoa';
 
   @override
-  String get selectPeople => 'Selecionar pessoas';
-
-  @override
-  String get cleanUpEllipsis => 'Limpar…';
-
-  @override
   String get storageOnThisPhone => 'Neste celular';
 
   @override

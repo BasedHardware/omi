@@ -16389,12 +16389,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Hãy nêu tên ai đó trong cuộc trò chuyện để Omi học giọng nói của họ';
 
   @override
-  String get selectPeople => 'Chọn người';
-
-  @override
-  String get cleanUpEllipsis => 'Dọn dẹp…';
-
-  @override
   String get storageOnThisPhone => 'Trên điện thoại này';
 
   @override

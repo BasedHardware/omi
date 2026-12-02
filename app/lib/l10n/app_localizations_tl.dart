@@ -16523,12 +16523,6 @@ class AppLocalizationsTl extends AppLocalizations {
       'Banggitin ang pangalan ng isang tao sa pag-uusap at matututunan ni Omi ang boses nila';
 
   @override
-  String get selectPeople => 'Pumili ng mga tao';
-
-  @override
-  String get cleanUpEllipsis => 'Linisin…';
-
-  @override
   String get storageOnThisPhone => 'Sa teleponong ito';
 
   @override

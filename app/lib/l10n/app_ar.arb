@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "إنهاء المحادثة والتعليم",
     "voiceProfileCouldNotEnd": "تعذّر إنهاء المحادثة. حاول مرة أخرى.",
     "voiceSetupReadyEmpty": "اذكر اسم شخص في محادثة ليتعلم Omi الصوت",
-    "selectPeople": "تحديد الأشخاص",
-    "cleanUpEllipsis": "تنظيف…",
     "storageOnThisPhone": "على هذا الهاتف",
     "storageOnYourOmi": "على جهاز Omi الخاص بك",
     "storageOnPhoneAndOmi": "على هذا الهاتف {phone} · على جهاز Omi الخاص بك {device}",

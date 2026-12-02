@@ -16449,12 +16449,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'సంభాషణలో ఎవరి పేరైనా చెప్పండి, Omi వారి స్వరాన్ని నేర్చుకుంటుంది';
 
   @override
-  String get selectPeople => 'వ్యక్తులను ఎంచుకోండి';
-
-  @override
-  String get cleanUpEllipsis => 'శుభ్రం చేయి…';
-
-  @override
   String get storageOnThisPhone => 'ఈ ఫోన్‌లో';
 
   @override

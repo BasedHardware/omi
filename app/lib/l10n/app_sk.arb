@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Ukončiť konverzáciu a naučiť Omi",
     "voiceProfileCouldNotEnd": "Konverzáciu sa nepodarilo ukončiť. Skúste to znova.",
     "voiceSetupReadyEmpty": "Vyslovte meno niekoho počas rozhovoru a Omi sa naučí rozpoznávať hlas tejto osoby",
-    "selectPeople": "Vybrať osoby",
-    "cleanUpEllipsis": "Vyčistiť…",
     "storageOnThisPhone": "V tomto telefóne",
     "storageOnYourOmi": "Na vašom Omi",
     "storageOnPhoneAndOmi": "V tomto telefóne {phone} · Na vašom Omi {device}",

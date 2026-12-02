@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Încheie conversația și învață-o pe Omi",
     "voiceProfileCouldNotEnd": "Conversația nu a putut fi încheiată. Încearcă din nou.",
     "voiceSetupReadyEmpty": "Spune numele cuiva în timpul unei conversații, iar Omi va învăța să-i recunoască vocea",
-    "selectPeople": "Selectează persoane",
-    "cleanUpEllipsis": "Curățare…",
     "storageOnThisPhone": "Pe acest telefon",
     "storageOnYourOmi": "Pe Omi-ul tău",
     "storageOnPhoneAndOmi": "Pe acest telefon {phone} · Pe Omi-ul tău {device}",

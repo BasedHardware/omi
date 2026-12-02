@@ -16390,12 +16390,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Nevn noen i en samtale, så lærer Omi stemmen deres';
 
   @override
-  String get selectPeople => 'Velg personer';
-
-  @override
-  String get cleanUpEllipsis => 'Rydd opp…';
-
-  @override
   String get storageOnThisPhone => 'På denne telefonen';
 
   @override

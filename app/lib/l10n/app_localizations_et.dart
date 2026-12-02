@@ -16379,12 +16379,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Nimeta vestluses keegi ja Omi õpib tema häält ära tundma';
 
   @override
-  String get selectPeople => 'Vali inimesed';
-
-  @override
-  String get cleanUpEllipsis => 'Puhasta…';
-
-  @override
   String get storageOnThisPhone => 'Selles telefonis';
 
   @override

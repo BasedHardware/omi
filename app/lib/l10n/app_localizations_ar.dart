@@ -16282,12 +16282,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'اذكر اسم شخص في محادثة ليتعلم Omi الصوت';
 
   @override
-  String get selectPeople => 'تحديد الأشخاص';
-
-  @override
-  String get cleanUpEllipsis => 'تنظيف…';
-
-  @override
   String get storageOnThisPhone => 'على هذا الهاتف';
 
   @override

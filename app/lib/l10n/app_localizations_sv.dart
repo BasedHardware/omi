@@ -16394,12 +16394,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Nämn någon i ett samtal så lär sig Omi känna igen rösten';
 
   @override
-  String get selectPeople => 'Välj personer';
-
-  @override
-  String get cleanUpEllipsis => 'Rensa upp…';
-
-  @override
   String get storageOnThisPhone => 'På den här telefonen';
 
   @override

@@ -16404,12 +16404,6 @@ class AppLocalizationsId extends AppLocalizations {
       'Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya';
 
   @override
-  String get selectPeople => 'Pilih orang';
-
-  @override
-  String get cleanUpEllipsis => 'Bersihkan…';
-
-  @override
   String get storageOnThisPhone => 'Di ponsel ini';
 
   @override

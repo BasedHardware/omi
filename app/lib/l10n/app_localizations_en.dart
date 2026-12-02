@@ -16364,12 +16364,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Name someone in a conversation and Omi will learn their voice';
 
   @override
-  String get selectPeople => 'Select People';
-
-  @override
-  String get cleanUpEllipsis => 'Clean Up…';
-
-  @override
   String get storageOnThisPhone => 'On this phone';
 
   @override

@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "बातचीत समाप्त करें और सिखाएं",
     "voiceProfileCouldNotEnd": "बातचीत समाप्त नहीं हो सकी। फिर से कोशिश करें।",
     "voiceSetupReadyEmpty": "बातचीत में किसी व्यक्ति का नाम बताएं और Omi उस आवाज़ को पहचानना सीख जाएगा",
-    "selectPeople": "लोगों को चुनें",
-    "cleanUpEllipsis": "साफ़ करें…",
     "storageOnThisPhone": "इस फ़ोन पर",
     "storageOnYourOmi": "आपके Omi पर",
     "storageOnPhoneAndOmi": "इस फ़ोन पर {phone} · आपके Omi पर {device}",

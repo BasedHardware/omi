@@ -16306,12 +16306,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'พูดชื่อใครสักคนในบทสนทนา แล้ว Omi จะเรียนรู้เสียงของคนนั้น';
 
   @override
-  String get selectPeople => 'เลือกบุคคล';
-
-  @override
-  String get cleanUpEllipsis => 'ล้างรายการ…';
-
-  @override
   String get storageOnThisPhone => 'ในโทรศัพท์เครื่องนี้';
 
   @override

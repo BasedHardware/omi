@@ -12450,8 +12450,6 @@
     "voiceProfileEndAndTeach": "సంభాషణను ముగించి Omiకి నేర్పండి",
     "voiceProfileCouldNotEnd": "సంభాషణను ముగించలేకపోయింది. మళ్లీ ప్రయత్నించండి.",
     "voiceSetupReadyEmpty": "సంభాషణలో ఎవరి పేరైనా చెప్పండి, Omi వారి స్వరాన్ని నేర్చుకుంటుంది",
-    "selectPeople": "వ్యక్తులను ఎంచుకోండి",
-    "cleanUpEllipsis": "శుభ్రం చేయి…",
     "storageOnThisPhone": "ఈ ఫోన్‌లో",
     "storageOnYourOmi": "మీ Omiలో",
     "storageOnPhoneAndOmi": "ఈ ఫోన్‌లో {phone} · మీ Omiలో {device}",

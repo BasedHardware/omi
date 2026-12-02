@@ -12450,8 +12450,6 @@
     "voiceProfileEndAndTeach": "কথোপকথন শেষ করে শেখান",
     "voiceProfileCouldNotEnd": "কথোপকথন শেষ করা যায়নি। আবার চেষ্টা করুন।",
     "voiceSetupReadyEmpty": "কথোপকথনে কারও নাম বলুন, Omi কণ্ঠ চিনে নেবে",
-    "selectPeople": "মানুষ বেছে নিন",
-    "cleanUpEllipsis": "পরিষ্কার করুন…",
     "storageOnThisPhone": "এই ফোনে",
     "storageOnYourOmi": "আপনার Omi-তে",
     "storageOnPhoneAndOmi": "এই ফোনে {phone} · আপনার Omi-তে {device}",

@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Acaba la conversa i ensenya",
     "voiceProfileCouldNotEnd": "No s’ha pogut acabar la conversa. Torna-ho a provar.",
     "voiceSetupReadyEmpty": "Digues el nom d'algú en una conversa i Omi n'aprendrà la veu",
-    "selectPeople": "Selecciona persones",
-    "cleanUpEllipsis": "Neteja…",
     "storageOnThisPhone": "En aquest telèfon",
     "storageOnYourOmi": "Al vostre Omi",
     "storageOnPhoneAndOmi": "En aquest telèfon {phone} · Al vostre Omi {device}",

@@ -4979,8 +4979,6 @@
     "voiceProfileEndAndTeach": "Konuşmayı Bitir ve Öğret",
     "voiceProfileCouldNotEnd": "Konuşma bitirilemedi. Tekrar deneyin.",
     "voiceSetupReadyEmpty": "Bir konuşmada birinin adını söyleyin, Omi sesini öğrenir",
-    "selectPeople": "Kişileri seç",
-    "cleanUpEllipsis": "Temizle…",
     "storageOnThisPhone": "Bu telefonda",
     "storageOnYourOmi": "Omi'nizde",
     "storageOnPhoneAndOmi": "Bu telefonda {phone} · Omi'nizde {device}",

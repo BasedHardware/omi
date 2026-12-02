@@ -12450,8 +12450,6 @@
     "voiceProfileEndAndTeach": "Завяршыць размову і навучыць",
     "voiceProfileCouldNotEnd": "Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.",
     "voiceSetupReadyEmpty": "Назавіце кагосьці ў размове, і Omi вывучыць голас",
-    "selectPeople": "Выбраць людзей",
-    "cleanUpEllipsis": "Ачысціць…",
     "storageOnThisPhone": "На гэтым тэлефоне",
     "storageOnYourOmi": "На вашым Omi",
     "storageOnPhoneAndOmi": "На гэтым тэлефоне {phone} · На вашым Omi {device}",

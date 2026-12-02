@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Termina la conversazione e insegna",
     "voiceProfileCouldNotEnd": "Impossibile terminare la conversazione. Riprova.",
     "voiceSetupReadyEmpty": "Pronuncia il nome di qualcuno durante una conversazione e Omi imparerà a riconoscerne la voce",
-    "selectPeople": "Seleziona persone",
-    "cleanUpEllipsis": "Riordina…",
     "storageOnThisPhone": "Su questo telefono",
     "storageOnYourOmi": "Sul tuo Omi",
     "storageOnPhoneAndOmi": "Su questo telefono {phone} · Sul tuo Omi {device}",

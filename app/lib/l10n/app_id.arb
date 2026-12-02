@@ -4979,8 +4979,6 @@
     "voiceProfileEndAndTeach": "Akhiri Percakapan dan Ajari",
     "voiceProfileCouldNotEnd": "Percakapan tidak dapat diakhiri. Coba lagi.",
     "voiceSetupReadyEmpty": "Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya",
-    "selectPeople": "Pilih orang",
-    "cleanUpEllipsis": "Bersihkan…",
     "storageOnThisPhone": "Di ponsel ini",
     "storageOnYourOmi": "Di Omi Anda",
     "storageOnPhoneAndOmi": "Di ponsel ini {phone} · Di Omi Anda {device}",

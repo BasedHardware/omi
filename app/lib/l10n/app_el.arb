@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Τερματισμός συνομιλίας και εκπαίδευση",
     "voiceProfileCouldNotEnd": "Δεν ήταν δυνατός ο τερματισμός της συνομιλίας. Δοκιμάστε ξανά.",
     "voiceSetupReadyEmpty": "Αναφέρετε το όνομα ενός ατόμου σε μια συνομιλία και το Omi θα μάθει τη φωνή",
-    "selectPeople": "Επιλογή ατόμων",
-    "cleanUpEllipsis": "Εκκαθάριση…",
     "storageOnThisPhone": "Σε αυτό το τηλέφωνο",
     "storageOnYourOmi": "Στο Omi σας",
     "storageOnPhoneAndOmi": "Σε αυτό το τηλέφωνο {phone} · Στο Omi σας {device}",

@@ -12450,8 +12450,6 @@
     "voiceProfileEndAndTeach": "סיום השיחה ולימוד",
     "voiceProfileCouldNotEnd": "לא ניתן לסיים את השיחה. נסו שוב.",
     "voiceSetupReadyEmpty": "ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול",
-    "selectPeople": "בחירת אנשים",
-    "cleanUpEllipsis": "ניקוי…",
     "storageOnThisPhone": "בטלפון הזה",
     "storageOnYourOmi": "ב-Omi שלך",
     "storageOnPhoneAndOmi": "בטלפון הזה {phone} · ב-Omi שלך {device}",

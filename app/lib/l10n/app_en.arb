@@ -20243,14 +20243,6 @@
     "@voiceSetupReadyEmpty": {
         "description": "People page, top card once voice setup is done but the user has no people yet. Gender-neutral 'their'."
     },
-    "selectPeople": "Select People",
-    "@selectPeople": {
-        "description": "Menu item that starts picking people to delete (Title Case)."
-    },
-    "cleanUpEllipsis": "Clean Up…",
-    "@cleanUpEllipsis": {
-        "description": "Menu item that reviews people Omi is unsure about for deletion (Title Case, one-character ellipsis because it opens a review)."
-    },
     "storageOnThisPhone": "On this phone",
     "@storageOnThisPhone": {
         "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."

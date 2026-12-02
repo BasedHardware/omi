@@ -16458,12 +16458,6 @@ class AppLocalizationsRo extends AppLocalizations {
       'Spune numele cuiva în timpul unei conversații, iar Omi va învăța să-i recunoască vocea';
 
   @override
-  String get selectPeople => 'Selectează persoane';
-
-  @override
-  String get cleanUpEllipsis => 'Curățare…';
-
-  @override
   String get storageOnThisPhone => 'Pe acest telefon';
 
   @override

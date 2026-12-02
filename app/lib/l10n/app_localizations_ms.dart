@@ -16426,12 +16426,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Namakan seseorang dalam perbualan dan Omi akan mempelajari suaranya';
 
   @override
-  String get selectPeople => 'Pilih orang';
-
-  @override
-  String get cleanUpEllipsis => 'Bersihkan…';
-
-  @override
   String get storageOnThisPhone => 'Pada telefon ini';
 
   @override

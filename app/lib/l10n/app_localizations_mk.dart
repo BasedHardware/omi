@@ -16454,12 +16454,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Наведете нечие име во разговор и Omi ќе го научи гласот на таа личност';
 
   @override
-  String get selectPeople => 'Избери луѓе';
-
-  @override
-  String get cleanUpEllipsis => 'Исчисти…';
-
-  @override
   String get storageOnThisPhone => 'На овој телефон';
 
   @override

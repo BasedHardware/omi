@@ -16111,12 +16111,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceSetupReadyEmpty => '在对话中说出某个人的名字，Omi 就会学习对方的声音';
 
   @override
-  String get selectPeople => '选择人物';
-
-  @override
-  String get cleanUpEllipsis => '清理…';
-
-  @override
   String get storageOnThisPhone => '在此手机上';
 
   @override

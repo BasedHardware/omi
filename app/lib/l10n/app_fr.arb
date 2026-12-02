@@ -4979,8 +4979,6 @@
     "voiceProfileEndAndTeach": "Terminer la conversation et apprendre",
     "voiceProfileCouldNotEnd": "Impossible de terminer la conversation. Réessayez.",
     "voiceSetupReadyEmpty": "Nommez une personne dans une conversation et Omi apprendra à reconnaître sa voix",
-    "selectPeople": "Sélectionner des personnes",
-    "cleanUpEllipsis": "Nettoyer…",
     "storageOnThisPhone": "Sur ce téléphone",
     "storageOnYourOmi": "Sur votre Omi",
     "storageOnPhoneAndOmi": "Sur ce téléphone {phone} · Sur votre Omi {device}",

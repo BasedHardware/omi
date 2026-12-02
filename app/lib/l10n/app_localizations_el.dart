@@ -16502,12 +16502,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Αναφέρετε το όνομα ενός ατόμου σε μια συνομιλία και το Omi θα μάθει τη φωνή';
 
   @override
-  String get selectPeople => 'Επιλογή ατόμων';
-
-  @override
-  String get cleanUpEllipsis => 'Εκκαθάριση…';
-
-  @override
   String get storageOnThisPhone => 'Σε αυτό το τηλέφωνο';
 
   @override

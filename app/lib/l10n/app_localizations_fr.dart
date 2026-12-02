@@ -16528,12 +16528,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Nommez une personne dans une conversation et Omi apprendra à reconnaître sa voix';
 
   @override
-  String get selectPeople => 'Sélectionner des personnes';
-
-  @override
-  String get cleanUpEllipsis => 'Nettoyer…';
-
-  @override
   String get storageOnThisPhone => 'Sur ce téléphone';
 
   @override

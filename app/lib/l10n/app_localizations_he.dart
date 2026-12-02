@@ -16262,12 +16262,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול';
 
   @override
-  String get selectPeople => 'בחירת אנשים';
-
-  @override
-  String get cleanUpEllipsis => 'ניקוי…';
-
-  @override
   String get storageOnThisPhone => 'בטלפון הזה';
 
   @override

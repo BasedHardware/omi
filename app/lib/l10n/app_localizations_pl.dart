@@ -16436,12 +16436,6 @@ class AppLocalizationsPl extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Wypowiedz w rozmowie imię jakiejś osoby, a Omi nauczy się rozpoznawać jej głos';
 
   @override
-  String get selectPeople => 'Wybierz osoby';
-
-  @override
-  String get cleanUpEllipsis => 'Uporządkuj…';
-
-  @override
   String get storageOnThisPhone => 'Na tym telefonie';
 
   @override

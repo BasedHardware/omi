@@ -4944,8 +4944,6 @@
     "voiceProfileEndAndTeach": "Lopeta keskustelu ja opeta",
     "voiceProfileCouldNotEnd": "Keskustelua ei voitu lopettaa. Yritä uudelleen.",
     "voiceSetupReadyEmpty": "Mainitse jonkun nimi keskustelussa, niin Omi oppii tunnistamaan hänen äänensä",
-    "selectPeople": "Valitse ihmisiä",
-    "cleanUpEllipsis": "Siivoa…",
     "storageOnThisPhone": "Tässä puhelimessa",
     "storageOnYourOmi": "Omi-laitteessasi",
     "storageOnPhoneAndOmi": "Tässä puhelimessa {phone} · Omi-laitteessasi {device}",

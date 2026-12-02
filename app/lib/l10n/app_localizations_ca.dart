@@ -16470,12 +16470,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get voiceSetupReadyEmpty => 'Digues el nom d\'algú en una conversa i Omi n\'aprendrà la veu';
 
   @override
-  String get selectPeople => 'Selecciona persones';
-
-  @override
-  String get cleanUpEllipsis => 'Neteja…';
-
-  @override
   String get storageOnThisPhone => 'En aquest telèfon';
 
   @override
