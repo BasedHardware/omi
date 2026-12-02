@@ -141,14 +141,14 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 binding = job.get('projection_binding') or {}
                 intake = tx.get('intakes', binding.get('job_id', 'missing'))
                 # Clock check plus a switch read, off the event loop; the seal records it
-                # so projection bills the same month.
-                return job, binding, intake, legacy_period(job)
+                # so projection bills the same month. A recorded month bills the reservation.
+                return job, binding, intake, legacy_period(job), stamped_period(job)
 
             snapshot = await stage('read', store.run, read)
             if snapshot is None:
                 retries[segment] = 30
                 continue
-            job, binding, intake, legacy = snapshot
+            job, binding, intake, legacy, stamped = snapshot
             # Latest admission decision, not a sticky last denial: the same
             # transaction that seals (or defers) the unit records {reason,
             # outcome, at} so an outside reader can tell an exhausted-owner
@@ -244,7 +244,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                         job['owner_id'],
                         segment,
                         job.get('duration_seconds', 0),
-                        legacy or stamped_period(job) or intake.get('usage_period'),
+                        legacy or stamped or intake.get('usage_period'),
                     )
                 )
             else:
