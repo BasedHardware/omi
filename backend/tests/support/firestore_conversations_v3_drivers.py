@@ -376,7 +376,11 @@ def entries():
         ),
         DriverEntry('database.conversations_v3_backfill_runs.pending_starts', base={'limit': 20}),
         DriverEntry('database.conversations_v3_processing.pending_created', base={'uid': SHAPE_UID}),
-        DriverEntry('database.conversations_v3_processing.pending_memory', base={'uid': SHAPE_UID}),
+        DriverEntry(
+            'database.conversations_v3_processing.pending_memory',
+            base={'uid': SHAPE_UID},
+            neutrals={'include_claimed': (False, 'filters live claims in Python; Firestore query shape is unchanged')},
+        ),
         # Owner-level End instants (flag end_open_conversation): single-field range reads on the cut time.
         DriverEntry('database.conversations_v3_manual_cuts.around', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         DriverEntry('database.conversations_v3_manual_cuts.load', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}),
