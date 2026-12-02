@@ -13241,6 +13241,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De nyeste AI-modeller';
 
   @override
+  String get paywallTrialProofLabel => 'Det siger folk';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -15290,6 +15293,27 @@ class AppLocalizationsDa extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString gratis minutter',
+      one: '$limitString gratis minut',
+    );
+    return '$usedString af $_temp0 brugt';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Nulstilles $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Du har brugt månedens $minutes minutter';
   }
@@ -16471,4 +16495,56 @@ class AppLocalizationsDa extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Behandles gratis efter $date, eller opgrader for at behandle den nu';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Download kun under opladning';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Hver model understøtter forskellige sprog. Kun den model, du bruger, downloades.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatisk';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatisk ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Vælger modellen til dit transskriptionssprog. Du bruger $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 europæiske sprog, herunder engelsk, spansk, fransk, tysk, italiensk, portugisisk, polsk, hollandsk, russisk og ukrainsk.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kinesisk, kantonesisk, japansk, koreansk og engelsk.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Næsten 100 sprog. Brug den, når de andre modeller ikke understøtter dit sprog.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Næsten 100 sprog. Mindre og hurtigere, men mindre præcis.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Denne telefon har mindre end 6 GB hukommelse og bruger derfor Whisper base i stedet for de større modeller.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Skift talegenkendelsesmodel?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Den nuværende model slettes fra denne telefon, og $model ($size) downloades.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Skift';
 }

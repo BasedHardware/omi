@@ -13279,6 +13279,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Naujausi AI modeliai';
 
   @override
+  String get paywallTrialProofLabel => 'Ką sako žmonės';
+
+  @override
   String get paywallTrialFeatureAsk => 'Neribotas Ask Omi';
 
   @override
@@ -15321,6 +15324,27 @@ class AppLocalizationsLt extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString nemokamų minučių',
+      one: '$limitString nemokamos minutės',
+    );
+    return 'Panaudota $usedString iš $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Atsinaujina $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Išnaudojote šio mėnesio $minutes min.';
   }
@@ -16507,4 +16531,55 @@ class AppLocalizationsLt extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Nemokamai apdorojama po $date, arba atnaujinkite planą ir apdorokite dabar';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Atsisiųsti tik kraunant';
+
+  @override
+  String get onDeviceModelChoice => 'Modelis';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Kiekvienas modelis palaiko skirtingas kalbas. Atsisiunčiamas tik jūsų naudojamas modelis.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatinis';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatinis ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Parenka modelį pagal transkripcijos kalbą. Naudojate $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 Europos kalbos, įskaitant anglų, ispanų, prancūzų, vokiečių, italų, portugalų, lenkų, olandų, rusų ir ukrainiečių.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kinų, kantoniečių, japonų, korėjiečių ir anglų kalbos.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'Beveik 100 kalbų. Naudokite šį modelį, jei kiti nepalaiko jūsų kalbos.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Beveik 100 kalbų. Mažesnis ir greitesnis, bet ne toks tikslus.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Šiame telefone yra mažiau nei 6 GB atminties, todėl vietoj didesnių modelių naudojamas Whisper base.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Perjungti kalbos modelį?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Dabartinis modelis bus ištrintas iš šio telefono, o $model ($size) bus atsisiųstas.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Perjungti';
 }

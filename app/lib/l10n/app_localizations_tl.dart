@@ -13363,6 +13363,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Ang pinakabagong mga modelo ng AI';
 
   @override
+  String get paywallTrialProofLabel => 'Ang sinasabi ng mga tao';
+
+  @override
   String get paywallTrialFeatureAsk => 'Walang limitasyong Ask Omi';
 
   @override
@@ -15424,6 +15427,27 @@ class AppLocalizationsTl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString libreng minuto',
+      one: '$limitString libreng minuto',
+    );
+    return '$usedString sa $_temp0 ang nagamit';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Magre-reset sa $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Nagamit mo na ang $minutes minuto ngayong buwan';
   }
@@ -16618,4 +16642,56 @@ class AppLocalizationsTl extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Ipoproseso nang libre pagkatapos ng $date, o mag-upgrade para iproseso ito ngayon';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Mag-download lang habang nagcha-charge';
+
+  @override
+  String get onDeviceModelChoice => 'Modelo';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Magkakaiba ang mga wikang sinusuportahan ng bawat modelo. Ang ginagamit mo lang ang ida-download.';
+
+  @override
+  String get onDeviceModelAuto => 'Awtomatiko';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Awtomatiko ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Pinipili ang modelo para sa wika ng iyong transkripsyon. $model ang ginagamit mo.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 wikang Europeo, kabilang ang Ingles, Espanyol, Pranses, Aleman, Italyano, Portuges, Polish, Dutch, Ruso, at Ukranyo.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Intsik, Cantonese, Hapon, Koreano, at Ingles.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Halos 100 wika. Gamitin ito kapag hindi sinusuportahan ng iba ang wika mo.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Halos 100 wika. Mas maliit at mas mabilis, pero hindi gaanong tumpak.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Mas mababa sa 6 GB ang memorya ng teleponong ito, kaya Whisper base ang ginagamit nito sa halip na mas malalaking modelo.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Palitan ang modelo ng speech?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Mabubura sa teleponong ito ang kasalukuyang modelo, at ida-download ang $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Palitan';
 }

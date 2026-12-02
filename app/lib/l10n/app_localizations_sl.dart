@@ -13283,6 +13283,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Najnovejši modeli umetne inteligence';
 
   @override
+  String get paywallTrialProofLabel => 'Kaj pravijo ljudje';
+
+  @override
   String get paywallTrialFeatureAsk => 'Neomejeno Ask Omi';
 
   @override
@@ -15325,6 +15328,27 @@ class AppLocalizationsSl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString brezplačnih minut',
+      one: '$limitString brezplačne minute',
+    );
+    return 'Porabljenih $usedString od $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Ponastavitev $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Porabili ste $minutes minut tega meseca';
   }
@@ -16509,4 +16533,55 @@ class AppLocalizationsSl extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Brezplačna obdelava po $date ali nadgradi paket za takojšnjo obdelavo';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Prenesi samo med polnjenjem';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Vsak model podpira različne jezike. Prenese se samo model, ki ga uporabljaš.';
+
+  @override
+  String get onDeviceModelAuto => 'Samodejno';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Samodejno ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Izbere model za jezik tvoje transkripcije. Uporabljaš $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 evropskih jezikov, vključno z angleščino, španščino, francoščino, nemščino, italijanščino, portugalščino, poljščino, nizozemščino, ruščino in ukrajinščino.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kitajščina, kantonščina, japonščina, korejščina in angleščina.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Skoraj 100 jezikov. Uporabi ta model, če drugi ne podpirajo tvojega jezika.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Skoraj 100 jezikov. Manjši in hitrejši, vendar manj natančen.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Ta telefon ima manj kot 6 GB pomnilnika, zato uporablja Whisper base namesto večjih modelov.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Zamenjam govorni model?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Trenutni model bo izbrisan s tega telefona, prenesen pa bo $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Zamenjaj';
 }

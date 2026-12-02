@@ -13254,6 +13254,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Các mô hình AI mới nhất';
 
   @override
+  String get paywallTrialProofLabel => 'Mọi người nói gì';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -15301,6 +15304,27 @@ class AppLocalizationsVi extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString phút miễn phí',
+      one: '$limitString phút miễn phí',
+    );
+    return 'Đã dùng $usedString/$_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Đặt lại vào $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Bạn đã dùng hết $minutes phút của tháng này';
   }
@@ -16484,4 +16508,56 @@ class AppLocalizationsVi extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Được xử lý miễn phí sau $date, hoặc nâng cấp để xử lý ngay';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Chỉ tải xuống khi đang sạc';
+
+  @override
+  String get onDeviceModelChoice => 'Mô hình';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Mỗi mô hình hỗ trợ những ngôn ngữ khác nhau. Chỉ mô hình bạn dùng mới được tải xuống.';
+
+  @override
+  String get onDeviceModelAuto => 'Tự động';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Tự động ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Chọn mô hình phù hợp với ngôn ngữ phiên âm của bạn. Bạn đang dùng $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 ngôn ngữ châu Âu, gồm tiếng Anh, Tây Ban Nha, Pháp, Đức, Ý, Bồ Đào Nha, Ba Lan, Hà Lan, Nga và Ukraina.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Tiếng Trung, tiếng Quảng Đông, tiếng Nhật, tiếng Hàn và tiếng Anh.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Gần 100 ngôn ngữ. Dùng mô hình này khi các mô hình khác không hỗ trợ ngôn ngữ của bạn.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Gần 100 ngôn ngữ. Nhỏ hơn và nhanh hơn nhưng kém chính xác hơn.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Điện thoại này có dưới 6 GB bộ nhớ nên dùng Whisper base thay cho các mô hình lớn hơn.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Chuyển mô hình nhận dạng giọng nói?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và $model ($size) sẽ được tải xuống.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Chuyển';
 }

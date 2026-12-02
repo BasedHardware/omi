@@ -13341,6 +13341,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Τα πιο πρόσφατα μοντέλα AI';
 
   @override
+  String get paywallTrialProofLabel => 'Τι λένε οι άλλοι';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -15401,6 +15404,27 @@ class AppLocalizationsEl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString δωρεάν λεπτά',
+      one: '$limitString δωρεάν λεπτό',
+    );
+    return 'Χρησιμοποιήθηκαν $usedString από $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Ανανέωση $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Χρησιμοποιήσατε τα $minutes λεπτά αυτού του μήνα';
   }
@@ -16598,4 +16622,56 @@ class AppLocalizationsEl extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date, ή αναβαθμίστε το πλάνο σας για να την επεξεργαστείτε τώρα';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Λήψη μόνο κατά τη φόρτιση';
+
+  @override
+  String get onDeviceModelChoice => 'Μοντέλο';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Κάθε μοντέλο υποστηρίζει διαφορετικές γλώσσες. Λαμβάνεται μόνο το μοντέλο που χρησιμοποιείτε.';
+
+  @override
+  String get onDeviceModelAuto => 'Αυτόματα';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Αυτόματα ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Επιλέγει μοντέλο για τη γλώσσα απομαγνητοφώνησής σας. Για εσάς χρησιμοποιείται το $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 ευρωπαϊκές γλώσσες, όπως αγγλικά, ισπανικά, γαλλικά, γερμανικά, ιταλικά, πορτογαλικά, πολωνικά, ολλανδικά, ρωσικά και ουκρανικά.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Κινεζικά, καντονέζικα, ιαπωνικά, κορεατικά και αγγλικά.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Σχεδόν 100 γλώσσες. Χρησιμοποιήστε το αν τα άλλα μοντέλα δεν υποστηρίζουν τη γλώσσα σας.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Σχεδόν 100 γλώσσες. Μικρότερο και ταχύτερο, αλλά λιγότερο ακριβές.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Αυτό το τηλέφωνο έχει λιγότερα από 6 GB μνήμης, γι\' αυτό χρησιμοποιεί το Whisper base αντί για τα μεγαλύτερα μοντέλα.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Αλλαγή μοντέλου αναγνώρισης ομιλίας;';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Το τρέχον μοντέλο θα διαγραφεί από αυτό το τηλέφωνο και θα γίνει λήψη του $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Αλλαγή';
 }

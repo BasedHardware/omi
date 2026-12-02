@@ -13160,6 +13160,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialFeatureModels => 'מודלי ה-AI העדכניים ביותר';
 
   @override
+  String get paywallTrialProofLabel => 'מה אנשים אומרים';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -15187,6 +15190,27 @@ class AppLocalizationsHe extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString דקות חינם',
+      one: 'דקת חינם $limitString',
+    );
+    return 'נוצלו $usedString מתוך $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'מתאפס ב-$date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'ניצלת את $minutes הדקות של החודש';
   }
@@ -16355,4 +16379,54 @@ class AppLocalizationsHe extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'יעובד בחינם אחרי $date, או שדרג כדי לעבד אותו עכשיו';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'להוריד רק בזמן טעינה';
+
+  @override
+  String get onDeviceModelChoice => 'מודל';
+
+  @override
+  String get onDeviceModelChoiceBody => 'כל מודל תומך בשפות שונות. רק המודל שבשימוש יורד למכשיר.';
+
+  @override
+  String get onDeviceModelAuto => 'אוטומטי';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'אוטומטי ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'בחירת המודל נעשית לפי שפת התמלול שלך. המודל שלך הוא $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 שפות אירופיות, בהן אנגלית, ספרדית, צרפתית, גרמנית, איטלקית, פורטוגזית, פולנית, הולנדית, רוסית ואוקראינית.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'סינית, קנטונזית, יפנית, קוריאנית ואנגלית.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'כמעט 100 שפות. כדאי להשתמש בו אם המודלים האחרים לא תומכים בשפה שלך.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'כמעט 100 שפות. קטן ומהיר יותר, אך פחות מדויק.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'במכשיר הזה יש פחות מ־6 GB זיכרון, לכן הוא משתמש ב־Whisper base במקום במודלים הגדולים יותר.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'להחליף מודל דיבור?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'המודל הנוכחי יימחק מהמכשיר הזה, ו־$model ($size) יורד למכשיר.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'החלפה';
 }

@@ -13254,6 +13254,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialFeatureModels => 'جدیدترین مدل‌های هوش مصنوعی';
 
   @override
+  String get paywallTrialProofLabel => 'مردم چه می‌گویند';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -15297,6 +15300,27 @@ class AppLocalizationsFa extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString دقیقه رایگان',
+      one: '$limitString دقیقه رایگان',
+    );
+    return '$usedString از $_temp0 استفاده شده';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'تمدید در $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return '$minutes دقیقهٔ این ماه را استفاده کرده‌اید';
   }
@@ -16475,4 +16499,56 @@ class AppLocalizationsFa extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'پس از $date رایگان پردازش می‌شود، یا برای پردازش همین حالا ارتقا دهید';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'فقط هنگام شارژ دانلود شود';
+
+  @override
+  String get onDeviceModelChoice => 'مدل';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'هر مدل زبان‌های متفاوتی را پوشش می‌دهد. فقط مدلی که استفاده می‌کنید دانلود می‌شود.';
+
+  @override
+  String get onDeviceModelAuto => 'خودکار';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'خودکار ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'مدل را بر اساس زبان رونویسی شما انتخاب می‌کند. مدل شما $model است.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '۲۵ زبان اروپایی، از جمله انگلیسی، اسپانیایی، فرانسوی، آلمانی، ایتالیایی، پرتغالی، لهستانی، هلندی، روسی و اوکراینی.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'چینی، کانتونی، ژاپنی، کره‌ای و انگلیسی.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'نزدیک به ۱۰۰ زبان. وقتی مدل‌های دیگر زبان شما را پوشش نمی‌دهند از این مدل استفاده کنید.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'نزدیک به ۱۰۰ زبان. کوچک‌تر و سریع‌تر است، اما دقت کمتری دارد.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'حافظه این تلفن کمتر از ۶ گیگابایت است، بنابراین به‌جای مدل‌های بزرگ‌تر از Whisper base استفاده می‌کند.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'مدل گفتار عوض شود؟';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'مدل فعلی از این تلفن حذف می‌شود و $model ($size) دانلود خواهد شد.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'تعویض';
 }

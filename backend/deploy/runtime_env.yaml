@@ -2574,6 +2574,7 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -6945,6 +6946,7 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill

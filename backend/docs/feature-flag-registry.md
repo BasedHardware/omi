@@ -117,6 +117,7 @@ entries are exempt: they are queued for removal, not running.
 
 | key | terminal | owner | prereg | review_by |
 | --- | --- | --- | --- | --- |
+| `onboarding-trial-paywall-after-connect` | undecided | Goal: Conversion | [product/experiments/onboarding-trial-paywall-after-connect.md](../../product/experiments/onboarding-trial-paywall-after-connect.md) | 2026-12-16 |
 | `paywall-variant` | on | uicleanup | [product/experiments/paywall-variant.md](../../product/experiments/paywall-variant.md) | 2026-11-12 |
 
 ## Overdue for a decision
@@ -138,6 +139,7 @@ and an explicit empty literal renders as `''`.
 | key | summary | surfaces | kind | fail | _base | dev | prod | PostHog row | decision | terminal | review_by | owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
+| `onboarding-trial-paywall-after-connect` | Mobile first-run onboarding experiment, dormant and not ready to enable: the app ignores this rule until a build turns on OnboardingTrialPaywallPlacement.enrollmentBuilt (false today). In a build with it, an account this rule enrolls is split 50/50 on the phone; one half gets the trial paywall and its 30-day downsell when the reader leaves the Connect step, paired or not, the other half keeps them right after sign-up as the measured control. Same page, prices and onboarding source. Default off; absent, inactive or false enrolls nobody and keeps the sign-up order | mobile | posthog | closed | — | — | — | absent (enable) | pending | undecided | 2026-12-16 | Goal: Conversion |
 | `paywall-variant` | Mobile paywall A/B test: control (current PlansSheet) / outline (PR #21412 soft paywall, native) / web (webview paywall whose page is the variant) / trial (native free-trial paywall shown once right after sign-up, Stripe checkout with trial_days). Client-evaluated multivariate flag; control collapses to the shipped sheet, paid readers and App Review builds never see a variant | mobile | posthog | closed | — | — | — | expected (exposure) | graduate | on | 2026-11-12 | uicleanup |
 
 ### rollout
@@ -975,6 +977,7 @@ and an explicit empty literal renders as `''`.
 | `SELFHEAL_MODE` | Conversation self-heal sweeper mode: off/detect-only/nudge/heal | backend | env | closed | — | — | — | — | keep | keep | — | backend runtime_env (PR #18855) |
 | `SERVER_BATCH_ONLY_PLATFORMS` | Default macos,windows; comma-separated desktop platforms admitted to server batch-only capture; linux supported explicitly | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `SERVER_BATCH_UNSUPPORTED_LANGUAGES` | Default empty; named Parakeet-unsupported Modulate languages eligible for consented server batch; Japanese always refused | backend | env | closed | {value: '', category: ops_kill} | '' (backend-listen (chart)); {value: '', category: ops_kill} (gke/backend-listen) | af,ar,az,be,bn,bs,ca,cy,eu,fa,gl,gu,he,hi,id,kk,kn,ko,mk,ml,mr,ms,no,pa,sq,sr,sw,ta,te,th,tl,tr,ur,vi,zh (backend-listen (chart)); {value: 'af,ar,az,be,bn,bs,ca,cy,eu,fa,gl,gu,he,hi,id,kk,kn,ko,mk,ml,mr,ms,no,pa,sq,sr,sw,ta,te,th,tl,tr,ur,vi,zh', category: ops_kill} (gke/backend-listen) | — | keep | keep | — | auditfix |
+| `SILENT_DEVICE_PUSH_MODE` | Default off. dry_run logs which paying Omi owners would get the 48 h silent-device push and writes nothing; on sends it. Any other value is off. | backend | env | closed | {value: 'off', category: rollout} | {value: 'off', category: rollout} | {value: 'off', category: rollout} | — | keep | keep | — | MUX / Nik |
 | `SPEAKER_AUTO_ENROLL_ENABLED` | Default on; explicit speaker tags teach an encrypted vector-only roster for retained private-cloud sync users | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_BATCH_STORE_ENABLED` | Default on; a final:batch unit speaker window refused for overlapping stores is proven and cut only on its admission-stamped timing store, inside the per-window cohort | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_EVIDENCE_MODE` | off/shadow/serve; default shadow records ranked speaker evidence without changing labels | backend | env | closed | — | — | — | — | keep | keep | — | lead2 |
