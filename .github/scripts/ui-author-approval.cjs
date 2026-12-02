@@ -44,22 +44,29 @@ const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) &
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
 
-// The hidden build canaries render one hidden span; their env input list cannot be seen.
+// The hidden build canaries render one hidden span; adding an env input to their
+// list cannot be seen. Removing one narrows the canary, so it stays gated.
 const BUILD_CANARIES = new Set([
-  'web/admin/components/public-build-canary.tsx',
   'web/app/src/components/public-build-canary.tsx',
   'web/frontend/src/components/public-build-canary.tsx',
   'web/personas-open-source/src/components/public-build-canary.tsx',
 ]);
-// A readable patch that only edits blank lines and line comments in Dart or Swift
-// (or the canary env list) changes nothing a user sees. JSX text, multi-line
-// strings, renames and patchless files stay UI: there `//` can be rendered text.
+const patchChanges = f => typeof f.patch === 'string' && ['modified','added','removed'].includes(f.status)
+  ? f.patch.split('\n').filter(line => /^[+-]/.test(line)) : [];
+// A Dart or Swift patch whose changed lines are all blank or `//` comments. On its
+// own this proves nothing: the lines may sit inside a multi-line string opened
+// outside the hunk. evidence() releases it only after reading both sides.
+const commentOnlyPatch = f => /\.(dart|swift)$/.test(f.filename)
+  && patchChanges(f).length > 0 && patchChanges(f).every(line => !line.slice(1).trim() || /^.\s*\/\//.test(line));
+// Changes nothing a user sees: comment-only edits to Dart or Swift whose sources
+// hold no multi-line string at either side, or canary env inputs added. JSX/TSX,
+// renames and patchless files stay UI.
 function inertChange(f) {
-  if (typeof f.patch !== 'string' || !['modified','added','removed'].includes(f.status)) return false;
-  const code = /\.(dart|swift)$/.test(f.filename) && !/'''|"""/.test(f.patch);
-  const lines = f.patch.split('\n').filter(line => /^[+-]/.test(line)).map(line => line.slice(1));
-  return lines.length > 0 && lines.every(line => !line.trim() || (code && /^\s*\/\//.test(line))
-    || (BUILD_CANARIES.has(f.filename) && /^\s*process\.env\.NEXT_PUBLIC_[A-Z0-9_]+,\s*$/.test(line)));
+  if (BUILD_CANARIES.has(f.filename)) {
+    const changes = patchChanges(f);
+    return changes.length > 0 && changes.every(line => /^\+\s*process\.env\.NEXT_PUBLIC_[A-Z0-9_]+,\s*$/.test(line));
+  }
+  return f.commentsOnly === true && commentOnlyPatch(f);
 }
 const uiFiles = files => files
   .filter(f => (f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename))) && !inertChange(f));
@@ -135,36 +142,49 @@ async function evidence(github, repo, pr) {
     for (const path of new Set([file.filename,file.previous_filename].filter(Boolean))) {
       if (GENERATED_API_FILES.has(path) || TEST_SOURCE.test(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
       for (const ref of [pr.base.sha,pr.head.sha]) {
-        try {
-          let {data} = await github.rest.repos.getContent({...repo,path,ref});
-          // Contents omits the body above 1 MB. Read that exact immutable blob
-          // for non-exempt Swift files on both sides of the diff.
-          if (data.encoding === 'none' && data.size > 1000000 && data.size <= 10000000
-            && /^[a-f0-9]{40}$/.test(data.sha)) {
-            const metadata = data;
-            try {
-              ({data} = await github.rest.git.getBlob({...repo,file_sha:metadata.sha}));
-            } catch (error) {
-              // Only a missing path at getContent may be treated as a deletion.
-              throw new Error('Incomplete Swift source evidence: blob fetch failed',{cause:error});
-            }
-            if (data.sha !== metadata.sha || data.size !== metadata.size) {
-              throw new Error('Incomplete Swift source evidence');
-            }
-          }
-          if (data.encoding !== 'base64' || !data.content || data.size > 10000000
-            || Buffer.from(data.content,'base64').length !== data.size) {
-            throw new Error('Incomplete Swift source evidence');
-          }
-          const source = Buffer.from(data.content,'base64').toString('utf8');
-          file.ui ||= swiftUI(source);
-        } catch (error) {
-          if (error.status !== 404) throw error;
-        }
+        const source = await immutableSource(github,repo,path,ref);
+        if (source !== null) file.ui ||= swiftUI(source);
       }
+    }
+    // A comment-only patch is released only when neither side of the file holds a
+    // multi-line string, so no changed `//` line can be string content.
+    if (commentOnlyPatch(file)) {
+      const sides = [file.status === 'added' ? null : pr.base.sha, file.status === 'removed' ? null : pr.head.sha];
+      const sources = [];
+      for (const ref of sides.filter(Boolean)) sources.push(await immutableSource(github,repo,file.filename,ref));
+      file.commentsOnly = sources.every(source => source !== null && !/'''|"""/.test(source));
     }
   }
   return {files:first.files,commits,status:first.status};
+}
+
+// One file's exact contents at an immutable ref, or null when the path is absent.
+async function immutableSource(github, repo, path, ref) {
+  try {
+    let {data} = await github.rest.repos.getContent({...repo,path,ref});
+    // Contents omits the body above 1 MB. Read that exact immutable blob.
+    if (data.encoding === 'none' && data.size > 1000000 && data.size <= 10000000
+      && /^[a-f0-9]{40}$/.test(data.sha)) {
+      const metadata = data;
+      try {
+        ({data} = await github.rest.git.getBlob({...repo,file_sha:metadata.sha}));
+      } catch (error) {
+        // Only a missing path at getContent may be treated as a deletion.
+        throw new Error('Incomplete source evidence: blob fetch failed',{cause:error});
+      }
+      if (data.sha !== metadata.sha || data.size !== metadata.size) {
+        throw new Error('Incomplete source evidence');
+      }
+    }
+    if (data.encoding !== 'base64' || !data.content || data.size > 10000000
+      || Buffer.from(data.content,'base64').length !== data.size) {
+      throw new Error('Incomplete source evidence');
+    }
+    return Buffer.from(data.content,'base64').toString('utf8');
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    return null;
+  }
 }
 
 // The approved head must be an ancestor of the current head, so the compare is
