@@ -524,6 +524,37 @@ def test_worker_without_a_flag_store_renders_no_flag_store_binding():
         assert not [key for key in env if key.startswith('OMI_FLAGS_')], name
 
 
+def firestore_database_by_workload(result):
+    """FIRESTORE_DATABASE_ID of every container that binds the data plane: workers, record-seal Deployment and CronJobs."""
+    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    found = {}
+    for doc in docs:
+        spec = doc.get('spec') or {}
+        pod = (spec.get('jobTemplate') or {}).get('spec', spec).get('template', {}).get('spec', {})
+        for container in pod.get('containers', []):
+            env = {v['name']: v.get('value') for v in container.get('env', [])}
+            if 'OMI_FIRESTORE_DATA_PLANE_PROJECT' in env:
+                found[(doc['kind'], doc['metadata']['name'])] = env.get('FIRESTORE_DATABASE_ID')
+    assert found
+    return found
+
+
+def test_production_workloads_stay_on_the_default_database_until_cutover():
+    # SCA-6184: the committed prod values select no named database, so nothing changes before the cutover.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    assert set(firestore_database_by_workload(result).values()) == {None}
+
+
+def test_cutover_moves_every_data_plane_workload_to_the_regional_database():
+    # One value moves the pump workers, the record-seal worker and both record-seal CronJobs together.
+    result = render_prod('--set-string', 'firestoreDatabaseId=omi-uc1')
+    assert result.returncode == 0, result.stderr
+    found = firestore_database_by_workload(result)
+    assert {kind for kind, _ in found} == {'Deployment', 'CronJob'}
+    assert set(found.values()) == {'omi-uc1'}, found
+
+
 PROD_BORROWED = ['parakeet-pool', 'parakeet-pool-b', 'parakeet-pool-v2']
 
 
