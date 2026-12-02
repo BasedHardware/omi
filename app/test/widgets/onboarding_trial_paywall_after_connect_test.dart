@@ -117,7 +117,12 @@ class _Account {
 /// The flag store behind the analytics manager: what the last good reload kept for the account
 /// ([cached]) and what the next reload does ([reload]: true stored a fresh answer, false failed).
 class _FlagStore
-    implements AnalyticsAdapter, AnalyticsIdentityAdapter, AnalyticsFeatureFlagAdapter, AnalyticsBooleanFlagAdapter {
+    implements
+        AnalyticsAdapter,
+        AnalyticsIdentityAdapter,
+        AnalyticsFeatureFlagAdapter,
+        AnalyticsBooleanFlagAdapter,
+        AnalyticsResolvedFlagAdapter {
   bool cached = false;
   Future<bool> Function() reload = () async => true;
   int reloads = 0;
@@ -150,6 +155,10 @@ class _FlagStore
 
   @override
   Future<bool> isFeatureEnabled(String key) async => isBooleanFeatureEnabledCached(key);
+
+  /// The store answers every registered key, so the kept answer is never "unknown".
+  @override
+  Future<bool?> resolvedFeatureEnabled(String key) async => key == _flag ? cached : null;
 
   @override
   Future<bool> reloadFeatureFlags() {
