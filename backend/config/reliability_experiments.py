@@ -37,7 +37,9 @@ FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
 END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
+BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
+MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
@@ -111,15 +113,43 @@ EXPERIMENTS = {
         'record stays what batch makes of the audio. Off, a batch-only session opens no provider stream.'
     ),
     COMMIT_WAKE_FLAG_KEY: (
-        'A GPU worker that commits a result to an owner\'s log tells the serving backend at once which owner it '
-        'was (POST /v2/batch-pipeline/commit-wake, owner ids only, over the worker\'s existing OIDC channel), and '
-        'the backend walks that owner\'s log and writes the result into the conversation without waiting for the '
-        'next serving sweep (10 s tick). The wake is a hint held in memory: a lost one is found by the sweep as '
-        'before, and every fence of the projection is unchanged. A walk that meets a busy owner claim (another '
-        'walker has the owner) is retried after 0.5, 1, 2 and 4 s, then left to the sweep. A commit made by a '
-        'serving maintenance pass, for which no worker sends a wake, asks the in-process owner drain for that '
-        'owner. Off, the worker sends nothing, the endpoint accepts nothing and maintenance commits wait for '
-        'the sweep.'
+        'Batch pipeline, push in place of polling: everything that can be switched per account. (1) Commit '
+        'wake. A GPU worker that commits a result to an owner\'s log tells the serving backend at once which '
+        'owner it was (POST /v2/batch-pipeline/commit-wake, owner ids only, over the worker\'s existing OIDC '
+        'channel), and the backend walks that owner\'s log and writes the result into the conversation without '
+        'waiting for the next serving sweep (10 s tick). A walk that meets a busy owner claim is retried after '
+        '0.5, 1, 2 and 4 s, then left to the sweep. A commit made by a serving maintenance pass, for which no '
+        'worker sends a wake, asks the in-process owner drain for that owner. (2) Head-wait timer. A result '
+        'that is ready behind an earlier unit of the owner with no result yet commits once it has been ready '
+        'for the head wait (60 s); the GPU worker refused for that reason alone tries the owner again when the '
+        'wait ends (one timer per owner, held in memory, bounded, spread over two seconds, two drains at a '
+        'time, a failed drain retried twice), and sets the same timer two seconds after a drain that failed '
+        'outright after publication. The rule that decides the commit is unchanged. (3) Gone-head skip. A '
+        'ready result does not wait the head wait behind earlier units of the owner that cannot get a result '
+        'within it: a dead unit, a queued or retrying unit not due for longer than the wait, or a unit '
+        'admitted a day ago that has also gone that long on its own clock without a result (due, or its '
+        'lease expired, a day ago; a vendor-route unit about to be sent again is not one). A unit on a GPU '
+        'or in a vendor call right now, and a privacy-blocked unit, always keep the wait. Every earlier pending unit must be one of those: read '
+        'once outside the commit transaction, then each read again inside it. The skipped units append later '
+        'as late_capture, exactly as after the wait. Every push is a hint held in memory: a lost one is found '
+        'by the scans as before, and every fence of the projection and of the merge transaction is unchanged. '
+        'Off, the worker sends nothing, the endpoint accepts nothing, no timer is set and every unready head '
+        'makes later results wait. What cannot be switched per account is rule batch_scan_pace.'
+    ),
+    BATCH_SCAN_PACE_FLAG_KEY: (
+        'Batch pipeline, the serving scans: one switch for every account, because a scan page holds rows of '
+        'all accounts and its pace cannot differ between them. It is read once per process and counts as on '
+        'only when the rule admits everyone (active, 100 %, nobody denied); an allow list alone does not '
+        'switch it. On: (1) the projection sweep reads its old stock (the main cursor over every pending row '
+        'and the finish page) at most once per 300 s per process; its read of the newest commits still runs '
+        'on every pass with the same size, so a freshly committed row is offered as before, with or without a '
+        'commit wake; a pass whose newest-commits read fails or is off reads whole pages, and a new process '
+        'reads the stock on its first pass. (2) The follow-up scan reads its discovery page at most once per '
+        '300 s per process, unless BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS is set: a set '
+        'value decides for that process, and an explicit 0 reads every pass. (3) While that read is paced, the rows a walk just wrote start their follow-ups '
+        'without waiting for it, and the per-owner drain starts the follow-ups it owes at once. Nothing '
+        'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
+        'every pass and the follow-up scan follows its setting alone (unset: every pass).'
     ),
     RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
         'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
@@ -129,6 +159,12 @@ EXPERIMENTS = {
         'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
         'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
         'the window unset, a refused unit waits until the document-order sweep reaches its id.'
+    ),
+    MANUAL_END_LANDING_WAKE_FLAG_KEY: (
+        'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '
+        'in an expiring Redis hint. Their first batch projections can dispatch one immediate builder wake per '
+        'cut when the last awaited recording lands. Ordinary timed wakes still cover missed signals. Both arms '
+        'measure the wait after landing. Off, the projector does not dispatch a cut-named wake.'
     ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
@@ -270,16 +306,21 @@ EXPERIMENTS = {
 _resolver: Callable[[str, str], bool] | None = None
 _warmer: Callable[[str], Awaitable[Any]] | None = None
 _rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
+_everyone: Callable[[str], bool] | None = None
+_rule_active: Callable[[str], bool] | None = None
 
 
 def configure_resolver(
     resolver: Callable[[str, str], bool] | None,
     warmer: Callable[[str], Awaitable[Any]] | None = None,
     rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
+    everyone: Callable[[str], bool] | None = None,
+    rule_active: Callable[[str], bool] | None = None,
 ) -> None:
-    """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account."""
-    global _resolver, _warmer, _rule_warmer
-    _resolver, _warmer, _rule_warmer = resolver, warmer, rule_warmer
+    """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account,
+    ``everyone(key)`` whether it admits every account, ``rule_active(key)`` whether it is active at all."""
+    global _resolver, _warmer, _rule_warmer, _everyone, _rule_active
+    _resolver, _warmer, _rule_warmer, _everyone, _rule_active = resolver, warmer, rule_warmer, everyone, rule_active
 
 
 def selected() -> frozenset[str]:
@@ -301,6 +342,37 @@ def enabled(name: str, uid: str | None = None) -> bool:
         return False
     try:
         return _resolver(name, uid) is True
+    except Exception:
+        return False  # A switch never fails the path it guards.
+
+
+def enabled_for_everyone(name: str) -> bool:
+    """True when ``name`` is on for every account: its rule is active at 100 % with nobody denied, or
+    the local override names it. For a choice a process makes once for all accounts (a scan's pace),
+    which must not be made while some account is still on the baseline."""
+    _check(name)
+    names = selected()
+    if name in names or 'all' in names:
+        return True
+    if _everyone is None:
+        return False
+    try:
+        return _everyone(name) is True
+    except Exception:
+        return False  # A switch never fails the path it guards.
+
+
+def running(name: str) -> bool:
+    """True while ``name`` is being run for anyone: an active flag store rule at any percentage, or the local
+    override. Lets an experiment measure its control arm only while it runs."""
+    _check(name)
+    names = selected()
+    if name in names or 'all' in names:
+        return True
+    if _rule_active is None:
+        return False
+    try:
+        return _rule_active(name) is True
     except Exception:
         return False  # A switch never fails the path it guards.
 

@@ -19,6 +19,7 @@ from threading import Lock
 from fastapi.responses import StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
 from typing import Annotated, Any, Dict, List, Literal, Optional, cast
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -44,6 +45,7 @@ from database.legal_holds import (
 )
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from database.firestore_read_metrics import FirestoreReadSite
+from utils.conversations import end_checkpoint
 from config import historical_tier
 from config import reliability_experiments
 from config import play_billing as play_billing_config
@@ -681,6 +683,7 @@ class ConversationTestPromptResponse(BaseModel):
 
 @router.post(
     "/v1/conversations",
+    name="process_in_progress_conversation",
     response_model=CreateConversationResponse,
     responses={
         404: {'description': 'No in-progress conversation was found'},
@@ -720,11 +723,36 @@ class ConversationTestPromptResponse(BaseModel):
     },
     tags=['conversations'],
 )
-def process_in_progress_conversation(
+async def end_conversation_with_checkpoint(
     request: ProcessConversationRequest = None,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "conversations:create")),
     ended_at: Optional[str] = Header(None, alias=v3_manual_cuts.ENDED_AT_HEADER, include_in_schema=False),
+    end_id: Optional[str] = Header(None, alias='X-Omi-End-Id', include_in_schema=False),
+    lane: Optional[str] = Header(None, alias='X-Omi-End-Lane', include_in_schema=False),
+    barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
+):
+    checkpoint = None
+    checkpoint_id = end_checkpoint.identifier(end_id)
+    if checkpoint_id:
+        logger.info(
+            'event=end_checkpoint_request lane=%s barrier=%s',
+            lane if lane in ('live', 'batch', 'pending', 'none') else 'unknown',
+            barrier if barrier in ('pendant_marker', 'estimate', 'immediate') else 'unknown',
+        )
+    if checkpoint_id and lane in ('live', 'batch'):
+        checkpoint = await end_checkpoint.wait(uid, checkpoint_id, lane)
+    elif checkpoint_id and lane == 'pending':
+        checkpoint = end_checkpoint.receipt('missing', None, None, 0)
+    return await run_in_threadpool(process_in_progress_conversation, request, uid, ended_at, response, checkpoint)
+
+
+def process_in_progress_conversation(
+    request: Optional[ProcessConversationRequest] = None,
+    uid: str = '',
+    ended_at: Optional[str] = None,
+    response: Response = None,  # type: ignore[assignment]
+    checkpoint: Optional[dict] = None,
 ):
     # Experiment end_open_conversation: End also cuts the owner's v3 conversation, at the End time the app
     # sent in this header (else now), and wakes the builder at once, so it closes whatever the listening
@@ -733,11 +761,19 @@ def process_in_progress_conversation(
     # conversation being ended (live_tail); they are kept with the cut for that conversation's summary and
     # nowhere else. A request without them stores its End exactly as before.
     live_tail = getattr(request, 'live_tail', None)
+    end_time = v3_manual_cuts.parse_ended_at(ended_at)
+    if checkpoint:
+        end_time = v3_manual_cuts.cut_instant(end_time, datetime.now(timezone.utc))
     if live_tail is None:
-        cut_id = v3_manual_cuts.record_end(uid, ended_at=v3_manual_cuts.parse_ended_at(ended_at))
+        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time)
     else:
-        cut_id = v3_manual_cuts.record_end(uid, ended_at=v3_manual_cuts.parse_ended_at(ended_at), live_tail=live_tail)
-    conversation = retrieve_in_progress_conversation(uid)
+        cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
+    owner = (checkpoint or {}).get('conversation_id')
+    conversation = (
+        _get_valid_conversation_by_id(uid, owner, allow_recording=True)
+        if owner
+        else retrieve_in_progress_conversation(uid)
+    )
     named = request.live_conversation_id if request else None
     if (
         conversation
@@ -753,6 +789,8 @@ def process_in_progress_conversation(
         # wakes its builder itself (finish._acknowledge enqueues the pending recording).
         finished = finish_live_window(uid, named, named_only=True)
         if finished is not None:
+            if checkpoint:
+                end_checkpoint.record_finalize(uid, conversation['id'], checkpoint, end_time)
             return finished
     if not conversation:
         response = finish_live_window(
@@ -765,8 +803,12 @@ def process_in_progress_conversation(
         if response is None or getattr(response.conversation, 'tile_state', None) != 'writing':
             v3_manual_cuts.wake(uid, cut_id)
         if response is not None:
-            return v3_end_title.answer(uid, cut_id, response, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
+            if checkpoint:
+                end_checkpoint.record_finalize(uid, response.conversation.id, checkpoint, end_time)
+            return v3_end_title.answer(uid, cut_id, response, live_tail, end_time)
         raise HTTPException(status_code=404, detail="Conversation in progress not found")
+    if checkpoint:
+        end_checkpoint.record_finalize(uid, conversation['id'], checkpoint, end_time)
     v3_manual_cuts.wake(uid, cut_id)
 
     if is_listen_finalization_dispatch_enabled() and not byok.has_byok_keys():
@@ -2094,14 +2136,12 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
-    except RuntimeError as error:
-        if type(error).__name__ not in {
-            'DestructiveGateTakeover',
-            'DestructiveOperationInProgress',
-            'LegalHoldActive',
-            'LegalHoldAuthorityUnavailable',
-        }:
-            raise
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
         raise account_gate_busy_http_exception() from error
 
 
@@ -2303,14 +2343,11 @@ def _delete_conversation_under_gate(
                     status_code=503,
                     detail='Conversation memory retraction is busy, please retry',
                 ) from error
-            except RuntimeError as error:
-                # Isolated router tests stub database/utils.other at import time.
-                if type(error).__name__ not in {
-                    "DestructiveGateTakeover",
-                    "DestructiveOperationInProgress",
-                    "LegalHoldAuthorityUnavailable",
-                }:
-                    raise
+            except (
+                DestructiveGateTakeover,
+                DestructiveOperationInProgress,
+                LegalHoldAuthorityUnavailable,
+            ) as error:
                 raise account_gate_busy_http_exception() from error
 
         from utils.notifications import sync_action_item_reminder
@@ -2611,7 +2648,8 @@ def _assign_manual_speaker(
     except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
         # The write fence stays exclusive; while a destructive operation owns the
         # account gate the edit is retryable, not a server fault (#SCA-4074).
-        raise account_gate_busy_http_exception() from error
+        # Released clients map every 409 from this legacy route to stale speaker data.
+        raise account_gate_busy_http_exception(status_code=503) from error
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:

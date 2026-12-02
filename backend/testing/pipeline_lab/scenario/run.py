@@ -224,14 +224,6 @@ async def run_scenario(
         ).install(stack)
         barrier = ExecutorBarrier()
         barrier.instrument_product(stack)
-        # Run the detached profile refresh at its scripted trigger. Otherwise a later
-        # conversation write races its source validation and changes the measured reads.
-        from utils import ai_profile_refresh
-
-        def refresh_at_trigger(executor, refresh, *args):
-            refresh(*args)
-
-        stack.enter_context(patch.object(ai_profile_refresh, 'submit_with_context', refresh_at_trigger))
         _record_processing_failures(stack, out_dir / 'processing_errors.log')
         tasks = LoopbackTasks(
             clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row), **queue_models(scenario)
