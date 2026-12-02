@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from google.cloud import firestore
 
+from config.batch_pipeline_source_reuse import racer_unsettled_ledger_enabled
 from database.batch_pipeline_source_reuse import current, SourceReuseUnavailable, TABLE, receipt_id
 from database.batch_pipeline_store import FirestoreTransaction
 from database.batch_pipeline_projection_protocol import ProjectionReplay
@@ -29,7 +30,13 @@ def project_alias(store, item, binding, now, *, policy):
         canonical = None
         try:
             canonical = current(
-                view, replace(item, source_conversation_ids=()) if successor else item, now, require_artifacts=False
+                view,
+                replace(item, source_conversation_ids=()) if successor else item,
+                now,
+                require_artifacts=False,
+                # A racer computed its own result; only its chain position waits on the
+                # canonical output, never on the canonical upload's other units (SCA-6158).
+                settled_ledger=bool(expected) or not racer_unsettled_ledger_enabled(),
             )
         except BatchPrivacyBlocked:
             if not expected:
