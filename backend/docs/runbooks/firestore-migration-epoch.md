@@ -39,7 +39,7 @@ on the target database. Only three things are read from the source database, whi
 
 - the policy Commit time;
 - the scope at that Commit;
-- each receipt's `create_time`.
+- each receipt's `create_time`, read at the epoch when TTL has removed the receipt from the source since.
 
 Run it with:
 
@@ -55,11 +55,11 @@ python scripts/redrive_batch_privacy_migration_epoch.py --project based-hardware
   --target-database omi-uc1 --epoch "$FIRESTORE_MIGRATION_EPOCH" --workers 32
 # Right after the flip: take every queued pre-epoch intent off the live queues in one pass.
 python scripts/redrive_batch_privacy_migration_epoch.py ... --apply --claim-only
-# Drive them. Rerun until it exits 0 with remaining_eligible 0.
+# Drive them. Rerun until it exits 0 with remaining_eligible 0 (only the drive checks that).
 python scripts/redrive_batch_privacy_migration_epoch.py ... --apply --workers 32
 ```
 
-The output is one JSON line of counts, with no identifiers:
+Stdout is one JSON line of counts, with no identifiers (progress goes to stderr):
 
 - `rows_scanned` and `rows_scanned_by_kind`;
 - `outcomes`;
@@ -74,16 +74,19 @@ document changed after its Commit can be certified only within that window. Afte
 `scope_history_unavailable`. Re-drive the oldest intents first, right after the flip. Pre-epoch intents run in
 `changed_at` order.
 
-**Cost and throughput.**
+**Cost and throughput.** One sweep step reads one page of at most 100 of the owner's receipts under one account-gate
+unit, starting after the last receipt it handled.
 
 - Per intent: one source intent read and one or two source scope reads.
-- Per 100 of the owner's receipts: one target page read and one account-gate unit.
-- For each receipt that is a candidate:
-  - one source `create_time` read;
-  - when it matches, the normal erase transactions.
+- Per page with no match: one target page read (up to 100 documents) and one account-gate unit.
+- Per candidate receipt: one source `create_time` read. A receipt that TTL has since removed from the source adds one
+  source read at the epoch.
+- Per erased receipt: the normal erase transactions, plus a fresh page read and account-gate unit for the next step.
+- Target reads per intent are therefore about R + 100 × (matches + 1), where R is the owner's receipts across both
+  namespaces. The dry run's `rows_scanned_by_kind.receipts` gives the measured total before `--apply`.
 - The intents of one owner run serially under that owner's account gate. Owners run in parallel (`--workers`).
-- Measured on the emulator with 1,000 intents, 200 owners and 300 receipts per owner: 2.2 intents/s at 8 workers and
-  5.1 intents/s at 32 workers, about six sweep steps per intent.
+- Measured on the emulator with 1,000 intents, 200 owners and 300 receipts per owner (one match per owner): 2.2
+  intents/s at 8 workers and 5.1 intents/s at 32 workers, about six sweep steps per intent.
 
 **Done check.**
 

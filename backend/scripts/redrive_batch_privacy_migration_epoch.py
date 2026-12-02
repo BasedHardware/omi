@@ -114,6 +114,14 @@ def classify(snapshot: Any) -> str:
     return 'eligible'
 
 
+def claim_row(snapshot: Any, now: datetime, report: Report) -> str:
+    try:
+        return 'claimed' if claim(snapshot, now, report) else 'claim_changed'
+    except Exception as error:  # noqa: BLE001 - a later run claims it; the drive re-reads it
+        logger.warning('batch privacy migration claim failed error_type=%s', type(error).__name__)
+        return 'claim_failed'
+
+
 def claim(snapshot: Any, now: datetime, report: Report) -> bool:
     """Take a still-queued pre-epoch intent off the live queues, as the live guard would."""
     data = snapshot.to_dict() or {}
@@ -136,11 +144,11 @@ def claim(snapshot: Any, now: datetime, report: Report) -> bool:
     return True
 
 
-def origin_for(source: Any, event: Any, report: Report) -> sweeps.MigrationOrigin | str:
+def origin_for(source: Any, event: Any, epoch: datetime, report: Report) -> sweeps.MigrationOrigin | str:
     data = event.to_dict() or {}
     if 'artifact_id' in data:
         # A receipt retry carries the policy commit at full precision.
-        return sweeps.MigrationOrigin(source, data['changed_at'])
+        return sweeps.MigrationOrigin(source, data['changed_at'], epoch)
     original = source.collection(COLLECTION).document(event.id).get(field_paths=['uid', 'reason', 'changed_at'])
     report.read('source')
     if not original.exists:
@@ -148,7 +156,7 @@ def origin_for(source: Any, event: Any, report: Report) -> sweeps.MigrationOrigi
     kept = original.to_dict() or {}
     if any(kept.get(name) != data.get(name) for name in ('uid', 'reason', 'changed_at')):
         return 'origin_mismatch'
-    return sweeps.MigrationOrigin(source, original.create_time)
+    return sweeps.MigrationOrigin(source, original.create_time, epoch)
 
 
 def dead_letter(event: Any, error: Exception, now: datetime, report: Report) -> str:
@@ -174,7 +182,7 @@ def dead_letter(event: Any, error: Exception, now: datetime, report: Report) -> 
     return f'dead_lettered:{error}'
 
 
-def drive(target: Any, source: Any, reference: Any, report: Report, max_steps: int) -> str:
+def drive(target: Any, source: Any, reference: Any, epoch: datetime, report: Report, max_steps: int) -> str:
     origin, transient, last = None, 0, 'not_started'
     for _ in range(max_steps):
         event = reference.get()
@@ -190,7 +198,7 @@ def drive(target: Any, source: Any, reference: Any, report: Report, max_steps: i
             claim(event, now, report)
             continue
         if origin is None:
-            resolved = origin_for(source, event, report)
+            resolved = origin_for(source, event, epoch, report)
             if isinstance(resolved, str):
                 return resolved
             origin = resolved
@@ -218,10 +226,10 @@ def drive(target: Any, source: Any, reference: Any, report: Report, max_steps: i
     return 'step_limit'
 
 
-def plan(target: Any, source: Any, event: Any, report: Report) -> str:
+def plan(target: Any, source: Any, event: Any, epoch: datetime, report: Report) -> str:
     """Read-only twin of the drive: the scope decision and the receipts it would erase."""
     data = event.to_dict() or {}
-    resolved = origin_for(source, event, report)
+    resolved = origin_for(source, event, epoch, report)
     if isinstance(resolved, str):
         return resolved
     uid, reason, cid = data.get('uid'), data.get('reason'), data.get('conversation_id') or ''
@@ -232,8 +240,7 @@ def plan(target: Any, source: Any, event: Any, report: Report) -> str:
             owed = sweeps.scope_denies(source, uid, reason, cid, resolved.commit_time)
         except sweeps.PermanentSweepError as error:
             return f'would_dead_letter:{error}'
-        finally:
-            report.read('source_scope_max', 2)
+        report.read('source')
         if not owed:
             return 'would_supersede'
     changed_at = resolved.commit_time if 'artifact_id' not in data else data['changed_at']
@@ -257,8 +264,12 @@ def plan(target: Any, source: Any, event: Any, report: Report) -> str:
                 and matches(snapshot, snapshot.to_dict() or {}, uid, reason, cid, changed_at, sweeps._EARLIEST)
             ]
             before = resolved.reads
-            created = resolved.receipt_create_times(candidates)
-            report.read('source', resolved.reads - before)
+            try:
+                created = resolved.receipt_create_times(candidates)
+            except sweeps.PermanentSweepError as error:
+                return f'would_dead_letter:{error}'
+            finally:
+                report.read('source', resolved.reads - before)
             for snapshot in candidates:
                 created_at = created.get(snapshot.reference.path, snapshot.create_time)
                 matched += matches(snapshot, snapshot.to_dict() or {}, uid, reason, cid, changed_at, created_at)
@@ -330,17 +341,17 @@ def main(argv: list[str] | None = None) -> int:
     claim_started = time.monotonic()
     if args.apply:
         with ThreadPoolExecutor(args.workers) as pool:
-            claimed = sum(pool.map(lambda row: claim(row, now, report), [r for g in eligible for r in g]))
-        classes['claimed_or_parked'] = claimed
+            claims = Counter(pool.map(lambda row: claim_row(row, now, report), [r for g in eligible for r in g]))
+        classes.update(claims)
     claim_seconds = time.monotonic() - claim_started
 
     def run_uid(group: list) -> None:
         for row in group:
             try:
                 if args.apply:
-                    outcome = drive(target, source, row.reference, report, args.max_steps)
+                    outcome = drive(target, source, row.reference, args.epoch, report, args.max_steps)
                 else:
-                    outcome = plan(target, source, row, report)
+                    outcome = plan(target, source, row, args.epoch, report)
             except Paused:
                 raise
             except Exception as error:  # noqa: BLE001 - count, keep going with other owners
@@ -361,11 +372,11 @@ def main(argv: list[str] | None = None) -> int:
                     break
                 if done % 500 == 0:
                     progress = {'progress_owners': done, 'of': len(futures), 'rows_scanned': sum(report.reads.values())}
-                    print(json.dumps(progress), flush=True)
+                    print(json.dumps(progress), file=sys.stderr, flush=True)
     drive_seconds = time.monotonic() - drive_started
     driven = sum(report.outcomes.values())
     remaining = None
-    if args.apply:
+    if args.apply and not args.claim_only:
         # Receipt retries created by this pass are parked as new migration_epoch rows.
         remaining = sum(classify(row) == 'eligible' for row in pre_epoch_intents(target, args.epoch, report))
     print(
@@ -395,7 +406,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     pending = report.outcomes.keys() - TERMINAL - {'would_erase', 'would_complete_no_match', 'would_supersede'}
-    return 0 if status == 'complete' and not pending and not remaining else 2
+    failed_claims = classes['claim_failed']
+    return 0 if status == 'complete' and not pending and not remaining and not failed_claims else 2
 
 
 if __name__ == '__main__':

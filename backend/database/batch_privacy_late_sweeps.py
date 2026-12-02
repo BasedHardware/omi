@@ -86,13 +86,14 @@ class MigrationOrigin:
 
     Every write stays on the target. Only the inputs that a copy resets are read
     here: the policy commit time, the scope at that commit, and receipt create
-    times. A receipt absent from the source was created after the epoch, so its
-    own create time is genuine.
+    times. A receipt absent from the source at the epoch was created after it,
+    so its own create time is genuine.
     """
 
-    def __init__(self, source: Any, commit_time: datetime):
+    def __init__(self, source: Any, commit_time: datetime, epoch: datetime | None = None):
         self.client = source
         self.commit_time = commit_time
+        self.epoch = epoch
         self.reads = 0
         self.receipts = 0
 
@@ -105,7 +106,26 @@ class MigrationOrigin:
             self.reads += 1
             if snapshot.exists:
                 times[snapshot.reference.path] = snapshot.create_time
+        missing = [reference for reference in references if reference.path not in times]
+        if missing and self.epoch is not None:
+            # TTL keeps deleting on a frozen source: a receipt can be gone now yet
+            # have been copied. Its state at the epoch decides, never the copy time.
+            for snapshot in self._at_epoch(missing):
+                self.reads += 1
+                if snapshot.exists:
+                    times[snapshot.reference.path] = snapshot.create_time
         return times
+
+    def _at_epoch(self, references: list) -> list:
+        # Reads older than an hour must name a whole minute; the source is frozen
+        # well before the epoch, so the minute floor sees the same documents.
+        floor = self.epoch.replace(second=0, microsecond=0)
+        for read_time in dict.fromkeys((self.epoch, floor)):
+            try:
+                return _historical_get_all(self.client, references, ['owner_id'], read_time)
+            except (InvalidArgument, FailedPrecondition):
+                continue
+        raise PermanentSweepError('receipt_history_unavailable')
 
     @staticmethod
     def park(changes: dict) -> dict:
@@ -331,16 +351,20 @@ def _advance(
     return apply(client.transaction())
 
 
-def _historical_scope(client, reference, fields, read_time):
+def _historical_get_all(client, documents, fields, read_time):
     # The high-level SDK only exposes current snapshots for point reads.
-    request, references, kwargs = client._prep_get_all([reference], fields, None, None, 5)
+    request, references, kwargs = client._prep_get_all(documents, fields, None, None, 5)
     request.pop('transaction', None)
     request['read_time'] = read_time
     responses = client._firestore_api.batch_get_documents(request=request, metadata=client._rpc_metadata, **kwargs)
-    try:
-        return _parse_batch_get(next(responses), references, client)
-    except StopIteration:
-        raise RuntimeError('recording scope read returned no snapshot') from None
+    return [_parse_batch_get(response, references, client) for response in responses]
+
+
+def _historical_scope(client, reference, fields, read_time):
+    snapshots = _historical_get_all(client, [reference], fields, read_time)
+    if not snapshots:
+        raise RuntimeError('recording scope read returned no snapshot')
+    return snapshots[0]
 
 
 def scope_denies(client, uid, reason, source, commit) -> bool:
@@ -377,6 +401,7 @@ def _certify_scope(client, event, uid, reason, source, changed_at, now, origin=N
         owed = scope_denies(client, uid, reason, source, event.create_time)
     else:
         owed = scope_denies(origin.client, uid, reason, source, origin.commit_time)
+        origin.reads += 1  # At least the current or the historical scope document.
     option = firestore.LastUpdateOption(event.update_time)
     if not owed:
         event.reference.delete(option=option)

@@ -2550,14 +2550,23 @@ def test_copied_intent_without_an_epoch_silently_skips_its_erasure(copied_plane,
     assert plane.owed.exists()
 
 
-@pytest.mark.parametrize('re_enabled', [False, True], ids=['still-revoked', 're-enabled-before-copy'])
-def test_copied_intent_dead_letters_visibly_then_redrives_from_the_source(copied_plane, monkeypatch, re_enabled):
+@pytest.mark.parametrize(
+    're_enabled,source_ttl',
+    [(False, False), (True, False), (False, True)],
+    ids=['still-revoked', 're-enabled-before-copy', 'source-ttl-after-copy'],
+)
+def test_copied_intent_dead_letters_visibly_then_redrives_from_the_source(
+    copied_plane, monkeypatch, re_enabled, source_ttl
+):
     from database import privacy_check_metrics as metrics
     from scripts import redrive_batch_privacy_migration_epoch as redrive
 
     plane = copied_plane
     monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, plane.epoch.isoformat())
     copied = plane.copy(re_enabled)
+    if source_ttl:
+        # TTL keeps running on the frozen source after the copy.
+        plane.source.document('batch_pipeline_prod_artifacts/owed').delete()
     clock = _after_reservations(monkeypatch, plane)
     dead = metrics.POST_WINDOW_DEAD_LETTERS.labels('migration_epoch')
     before = dead._value.get()
@@ -2585,6 +2594,7 @@ def test_copied_intent_dead_letters_visibly_then_redrives_from_the_source(copied
     assert ('batch_pipeline_prod', plane.uid) in plane.purged
     # Nothing was written to the source.
     assert plane.source.document(plane.intent.reference.path).get().exists
+    assert plane.source.document('batch_pipeline_prod_artifacts/later').get().exists
     # Idempotent: a second pass finds nothing left to drive.
     assert redrive.main([*args, '--apply', '--workers', '2']) == 0
 
@@ -2598,7 +2608,7 @@ def test_redrive_claims_queued_pre_epoch_intents_before_the_live_sweep(copied_pl
     _after_reservations(monkeypatch, plane)
     assert 'due_at' in copied.get().to_dict()
     args = ['--project', plane.project, '--target-database', 'omi-uc1', '--epoch', plane.epoch.isoformat()]
-    assert redrive.main([*args, '--apply', '--claim-only']) == 2
+    assert redrive.main([*args, '--apply', '--claim-only']) == 0
     claimed = copied.get().to_dict()
     assert claimed['dead_letter_error'] == 'migration_epoch' and 'due_at' not in claimed
     assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {}
