@@ -214,6 +214,7 @@ from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cut
 from utils.conversations.v3 import end_title as v3_end_title
 from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
+from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
@@ -774,6 +775,10 @@ def process_in_progress_conversation(
         if owner
         else retrieve_in_progress_conversation(uid)
     )
+    # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
+    # built with, so the builder can write the ended conversation before any stored text lands
+    # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
+    v3_end_record.note_recording(uid, cut_id, conversation, live_tail)
     named = request.live_conversation_id if request else None
     if (
         conversation
@@ -2136,14 +2141,12 @@ def delete_conversation(
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
-    except RuntimeError as error:
-        if type(error).__name__ not in {
-            'DestructiveGateTakeover',
-            'DestructiveOperationInProgress',
-            'LegalHoldActive',
-            'LegalHoldAuthorityUnavailable',
-        }:
-            raise
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
         raise account_gate_busy_http_exception() from error
 
 
@@ -2345,14 +2348,11 @@ def _delete_conversation_under_gate(
                     status_code=503,
                     detail='Conversation memory retraction is busy, please retry',
                 ) from error
-            except RuntimeError as error:
-                # Isolated router tests stub database/utils.other at import time.
-                if type(error).__name__ not in {
-                    "DestructiveGateTakeover",
-                    "DestructiveOperationInProgress",
-                    "LegalHoldAuthorityUnavailable",
-                }:
-                    raise
+            except (
+                DestructiveGateTakeover,
+                DestructiveOperationInProgress,
+                LegalHoldAuthorityUnavailable,
+            ) as error:
                 raise account_gate_busy_http_exception() from error
 
         from utils.notifications import sync_action_item_reminder
@@ -2653,7 +2653,8 @@ def _assign_manual_speaker(
     except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
         # The write fence stays exclusive; while a destructive operation owns the
         # account gate the edit is retryable, not a server fault (#SCA-4074).
-        raise account_gate_busy_http_exception() from error
+        # Released clients map every 409 from this legacy route to stale speaker data.
+        raise account_gate_busy_http_exception(status_code=503) from error
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except PermissionError as error:

@@ -15823,17 +15823,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get storageNotUploadedTitle => 'Hindi pa na-upload';
 
   @override
-  String get storageOnThisPhone => 'Sa teleponong ito';
-
-  @override
-  String get storageOnYourOmi => 'Sa Omi mo';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Sa teleponong ito $phone · Sa Omi mo $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Kapag tinanggal, tuluyang mawawala ang audio na ito.';
 
   @override
@@ -15847,11 +15836,6 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Tinatanggal ang kopya ng audio sa teleponong naka-transcribe na. Mananatili ang mga pag-uusap mo.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Tanggalin ang $duration na audio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16368,6 +16352,76 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Kung magsisimula ka ngayon, unang singil bandang $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Tanggalin sa teleponong ito';
+
+  @override
+  String get storageDeleteFromOmi => 'Tanggalin sa iyong Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Tanggalin ang $duration sa teleponong ito?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Tanggalin ang $duration sa iyong Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Mga Device Mo';
+
+  @override
+  String get pairingYourDevicesHint => 'I-tap ang device na gusto mong ikonekta.';
+
+  @override
+  String get pairingDeviceNearby => 'Malapit';
+
+  @override
+  String get pairingDeviceNotNearby => 'Hindi malapit';
+
+  @override
+  String get pairingDeviceChecking => 'Sinusuri…';
+
+  @override
+  String get pairingDeviceCurrent => 'Kasalukuyang device';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Hindi makakonekta';
+
+  @override
+  String get pairingDeviceOptions => 'Mga opsyon sa device';
+
+  @override
+  String get pairingRemoveDevice => 'Alisin sa Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Hindi maalis ang device na ito. Subukan ulit, o alisin ito sa Mga Setting > Omi > Mga Accessory.';
+
+  @override
+  String get pairingPairNewDevice => 'Magpares ng Bagong Device';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device.';
+
+  @override
+  String get storageOnThisPhone => 'Sa teleponong ito';
+
+  @override
+  String get storageOnYourOmi => 'Sa Omi mo';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Sa teleponong ito $phone · Sa Omi mo $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Tanggalin ang $duration na audio?';
   }
 
   @override

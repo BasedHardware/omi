@@ -15758,17 +15758,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get storageNotUploadedTitle => 'Încă neîncărcate';
 
   @override
-  String get storageOnThisPhone => 'Pe acest telefon';
-
-  @override
-  String get storageOnYourOmi => 'Pe Omi-ul tău';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Pe acest telefon $phone · Pe Omi-ul tău $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Dacă ștergi, acest audio se pierde definitiv.';
 
   @override
@@ -15782,11 +15771,6 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Elimină copia de pe telefon a înregistrărilor audio deja transcrise. Conversațiile tale rămân.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Ștergi $duration de audio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16303,6 +16287,76 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Dacă începi azi, prima plată în jurul datei de $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Șterge de pe acest telefon';
+
+  @override
+  String get storageDeleteFromOmi => 'Șterge de pe Omi-ul tău';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Ștergi $duration de pe acest telefon?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Ștergi $duration de pe Omi-ul tău?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Dispozitivele tale';
+
+  @override
+  String get pairingYourDevicesHint => 'Atinge dispozitivul la care vrei să te conectezi.';
+
+  @override
+  String get pairingDeviceNearby => 'În apropiere';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nu este în apropiere';
+
+  @override
+  String get pairingDeviceChecking => 'Se verifică…';
+
+  @override
+  String get pairingDeviceCurrent => 'Dispozitiv curent';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nu s-a putut conecta';
+
+  @override
+  String get pairingDeviceOptions => 'Opțiuni dispozitiv';
+
+  @override
+  String get pairingRemoveDevice => 'Elimină din Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nu s-a putut elimina acest dispozitiv. Încearcă din nou sau elimină-l din Setări > Omi > Accesorii.';
+
+  @override
+  String get pairingPairNewDevice => 'Asociază un dispozitiv nou';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.';
+
+  @override
+  String get storageOnThisPhone => 'Pe acest telefon';
+
+  @override
+  String get storageOnYourOmi => 'Pe Omi-ul tău';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Pe acest telefon $phone · Pe Omi-ul tău $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Ștergi $duration de audio?';
   }
 
   @override

@@ -45,6 +45,10 @@ def summary_eligible(row):
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
         return False
+    if row.get('v3_derived') and row.get('terminal_no_derived_effects') and not row.get('transcript_segments'):
+        # The silent manual Finish row (v3/silent_finish.py): terminal, no speech, empty-state title. Other terminal
+        # rows (budget-waiting, recovery minimum) keep their transcript and their existing eligibility.
+        return False
     return not row.get('v3_derived') or (
         row.get('kind') not in {'media', 'background'}
         and (

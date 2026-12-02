@@ -15719,17 +15719,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get storageNotUploadedTitle => 'Još nije otpremljeno';
 
   @override
-  String get storageOnThisPhone => 'Na ovom telefonu';
-
-  @override
-  String get storageOnYourOmi => 'Na vašem Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Na ovom telefonu $phone · Na vašem Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Brisanjem se ovaj audio gubi zauvijek.';
 
   @override
@@ -15742,11 +15731,6 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Uklanja kopiju već prepisanog audia s ovog telefona. Vaši razgovori ostaju.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Izbrisati $duration audia?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16255,6 +16239,76 @@ class AppLocalizationsBs extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Ako počnete danas, prva naplata oko $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Izbriši s ovog telefona';
+
+  @override
+  String get storageDeleteFromOmi => 'Izbriši s vašeg Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Izbrisati $duration s ovog telefona?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Izbrisati $duration s vašeg Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Vaši uređaji';
+
+  @override
+  String get pairingYourDevicesHint => 'Dodirnite uređaj koji želite povezati.';
+
+  @override
+  String get pairingDeviceNearby => 'U blizini';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nije u blizini';
+
+  @override
+  String get pairingDeviceChecking => 'Provjera…';
+
+  @override
+  String get pairingDeviceCurrent => 'Trenutni uređaj';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Povezivanje nije uspjelo';
+
+  @override
+  String get pairingDeviceOptions => 'Opcije uređaja';
+
+  @override
+  String get pairingRemoveDevice => 'Ukloni iz Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Ovaj uređaj nije moguće ukloniti. Pokušajte ponovo ili ga uklonite u Postavke > Omi > Dodaci.';
+
+  @override
+  String get pairingPairNewDevice => 'Upari novi uređaj';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nije na listi? Uključite ga, držite blizu telefona, pa ga uparite kao novi uređaj.';
+
+  @override
+  String get storageOnThisPhone => 'Na ovom telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Na ovom telefonu $phone · Na vašem Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Izbrisati $duration audia?';
   }
 
   @override

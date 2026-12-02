@@ -15745,17 +15745,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get storageNotUploadedTitle => 'Още не е качено';
 
   @override
-  String get storageOnThisPhone => 'На този телефон';
-
-  @override
-  String get storageOnYourOmi => 'На вашия Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'На този телефон $phone · На вашия Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'При изтриване това аудио се губи завинаги.';
 
   @override
@@ -15769,11 +15758,6 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Премахва копието на вече транскрибираното аудио от този телефон. Разговорите ви остават.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Изтриване на $duration аудио?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16289,6 +16273,76 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Ако започнете днес, първо плащане около $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Изтриване от този телефон';
+
+  @override
+  String get storageDeleteFromOmi => 'Изтриване от вашия Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Изтриване на $duration от този телефон?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Изтриване на $duration от вашия Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Вашите устройства';
+
+  @override
+  String get pairingYourDevicesHint => 'Докоснете устройството, което искате да свържете.';
+
+  @override
+  String get pairingDeviceNearby => 'Наблизо';
+
+  @override
+  String get pairingDeviceNotNearby => 'Не е наблизо';
+
+  @override
+  String get pairingDeviceChecking => 'Проверка…';
+
+  @override
+  String get pairingDeviceCurrent => 'Текущо устройство';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Неуспешно свързване';
+
+  @override
+  String get pairingDeviceOptions => 'Опции на устройството';
+
+  @override
+  String get pairingRemoveDevice => 'Премахни от Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Устройството не можа да бъде премахнато. Опитайте отново или го премахнете от Настройки > Omi > Аксесоари.';
+
+  @override
+  String get pairingPairNewDevice => 'Сдвоете ново устройство';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Не е в списъка? Включете го, дръжте го близо до телефона си и го сдвоете като ново устройство.';
+
+  @override
+  String get storageOnThisPhone => 'На този телефон';
+
+  @override
+  String get storageOnYourOmi => 'На вашия Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На този телефон $phone · На вашия Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Изтриване на $duration аудио?';
   }
 
   @override

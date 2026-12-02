@@ -19272,26 +19272,6 @@
     "@storageNotUploadedTitle": {
         "description": "Manage Storage sheet: row title for audio that has not been uploaded to Omi's servers yet (on the phone or still on the Omi wearable)."
     },
-    "storageOnThisPhone": "On this phone",
-    "@storageOnThisPhone": {
-        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."
-    },
-    "storageOnYourOmi": "On your Omi",
-    "@storageOnYourOmi": {
-        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name."
-    },
-    "storageOnPhoneAndOmi": "On this phone {phone} · On your Omi {device}",
-    "@storageOnPhoneAndOmi": {
-        "description": "Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.",
-        "placeholders": {
-            "phone": {
-                "type": "String"
-            },
-            "device": {
-                "type": "String"
-            }
-        }
-    },
     "storageNotUploadedWarning": "Deleting loses this audio for good.",
     "@storageNotUploadedWarning": {
         "description": "Manage Storage sheet: warning under 'Not uploaded yet' that deleting it cannot be undone and the audio is never transcribed."
@@ -19312,15 +19292,6 @@
     "storageFreeUpMessage": "Removes this phone's copy of audio that's already transcribed. Your conversations stay.",
     "@storageFreeUpMessage": {
         "description": "Confirm dialog body for Free up space."
-    },
-    "storageDeletePendingTitle": "Delete {duration} of audio?",
-    "@storageDeletePendingTitle": {
-        "description": "Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.",
-        "placeholders": {
-            "duration": {
-                "type": "String"
-            }
-        }
     },
     "storageDeletePendingMessage": "This audio hasn't been uploaded, so it can't be recovered. Syncing pauses while it's deleted.",
     "@storageDeletePendingMessage": {
@@ -20007,6 +19978,109 @@
         "description": "Trial paywall, beside Start Free Trial at the largest text sizes: an estimate of the first charge date if the reader starts the free trial today, in the reader's locale",
         "placeholders": {
             "date": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeleteFromPhone": "Delete from this phone",
+    "@storageDeleteFromPhone": {
+        "description": "Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio stored on this phone (not the audio still on the Omi pendant)."
+    },
+    "storageDeleteFromOmi": "Delete from your Omi",
+    "@storageDeleteFromOmi": {
+        "description": "Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio still stored on the user's Omi pendant (wearable device), not the audio on the phone."
+    },
+    "storageDeletePhoneTitle": "Delete {duration} from this phone?",
+    "@storageDeletePhoneTitle": {
+        "description": "Confirm dialog title before deleting not-yet-uploaded audio stored on this phone. {duration} is an amount of audio like '24h' or '53m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeleteOmiTitle": "Delete {duration} from your Omi?",
+    "@storageDeleteOmiTitle": {
+        "description": "Confirm dialog title before deleting not-yet-uploaded audio still on the user's Omi pendant (wearable device). {duration} is an amount of audio like '24h' or '53m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "pairingYourDevices": "Your devices",
+    "@pairingYourDevices": {
+        "description": "Connect page: heading over the list of devices already set up for this app"
+    },
+    "pairingYourDevicesHint": "Tap the device you want to connect.",
+    "@pairingYourDevicesHint": {
+        "description": "Connect page: line under 'Your devices'"
+    },
+    "pairingDeviceNearby": "Nearby",
+    "@pairingDeviceNearby": {
+        "description": "Connect page device row: the device is close to the phone right now"
+    },
+    "pairingDeviceNotNearby": "Not nearby",
+    "@pairingDeviceNotNearby": {
+        "description": "Connect page device row: the device was not found close to the phone"
+    },
+    "pairingDeviceChecking": "Checking…",
+    "@pairingDeviceChecking": {
+        "description": "Connect page device row: still checking whether the device is nearby"
+    },
+    "pairingDeviceCurrent": "Current device",
+    "@pairingDeviceCurrent": {
+        "description": "Connect page device row: this is the device the app is set to use"
+    },
+    "pairingDeviceCouldNotConnect": "Couldn't connect",
+    "@pairingDeviceCouldNotConnect": {
+        "description": "Connect page device row: the last connection attempt to this device failed"
+    },
+    "pairingDeviceOptions": "Device options",
+    "@pairingDeviceOptions": {
+        "description": "Accessibility label for the more button on a device row"
+    },
+    "pairingRemoveDevice": "Remove From Omi",
+    "@pairingRemoveDevice": {
+        "description": "Menu action (Title Case verb): remove this device from the app's accessories"
+    },
+    "pairingRemoveDeviceFailed": "Couldn't remove this device. Try again, or remove it in Settings > Omi > Accessories.",
+    "@pairingRemoveDeviceFailed": {
+        "description": "Error toast when removing a device fails"
+    },
+    "pairingPairNewDevice": "Pair a New Device",
+    "@pairingPairNewDevice": {
+        "description": "Button: open Apple's accessory picker for a device not set up yet"
+    },
+    "pairingNewDeviceHint": "Not listed? Turn it on, hold it close to your phone, then pair it as a new device.",
+    "@pairingNewDeviceHint": {
+        "description": "Connect page: hint under the Pair a New Device button"
+    },
+    "storageOnThisPhone": "On this phone",
+    "@storageOnThisPhone": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."
+    },
+    "storageOnYourOmi": "On your Omi",
+    "@storageOnYourOmi": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name."
+    },
+    "storageOnPhoneAndOmi": "On this phone {phone} · On your Omi {device}",
+    "@storageOnPhoneAndOmi": {
+        "description": "Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.",
+        "placeholders": {
+            "phone": {
+                "type": "String"
+            },
+            "device": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeletePendingTitle": "Delete {duration} of audio?",
+    "@storageDeletePendingTitle": {
+        "description": "Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.",
+        "placeholders": {
+            "duration": {
                 "type": "String"
             }
         }

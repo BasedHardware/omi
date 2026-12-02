@@ -15579,17 +15579,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get storageNotUploadedTitle => 'טרם הועלה';
 
   @override
-  String get storageOnThisPhone => 'בטלפון הזה';
-
-  @override
-  String get storageOnYourOmi => 'ב-Omi שלך';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'בטלפון הזה $phone · ב-Omi שלך $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'מחיקה תגרום לאיבוד האודיו הזה לצמיתות.';
 
   @override
@@ -15602,11 +15591,6 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'מסיר את העותק בטלפון של אודיו שכבר מתומלל. השיחות שלך נשמרות.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'מחיקת $duration של אודיו?';
-  }
 
   @override
   String get storageDeletePendingMessage => 'האודיו הזה לא הועלה, ולכן לא ניתן לשחזר אותו. הסנכרון מושהה בזמן המחיקה.';
@@ -16109,6 +16093,76 @@ class AppLocalizationsHe extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'אם תתחילו היום, החיוב הראשון בסביבות $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'מחק מהטלפון הזה';
+
+  @override
+  String get storageDeleteFromOmi => 'מחק מה-Omi שלך';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'למחוק $duration מהטלפון הזה?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'למחוק $duration מה-Omi שלך?';
+  }
+
+  @override
+  String get pairingYourDevices => 'המכשירים שלך';
+
+  @override
+  String get pairingYourDevicesHint => 'יש להקיש על המכשיר שברצונך לחבר.';
+
+  @override
+  String get pairingDeviceNearby => 'בקרבת מקום';
+
+  @override
+  String get pairingDeviceNotNearby => 'לא בקרבת מקום';
+
+  @override
+  String get pairingDeviceChecking => 'מתבצעת בדיקה…';
+
+  @override
+  String get pairingDeviceCurrent => 'המכשיר הנוכחי';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'לא ניתן להתחבר';
+
+  @override
+  String get pairingDeviceOptions => 'אפשרויות המכשיר';
+
+  @override
+  String get pairingRemoveDevice => 'הסרה מ-Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'לא ניתן להסיר את המכשיר. אפשר לנסות שוב או להסיר אותו דרך הגדרות > Omi > אביזרים.';
+
+  @override
+  String get pairingPairNewDevice => 'צימוד מכשיר חדש';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש.';
+
+  @override
+  String get storageOnThisPhone => 'בטלפון הזה';
+
+  @override
+  String get storageOnYourOmi => 'ב-Omi שלך';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'בטלפון הזה $phone · ב-Omi שלך $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'מחיקת $duration של אודיו?';
   }
 
   @override

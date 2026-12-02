@@ -15684,17 +15684,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get storageNotUploadedTitle => 'Endnu ikke uploadet';
 
   @override
-  String get storageOnThisPhone => 'På denne telefon';
-
-  @override
-  String get storageOnYourOmi => 'På din Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'På denne telefon $phone · På din Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Hvis du sletter, mister du denne lyd for altid.';
 
   @override
@@ -15708,11 +15697,6 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Fjerner telefonens kopi af lyd, der allerede er transskriberet. Dine samtaler forbliver.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Slet $duration lyd?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16221,6 +16205,76 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Starter du i dag, første betaling omkring $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Slet fra denne telefon';
+
+  @override
+  String get storageDeleteFromOmi => 'Slet fra din Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Slet $duration fra denne telefon?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Slet $duration fra din Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Dine enheder';
+
+  @override
+  String get pairingYourDevicesHint => 'Tryk på den enhed, du vil tilslutte.';
+
+  @override
+  String get pairingDeviceNearby => 'I nærheden';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ikke i nærheden';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrollerer…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuel enhed';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Kunne ikke tilslutte';
+
+  @override
+  String get pairingDeviceOptions => 'Enhedsindstillinger';
+
+  @override
+  String get pairingRemoveDevice => 'Fjern fra Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Denne enhed kunne ikke fjernes. Prøv igen, eller fjern den under Indstillinger > Omi > Tilbehør.';
+
+  @override
+  String get pairingPairNewDevice => 'Par en ny enhed';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Ikke på listen? Tænd den, hold den tæt på din telefon, og par den derefter som en ny enhed.';
+
+  @override
+  String get storageOnThisPhone => 'På denne telefon';
+
+  @override
+  String get storageOnYourOmi => 'På din Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'På denne telefon $phone · På din Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Slet $duration lyd?';
   }
 
   @override

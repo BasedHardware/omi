@@ -13,6 +13,9 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 ROTATION_PAUSE_SECONDS = 1.5
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
+# Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
+# its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
+END_RECORD = 'v3_end_record'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.
 ROTATION_CAP_FIELD = 'v3_rotation_cap_seconds'
 SETTLE_UNTIL_FIELD = 'v3_settle_until'
@@ -45,6 +48,17 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 )
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
+# How long an older device-sync stretch held while its speech settles (``outline._settle_older``, allowlisted owners)
+# waits after the latest landing of its own sources: the next file of the talk can wait minutes for batch transcription
+# (production 2026-12-01: 5 min 4 s). Only when the hold starts or ends moves; never its boundaries.
+SETTLE_OLDER_SYNC_WINDOW = timedelta(minutes=10)
+
+
+def settle_older_wait(lock_delay):
+    """The wait after a held older sync stretch's latest landing: the sync window, never shorter than ``lock_delay``."""
+    return max(lock_delay, SETTLE_OLDER_SYNC_WINDOW)
+
+
 # Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
 # after its last speech. A seal sooner after the last line cut live speech, such as a socket reconnect, and the
 # next capture from the same device opening that soon may carry the rest. 30 s of margin for the clocks.
@@ -239,6 +253,8 @@ def created_eligible(row):
         row
         and row.get('v3_derived')
         and row.get('v3_notes_written')
+        # Notes written from live words alone (end_open_conversation, end_record) wait for the stored transcript.
+        and not row.get(END_RECORD)
         and not row.get('recording')
         and not row.get('deleted')
         and not row.get('discarded')

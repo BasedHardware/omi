@@ -15685,17 +15685,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get storageNotUploadedTitle => 'Pole veel üles laaditud';
 
   @override
-  String get storageOnThisPhone => 'Selles telefonis';
-
-  @override
-  String get storageOnYourOmi => 'Teie Omis';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Selles telefonis $phone · Teie Omis $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Kustutamisel kaob see heli jäädavalt.';
 
   @override
@@ -15709,11 +15698,6 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Eemaldab selle telefoni koopia juba transkribeeritud helist. Teie vestlused jäävad alles.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Kustuta $duration heli?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16225,6 +16209,76 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Kui alustad täna, esimene makse umbes $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Kustuta sellest telefonist';
+
+  @override
+  String get storageDeleteFromOmi => 'Kustuta oma Omi seadmelt';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Kustuta $duration sellest telefonist?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Kustuta $duration oma Omi seadmelt?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Teie seadmed';
+
+  @override
+  String get pairingYourDevicesHint => 'Puudutage seadet, mille soovite ühendada.';
+
+  @override
+  String get pairingDeviceNearby => 'Läheduses';
+
+  @override
+  String get pairingDeviceNotNearby => 'Pole läheduses';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrollimine…';
+
+  @override
+  String get pairingDeviceCurrent => 'Praegune seade';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Ühendamine ebaõnnestus';
+
+  @override
+  String get pairingDeviceOptions => 'Seadme valikud';
+
+  @override
+  String get pairingRemoveDevice => 'Eemalda Omi rakendusest';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Seda seadet ei õnnestunud eemaldada. Proovige uuesti või eemaldage see menüüst Seaded > Omi > Tarvikud.';
+
+  @override
+  String get pairingPairNewDevice => 'Seo uus seade';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Seadet pole loendis? Lülitage see sisse, hoidke telefoni lähedal ja siduge see uue seadmena.';
+
+  @override
+  String get storageOnThisPhone => 'Selles telefonis';
+
+  @override
+  String get storageOnYourOmi => 'Teie Omis';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Selles telefonis $phone · Teie Omis $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Kustuta $duration heli?';
   }
 
   @override

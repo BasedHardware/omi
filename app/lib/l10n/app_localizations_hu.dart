@@ -15750,17 +15750,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get storageNotUploadedTitle => 'Még nincs feltöltve';
 
   @override
-  String get storageOnThisPhone => 'Ezen a telefonon';
-
-  @override
-  String get storageOnYourOmi => 'Az Omi eszközödön';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'A törlés véglegesen eltávolítja ezt a hanganyagot.';
 
   @override
@@ -15774,11 +15763,6 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Törli a már átírt hanganyag ezen a telefonon tárolt másolatát. A beszélgetéseid megmaradnak.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration hanganyag törlése?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16293,6 +16277,76 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Ha ma kezded, az első terhelés kb. $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Törlés erről a telefonról';
+
+  @override
+  String get storageDeleteFromOmi => 'Törlés az Omi eszközödről';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '$duration törlése erről a telefonról?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '$duration törlése az Omi eszközödről?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Eszközeid';
+
+  @override
+  String get pairingYourDevicesHint => 'Koppints arra az eszközre, amelyet csatlakoztatni szeretnél.';
+
+  @override
+  String get pairingDeviceNearby => 'Közelben';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nincs a közelben';
+
+  @override
+  String get pairingDeviceChecking => 'Ellenőrzés…';
+
+  @override
+  String get pairingDeviceCurrent => 'Jelenlegi eszköz';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nem sikerült csatlakozni';
+
+  @override
+  String get pairingDeviceOptions => 'További eszközlehetőségek';
+
+  @override
+  String get pairingRemoveDevice => 'Eltávolítás az Omiból';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nem sikerült eltávolítani ezt az eszközt. Próbáld újra, vagy távolítsd el itt: Beállítások > Omi > Kiegészítők.';
+
+  @override
+  String get pairingPairNewDevice => 'Új eszköz párosítása';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
+
+  @override
+  String get storageOnThisPhone => 'Ezen a telefonon';
+
+  @override
+  String get storageOnYourOmi => 'Az Omi eszközödön';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration hanganyag törlése?';
   }
 
   @override

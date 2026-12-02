@@ -15804,17 +15804,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get storageNotUploadedTitle => 'இன்னும் பதிவேற்றப்படவில்லை';
 
   @override
-  String get storageOnThisPhone => 'இந்த ஃபோனில்';
-
-  @override
-  String get storageOnYourOmi => 'உங்கள் Omi இல்';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'இந்த ஃபோனில் $phone · உங்கள் Omi இல் $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'நீக்கினால் இந்த ஆடியோ நிரந்தரமாக இழக்கப்படும்.';
 
   @override
@@ -15828,11 +15817,6 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'ஏற்கனவே எழுத்துப்பெயர்ப்பு செய்யப்பட்ட ஆடியோவின் இந்த ஃபோன் நகலை அகற்றும். உங்கள் உரையாடல்கள் அப்படியே இருக்கும்.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ஆடியோவை நீக்கவா?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16354,6 +16338,76 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'இன்று தொடங்கினால், முதல் கட்டணம் சுமார் $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'இந்த மொபைலிலிருந்து நீக்கு';
+
+  @override
+  String get storageDeleteFromOmi => 'உங்கள் Omi இலிருந்து நீக்கு';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'இந்த மொபைலிலிருந்து $duration நீக்கவா?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'உங்கள் Omi இலிருந்து $duration நீக்கவா?';
+  }
+
+  @override
+  String get pairingYourDevices => 'உங்கள் சாதனங்கள்';
+
+  @override
+  String get pairingYourDevicesHint => 'நீங்கள் இணைக்க விரும்பும் சாதனத்தைத் தட்டவும்.';
+
+  @override
+  String get pairingDeviceNearby => 'அருகில்';
+
+  @override
+  String get pairingDeviceNotNearby => 'அருகில் இல்லை';
+
+  @override
+  String get pairingDeviceChecking => 'சரிபார்க்கிறது…';
+
+  @override
+  String get pairingDeviceCurrent => 'தற்போதைய சாதனம்';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'இணைக்க முடியவில்லை';
+
+  @override
+  String get pairingDeviceOptions => 'சாதன விருப்பங்கள்';
+
+  @override
+  String get pairingRemoveDevice => 'Omi-இலிருந்து அகற்று';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'இந்தச் சாதனத்தை அகற்ற முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது அமைப்புகள் > Omi > துணைக்கருவிகள் என்பதில் அகற்றுங்கள்.';
+
+  @override
+  String get pairingPairNewDevice => 'புதிய சாதனத்தை இணைக்கவும்';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் தொலைபேசிக்கு அருகில் வைத்திருந்து, புதிய சாதனமாக இணைக்கவும்.';
+
+  @override
+  String get storageOnThisPhone => 'இந்த ஃபோனில்';
+
+  @override
+  String get storageOnYourOmi => 'உங்கள் Omi இல்';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'இந்த ஃபோனில் $phone · உங்கள் Omi இல் $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ஆடியோவை நீக்கவா?';
   }
 
   @override

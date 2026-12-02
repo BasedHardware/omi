@@ -11,6 +11,20 @@ private final class Box<T>: @unchecked Sendable {
 
 @MainActor
 final class DeviceProviderTests: XCTestCase {
+  func testOmiServiceTakesPrecedenceOverShortIdAndCustomName() {
+    let omiAdvertisement = [CBAdvertisementDataServiceUUIDsKey: [DeviceUUIDs.Omi.mainService]]
+    for name in ["Omi", "Omi BEEF", "My Pendant"] {
+      XCTAssertEqual(BtDevice.detectDeviceType(peripheralName: name, advertisementData: omiAdvertisement), .omi)
+    }
+    XCTAssertEqual(BtDevice.detectDeviceType(peripheralName: "Bee", advertisementData: [:]), .bee)
+  }
+
+  func testOmiDiscoveryUsesNonemptyAdvertisedName() {
+    XCTAssertEqual(BtDevice.discoveredName(advertised: "Omi BEEF", cached: "Omi", type: .omi), "Omi BEEF")
+    XCTAssertEqual(BtDevice.discoveredName(advertised: "", cached: "My Pendant", type: .omi), "My Pendant")
+    XCTAssertEqual(BtDevice.discoveredName(advertised: nil, cached: nil, type: .omi), DeviceType.omi.displayName)
+  }
+
   private var defaultsToRemove: [UserDefaults] = []
 
   override func tearDown() async throws {

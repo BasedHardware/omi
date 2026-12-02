@@ -15695,17 +15695,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get storageNotUploadedTitle => 'Chưa tải lên';
 
   @override
-  String get storageOnThisPhone => 'Trên điện thoại này';
-
-  @override
-  String get storageOnYourOmi => 'Trên Omi của bạn';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Xóa sẽ làm mất vĩnh viễn âm thanh này.';
 
   @override
@@ -15719,11 +15708,6 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Xóa bản sao âm thanh đã chuyển thành văn bản trên điện thoại này. Các cuộc trò chuyện của bạn vẫn được giữ nguyên.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Xóa $duration âm thanh?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16235,6 +16219,76 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Nếu bắt đầu hôm nay, thu phí lần đầu khoảng $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Xóa khỏi điện thoại này';
+
+  @override
+  String get storageDeleteFromOmi => 'Xóa khỏi Omi của bạn';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Xóa $duration khỏi điện thoại này?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Xóa $duration khỏi Omi của bạn?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Thiết bị của bạn';
+
+  @override
+  String get pairingYourDevicesHint => 'Chạm vào thiết bị bạn muốn kết nối.';
+
+  @override
+  String get pairingDeviceNearby => 'Ở gần';
+
+  @override
+  String get pairingDeviceNotNearby => 'Không ở gần';
+
+  @override
+  String get pairingDeviceChecking => 'Đang kiểm tra…';
+
+  @override
+  String get pairingDeviceCurrent => 'Thiết bị hiện tại';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Không thể kết nối';
+
+  @override
+  String get pairingDeviceOptions => 'Tùy chọn thiết bị';
+
+  @override
+  String get pairingRemoveDevice => 'Gỡ khỏi Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Không thể gỡ thiết bị này. Hãy thử lại hoặc gỡ thiết bị trong Cài đặt > Omi > Phụ kiện.';
+
+  @override
+  String get pairingPairNewDevice => 'Ghép nối thiết bị mới';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.';
+
+  @override
+  String get storageOnThisPhone => 'Trên điện thoại này';
+
+  @override
+  String get storageOnYourOmi => 'Trên Omi của bạn';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Xóa $duration âm thanh?';
   }
 
   @override

@@ -241,6 +241,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
 | conversationManualEnd | Conversation Manual End | result, response_ms | active | mobile-conversation-manual-end |
+| homeRowClockStarted | home_row_clock_started | journey, start_app_state, hold_arm, clock | active | mobile-home-row-latency |
+| homeRowFirstVisible | home_row_first_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
+| homeRowCompletedVisible | home_row_completed_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
 
 ## App Review Opportunity decisions
 

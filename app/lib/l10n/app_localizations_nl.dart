@@ -15735,17 +15735,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get storageNotUploadedTitle => 'Nog niet geüpload';
 
   @override
-  String get storageOnThisPhone => 'Op deze telefoon';
-
-  @override
-  String get storageOnYourOmi => 'Op je Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Op deze telefoon $phone · Op je Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Als je dit verwijdert, ben je deze audio definitief kwijt.';
 
   @override
@@ -15759,11 +15748,6 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Verwijdert de telefoonkopie van audio die al is getranscribeerd. Je gesprekken blijven behouden.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration audio verwijderen?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16275,6 +16259,76 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Als je vandaag begint, eerste afschrijving rond $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Verwijderen van deze telefoon';
+
+  @override
+  String get storageDeleteFromOmi => 'Verwijderen van je Omi-apparaat';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '$duration van deze telefoon verwijderen?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '$duration van je Omi-apparaat verwijderen?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Je apparaten';
+
+  @override
+  String get pairingYourDevicesHint => 'Tik op het apparaat dat je wilt verbinden.';
+
+  @override
+  String get pairingDeviceNearby => 'In de buurt';
+
+  @override
+  String get pairingDeviceNotNearby => 'Niet in de buurt';
+
+  @override
+  String get pairingDeviceChecking => 'Controleren…';
+
+  @override
+  String get pairingDeviceCurrent => 'Huidig apparaat';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Kan geen verbinding maken';
+
+  @override
+  String get pairingDeviceOptions => 'Apparaatopties';
+
+  @override
+  String get pairingRemoveDevice => 'Verwijderen uit Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Dit apparaat kan niet worden verwijderd. Probeer het opnieuw of verwijder het via Instellingen > Omi > Accessoires.';
+
+  @override
+  String get pairingPairNewDevice => 'Nieuw apparaat koppelen';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Niet in de lijst? Zet het apparaat aan, houd het dicht bij je telefoon en koppel het als nieuw apparaat.';
+
+  @override
+  String get storageOnThisPhone => 'Op deze telefoon';
+
+  @override
+  String get storageOnYourOmi => 'Op je Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Op deze telefoon $phone · Op je Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration audio verwijderen?';
   }
 
   @override
