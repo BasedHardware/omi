@@ -188,6 +188,7 @@ def entries():
                 'pending_page': (None, 'rows the terminal scan read with this same pending query; adds no query shape'),
                 'batch_gets': (False, 'batches indexed point reads of source rows; adds no query shape'),
                 'sibling_reads': (None, 'the pass allowance of held-sibling reads; adds no query shape'),
+                'settle_now': (None, 'the clock the held-sibling seed check reads; adds no query shape'),
             },
             setup=_pending_source,
             patchers=(_decode,),
@@ -216,6 +217,7 @@ def entries():
                 'margin': timedelta(minutes=20),
                 'skip_terminal': False,
             },
+            neutrals={'by_window': (False, 'picks which held seeds get this same sibling query; adds no query shape')},
             patchers=(_decode,),
         ),
         DriverEntry(

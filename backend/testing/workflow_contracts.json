@@ -1128,6 +1128,7 @@
       ],
       "tests": [
         "tests/unit/test_listen_helm_env_overrides.py",
+        "tests/unit/test_listen_overlay_evidence.py",
         "tests/unit/test_listen_overlay_workflow.py"
       ],
       "checks": [],
