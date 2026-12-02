@@ -28,6 +28,9 @@ const List<Duration> asrDownloadBackoff = [Duration(seconds: 2), Duration(second
 /// How often a download waiting for Wi-Fi or a charger checks again.
 const Duration asrDownloadRecheck = Duration(minutes: 1);
 
+/// How often a charging-only download checks, while it runs, that the phone is still charging.
+const Duration asrDownloadPowerPoll = Duration(seconds: 15);
+
 /// Reads the phone facts model choice depends on. The ABI is this process's own (an x86_64
 /// emulator that translates arm64 still loads x86_64 libraries). Memory is cached, so a headless
 /// worker whose plugin call fails still picks the model the app installed.
@@ -88,6 +91,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     AsrChoice Function({required String language, required String picked, required AsrDevice device})? choose,
     this.backoff = asrDownloadBackoff,
     this.recheck = asrDownloadRecheck,
+    this.powerPoll = asrDownloadPowerPoll,
   })  : _readDevice = readDevice ?? readAsrDevice,
         _readSettings = readSettings ?? (() => OnDeviceSettingsStore().load()),
         _readLanguage = readLanguage ?? (() => SharedPreferencesUtil().userPrimaryLanguage),
@@ -114,9 +118,12 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   final AsrChoice Function({required String language, required String picked, required AsrDevice device}) _choose;
   final List<Duration> backoff;
   final Duration recheck;
+  final Duration powerPoll;
 
   OnDeviceModelStatus _status = const OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: 0);
   AsrChoice? _choice;
+  // The model (id and revision) [_status] was last worked out for; null before the first check.
+  String? _statusFor;
   AsrDevice? _device;
   http.Client? _client;
   Timer? _waiting;
@@ -144,6 +151,11 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     notifyListeners();
   }
 
+  static String _keyOf(AsrModelSpec? spec) => spec == null ? 'none' : '${spec.id.name}@${spec.revision}';
+
+  /// The current choice. The language (or the pick) can move the choice to another model while the
+  /// app runs; the status then follows that model's files on disk, so a model the new language
+  /// needs and that is not installed shows as not downloaded, not as the old model's "installed".
   Future<AsrChoice> _resolve() async {
     final device = _device ??= await _readDevice();
     final language = normalizeAsrLanguage(_readLanguage(), deviceLocale: Platform.localeName);
@@ -152,7 +164,27 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       _choice = choice;
       notifyListeners();
     }
+    if (_status.phase != OnDeviceModelPhase.downloading && _statusFor != _keyOf(choice.spec)) {
+      await _check(choice.spec, keepFailure: false);
+    }
     return choice;
+  }
+
+  /// Works out [_status] for [spec] from disk. A failure is kept only for the model it happened to;
+  /// a Wi-Fi or charger wait is kept because its retry downloads whatever the choice is then.
+  Future<void> _check(AsrModelSpec? spec, {required bool keepFailure}) async {
+    _statusFor = _keyOf(spec);
+    if (spec == null) {
+      _set(const OnDeviceModelStatus(phase: OnDeviceModelPhase.unsupported, sizeBytes: 0));
+    } else if (await _isInstalled(spec)) {
+      _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: spec.sizeBytes));
+    } else if ((keepFailure && _status.phase == OnDeviceModelPhase.failed) || _waiting != null) {
+      // Keep the failure, or the Wi-Fi/charger wait, visible; only the size follows the choice.
+      _set(OnDeviceModelStatus(
+          phase: _status.phase, sizeBytes: spec.sizeBytes, waitingForCharger: _status.waitingForCharger));
+    } else {
+      _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec.sizeBytes));
+    }
   }
 
   Future<Directory> _dirFor(AsrModelSpec spec) async => Directory('${(await _root()).path}/${spec.id.name}');
@@ -175,31 +207,24 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     return (await _dirFor(spec)).path;
   }
 
-  /// Opens the recognizer for the current choice. Throws when it is not installed (audio stays).
-  Future<SherpaBatchEngine> openEngine({required String language}) async {
+  /// Opens the recognizer for the current choice, or returns null when that model is not installed
+  /// (for example, the language moved to a model not downloaded yet). The caller keeps the audio
+  /// pending, and [status] now offers the download.
+  Future<SherpaBatchEngine?> openEngine({required String language}) async {
     final spec = (await _resolve()).spec;
-    final dir = await installedDirectory();
-    if (spec == null || dir == null) throw StateError('Speech model not installed');
-    return SherpaBatchEngine.open(spec, dir, language: normalizeAsrLanguage(language));
+    if (spec == null || !await _isInstalled(spec)) {
+      if (_status.phase != OnDeviceModelPhase.downloading) await _check(spec, keepFailure: true);
+      return null;
+    }
+    return SherpaBatchEngine.open(spec, (await _dirFor(spec)).path, language: normalizeAsrLanguage(language));
   }
 
   @override
   Future<void> refresh() async {
     if (_status.phase == OnDeviceModelPhase.downloading) return;
     final spec = (await _resolve()).spec;
-    if (spec == null) {
-      _set(const OnDeviceModelStatus(phase: OnDeviceModelPhase.unsupported, sizeBytes: 0));
-      return;
-    }
-    if (await _isInstalled(spec)) {
-      _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: spec.sizeBytes));
-    } else if (_status.phase == OnDeviceModelPhase.failed || _waiting != null) {
-      // Keep the failure, or the Wi-Fi/charger wait, visible; only the size follows the choice.
-      _set(OnDeviceModelStatus(
-          phase: _status.phase, sizeBytes: spec.sizeBytes, waitingForCharger: _status.waitingForCharger));
-    } else {
-      _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec.sizeBytes));
-    }
+    if (_status.phase == OnDeviceModelPhase.downloading) return;
+    await _check(spec, keepFailure: true);
   }
 
   /// The reader picked a model (or Auto) in settings: stop any download, delete every other model,
@@ -260,6 +285,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
 
   Future<void> _download(AsrModelSpec spec, {required bool wifiOnly}) async {
     final client = _client = _newClient();
+    _statusFor = _keyOf(spec);
     var wifiLost = false;
     StreamSubscription<List<ConnectivityResult>>? wifiWatch;
     if (wifiOnly) {
@@ -270,6 +296,17 @@ class SherpaOnDeviceModel extends OnDeviceModel {
         }
       });
     }
+    // Charging-only: unplugging pauses the download (partial files stay) until the charger is back.
+    var unplugged = false;
+    Timer? powerWatch;
+    powerWatch = Timer.periodic(powerPoll, (_) async {
+      if (!_readSettings().chargingOnlyDownload) return;
+      final charging = (await _power.read()).isCharging;
+      if (charging || !identical(_client, client) || wifiLost) return;
+      unplugged = true;
+      powerWatch?.cancel();
+      cancel();
+    });
     final total = spec.sizeBytes;
     var done = 0;
     final started = DateTime.now();
@@ -307,7 +344,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     } catch (e) {
       Logger.debug('[SherpaModel] download stopped: $e');
       final cancelled = !identical(_client, client);
-      if (wifiLost) _waitAndRetry(wifiOnly: wifiOnly);
+      if (wifiLost || unplugged) _waitAndRetry(wifiOnly: wifiOnly);
       _set(OnDeviceModelStatus(
         phase: wifiLost
             ? OnDeviceModelPhase.waitingForWifi
@@ -315,8 +352,10 @@ class SherpaOnDeviceModel extends OnDeviceModel {
                 ? OnDeviceModelPhase.notDownloaded
                 : OnDeviceModelPhase.failed,
         sizeBytes: total,
+        waitingForCharger: unplugged && !wifiLost,
       ));
     } finally {
+      powerWatch.cancel();
       await wifiWatch?.cancel();
       client.close();
       if (identical(_client, client)) _client = null;

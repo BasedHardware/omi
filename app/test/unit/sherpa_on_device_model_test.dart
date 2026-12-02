@@ -35,8 +35,34 @@ AsrModelSpec _spec(AsrModelId id, {String revision = '11111111111111111111111111
       needsLargeRam: false,
     );
 
+/// Like a real client, closing it aborts a response still streaming.
+class _AbortOnClose extends http.BaseClient {
+  _AbortOnClose(this.inner, this.streaming);
+  final http.Client inner;
+  final List<StreamController<List<int>>> streaming;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) => inner.send(request);
+  @override
+  void close() {
+    for (final stream in streaming.where((s) => !s.isClosed)) {
+      stream.addError(http.ClientException('Connection closed'));
+      unawaited(stream.close());
+    }
+    inner.close();
+  }
+}
+
+Future<void> _until(bool Function() done) async {
+  for (var i = 0; i < 500 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(done(), isTrue);
+}
+
 void main() {
   late Directory root;
+  late String language;
+  late List<StreamController<List<int>>> streaming;
   late List<http.BaseRequest> requests;
   late FakePhonePowerSource power;
   late List<ConnectivityResult> network;
@@ -55,22 +81,29 @@ void main() {
     return http.StreamedResponse(Stream.value(body), 200);
   }
 
-  SherpaOnDeviceModel model({AsrDevice device = const AsrDevice(arm64: true, ramMiB: 8000)}) => SherpaOnDeviceModel(
+  SherpaOnDeviceModel model(
+          {AsrDevice device = const AsrDevice(arm64: true, ramMiB: 8000),
+          Duration recheck = const Duration(hours: 1),
+          Duration powerPoll = const Duration(hours: 1)}) =>
+      SherpaOnDeviceModel(
         readDevice: () async => device,
         readSettings: () => settings,
-        readLanguage: () => 'en',
+        readLanguage: () => language,
         root: () async => root,
         checkConnectivity: () async => network,
         connectivityChanges: const Stream.empty(),
         power: power,
-        newClient: () => MockClient.streaming((request, _) {
+        newClient: () => _AbortOnClose(MockClient.streaming((request, _) {
           requests.add(request);
           return respond(request);
-        }),
+        }), streaming),
         backoff: const [Duration.zero, Duration.zero],
-        recheck: const Duration(hours: 1),
+        recheck: recheck,
+        powerPoll: powerPoll,
+        // Japanese needs SenseVoice; every other language uses [current].
         choose: ({required language, required picked, required device}) => device.arm64
-            ? AsrChoice(_spec(current), AsrChoiceReason.auto, language: language)
+            ? AsrChoice(_spec(language == 'ja' ? AsrModelId.senseVoice : current), AsrChoiceReason.auto,
+                language: language)
             : AsrChoice(null, AsrChoiceReason.unsupportedAbi, language: language),
       );
 
@@ -78,6 +111,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     root = await Directory.systemTemp.createTemp('sherpa_model_test');
+    language = 'en';
+    streaming = [];
     requests = [];
     power = FakePhonePowerSource(const PhonePowerState(isCharging: true, batteryPercent: 80));
     network = [ConnectivityResult.wifi];
@@ -216,6 +251,62 @@ void main() {
     await m.download(wifiOnly: true);
     expect(m.status.isInstalled, isTrue);
     expect(m.status.waitingForCharger, isFalse);
+  });
+
+  test('unplugging mid-download pauses it, keeps the partial file, and resumes on the charger', () async {
+    final stalled = StreamController<List<int>>();
+    streaming.add(stalled);
+    respond = (request) async {
+      if (request.url.pathSegments.last == 'encoder.int8.onnx' && requests.length == 1) {
+        stalled.add(_bodies['encoder.int8.onnx']!.sublist(0, 5));
+        return http.StreamedResponse(stalled.stream, 200);
+      }
+      return serve(request);
+    };
+    final m = model(recheck: const Duration(milliseconds: 20), powerPoll: const Duration(milliseconds: 10));
+    addTearDown(m.dispose);
+    final download = m.download(wifiOnly: false);
+    await _until(() => m.status.phase == OnDeviceModelPhase.downloading && m.status.progress > 0);
+
+    power.state = const PhonePowerState(isCharging: false, batteryPercent: 60);
+    await download;
+    expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
+    expect(m.status.waitingForCharger, isTrue);
+    expect(requests, hasLength(1));
+    final partial = File('${root.path}/parakeetV3/encoder.int8.onnx.part');
+    expect(partial.lengthSync(), 5);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(requests, hasLength(1)); // Still on battery: the retry waits.
+
+    power.state = const PhonePowerState(isCharging: true, batteryPercent: 61);
+    await _until(() => m.status.isInstalled);
+    expect(requests[1].headers['Range'], 'bytes=5-');
+    expect(File('${root.path}/parakeetV3/encoder.int8.onnx').readAsBytesSync(), _bodies['encoder.int8.onnx']);
+  });
+
+  test('unplugging does not pause a download the reader allowed on battery', () async {
+    settings = const OnDeviceSettings(chargingOnlyDownload: false);
+    power.state = const PhonePowerState(isCharging: false, batteryPercent: 60);
+    final m = model(powerPoll: const Duration(milliseconds: 1));
+    await m.download(wifiOnly: false);
+    expect(m.status.isInstalled, isTrue);
+  });
+
+  test('a language that needs a missing model opens no engine and offers the download', () async {
+    final m = model();
+    await m.download(wifiOnly: false);
+    expect(m.status.isInstalled, isTrue);
+
+    language = 'ja'; // SenseVoice, not downloaded.
+    expect(await m.openEngine(language: 'ja'), isNull);
+    expect(m.engine, 'test_senseVoice');
+    expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
+    expect(m.status.sizeBytes, _spec(AsrModelId.senseVoice).sizeBytes);
+    expect(Directory('${root.path}/parakeetV3').existsSync(), isTrue); // Nothing deleted.
+
+    language = 'en';
+    await m.refresh();
+    expect(m.status.isInstalled, isTrue);
   });
 
   test('changing the choice deletes the old model', () async {

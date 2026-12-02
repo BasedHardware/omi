@@ -240,6 +240,10 @@ class OnDeviceRunner with WidgetsBindingObserver {
         }
         throw PreparedContinuationDisabled();
       }
+      // Android's model follows the transcription language, which can change while the app runs:
+      // re-check which model that needs and whether it is on disk (cheap; no network).
+      final model = controller.model;
+      if (model is SherpaOnDeviceModel) await model.refresh();
       final hasModel = controller.model.status.isInstalled;
       final resumePrepared = !hasModel && await ClientRefactorFlags.chunkUploads();
       if (!hasModel && !(resumePrepared && work.any((w) => w.onDevicePreparedUpload != null))) return;
@@ -337,6 +341,9 @@ class OnDeviceRunner with WidgetsBindingObserver {
       final model = controller.model;
       if (model is! SherpaOnDeviceModel) throw StateError('Speech model unavailable');
       sherpa = await model.openEngine(language: language);
+      // The language now needs a model that is not installed: skip the group, audio untouched and
+      // still pending. The model's status offers the download; the next run after it picks this up.
+      if (sherpa == null) return;
     }
     final transcoder = wal.codec.isOpusSupported()
         ? OpusToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel)

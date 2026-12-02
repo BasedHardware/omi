@@ -25,8 +25,10 @@ otherwise Whisper small int8 (358 MiB). Phones reporting under 4.5 GiB of memory
 (below the 6 GB class) get Whisper base int8 (153 MiB) instead of Parakeet or
 Whisper small. The reader can pick a model instead of Auto. Only the chosen
 model is downloaded (`sherpa_on_device_model.dart`): Wi-Fi and charging by
-default, per-file HTTP range resume, SHA-256 check, retry; changing the choice
-deletes the other model. The live on-device STT setting (Settings ›
+default (leaving Wi-Fi or unplugging pauses it, keeping partial files), per-file
+HTTP range resume, SHA-256 check, retry; changing the choice deletes the other
+model. When the language moves to a model that is not installed, its audio stays
+pending and the status offers that download. The live on-device STT setting (Settings ›
 Transcription) still uses whisper.cpp. iOS Parakeet v2 is approximately 443 MiB;
 there is no Omi package download for Apple speech.
 Wi-Fi-only setup checks connectivity and cancels native setup if Wi-Fi leaves.
