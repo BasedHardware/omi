@@ -64,6 +64,35 @@ class BudgetTests(unittest.TestCase):
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_draft_guard_does_not_hide_matrix_expansion(self):
+        updated = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  pull_request:\n    branches: main\n    types: [opened, synchronize, reopened, ready_for_review]",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n"
+            "    strategy:\n      matrix:\n        shard: [1, 2]\n    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        self.assertIn("expanded job needs explicit budget", " ".join(validate(self.root, self.base)))
+
+    def test_draft_guard_does_not_hide_budget_raise_without_rationale(self):
+        updated = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  pull_request:\n    branches: main\n    types: [opened, synchronize, reopened, ready_for_review]",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}\n"
+            "    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/test"]["budget_p50_minutes"] += 1
+        self.save(data)
+        self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
+
     def test_ready_event_without_draft_guard_still_needs_budget_change(self):
         updated = WORKFLOW.replace(
             "  pull_request:\n    branches: main",

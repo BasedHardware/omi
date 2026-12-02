@@ -60,9 +60,9 @@ on:
       - 'scripts/pre-push'
       - 'scripts/pre-push-singleflight'
       - 'scripts/voice-provider-probe.sh'
-  # Every pull request starts this workflow, so `Backend unit suite` always reports and can be a required
-  # check. The ci-tier job decides from the push paths above whether the suite applies; when it does not, the
-  # shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
+  # Draft pull requests defer the heavy jobs until `ready_for_review`; non-draft pull requests publish this
+  # check and can require it. The ci-tier job decides from the push paths above whether the suite applies; when
+  # it does not, the shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:

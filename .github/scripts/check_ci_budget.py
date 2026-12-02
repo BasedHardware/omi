@@ -224,6 +224,12 @@ def is_draft_deferral(before_workflow: dict, after_workflow: dict, before_job: d
     after_if = after_job.get("if") or ""
     if DRAFT_SKIP_CONDITION not in after_if or DRAFT_SKIP_CONDITION in before_if:
         return False
+    changed_fields = {
+        key for key in set(before_job) | set(after_job)
+        if key not in {"if", "rationale"} and before_job.get(key) != after_job.get(key)
+    }
+    if changed_fields:
+        return False
 
     before_pr = before_workflow.get("triggers", {}).get("pull_request") or {}
     after_pr = after_workflow.get("triggers", {}).get("pull_request") or {}

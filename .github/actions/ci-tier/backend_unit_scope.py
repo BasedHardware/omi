@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Decide whether the backend unit suite applies to this run.
 
-The workflow now starts on every pull request, so its `Backend unit suite` check always reports and can be a
-required check. On a pull request that changes nothing the suite covers, the shards are skipped and the gate
-job reports success.
+The workflow starts for every pull request, but draft pull requests defer the heavy `Backend unit suite`
+check until `ready_for_review`. Non-draft pull requests publish this check and can require it. On a non-draft
+pull request that changes nothing the suite covers, the shards are skipped and the gate job reports success.
 
 "Covers" is the workflow's own `push: paths:` list, read from the workflow file, so the pull-request scope and
 the main-push trigger cannot drift apart. Every event other than pull_request applies, and so does any failure
