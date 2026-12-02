@@ -147,7 +147,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         deviceReady && context.select<HomeProvider?, bool>((h) => h != null && !h.isLoading && !h.hasSpeakerProfile);
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
-    _watchMonthEnd(minutes?.resetsAt);
+    _watchMonthEnd(minutes?.expiresAt);
     // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
     // phone choice) is read again.
     ModalRoute.of(context);

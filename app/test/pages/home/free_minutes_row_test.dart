@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -35,75 +37,121 @@ import '../../spine/c7_registry_test.dart' show RecordingAdapter;
 
 // Free owners used to hear about the monthly limit only when it held a recording. Home now says how
 // many of the month's free minutes are used at 50% and again at 70%, with Upgrade and a close X.
+// Who is warned, with which numbers and for which month is the server's answer
+// (`free_minutes_warning`, backend/tests/unit/test_free_minutes_warning.py); these tests cover what
+// the phone does with it.
 
 const _limit = 300 * 60;
-final _december = DateTime.utc(2027, 1, 1).millisecondsSinceEpoch ~/ 1000;
-final _january = DateTime.utc(2027, 2, 1).millisecondsSinceEpoch ~/ 1000;
+final _december = _seconds(DateTime.utc(2027, 1, 1));
+final _january = _seconds(DateTime.utc(2027, 2, 1));
+
+/// What the phone's clock says.
 DateTime _now = DateTime.utc(2026, 12, 10, 15);
 
-/// A subscription read. [usedSeconds] is what the limit is enforced with: the allowance says how
-/// much is left of it. [counterSeconds] is the separate transcription counter.
+int _seconds(DateTime time) => time.millisecondsSinceEpoch ~/ 1000;
+
+/// The object the server adds to a subscription read: the seconds the limit is enforced with, the
+/// month they belong to and its own clock at that read ([serverNow], the phone's when not given).
+FreeMinutesWarningSnapshot _offer({
+  int percent = 50,
+  int? usedSeconds,
+  int limit = _limit,
+  int? periodEnd,
+  DateTime? serverNow,
+}) =>
+    FreeMinutesWarningSnapshot(
+      usedSeconds: usedSeconds ?? limit * percent ~/ 100,
+      limitSeconds: limit,
+      periodEnd: periodEnd ?? _december,
+      asOf: _seconds(serverNow ?? _now),
+    );
+
+/// A subscription read. Like the server, it carries the object from half of the allowance until
+/// the allowance is spent; [offer] sends another one and [noOffer] none. [counterSeconds] and
+/// [allowanceLeft] are the response's other usage figures, which the row does not read.
 UserSubscriptionResponse _response({
   int percent = 50,
   int? usedSeconds,
-  int? counterSeconds,
   int limit = _limit,
-  PlanType plan = PlanType.basic,
-  bool prepaid = false,
-  bool showUi = true,
-  bool trialEligible = true,
-  String? stripeSubscriptionId,
-  PaymentIssue? issue,
-  TranscriptionAllowanceSnapshot? allowance,
-  bool noAllowance = false,
   int? resetAt,
-  bool noReset = false,
+  DateTime? serverNow,
+  FreeMinutesWarningSnapshot? offer,
+  bool noOffer = false,
+  bool trialEligible = true,
+  int? counterSeconds,
+  int? allowanceLeft,
   HeldAudioSummary? held,
 }) {
   final used = usedSeconds ?? limit * percent ~/ 100;
+  final sends = !noOffer && (offer != null || (used * 2 >= limit && used < limit));
   return UserSubscriptionResponse(
-    subscription: Subscription(
-      plan: plan,
-      status: SubscriptionStatus.active,
-      prepaid: prepaid,
-      stripeSubscriptionId: stripeSubscriptionId,
-    ),
+    subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
     transcriptionSecondsUsed: counterSeconds ?? used,
     transcriptionSecondsLimit: limit,
     wordsTranscribedUsed: 0,
     wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
     insightsGainedLimit: 0,
-    showSubscriptionUi: showUi,
+    showSubscriptionUi: true,
     trialEligible: trialEligible,
-    paymentIssue: issue,
     heldAudio: held,
-    chatQuotaResetAt: noReset ? null : resetAt ?? _december,
-    transcriptionAllowance: noAllowance
-        ? null
-        : allowance ??
-            (used >= limit
-                ? const TranscriptionAllowanceSnapshot(
-                    mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0)
-                : TranscriptionAllowanceSnapshot(
-                    mode: 'managed', reason: 'plan_within_allowance', remainingSeconds: limit - used)),
+    transcriptionAllowance: used >= limit
+        ? const TranscriptionAllowanceSnapshot(
+            mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0)
+        : TranscriptionAllowanceSnapshot(
+            mode: 'managed', reason: 'plan_within_allowance', remainingSeconds: allowanceLeft ?? limit - used),
+    freeMinutesWarning:
+        sends ? offer ?? _offer(usedSeconds: used, limit: limit, periodEnd: resetAt, serverNow: serverNow) : null,
   );
 }
 
 UsageProvider _usage(UserSubscriptionResponse response) => UsageProvider()..debugSetSubscription(response);
 
-FreeMinutesWarning? _warning(UserSubscriptionResponse response) {
-  final usage = _usage(response);
+/// The warning for [response], read when the phone said [readAt] (now when not given) and looked
+/// at when it says [_now].
+FreeMinutesWarning? _warning(UserSubscriptionResponse response, {DateTime? readAt, Stopwatch? age}) {
+  final usage = withClock(
+    Clock(() => readAt ?? _now),
+    () => UsageProvider(stopwatch: age == null ? null : () => age)..debugSetSubscription(response),
+  );
   addTearDown(usage.dispose);
   return withClock(Clock(() => _now), () => FreeMinutesWarning.of(usage));
 }
 
-FreeMinutesWarning _step(int threshold, {int? resetAt}) => FreeMinutesWarning(
-      usedMinutes: 300 * threshold ~/ 100,
-      limitMinutes: 300,
-      threshold: threshold,
-      resetsAt: DateTime.fromMillisecondsSinceEpoch((resetAt ?? _december) * 1000, isUtc: true),
-    );
+/// The warning a read at [_now] gives for a [threshold] of 300 minutes.
+FreeMinutesWarning _step(int threshold, {int? resetAt, DateTime? expiresAt}) {
+  final resetsAt = DateTime.fromMillisecondsSinceEpoch((resetAt ?? _december) * 1000, isUtc: true);
+  return FreeMinutesWarning(
+    usedMinutes: 300 * threshold ~/ 100,
+    limitMinutes: 300,
+    threshold: threshold,
+    resetsAt: resetsAt,
+    expiresAt: expiresAt ?? resetsAt,
+  );
+}
+
+/// Time since the read on the clock nobody can set, as a test dictates it.
+class _Age implements Stopwatch {
+  _Age(this.elapsed);
+  @override
+  Duration elapsed;
+  @override
+  bool get isRunning => true;
+  @override
+  int get elapsedMicroseconds => elapsed.inMicroseconds;
+  @override
+  int get elapsedMilliseconds => elapsed.inMilliseconds;
+  @override
+  int get elapsedTicks => elapsed.inMicroseconds;
+  @override
+  int get frequency => 1000000;
+  @override
+  void start() {}
+  @override
+  void stop() {}
+  @override
+  void reset() {}
+}
 
 ServerConversation _conversation(ConversationSource source) => ServerConversation(
       id: 'c-${source.name}',
@@ -130,17 +178,29 @@ class _Server {
   }
 }
 
-/// Lets a test refuse the row's write, as a full or failing disk would.
+/// The phone's disk. A test can refuse the row's write, as a full or failing disk would, or hold
+/// one write open and decide later how it ends.
 class _Store extends InMemorySharedPreferencesStore {
   _Store(super.data) : super.withData();
   bool refuse = false;
   int refused = 0;
 
+  /// The next write of the answer waits for this, and fails when it completes with false.
+  Completer<bool>? slow;
+
+  /// Values the row asked the disk to store, in order.
+  final asked = <Object>[];
+
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
-    if (refuse && key.contains('freeMinutesWarningAnswered')) {
-      refused++;
-      return false;
+    if (key.contains('freeMinutesWarningAnswered')) {
+      asked.add(value);
+      final gate = slow;
+      slow = null;
+      if (refuse || (gate != null && !await gate.future)) {
+        refused++;
+        return false;
+      }
     }
     return super.setValue(valueType, key, value);
   }
@@ -240,107 +300,79 @@ void main() {
   void at(String description, Future<void> Function(WidgetTester tester) body) =>
       testWidgets(description, (tester) => withClock(Clock(() => _now), () => body(tester)));
 
-  group('who is warned, and with which numbers', () {
-    test('nothing under half; 50 from half; 70 from 70%; nothing at the limit', () {
-      expect(_warning(_response(percent: 40)), isNull);
-      expect(_warning(_response(usedSeconds: _limit ~/ 2 - 1)), isNull);
-      expect(_warning(_response(percent: 50)), _step(50));
-      expect(_warning(_response(percent: 69))?.threshold, 50);
-      expect(_warning(_response(percent: 70)), _step(70));
-      expect(_warning(_response(percent: 100)), isNull);
-      expect(_warning(_response(percent: 120)), isNull);
-    });
+  /// A plain test with the phone's clock at [_now].
+  void on(String description, FutureOr<void> Function() body) =>
+      test(description, () => withClock(Clock(() => _now), body));
 
-    test('the cap comes from the server, never a constant', () {
-      final warning = _warning(_response(limit: 500 * 60, usedSeconds: 400 * 60))!;
-      expect((warning.usedMinutes, warning.limitMinutes, warning.threshold), (400, 500, 70));
-    });
-
-    test('the numbers are the ones the limit is enforced with, not the transcription counter', () {
-      // 9,000 s transcribed, but 17,400 s of speech counted against an 18,000 s cap: 10 minutes left.
-      final speech = _warning(_response(counterSeconds: 9000, usedSeconds: 17400))!;
-      expect((speech.usedMinutes, speech.limitMinutes, speech.threshold), (290, 300, 70));
-      // The counter alone past half warns nobody while the allowance says a third is used.
-      expect(_warning(_response(counterSeconds: 17400, usedSeconds: 6000)), isNull);
-    });
-
-    test('no allowance answer, a different kind of allowance or an inconsistent one: no row', () {
-      const snapshot = TranscriptionAllowanceSnapshot.new;
-      expect(_warning(_response(noAllowance: true)), isNull, reason: 'an older server sends counters only');
-      for (final allowance in [
-        snapshot(mode: 'managed', reason: 'byok'),
-        snapshot(mode: 'managed', reason: 'plan_unlimited'),
-        snapshot(mode: 'managed', reason: 'usage_budget_available'),
-        snapshot(mode: 'managed', reason: 'usage_budget_available', remainingSeconds: 9000),
-        snapshot(mode: 'on_device', reason: 'allowance_unavailable', remainingSeconds: 0),
-        snapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0),
-        snapshot(mode: 'managed', reason: 'plan_within_allowance'),
-        snapshot(mode: 'managed', reason: 'plan_within_allowance', remainingSeconds: 0),
-        snapshot(mode: 'managed', reason: 'plan_within_allowance', remainingSeconds: _limit + 60),
-      ]) {
-        expect(_warning(_response(allowance: allowance)), isNull, reason: '${allowance.reason} ${allowance.mode}');
-      }
-      expect(_warning(_response(limit: 0, usedSeconds: 0)), isNull, reason: 'no finite limit');
-    });
-
-    test('small limits never read as nothing, more than the limit, or a negative number', () {
-      expect(_warning(_response(usedSeconds: _limit - 10))?.usedMinutes, 299, reason: 'the last half minute');
-      expect(_warning(_response(limit: 20, usedSeconds: 15)), isNull, reason: 'a limit under a minute has no row');
-      expect(_warning(_response(limit: 80, usedSeconds: 60)), isNull, reason: '"1 of 1" says nothing');
-      final two = _warning(_response(limit: 120, usedSeconds: 110))!;
-      expect((two.usedMinutes, two.limitMinutes), (1, 2));
-      final early = _warning(_response(limit: 120, usedSeconds: 60))!;
-      expect((early.usedMinutes, early.limitMinutes), (1, 2));
-    });
-
-    test('only a free plan with no billing history the server knows of', () {
-      expect(_warning(_response(plan: PlanType.unlimitedV2)), isNull, reason: 'paid or trialing');
-      expect(_warning(_response(prepaid: true)), isNull, reason: 'prepaid');
-      expect(
-        _warning(_response(issue: const PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2))),
-        isNull,
-        reason: 'a declined renewal has its own row',
-      );
-      expect(_warning(_response(showUi: false)), isNull, reason: 'subscription UI hidden');
+  group('the server decides who is warned, and with which numbers', () {
+    on('no object, no row: whatever the counters and the allowance in the same read say', () {
+      // 210 of 300 minutes by every other figure in the response.
+      expect(_warning(_response(percent: 70, noOffer: true)), isNull);
+      expect(_warning(_response(percent: 50, noOffer: true)), isNull);
+      expect(_warning(_response(percent: 70)), _step(70), reason: 'the same read with the object');
       expect(FreeMinutesWarning.of(null), isNull);
       final unread = UsageProvider();
       addTearDown(unread.dispose);
       expect(FreeMinutesWarning.of(unread), isNull);
     });
 
-    // Each of these reaches the app as the Free plan with no payment issue. What tells them from a
-    // reader who never subscribed is `trial_eligible`, which the server refuses to all of them.
-    test('an unresolved or past subscription reads as Free and gets no row', () {
-      expect(
-        _warning(_response(trialEligible: false, stripeSubscriptionId: 'sub_past_due')),
-        isNull,
-        reason: 'Stripe past_due with no recovery invoice (a failed first trial charge)',
-      );
-      expect(
-        _warning(_response(trialEligible: false, stripeSubscriptionId: 'sub_lookup_failed')),
-        isNull,
-        reason: 'the invoice lookup failed, so the server sent no payment issue',
-      );
-      expect(_warning(_response(trialEligible: false)), isNull, reason: 'Google Play account hold: token still open');
-      expect(
-        _warning(_response(trialEligible: false, stripeSubscriptionId: 'sub_ended')),
-        isNull,
-        reason: 'a fully ended subscription: the plans sheet stays theirs, the row does not',
-      );
+    on('an older server, which sends no such field, gets no row', () {
+      // What the server sends for this reader, as JSON.
+      final json = {..._response(percent: 70).toJson(), 'trial_eligible': true};
+      expect(json['free_minutes_warning'], {
+        'used_seconds': 12600,
+        'limit_seconds': _limit,
+        'period_end': _december,
+        'as_of': _seconds(_now),
+      });
+      expect(_warning(UserSubscriptionResponse.fromJson(json)), _step(70));
+      expect(_warning(UserSubscriptionResponse.fromJson(json..remove('free_minutes_warning'))), isNull);
+      expect(_warning(UserSubscriptionResponse.fromJson({...json, 'free_minutes_warning': null})), isNull);
     });
 
-    test('a server that does not say whether the reader ever subscribed gets no row', () {
-      final json = _response().toJson()..remove('trial_eligible');
-      final older = UserSubscriptionResponse.fromJson(json);
-      expect(older.trialEligible, isFalse);
-      expect(_warning(older), isNull);
-      final current = UserSubscriptionResponse.fromJson({...json, 'trial_eligible': true});
-      expect(_warning(current), _step(50), reason: 'the same read from a server that says so');
+    on('the numbers are the object\'s, not the counter or the allowance beside it', () {
+      // The response's own figures say 290 of 300; admission counts 150, and that is what is sent.
+      final enforced = _warning(_response(
+        counterSeconds: 17400,
+        allowanceLeft: 600,
+        offer: _offer(usedSeconds: 9000),
+      ))!;
+      expect((enforced.usedMinutes, enforced.limitMinutes, enforced.threshold), (150, 300, 50));
+      // The limit is the object's too, never a constant.
+      final larger = _warning(_response(offer: _offer(limit: 500 * 60, usedSeconds: 400 * 60)))!;
+      expect((larger.usedMinutes, larger.limitMinutes, larger.threshold), (400, 500, 70));
     });
 
-    test('nothing once a recording is held', () {
-      const held = HeldAudioSummary(seconds: 600, resetAt: 0, retainLive: false, count: 1);
-      expect(_warning(_response(percent: 70, held: held)), isNull);
+    on('50 from half and 70 from 70% of the object\'s numbers; nothing below or at the limit', () {
+      FreeMinutesWarning? sent({int? percent, int? usedSeconds}) =>
+          _warning(_response(offer: _offer(percent: percent ?? 50, usedSeconds: usedSeconds)));
+      expect(sent(percent: 40), isNull);
+      expect(sent(usedSeconds: _limit ~/ 2 - 1), isNull);
+      expect(sent(percent: 50), _step(50));
+      expect(sent(percent: 69)?.threshold, 50);
+      expect(sent(percent: 70), _step(70));
+      expect(sent(percent: 100), isNull);
+      expect(sent(percent: 120), isNull);
+      expect(sent(usedSeconds: 0), isNull);
+      expect(sent(usedSeconds: -60), isNull);
+    });
+
+    on('small limits never read as nothing, more than the limit, or a negative number', () {
+      FreeMinutesWarning? sent(int limit, int used) =>
+          _warning(_response(offer: _offer(limit: limit, usedSeconds: used)));
+      expect(sent(_limit, _limit - 10)?.usedMinutes, 299, reason: 'the last half minute');
+      expect(sent(20, 15), isNull, reason: 'a limit under a minute has no row');
+      expect(sent(80, 60), isNull, reason: '"1 of 1" says nothing');
+      expect(sent(0, 0), isNull);
+      final two = sent(120, 110)!;
+      expect((two.usedMinutes, two.limitMinutes), (1, 2));
+      final early = sent(120, 60)!;
+      expect((early.usedMinutes, early.limitMinutes), (1, 2));
+    });
+
+    // The two things only this phone knows.
+    on('Google Play told this phone the trial is used, or recordings wait in the cloud: no row', () {
+      expect(_warning(_response(percent: 70).withTrialEligible(false)), isNull);
       // Recordings waiting in the cloud have their own offer in Activity.
       const waiting = CloudHeldAudio(count: 2, seconds: 900);
       expect(_warning(_response(percent: 70).withCloudHeldAudio(waiting)), isNull);
@@ -349,60 +381,101 @@ void main() {
   });
 
   group('the month the numbers belong to', () {
-    test('comes from the server and ends with it, whatever the phone says', () {
-      expect(_warning(_response())?.resetsAt, DateTime.utc(2027, 1, 1));
+    on('comes with the numbers, and the row ends with it', () {
+      final read = DateTime.utc(2026, 12, 31, 23, 59);
+      _now = read;
+      final response = _response();
+      expect(_warning(response)?.resetsAt, DateTime.utc(2027, 1, 1));
       _now = DateTime.utc(2026, 12, 31, 23, 59, 59);
-      expect(_warning(_response()), isNotNull);
+      expect(_warning(response, readAt: read), isNotNull);
       _now = DateTime.utc(2027, 1, 1);
-      expect(_warning(_response()), isNull, reason: 'December numbers on January 1');
+      expect(_warning(response, readAt: read), isNull, reason: 'December numbers on January 1');
       _now = DateTime.utc(2027, 1, 20);
       expect(_warning(_response(resetAt: _january))?.resetsAt, DateTime.utc(2027, 2, 1));
     });
 
-    test('a skewed phone clock hides the row instead of dating it wrongly', () {
-      _now = DateTime.utc(2027, 1, 3);
-      expect(_warning(_response()), isNull, reason: 'phone three days ahead of a December answer');
-      _now = DateTime.utc(2026, 11, 20);
-      expect(_warning(_response()), isNull, reason: 'phone six weeks behind: the month cannot be placed');
-      _now = DateTime.utc(2026, 12, 10, 3);
-      expect(_warning(_response())?.resetsAt, DateTime.utc(2027, 1, 1), reason: 'hours off: still the server month');
+    on('is timed from the server\'s clock: a phone with the wrong date still ends it on time', () {
+      // One minute of December is left on the server. The phone believes it is November 19.
+      final serverNow = DateTime.utc(2026, 12, 31, 23, 59);
+      final read = DateTime.utc(2026, 11, 19, 8);
+      final response = _response(percent: 70, serverNow: serverNow);
+      _now = read.add(const Duration(seconds: 59));
+      final behind = _warning(response, readAt: read)!;
+      expect(behind.resetsAt, DateTime.utc(2027, 1, 1), reason: 'the day shown is the server\'s');
+      expect(behind.expiresAt, read.add(const Duration(minutes: 1)));
+      _now = read.add(const Duration(minutes: 1));
+      expect(_warning(response, readAt: read), isNull, reason: 'the month ended, whatever the phone\'s date');
+
+      // A phone three days ahead of a December 10 answer: the row is the server's, and so is its end.
+      final ahead = DateTime.utc(2026, 12, 13, 15);
+      final early = _response(serverNow: DateTime.utc(2026, 12, 10, 15));
+      _now = ahead;
+      expect(_warning(early, readAt: ahead)?.expiresAt, ahead.add(const Duration(days: 21, hours: 9)));
     });
 
-    test('no month end, or one that is not a month end: no row', () {
-      expect(_warning(_response(noReset: true)), isNull);
-      expect(_warning(_response(resetAt: 0)), isNull);
-      expect(_warning(_response(resetAt: _december + 3600)), isNull);
-      expect(_warning(_response(resetAt: DateTime.utc(2026, 12, 15).millisecondsSinceEpoch ~/ 1000)), isNull);
+    on('a clock moved after the read never keeps an ended month on screen', () {
+      final read = DateTime.utc(2026, 12, 31, 23, 59);
+      _now = read;
+      final response = _response();
+      // The date is set back a day after the read.
+      _now = read.subtract(const Duration(days: 1));
+      expect(_warning(response, readAt: read), isNull);
+      // Set back by seconds, which the date check lets through; the minute has passed all the same.
+      _now = read.subtract(const Duration(seconds: 20));
+      expect(_warning(response, readAt: read, age: _Age(const Duration(seconds: 59))), isNotNull);
+      expect(_warning(response, readAt: read, age: _Age(const Duration(minutes: 1))), isNull);
     });
 
-    test('a failed read retires the plan on hand until a read succeeds', () async {
+    on('an object that does not describe a month in progress: no row', () {
+      FreeMinutesWarning? sent({int? periodEnd, DateTime? serverNow}) =>
+          _warning(_response(offer: _offer(periodEnd: periodEnd, serverNow: serverNow)));
+      expect(sent(), isNotNull);
+      expect(sent(periodEnd: 0), isNull);
+      expect(sent(periodEnd: _december + 3600), isNull, reason: 'not the start of a month');
+      expect(sent(periodEnd: _seconds(DateTime.utc(2026, 12, 15))), isNull);
+      expect(sent(serverNow: DateTime.utc(2027, 1, 1)), isNull, reason: 'read at the end of its own month');
+      expect(sent(serverNow: DateTime.utc(2027, 1, 5)), isNull);
+      expect(sent(serverNow: DateTime.utc(2026, 11, 20)), isNull, reason: 'no month is that long');
+    });
+
+    on('a failed read retires the plan on hand until a read succeeds', () async {
       final server = _Server([_response(), null, null, _response(percent: 72)]);
       final usage = UsageProvider(subscriptionRequest: server.call);
       addTearDown(usage.dispose);
-      FreeMinutesWarning? warning() => withClock(Clock(() => _now), () => FreeMinutesWarning.of(usage));
 
       await usage.fetchSubscription();
-      expect(warning(), _step(50));
+      expect(FreeMinutesWarning.of(usage), _step(50));
       await usage.fetchSubscription();
-      expect(usage.subscription, isNotNull, reason: 'the provider keeps the earlier plan');
-      expect(warning(), isNull);
+      expect(usage.subscription?.freeMinutesWarning, isNotNull, reason: 'the provider keeps the earlier answer');
+      expect(FreeMinutesWarning.of(usage), isNull);
       final retry = usage.fetchSubscription();
-      expect(warning(), isNull, reason: 'still the earlier answer while the retry is in flight');
+      expect(FreeMinutesWarning.of(usage), isNull, reason: 'still the earlier answer while the retry is in flight');
       await retry;
-      expect(warning(), isNull);
+      expect(FreeMinutesWarning.of(usage), isNull);
       await usage.fetchSubscription();
-      expect(warning()?.threshold, 70);
+      expect(FreeMinutesWarning.of(usage)?.threshold, 70);
     });
 
-    test('an upgrade the phone could not read back does not leave the free row selling', () async {
+    on('an upgrade the phone could not read back does not leave the free row selling', () async {
       final server = _Server([_response(percent: 70), null]);
       final usage = UsageProvider(subscriptionRequest: server.call);
       addTearDown(usage.dispose);
       await usage.fetchSubscription();
-      expect(withClock(Clock(() => _now), () => FreeMinutesWarning.of(usage)), isNotNull);
+      expect(FreeMinutesWarning.of(usage), isNotNull);
       // Paid elsewhere; this phone's read of the new plan fails.
       await usage.fetchSubscription(fresh: true);
-      expect(withClock(Clock(() => _now), () => FreeMinutesWarning.of(usage)), isNull);
+      expect(FreeMinutesWarning.of(usage), isNull);
+    });
+
+    on('a read that brings no object retires the one before it', () async {
+      // Subscribed, started a Google Play purchase, or crossed the limit: the next read says nothing.
+      final server = _Server([_response(percent: 70), _response(percent: 70, noOffer: true)]);
+      final usage = UsageProvider(subscriptionRequest: server.call);
+      addTearDown(usage.dispose);
+      await usage.fetchSubscription();
+      expect(FreeMinutesWarning.of(usage), isNotNull);
+      await usage.fetchSubscription(fresh: true);
+      expect(FreeMinutesWarning.of(usage), isNull);
     });
   });
 
@@ -444,6 +517,58 @@ void main() {
       expect(_step(70).due(ownsOmi: true), isTrue);
     });
 
+    test('a slow, failing write of 50% never replaces the 70% answered after it', () async {
+      final half = _step(50), most = _step(70);
+      // The 50% answer reaches the disk, which does not answer yet.
+      store.slow = Completer<bool>();
+      final gate = store.slow!;
+      final first = half.answer();
+      await Future<void>.delayed(Duration.zero);
+      expect(store.asked, ['$_december:50']);
+      // 70% is answered meanwhile; then the first write fails.
+      final second = most.answer();
+      gate.complete(false);
+      expect(await first, isTrue);
+      expect(await second, isTrue);
+      expect(store.asked, ['$_december:50', '$_december:70'], reason: 'the retry stores the newest answer');
+
+      // What the disk holds, with nothing of this session left.
+      FreeMinutesRow.resetSession();
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = store;
+      await SharedPreferencesUtil.init();
+      expect(SharedPreferencesUtil().getString('freeMinutesWarningAnswered:free-owner'), '$_december:70');
+      expect(most.due(ownsOmi: true), isFalse);
+      expect(half.due(ownsOmi: true), isFalse);
+    });
+
+    test('writes go one at a time: a 70% already stored is never followed by an older 50%', () async {
+      final half = _step(50), most = _step(70);
+      store.slow = Completer<bool>();
+      final gate = store.slow!;
+      final first = most.answer();
+      await Future<void>.delayed(Duration.zero);
+      final late = half.answer();
+      final next = _step(50, resetAt: _january).answer();
+      await Future<void>.delayed(Duration.zero);
+      expect(store.asked, ['$_december:70'], reason: 'the others wait their turn');
+      gate.complete(true);
+      expect(await Future.wait([first, late, next]), [true, true, true]);
+      expect(store.asked, ['$_december:70', '$_january:50'], reason: 'the older 50% is never written');
+    });
+
+    test('an answer that could not be stored is stored with the next one', () async {
+      store.refuse = true;
+      expect(await _step(50).answer(), isFalse);
+      store.refuse = false;
+      expect(await _step(50).answer(), isTrue, reason: 'the same answer again finds the disk behind');
+      FreeMinutesRow.resetSession();
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = store;
+      await SharedPreferencesUtil.init();
+      expect(_step(50).due(ownsOmi: true), isFalse);
+    });
+
     test('a second install has no record of the answer (device-only, like the other Home prompts)', () async {
       await _step(50).answer();
       FreeMinutesRow.resetSession();
@@ -458,6 +583,21 @@ void main() {
       expect(_step(50).due(ownsOmi: true), isFalse);
       PaywallPacing.markShown(now: DateTime.now().subtract(const Duration(hours: 73)));
       expect(_step(50).due(ownsOmi: true), isTrue);
+    });
+
+    test('not while another paywall is on its way to the screen', () async {
+      // An automatic offer decided to open; its page has not drawn yet.
+      final page = Completer<void>();
+      final opening = PaywallPacing.present(() => page.future);
+      expect(_step(70).due(ownsOmi: true), isFalse);
+      PaywallPacing.markShown(now: DateTime.now().subtract(const Duration(hours: 73)));
+      expect(_step(70).due(ownsOmi: true), isTrue, reason: 'the paywall recorded itself; this one is long ago');
+      page.complete();
+      await opening;
+
+      // One that ends without ever showing a paywall holds nothing afterwards.
+      await PaywallPacing.present(() async {});
+      expect(_step(70).due(ownsOmi: true), isTrue);
     });
 
     test('not while the automatic Home trial offer is still waiting for its turn', () {
@@ -482,6 +622,22 @@ void main() {
       expect(FreeMinutesWarning.ownsOmi(phoneOnly), isFalse);
       expect(FreeMinutesWarning.ownsOmi(omi), isTrue, reason: 'another wearable is the active device');
       expect(_step(50).due(ownsOmi: false), isFalse);
+    });
+
+    test('an Omi saved on this phone counts whichever wearable is selected', () async {
+      final prefs = SharedPreferencesUtil();
+      final omi = BtDevice(name: 'Omi', id: 'AA:BB', type: DeviceType.omi, rssi: 0);
+      final other = BtDevice(name: 'Other', id: 'CC:DD', type: DeviceType.limitless, rssi: 0);
+      await prefs.btDeviceAdd(omi);
+      await prefs.btDeviceAdd(other);
+      expect(prefs.btDevice.id, 'CC:DD', reason: 'the other wearable is the selected one');
+      expect(FreeMinutesWarning.ownsOmi(null), isTrue);
+      expect(_step(50).due(ownsOmi: FreeMinutesWarning.ownsOmi(null)), isTrue);
+      // The first-summary paywall keeps its own audience: the selected wearable.
+      expect(ValueMomentPaywall.pairedOmi(), isFalse);
+
+      await prefs.btDeviceForget('AA:BB');
+      expect(FreeMinutesWarning.ownsOmi(null), isFalse, reason: 'the Omi was forgotten');
     });
 
     test('not when the reader transcribes with their own provider or on this phone', () async {
@@ -708,7 +864,12 @@ void main() {
   at('the month ends while Home is open: the row leaves, one read follows, a failed read shows nothing',
       (tester) async {
     _now = DateTime.utc(2026, 12, 31, 23, 59, 30);
-    final server = _Server([_response(percent: 70), null, null, _response(percent: 50, resetAt: _january)]);
+    final server = _Server([
+      _response(percent: 70),
+      null,
+      null,
+      _response(percent: 50, resetAt: _january, serverNow: DateTime.utc(2027, 1, 9)),
+    ]);
     final usage = UsageProvider(subscriptionRequest: server.call);
     addTearDown(usage.dispose);
     await tester.runAsync(usage.fetchSubscription);

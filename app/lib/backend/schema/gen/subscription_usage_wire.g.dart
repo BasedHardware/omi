@@ -507,6 +507,38 @@ class GeneratedPlayBillingConfig {
   }
 }
 
+class GeneratedFreeMinutesWarning {
+  final int asOf;
+  final int limitSeconds;
+  final int periodEnd;
+  final int usedSeconds;
+
+  const GeneratedFreeMinutesWarning({
+    required this.asOf,
+    required this.limitSeconds,
+    required this.periodEnd,
+    required this.usedSeconds,
+  });
+
+  factory GeneratedFreeMinutesWarning.fromJson(Map<String, dynamic> json) {
+    return GeneratedFreeMinutesWarning(
+      asOf: _required(_readFieldValue<int>(_readField(json, const ["as_of"]), "as_of", _readInt, requiredField: true, nullable: false), "as_of"),
+      limitSeconds: _required(_readFieldValue<int>(_readField(json, const ["limit_seconds"]), "limit_seconds", _readInt, requiredField: true, nullable: false), "limit_seconds"),
+      periodEnd: _required(_readFieldValue<int>(_readField(json, const ["period_end"]), "period_end", _readInt, requiredField: true, nullable: false), "period_end"),
+      usedSeconds: _required(_readFieldValue<int>(_readField(json, const ["used_seconds"]), "used_seconds", _readInt, requiredField: true, nullable: false), "used_seconds"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'as_of': asOf,
+      'limit_seconds': limitSeconds,
+      'period_end': periodEnd,
+      'used_seconds': usedSeconds,
+    };
+  }
+}
+
 class GeneratedUserSubscriptionResponse {
   final List<GeneratedSubscriptionPlan> availablePlans;
   final bool chatQuotaAllowed;
@@ -516,6 +548,7 @@ class GeneratedUserSubscriptionResponse {
   final double chatQuotaUsed;
   final bool? cloudScreenVectors;
   final int? desktopGrandfatherUntil;
+  final GeneratedFreeMinutesWarning? freeMinutesWarning;
   final GeneratedHeldAudioSummary? heldAudio;
   final int insightsGainedLimit;
   final int insightsGainedUsed;
@@ -542,6 +575,7 @@ class GeneratedUserSubscriptionResponse {
     this.chatQuotaUsed = 0.0,
     this.cloudScreenVectors,
     this.desktopGrandfatherUntil,
+    this.freeMinutesWarning,
     this.heldAudio,
     required this.insightsGainedLimit,
     required this.insightsGainedUsed,
@@ -570,6 +604,7 @@ class GeneratedUserSubscriptionResponse {
       chatQuotaUsed: _required(_readFieldValue<double>(_readField(json, const ["chat_quota_used"]), "chat_quota_used", _readDouble, requiredField: false, nullable: false, defaultValue: 0.0), "chat_quota_used"),
       cloudScreenVectors: _readFieldValue<bool>(_readField(json, const ["cloud_screen_vectors"]), "cloud_screen_vectors", _readBool, requiredField: false, nullable: true),
       desktopGrandfatherUntil: _readFieldValue<int>(_readField(json, const ["desktop_grandfather_until"]), "desktop_grandfather_until", _readInt, requiredField: false, nullable: true),
+      freeMinutesWarning: _readFieldValue<GeneratedFreeMinutesWarning>(_readField(json, const ["free_minutes_warning"]), "free_minutes_warning", (value) => _readObject(value, GeneratedFreeMinutesWarning.fromJson), requiredField: false, nullable: true),
       heldAudio: _readFieldValue<GeneratedHeldAudioSummary>(_readField(json, const ["held_audio"]), "held_audio", (value) => _readObject(value, GeneratedHeldAudioSummary.fromJson), requiredField: false, nullable: true),
       insightsGainedLimit: _required(_readFieldValue<int>(_readField(json, const ["insights_gained_limit"]), "insights_gained_limit", _readInt, requiredField: true, nullable: false), "insights_gained_limit"),
       insightsGainedUsed: _required(_readFieldValue<int>(_readField(json, const ["insights_gained_used"]), "insights_gained_used", _readInt, requiredField: true, nullable: false), "insights_gained_used"),
@@ -599,6 +634,7 @@ class GeneratedUserSubscriptionResponse {
       'chat_quota_used': chatQuotaUsed,
       'cloud_screen_vectors': cloudScreenVectors,
       'desktop_grandfather_until': desktopGrandfatherUntil,
+      'free_minutes_warning': freeMinutesWarning?.toJson(),
       'held_audio': heldAudio?.toJson(),
       'insights_gained_limit': insightsGainedLimit,
       'insights_gained_used': insightsGainedUsed,

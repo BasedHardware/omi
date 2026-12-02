@@ -125,9 +125,15 @@ abstract final class ValueMomentPaywall {
       if (!context.mounted || PaywallPacing.shownRecently()) return;
     }
     if (!eligible(usage, moment)) return;
-    await SharedPreferencesUtil().saveBool(_spentKey(moment), true);
-    if (!context.mounted) return;
-    await open(context, moment.source);
+    // Decided and opened in one step. Everything above may have waited (the beat, the plan read)
+    // while Home showed its own offer or another paywall opened, so the checks run again here and
+    // nothing is awaited between them and the paywall, which holds the screen from this line until
+    // it appears. The moment is spent when it appears, not before.
+    if (_spent(moment) || PaywallPacing.shownRecently() || reviewRequested() || _yieldsToHomeOffer(moment)) return;
+    await PaywallPacing.present(
+      () => open(context, moment.source),
+      onShown: () => unawaited(SharedPreferencesUtil().saveBool(_spentKey(moment), true)),
+    );
   }
 
   /// The arm's paywall, else the plans sheet (control, or a reader the trial page can't serve).

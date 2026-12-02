@@ -23,26 +23,34 @@ decides for itself.
 
 The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
 owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
-card. Who sees it and what it says come from the last successful subscription read:
+card. The server decides who sees it and what it says: the subscription read carries an optional
+`free_minutes_warning` object (`backend/utils/free_minutes_warning.py`), and the row shows only
+from that object after a successful read. No object, an older server or a failed read: no row.
 
-- Only a reader the server calls `trial_eligible` (never a Stripe or Google Play customer). A
-  past-due, on-hold or ended subscription reads as Free and gets no row; neither does an older
-  server.
-- The numbers are the plan's limit minus the allowance's remaining seconds, the same answer the
-  limit is enforced with. No row when the allowance is missing, not a plan allowance, or does not
-  fit the limit, or when anything is held.
-- The month is the server's (`chat_quota_reset_at`, the start of the next UTC month). The row
-  shows that moment as a local day. When it passes, the row leaves and one read follows; a failed
-  read shows nothing.
-- An Omi owner is an account with an Omi saved on this phone or a conversation an Omi captured.
+- The server sends it only to a free owner with no billing relationship of any kind (no Stripe
+  customer, no Google Play purchase bound, granted, on hold or pending), no payment issue and
+  nothing held, on a plan allowance with minutes left.
+- `used_seconds` and `limit_seconds` are the seconds live and batch admission count. When the
+  response's own allowance says something else (the funded legacy speech figure), nothing is sent.
+- `period_end` is the usage month of that same usage read (the start of the next UTC month) and
+  `as_of` is the server's clock at the read. The row shows `period_end` as a local day and times
+  its end from the read (`period_end - as_of`), not from the phone's date. When it passes, the row
+  leaves and one read follows; a failed read shows nothing.
+- The phone adds only what the server cannot know: Google Play telling this phone the trial is
+  used, recordings waiting in the cloud (`cloud_held_audio`), and Omi ownership: an Omi among the
+  wearables saved on this phone, whichever is selected, or a conversation an Omi captured.
 
 Upgrade opens the paywall through `PaywallRouter`; Upgrade or the X puts that step away for the
-month, stored on this phone by account and usage month. It never shows within
-`PaywallPacing.window` of a paywall, leaves when one appears, and waits while the automatic Home
-trial offer is pending. Once it has been seen, an automatic offer (`ValueMomentPaywall`) waits for
-a later session, except the offer at the cap. A checkout opened from it that the reader leaves, or
-that fails, closes the paywall back to Home (`PaywallCheckout.singleOfferSources`). At the limit
-the locked row and the cap offer take over.
+month, stored on this phone by account and usage month. Writes run one at a time per account and
+each stores the newest answer, so a slow or failed write never lowers a stored step. It never
+shows within `PaywallPacing.window` of a paywall, leaves when one appears, and waits while the
+automatic Home trial offer is pending. A surface that decides to open a paywall holds the screen
+until that paywall appears (`PaywallPacing.present`), so the row and an automatic offer
+(`ValueMomentPaywall`) never open in the same moment. Once the row has been seen, an automatic
+offer waits for a later session, except the offer at the cap. A checkout opened from it that the
+reader leaves, or that fails, closes the paywall back to Home
+(`PaywallCheckout.singleOfferSources`); a hosted paywall that fails to load becomes the plans
+sheet over Home, not the Usage page. At the limit the locked row and the cap offer take over.
 
 ## Rules
 

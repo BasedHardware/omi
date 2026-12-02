@@ -4,6 +4,8 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/foundation.dart';
+
+import 'package:clock/clock.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/payment.dart';
@@ -59,7 +61,9 @@ class UsageProvider with ChangeNotifier {
     SubscriptionCodeRequest? redeemCodeRequest,
     DateTime Function()? now,
     PlayBilling? playBilling,
+    Stopwatch Function()? stopwatch,
   })  : _playBilling = playBilling,
+        _newStopwatch = stopwatch ?? Stopwatch.new,
         _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
@@ -268,6 +272,19 @@ class UsageProvider with ChangeNotifier {
   /// failure flag above it holds while the next read is in flight, until one succeeds.
   bool get subscriptionStale => _subscriptionStale;
   bool _subscriptionStale = false;
+
+  /// When the plan on hand was read, on this phone's clock, and how long ago on a clock nobody can
+  /// set. Both null until a read succeeds. A server deadline is timed from here, not from the phone's date.
+  DateTime? get subscriptionReadAt => _subscriptionReadAt;
+  Duration? get subscriptionAge => _subscriptionAge?.elapsed;
+  DateTime? _subscriptionReadAt;
+  Stopwatch? _subscriptionAge;
+  final Stopwatch Function() _newStopwatch;
+
+  void _markSubscriptionRead() {
+    _subscriptionReadAt = clock.now();
+    _subscriptionAge = _newStopwatch()..start();
+  }
 
   /// The provider is not known yet and a read is (or will be) in flight: show loading, not an error.
   bool get billingProviderPending => billingProviderUnknown && !billingProviderFailed;
@@ -504,6 +521,7 @@ class UsageProvider with ChangeNotifier {
   @visibleForTesting
   void debugSetSubscription(UserSubscriptionResponse? value) {
     _subscription = value;
+    if (value != null) _markSubscriptionRead();
     TranscriptionAllowanceCache.replace(value?.transcriptionAllowance);
     notifyListeners();
   }
@@ -578,6 +596,8 @@ class UsageProvider with ChangeNotifier {
     _error = null;
     _subscriptionReadFailed = false;
     _subscriptionStale = false;
+    _subscriptionReadAt = null;
+    _subscriptionAge = null;
     _sessionGeneration++;
     _cloudHeldKeys.clear();
     _cloudHeldInFlight.clear();
@@ -702,6 +722,7 @@ class UsageProvider with ChangeNotifier {
       }
       _subscription = subscription;
       _subscriptionStale = false;
+      _markSubscriptionRead();
       _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);

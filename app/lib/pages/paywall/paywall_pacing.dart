@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -26,10 +28,44 @@ abstract final class PaywallPacing {
 
   static void markHomeOfferSeen() => _homeOfferUid = SharedPreferencesUtil().uid;
 
+  /// Surfaces that decided to open a paywall which has not recorded itself yet.
+  static int _presenting = 0;
+
+  /// Opens a paywall as the one offer on its way to the screen. From this call until that paywall
+  /// records itself ([markShown]), or [open] ends without one, [shownRecently] is true: nothing
+  /// else offers in the frames (or the read) between the decision and the paywall. [onShown] runs
+  /// when the paywall has appeared.
+  static Future<void> present(Future<void> Function() open, {VoidCallback? onShown}) async {
+    _presenting++;
+    var held = true;
+    late final VoidCallback appeared;
+    void release() {
+      if (!held) return;
+      held = false;
+      _presenting--;
+      shown.removeListener(appeared);
+    }
+
+    appeared = () {
+      release();
+      onShown?.call();
+    };
+    shown.addListener(appeared);
+    try {
+      await open();
+    } finally {
+      release();
+    }
+  }
+
   @visibleForTesting
-  static void resetSession() => _homeOfferUid = null;
+  static void resetSession() {
+    _homeOfferUid = null;
+    _presenting = 0;
+  }
 
   static bool shownRecently({DateTime? now}) {
+    if (_presenting > 0) return true;
     final last = SharedPreferencesUtil().getInt(_key);
     if (last <= 0) return false;
     return (now ?? DateTime.now()).difference(DateTime.fromMillisecondsSinceEpoch(last)) < window;

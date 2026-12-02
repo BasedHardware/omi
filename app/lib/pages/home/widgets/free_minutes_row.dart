@@ -11,8 +11,8 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
@@ -27,7 +27,8 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// What the row says: this month's used and included cloud minutes, the step the reader crossed,
-/// and when the month ends. All of it is the server's answer; the phone's clock only retires it.
+/// and when the month ends. All of it is the server's answer; the phone only times how long that
+/// answer has been on hand.
 @immutable
 class FreeMinutesWarning {
   const FreeMinutesWarning({
@@ -35,13 +36,11 @@ class FreeMinutesWarning {
     required this.limitMinutes,
     required this.threshold,
     required this.resetsAt,
+    required this.expiresAt,
   });
 
   /// The percentages of the month's minutes at which the row appears, lowest first.
   static const thresholds = [50, 70];
-
-  /// The server's answer for a finite plan allowance with minutes left.
-  static const _withinPlan = 'plan_within_allowance';
 
   final int usedMinutes;
   final int limitMinutes;
@@ -52,38 +51,40 @@ class FreeMinutesWarning {
   /// The end of the usage month these numbers belong to (UTC), as the server gave it.
   final DateTime resetsAt;
 
+  /// That month end on this phone's clock: when the answer was read, plus the time the server said
+  /// was left. A phone whose date is wrong still retires the row on time.
+  final DateTime expiresAt;
+
   /// Names the usage month: its end in Unix seconds.
   int get period => resetsAt.millisecondsSinceEpoch ~/ 1000;
 
   /// The warning the plan on hand calls for, or null.
   ///
-  /// The plan must be the answer of the last read (a failed read leaves an older one) and belong to
-  /// a month that has not ended. The reader must be free with no billing history: `trial_eligible`
-  /// is the server's only statement that this account never had a Stripe or Google Play
-  /// subscription, so a past-due, on-hold or ended one (all of which read as Free) gets no row, and
-  /// neither does an older server that does not say. The numbers come from the allowance the limit
-  /// is enforced with (the plan's seconds minus the seconds still granted), never from a separate
-  /// counter. Nothing is held, and the limit is not reached: there the held-recording row and the
-  /// cap offer take over.
+  /// The server decides: `free_minutes_warning` is present only for a free owner with no billing
+  /// relationship of any kind, with the seconds admission counts and the month they belong to
+  /// (`backend/utils/free_minutes_warning.py`). No object, an older server or a failed last read
+  /// means no row. Two facts only this phone has still apply: Google Play may have told it this
+  /// Google account already used its trial, and recordings may be waiting in the cloud.
   static FreeMinutesWarning? of(UsageProvider? usage) {
     final response = usage?.subscription;
-    if (usage == null || response == null || !usage.showSubscriptionUI || usage.subscriptionStale) return null;
-    final subscription = response.subscription;
-    if (subscription.plan != PlanType.basic || subscription.prepaid || response.paymentIssue != null) return null;
-    if (!response.trialEligible) return null;
-    if ((response.heldAudio?.count ?? 0) > 0 ||
-        (response.processingBacklog?.heldAudioCount ?? 0) > 0 ||
-        response.cloudHeldAudio != null) {
+    final readAt = usage?.subscriptionReadAt;
+    final age = usage?.subscriptionAge;
+    if (usage == null || response == null || readAt == null || age == null || usage.subscriptionStale) return null;
+    final offer = response.freeMinutesWarning;
+    if (offer == null || !response.trialEligible || response.cloudHeldAudio != null) return null;
+    final used = offer.usedSeconds;
+    final limit = offer.limitSeconds;
+    if (limit <= 0 || used <= 0 || used >= limit) return null;
+    final resetsAt = _monthEnd(offer.periodEnd);
+    // The time the server said was left in the month, counted from the read on two clocks: the
+    // phone's (it keeps running while the app sleeps) and one nobody can set.
+    final left = Duration(seconds: offer.periodEnd - offer.asOf);
+    if (resetsAt == null || left <= Duration.zero || left > const Duration(days: 32)) return null;
+    final expiresAt = readAt.add(left);
+    final now = clock.now();
+    if (age >= left || !now.isBefore(expiresAt) || now.isBefore(readAt.subtract(const Duration(minutes: 1)))) {
       return null;
     }
-    final allowance = response.transcriptionAllowance;
-    final limit = response.transcriptionSecondsLimit;
-    final remaining = allowance?.remainingSeconds;
-    if (allowance == null || !allowance.isManaged || allowance.reason != _withinPlan || remaining == null) return null;
-    if (limit <= 0 || remaining <= 0 || remaining > limit) return null;
-    final resetsAt = _monthEnd(response.chatQuotaResetAt);
-    if (resetsAt == null) return null;
-    final used = limit - remaining;
     final reached = thresholds.where((percent) => used * 100 >= limit * percent);
     final limitMinutes = (limit / 60).round();
     // "1 of 1" says nothing: a limit under two minutes has no warning.
@@ -94,28 +95,42 @@ class FreeMinutesWarning {
       limitMinutes: limitMinutes,
       threshold: reached.last,
       resetsAt: resetsAt,
+      expiresAt: expiresAt,
     );
   }
 
-  /// The server's month end, when it is one this phone can still use: the first instant of a UTC
-  /// month, ahead of now and no more than a month away. Past it the numbers are last month's.
-  static DateTime? _monthEnd(int? resetAt) {
-    if (resetAt == null || resetAt <= 0) return null;
-    final end = DateTime.fromMillisecondsSinceEpoch(resetAt * 1000, isUtc: true);
-    if (end.day != 1 || end.hour != 0 || end.minute != 0 || end.second != 0) return null;
-    final left = end.difference(clock.now());
-    return left > Duration.zero && left <= const Duration(days: 32) ? end : null;
+  /// The server's month end when it is one: the first instant of a UTC month.
+  static DateTime? _monthEnd(int periodEnd) {
+    if (periodEnd <= 0) return null;
+    final end = DateTime.fromMillisecondsSinceEpoch(periodEnd * 1000, isUtc: true);
+    return end.day == 1 && end.hour == 0 && end.minute == 0 && end.second == 0 ? end : null;
   }
 
-  /// An Omi is saved on this phone, or one of [conversations] came from an Omi (the same account on
-  /// another phone). An account with neither is not a known owner.
+  /// An Omi is among the wearables saved on this phone, whichever one is selected now, or one of
+  /// [conversations] came from an Omi (the same account on another phone). An account with
+  /// neither is not a known owner.
   static bool ownsOmi(Iterable<ServerConversation>? conversations) =>
-      ValueMomentPaywall.pairedOmi() || (conversations?.any(ValueMomentPaywall.capturedByOmi) ?? false);
+      SharedPreferencesUtil().btDevices.any((device) => device.type.analyticsVendor == 'omi') ||
+      (conversations?.any(ValueMomentPaywall.capturedByOmi) ?? false);
 
   static String _answeredKey(String uid) => 'freeMinutesWarningAnswered:$uid';
 
   /// Answers of this app session by account: (month, step). They apply at once, whatever the disk does.
   static final Map<String, (int, int)> _sessionAnswers = {};
+
+  /// What this session knows to be on disk by account: read once, then only what a write confirmed.
+  /// The preferences cache is not that: it takes a value before the disk does.
+  static final Map<String, (int, int)?> _onDisk = {};
+
+  /// One write at a time per account, so an older answer can never land after a newer one.
+  static final Map<String, Future<bool>> _writes = {};
+
+  /// The later month wins; within a month, the higher step.
+  static (int, int)? _newest((int, int)? a, (int, int)? b) {
+    if (a == null || b == null) return a ?? b;
+    if (a.$1 != b.$1) return a.$1 > b.$1 ? a : b;
+    return a.$2 >= b.$2 ? a : b;
+  }
 
   /// The stored answer: (month, step), or null.
   static (int, int)? _stored(String uid) {
@@ -143,24 +158,38 @@ class FreeMinutesWarning {
   }
 
   /// Upgrade or Dismiss: this step stays away for the rest of its month; a higher one still shows.
-  /// The answer holds for this session at once and is then stored by account and month. It never
-  /// lowers a stored step or replaces a later month's. False when the phone could not store it.
-  Future<bool> answer() async {
-    final prefs = SharedPreferencesUtil();
-    final uid = prefs.uid;
-    final step = math.max(threshold, answeredThreshold);
-    _sessionAnswers[uid] = (period, step);
-    final stored = _stored(uid);
-    if (stored != null && (stored.$1 > period || (stored.$1 == period && stored.$2 >= step))) return true;
+  /// The answer holds for this session at once and is then stored by account and month. Writes
+  /// for an account run one after another and each stores the newest answer known by then, so a
+  /// slow or failed write of 50% can never replace a stored 70% or a later month. False when the
+  /// phone could not store it.
+  Future<bool> answer() {
+    final uid = SharedPreferencesUtil().uid;
+    _onDisk.putIfAbsent(uid, () => _stored(uid));
+    _sessionAnswers[uid] = _newest(_sessionAnswers[uid], (period, threshold))!;
+    return _writes[uid] = (_writes[uid] ?? Future.value(true)).then((_) => _store(uid));
+  }
+
+  static Future<bool> _store(String uid) async {
     for (var attempt = 0; attempt < 2; attempt++) {
-      if (await prefs.saveString(_answeredKey(uid), '$period:$step')) return true;
+      // Looked up again before every attempt: a later answer may have arrived while this one waited.
+      final newest = _newest(_sessionAnswers[uid], _onDisk[uid]);
+      if (newest == null || newest == _onDisk[uid]) return true;
+      if (await SharedPreferencesUtil().saveString(_answeredKey(uid), '${newest.$1}:${newest.$2}')) {
+        _onDisk[uid] = newest;
+        // A later answer taken during the write is stored by the write queued behind this one.
+        return true;
+      }
     }
     Logger.debug('Free minutes warning: the answer was not stored and holds for this session only');
     return false;
   }
 
   @visibleForTesting
-  static void resetSession() => _sessionAnswers.clear();
+  static void resetSession() {
+    _sessionAnswers.clear();
+    _onDisk.clear();
+    _writes.clear();
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -168,10 +197,11 @@ class FreeMinutesWarning {
       other.usedMinutes == usedMinutes &&
       other.limitMinutes == limitMinutes &&
       other.threshold == threshold &&
-      other.resetsAt == resetsAt;
+      other.resetsAt == resetsAt &&
+      other.expiresAt == expiresAt;
 
   @override
-  int get hashCode => Object.hash(usedMinutes, limitMinutes, threshold, resetsAt);
+  int get hashCode => Object.hash(usedMinutes, limitMinutes, threshold, resetsAt, expiresAt);
 }
 
 /// "150 of 300 free minutes used", the day they start again, Upgrade and a close X.
@@ -293,7 +323,11 @@ class _FreeMinutesRowState extends State<FreeMinutesRow> {
     final navigator = Navigator.of(context).context;
     unawaited(warning.answer());
     widget.onAnswered();
-    if (upgrade && stillOffered) unawaited((widget.openPlans ?? FreeMinutesRow.open)(navigator));
+    // The row's paywall holds the screen from the tap until it appears: an automatic offer whose
+    // turn comes in between does not open over it.
+    if (upgrade && stillOffered) {
+      unawaited(PaywallPacing.present(() => (widget.openPlans ?? FreeMinutesRow.open)(navigator)));
+    }
   }
 
   static final TextStyle _upgradeStyle = OmiType.subhead.copyWith(fontWeight: FontWeight.w600);

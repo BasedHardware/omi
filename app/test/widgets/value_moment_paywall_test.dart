@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -63,7 +65,11 @@ void main() {
   late PromptQueue queue;
   late List<String> opened;
 
-  Future<void> open(BuildContext context, String source) async => opened.add(source);
+  /// A paywall that appears at once and records itself, as every paywall surface does.
+  Future<void> open(BuildContext context, String source) async {
+    opened.add(source);
+    PaywallPacing.markShown();
+  }
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'reader-1'});
@@ -218,6 +224,79 @@ void main() {
         isTrue);
     await settle(tester);
     expect(opened, ['free_cap', 'aha_first_summary']);
+  });
+
+  testWidgets('the row seen while the offer reads the plan: nothing opens, and the moment is kept', (tester) async {
+    addTearDown(PaywallPacing.resetSession);
+    usage.dispose();
+    // The same read brings Home's free-minutes row, which the reader sees first.
+    usage = UsageProvider(subscriptionRequest: () async {
+      PaywallPacing.markHomeOfferSeen();
+      return _response();
+    });
+    await host(tester);
+    expect(
+        ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
+            conversation: _conversation(), usage: usage, queue: queue, open: open),
+        isTrue);
+    await settle(tester);
+    expect(opened, isEmpty);
+
+    // A later session: the moment was not spent.
+    PaywallPacing.resetSession();
+    expect(
+        ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
+            conversation: _conversation(), usage: usage, queue: queue, open: open),
+        isTrue);
+    await settle(tester);
+    expect(opened, ['aha_first_summary']);
+  });
+
+  testWidgets('from the decision until its paywall is on screen, the offer holds the screen', (tester) async {
+    addTearDown(PaywallPacing.resetSession);
+    await host(tester);
+    // A paywall that takes a moment to appear (the plans sheet reads its title first).
+    final appears = Completer<void>(), closes = Completer<void>();
+    Future<void> slow(BuildContext context, String source) async {
+      opened.add(source);
+      await appears.future;
+      PaywallPacing.markShown();
+      await closes.future;
+    }
+
+    ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary, conversation: _conversation(), queue: queue, open: slow);
+    await settle(tester);
+    expect(opened, ['aha_first_summary']);
+    // Nothing else may offer in between: Home's row and the other automatic offer both ask this.
+    expect(PaywallPacing.shownRecently(), isTrue);
+    expect(
+        ValueMomentPaywall.offer(PaywallMoment.freeCap,
+            conversation: _conversation(locked: true), queue: queue, open: open),
+        isFalse);
+    expect(SharedPreferencesUtil().getBool('paywallMomentSpent:aha_first_summary:reader-1'), isFalse,
+        reason: 'not spent before it is on screen');
+
+    appears.complete();
+    await tester.pump();
+    expect(SharedPreferencesUtil().getBool('paywallMomentSpent:aha_first_summary:reader-1'), isTrue);
+    closes.complete();
+    await tester.pump();
+  });
+
+  testWidgets('an offer whose paywall never appears is not spent and holds nothing afterwards', (tester) async {
+    await host(tester);
+    Future<void> nothing(BuildContext context, String source) async => opened.add(source);
+    ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary, conversation: _conversation(), queue: queue, open: nothing);
+    await settle(tester);
+    expect(opened, ['aha_first_summary']);
+    expect(PaywallPacing.shownRecently(), isFalse);
+    expect(
+        ValueMomentPaywall.offer(PaywallMoment.ahaFirstSummary,
+            conversation: _conversation(), queue: queue, open: open),
+        isTrue,
+        reason: 'not spent: nothing appeared');
+    await settle(tester);
+    expect(opened, ['aha_first_summary', 'aha_first_summary']);
   });
 
   testWidgets('never stacked with a store-review sheet; the moment waits for another session', (tester) async {
