@@ -995,7 +995,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
       final dynamic stores = _walService.getSyncs();
       final uploadedCount = targets.where((w) => storageClearScopeOf(w) == StorageClearScope.uploaded).length;
-      final pendingCount = targets.where((w) => storageClearScopeOf(w) == StorageClearScope.notUploaded).length;
+      final pendingCount = targets.where((w) => storageClearScopeOf(w)?.isNotUploaded ?? false).length;
       Future<void> run(String kind, WalDeleteProgress? progress) {
         if (syncs != null) {
           return switch (kind) {
@@ -1004,7 +1004,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             'synced' => scope == StorageClearScope.uploaded
                 ? syncs.phone.deleteAllSyncedWals(onProgress: progress)
                 : syncs.deleteAllSyncedWals(onProgress: progress),
-            'pending' => syncs.deleteAllPendingWals(onProgress: progress, includeAccepted: false),
+            'pending' => syncs.deleteAllPendingWals(
+                onProgress: progress,
+                includeAccepted: false,
+                phone: scope != StorageClearScope.notUploadedOmi,
+                device: scope != StorageClearScope.notUploadedPhone,
+              ),
             _ => syncs.deleteAllCorruptedWals(onProgress: progress),
           };
         }
@@ -1015,7 +1020,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         };
       }
 
-      if (scope != StorageClearScope.notUploaded) await step((p) => run('synced', p), uploadedCount);
+      if (!scope.isNotUploaded) await step((p) => run('synced', p), uploadedCount);
       if (scope != StorageClearScope.uploaded) await step((p) => run('pending', p), pendingCount);
       if (scope == StorageClearScope.all) await step((p) => run('corrupted', p), total - base);
 

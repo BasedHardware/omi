@@ -104,6 +104,20 @@ class LabBatchStore:
         return fn(_LabPrivacy())
 
 
+def appended_transcript(scenario: Scenario, rec: Recording) -> tuple[list[dict[str, Any]], float]:
+    """The recording's stored segments and audio end (scenario seconds) once the sync file ``rec`` has landed on it:
+    the fragment that made the recording and every file appended since stay, and its end never moves back."""
+    made, *appended = scenario.landed_on(rec)
+    origin = made.audio[0]
+    segments = segment_dicts(made, origin)
+    for later in appended:
+        segments += [
+            {**segment, 'id': f'{made.doc_id}-{later.label.lower()}-{index}'}
+            for index, segment in enumerate(segment_dicts(later, origin))
+        ]
+    return segments, max(fragment.audio[1] for fragment in (made, *appended))
+
+
 def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
     """The recording's scripted lines as stored segments, seconds from ``origin`` (scenario seconds).
 
@@ -561,6 +575,8 @@ class ScenarioOps(ProductV3Ops):
 
     async def _on_sync(self, uid: str, rec: Recording) -> dict[str, Any]:
         self._stand_in(STAND_IN_SYNC, rec)
+        if rec.appends_to:
+            return await self._on_sync_append(uid, rec)
         row = self._row(rec, created=rec.audio[1] if rec.arrives_at is None else rec.arrives_at, status='completed')
         recording = await asyncio.to_thread(self._seed, uid, row)
         # Sync intake stamps the content revision on every recording it assigns (utils/sync/assignment.py).
@@ -570,6 +586,25 @@ class ScenarioOps(ProductV3Ops):
         )
         await asyncio.to_thread(self._wake, uid, rec)
         return {'outcome': 'recording' if recording else 'legacy', 'words': rec.words(), **self._stt(rec)}
+
+    async def _on_sync_append(self, uid: str, rec: Recording) -> dict[str, Any]:
+        """A later file of the talk lands on the recording an earlier file made (``appends_to``), as sync intake
+        appends it: the recording's transcript and end grow, its content revision moves, and the builder is woken.
+        The transcript writer refuses a projected recording, so the projection stamp is lifted around the write."""
+        from database import conversations as conversations_db
+        from google.cloud import firestore
+
+        await asyncio.to_thread(self._ref(uid, rec).update, {'record_projection_revision': firestore.DELETE_FIELD})
+        segments, end = appended_transcript(self.scenario, rec)
+        await asyncio.to_thread(
+            conversations_db.update_conversation_segments, uid, rec.doc_id, segments, finished_at=self.scenario.at(end)
+        )
+        await asyncio.to_thread(
+            self._ref(uid, rec).update,
+            {'record_projection_revision': PROJECTION_REVISION, 'sync_content_revision': firestore.Increment(1)},
+        )
+        await asyncio.to_thread(self._wake, uid, rec)
+        return {'outcome': 'appended', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_checkpoint(self, uid: str, event: ScenarioEvent) -> dict[str, Any]:
         check = self.scenario.checks[event.check_index or 0]

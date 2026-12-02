@@ -11785,12 +11785,6 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Seleziona persone';
-
-  @override
-  String get cleanUpEllipsis => 'Riordina…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15772,17 +15766,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get storageNotUploadedTitle => 'Non ancora caricato';
 
   @override
-  String get storageOnThisPhone => 'Su questo telefono';
-
-  @override
-  String get storageOnYourOmi => 'Sul tuo Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Su questo telefono $phone · Sul tuo Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Se lo elimini, questo audio va perso per sempre.';
 
   @override
@@ -15796,11 +15779,6 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Rimuove la copia sul telefono dell\'audio già trascritto. Le tue conversazioni restano.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Eliminare $duration di audio?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16318,4 +16296,178 @@ class AppLocalizationsIt extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Se inizi oggi, primo addebito intorno al $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Elimina da questo telefono';
+
+  @override
+  String get storageDeleteFromOmi => 'Elimina dal tuo Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Eliminare $duration da questo telefono?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Eliminare $duration dal tuo Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'I tuoi dispositivi';
+
+  @override
+  String get pairingYourDevicesHint => 'Tocca il dispositivo che vuoi connettere.';
+
+  @override
+  String get pairingDeviceNearby => 'Nelle vicinanze';
+
+  @override
+  String get pairingDeviceNotNearby => 'Non nelle vicinanze';
+
+  @override
+  String get pairingDeviceChecking => 'Verifica in corso…';
+
+  @override
+  String get pairingDeviceCurrent => 'Dispositivo attuale';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Impossibile connettersi';
+
+  @override
+  String get pairingDeviceOptions => 'Opzioni dispositivo';
+
+  @override
+  String get pairingRemoveDevice => 'Rimuovi da Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Impossibile rimuovere questo dispositivo. Riprova oppure rimuovilo in Impostazioni > Omi > Accessori.';
+
+  @override
+  String get pairingPairNewDevice => 'Abbina un nuovo dispositivo';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Non lo vedi nell’elenco? Accendilo, avvicinalo al telefono e abbinalo come nuovo dispositivo.';
+
+  @override
+  String get voiceSetupTitle => 'Insegna a Omi a riconoscere le voci';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total completati';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Riconoscimento vocale attivo';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Voci riconosciute da Omi: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'La tua voce';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi conosce la tua voce';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Così Omi non ti confonderà mai con qualcun altro';
+
+  @override
+  String get voiceSetupCloudAudio => 'Audio nel cloud';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Le registrazioni vengono salvate, così Omi può imparare da esse';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi impara ogni voce dalle registrazioni salvate';
+
+  @override
+  String get voiceSetupRemember => 'Ricorda le voci delle persone che nomini';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi conserva un breve campione di ogni persona che nomini';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi conserva un breve campione quando nomini qualcuno';
+
+  @override
+  String get voiceSetupTurnOn => 'Attiva';
+
+  @override
+  String get voiceSetupTeach => 'Insegna a Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Attiva il salvataggio delle voci perché Omi possa riconoscere $name la prossima volta.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'L\'audio nel cloud è disattivato';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi impara le voci dalle registrazioni salvate. Attiva il salvataggio dell\'audio nel cloud perché possa riconoscere $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Voce non salvata';
+
+  @override
+  String get personVoiceSection => 'Voce';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi riconosce la voce di $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi sta imparando la voce di $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Ancora nessun campione vocale';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Assegna un\'etichetta a $name in una conversazione e Omi conserverà un breve campione della sua voce.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Bastano circa altri $seconds s di parlato chiaro da parte di $name.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi ha bisogno anche di un campione vocale di $name. Completa prima la configurazione della voce in Persone.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi ha bisogno anche di un campione vocale di $name. Assegna un\'etichetta alla persona in una conversazione.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Impossibile eliminare tutte le persone: $deleted/$total eliminate. Riprova per le altre.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi sta registrando una conversazione. Termina la conversazione: Omi la salverà come al solito e poi ascolterà la tua voce.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Termina la conversazione e insegna';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Impossibile terminare la conversazione. Riprova.';
+
+  @override
+  String get voiceSetupReadyEmpty =>
+      'Pronuncia il nome di qualcuno durante una conversazione e Omi imparerà a riconoscerne la voce';
 }

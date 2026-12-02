@@ -11756,12 +11756,6 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Odaberi osobe';
-
-  @override
-  String get cleanUpEllipsis => 'Očisti…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15727,17 +15721,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get storageNotUploadedTitle => 'Još nije učitano';
 
   @override
-  String get storageOnThisPhone => 'Na ovom telefonu';
-
-  @override
-  String get storageOnYourOmi => 'Na vašem Omi uređaju';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Na ovom telefonu $phone · Na vašem Omi uređaju $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Brisanjem se ovaj audio trajno gubi.';
 
   @override
@@ -15750,11 +15733,6 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Uklanja kopiju već transkribiranog audia s ovog telefona. Vaši razgovori ostaju.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Obrisati $duration audia?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16270,4 +16248,177 @@ class AppLocalizationsHr extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Ako počnete danas, prva naplata oko $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Obriši s ovog telefona';
+
+  @override
+  String get storageDeleteFromOmi => 'Obriši s tvog Omi uređaja';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Obrisati $duration s ovog telefona?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Obrisati $duration s tvog Omi uređaja?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Tvoji uređaji';
+
+  @override
+  String get pairingYourDevicesHint => 'Dodirni uređaj koji želiš povezati.';
+
+  @override
+  String get pairingDeviceNearby => 'U blizini';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nije u blizini';
+
+  @override
+  String get pairingDeviceChecking => 'Provjera…';
+
+  @override
+  String get pairingDeviceCurrent => 'Trenutačni uređaj';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Povezivanje nije uspjelo';
+
+  @override
+  String get pairingDeviceOptions => 'Opcije uređaja';
+
+  @override
+  String get pairingRemoveDevice => 'Ukloni iz aplikacije Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Uređaj nije moguće ukloniti. Pokušaj ponovno ili ga ukloni u Postavke > Omi > Dodatna oprema.';
+
+  @override
+  String get pairingPairNewDevice => 'Upari novi uređaj';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nije na popisu? Uključi uređaj, približi ga telefonu pa ga upari kao novi uređaj.';
+
+  @override
+  String get voiceSetupTitle => 'Nauči Omi prepoznavati glasove';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total dovršeno';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Prepoznavanje glasa je uključeno';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Glasovi koje Omi prepoznaje: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Tvoj glas';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi prepoznaje tvoj glas';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Kako te Omi ne bi zamijenio s nekim drugim';
+
+  @override
+  String get voiceSetupCloudAudio => 'Zvuk u oblaku';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Snimke se spremaju kako bi Omi mogao učiti iz njih';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi uči svaki glas iz spremljenih snimki';
+
+  @override
+  String get voiceSetupRemember => 'Pamti glasove osoba koje imenuješ';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi čuva kratak uzorak glasa svake osobe koju imenuješ';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi čuva kratak uzorak kad nekoga imenuješ';
+
+  @override
+  String get voiceSetupTurnOn => 'Uključi';
+
+  @override
+  String get voiceSetupTeach => 'Nauči Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Uključi to kako bi Omi sljedeći put prepoznao $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Zvuk u oblaku je isključen';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi uči glasove iz spremljenih snimki. Uključi zvuk u oblaku kako bi Omi prepoznao $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Glas nije spremljen';
+
+  @override
+  String get personVoiceSection => 'Glas';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi prepoznaje glas osobe $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi upravo uči glas osobe $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Još nema uzorka glasa';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Imenuj $name u razgovoru i Omi će sačuvati kratak uzorak glasa.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Još oko $seconds s jasnog govora osobe $name bit će dovoljno.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi treba i uzorak glasa osobe $name. Najprije dovrši postavljanje glasa u odjeljku Osobe.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi treba i uzorak glasa osobe $name. Imenuj je u razgovoru.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nije moguće obrisati sve: $deleted/$total obrisano. Pokušajte ponovno za ostale.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi upravo snima razgovor. Završi ga i Omi će ga spremiti kao i obično, a zatim poslušati tvoj glas.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Završi razgovor i poduči Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Razgovor nije moguće završiti. Pokušaj ponovno.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Navedite ime osobe u razgovoru i Omi će naučiti prepoznavati glas';
 }

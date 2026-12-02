@@ -11723,12 +11723,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Chọn người';
-
-  @override
-  String get cleanUpEllipsis => 'Dọn dẹp…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15695,17 +15689,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get storageNotUploadedTitle => 'Chưa tải lên';
 
   @override
-  String get storageOnThisPhone => 'Trên điện thoại này';
-
-  @override
-  String get storageOnYourOmi => 'Trên Omi của bạn';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Xóa sẽ làm mất vĩnh viễn âm thanh này.';
 
   @override
@@ -15719,11 +15702,6 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Xóa bản sao âm thanh đã chuyển thành văn bản trên điện thoại này. Các cuộc trò chuyện của bạn vẫn được giữ nguyên.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Xóa $duration âm thanh?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16236,4 +16214,177 @@ class AppLocalizationsVi extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Nếu bắt đầu hôm nay, thu phí lần đầu khoảng $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Xóa khỏi điện thoại này';
+
+  @override
+  String get storageDeleteFromOmi => 'Xóa khỏi Omi của bạn';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Xóa $duration khỏi điện thoại này?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Xóa $duration khỏi Omi của bạn?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Thiết bị của bạn';
+
+  @override
+  String get pairingYourDevicesHint => 'Chạm vào thiết bị bạn muốn kết nối.';
+
+  @override
+  String get pairingDeviceNearby => 'Ở gần';
+
+  @override
+  String get pairingDeviceNotNearby => 'Không ở gần';
+
+  @override
+  String get pairingDeviceChecking => 'Đang kiểm tra…';
+
+  @override
+  String get pairingDeviceCurrent => 'Thiết bị hiện tại';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Không thể kết nối';
+
+  @override
+  String get pairingDeviceOptions => 'Tùy chọn thiết bị';
+
+  @override
+  String get pairingRemoveDevice => 'Gỡ khỏi Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Không thể gỡ thiết bị này. Hãy thử lại hoặc gỡ thiết bị trong Cài đặt > Omi > Phụ kiện.';
+
+  @override
+  String get pairingPairNewDevice => 'Ghép nối thiết bị mới';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.';
+
+  @override
+  String get voiceSetupTitle => 'Dạy Omi nhận biết giọng nói';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total hoàn tất';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Đã bật nhận diện giọng nói';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Số giọng nói Omi nhận ra: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Giọng nói của bạn';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi nhận diện được giọng nói của bạn';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Để Omi không nhầm bạn với người khác';
+
+  @override
+  String get voiceSetupCloudAudio => 'Âm thanh đám mây';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Bản ghi được lưu để Omi có thể học từ đó';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi học từng giọng nói từ các bản ghi đã lưu';
+
+  @override
+  String get voiceSetupRemember => 'Ghi nhớ giọng nói của người bạn nhắc tên';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi lưu một mẫu giọng nói ngắn của mỗi người bạn nhắc tên';
+
+  @override
+  String get voiceSetupRememberTodo => 'Khi bạn nhắc đến ai đó, Omi lưu một mẫu giọng nói ngắn';
+
+  @override
+  String get voiceSetupTurnOn => 'Bật';
+
+  @override
+  String get voiceSetupTeach => 'Dạy Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Bật tùy chọn này để lần sau Omi nhận diện được $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Âm thanh đám mây đang tắt';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi học giọng nói từ các bản ghi đã lưu. Bật âm thanh đám mây để Omi nhận diện được $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Chưa lưu giọng nói';
+
+  @override
+  String get personVoiceSection => 'Giọng nói';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi nhận diện được giọng nói của $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi đang học giọng nói của $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Chưa có mẫu giọng nói';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Gắn nhãn $name trong một cuộc trò chuyện để Omi lưu một mẫu giọng nói ngắn.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Thêm khoảng $seconds s lời nói rõ ràng từ $name là đủ.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi cũng cần mẫu giọng nói của $name. Trước tiên, hãy hoàn tất thiết lập giọng nói trong mục Mọi người.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi cũng cần mẫu giọng nói của $name. Hãy gắn nhãn người đó trong một cuộc trò chuyện.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Không thể xóa tất cả: đã xóa $deleted/$total. Hãy thử lại với những người còn lại.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi đang ghi âm một cuộc trò chuyện. Hãy kết thúc cuộc trò chuyện; Omi sẽ lưu như thường lệ rồi lắng nghe giọng nói của bạn.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Kết thúc cuộc trò chuyện và dạy';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Hãy nêu tên ai đó trong cuộc trò chuyện để Omi học giọng nói của họ';
 }

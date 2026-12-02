@@ -11730,12 +11730,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'लोक निवडा';
-
-  @override
-  String get cleanUpEllipsis => 'स्वच्छ करा…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -15700,17 +15694,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get storageNotUploadedTitle => 'अजून अपलोड झाले नाही';
 
   @override
-  String get storageOnThisPhone => 'या फोनवर';
-
-  @override
-  String get storageOnYourOmi => 'तुमच्या Omi वर';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'या फोनवर $phone · तुमच्या Omi वर $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'हटवल्यास हा ऑडिओ कायमचा हरवतो.';
 
   @override
@@ -15724,11 +15707,6 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'आधीच प्रतिलेखन झालेल्या ऑडिओची फोनवरील प्रत काढून टाकते. तुमची संभाषणे तशीच राहतात.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ऑडिओ हटवायचे?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16238,4 +16216,177 @@ class AppLocalizationsMr extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'आज सुरू केल्यास, पहिले शुल्क सुमारे $date रोजी';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'या फोनवरून हटवा';
+
+  @override
+  String get storageDeleteFromOmi => 'आपल्या Omi वरून हटवा';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'या फोनवरून $duration हटवू?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'आपल्या Omi वरून $duration हटवू?';
+  }
+
+  @override
+  String get pairingYourDevices => 'तुमची डिव्हाइस';
+
+  @override
+  String get pairingYourDevicesHint => 'कनेक्ट करायचे डिव्हाइस टॅप करा.';
+
+  @override
+  String get pairingDeviceNearby => 'जवळपास';
+
+  @override
+  String get pairingDeviceNotNearby => 'जवळपास नाही';
+
+  @override
+  String get pairingDeviceChecking => 'तपासत आहे…';
+
+  @override
+  String get pairingDeviceCurrent => 'सध्याचे डिव्हाइस';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'कनेक्ट होऊ शकले नाही';
+
+  @override
+  String get pairingDeviceOptions => 'डिव्हाइसचे पर्याय';
+
+  @override
+  String get pairingRemoveDevice => 'Omi मधून काढा';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'हे डिव्हाइस काढता आले नाही. पुन्हा प्रयत्न करा किंवा सेटिंग्ज > Omi > अ‍ॅक्सेसरीज मधून काढा.';
+
+  @override
+  String get pairingPairNewDevice => 'नवीन डिव्हाइस पेअर करा';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा.';
+
+  @override
+  String get voiceSetupTitle => 'आवाज ओळखण्यासाठी Omi ला शिकवा';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total पूर्ण';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'आवाज ओळख सुरू आहे';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi ओळखत असलेले आवाज: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'तुमचा आवाज';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi ला तुमचा आवाज माहीत आहे';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'म्हणून Omi तुम्हाला दुसऱ्या कोणाशीही गोंधळणार नाही';
+
+  @override
+  String get voiceSetupCloudAudio => 'क्लाउड ऑडिओ';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'रेकॉर्डिंग सेव्ह होतात, त्यामुळे Omi त्यांच्याकडून शिकू शकते';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi सेव्ह केलेल्या रेकॉर्डिंगमधून प्रत्येकाचा आवाज शिकते';
+
+  @override
+  String get voiceSetupRemember => 'नाव दिलेल्या लोकांचे आवाज लक्षात ठेवा';
+
+  @override
+  String get voiceSetupRememberDone => 'तुम्ही नाव दिलेल्या प्रत्येक व्यक्तीच्या आवाजाचा छोटा नमुना Omi सेव्ह करते';
+
+  @override
+  String get voiceSetupRememberTodo => 'तुम्ही कोणाला नाव दिल्यावर Omi त्यांच्या आवाजाचा छोटा नमुना सेव्ह करते';
+
+  @override
+  String get voiceSetupTurnOn => 'चालू करा';
+
+  @override
+  String get voiceSetupTeach => 'Omi ला शिकवा';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'पुढच्या वेळी Omi ला $name ओळखता यावे यासाठी हे चालू करा.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'क्लाउड ऑडिओ बंद आहे';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi सेव्ह केलेल्या रेकॉर्डिंगमधून आवाज शिकते. $name ला ओळखण्यासाठी क्लाउड ऑडिओ चालू करा.';
+  }
+
+  @override
+  String get voiceNotSaved => 'आवाज सेव्ह झाला नाही';
+
+  @override
+  String get personVoiceSection => 'आवाज';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi $name यांचा आवाज ओळखते';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi $name यांचा आवाज शिकत आहे…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'आवाजाचा नमुना अजून नाही';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'संभाषणात $name ला लेबल करा आणि Omi त्यांच्या आवाजाचा छोटा नमुना सेव्ह करेल.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'आणखी सुमारे $seconds s स्पष्ट बोलणे $name कडून मिळाले की पुरेसे होईल.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi ला $name यांचा आवाजाचा नमुनाही हवा आहे. आधी लोक मध्ये आवाज सेटअप पूर्ण करा.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi ला $name यांचा आवाजाचा नमुनाही हवा आहे. संभाषणात त्या व्यक्तीला लेबल करा.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'सर्वांना हटवता आले नाही: $deleted/$total हटवले. उरलेल्यांसाठी पुन्हा प्रयत्न करा.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi सध्या संभाषण रेकॉर्ड करत आहे. ते संपवा; Omi नेहमीप्रमाणे ते सेव्ह करेल आणि मग तुमचा आवाज ऐकेल.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'संभाषण संपवा आणि शिकवा';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'संभाषणात कोणाचे तरी नाव घ्या आणि Omi त्यांचा आवाज शिकेल';
 }

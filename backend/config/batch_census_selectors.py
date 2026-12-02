@@ -161,7 +161,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         128,
         'held input expiry pass per clock',
         'Qualify a stamped input expiry deadline',
-        '09da7b2912e046db6f0f12cd3a97f317827a24ec958d107bcc07a8d733a8eb9d',
+        'ce5a7c3e966669ffff824897515e0f37e8e5f70e87e3a4540a6c3a21acc0d0a4',
     ),
     'database.batch_pipeline_quarantine_recovery.recovery_candidates': _legacy(
         'Legacy quarantine state page precedes execution fences',
@@ -273,7 +273,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         25,
         'bounded protected pull or retry pass',
         'Select due owner head by protected service group',
-        'd3e4d37956edb6ef6553c0bcd4b9616925408271654e673e14d94e3edf5f876e',
+        '8853ffe761c0ce54277dab5cda058699a2b75dca31615b7d37c912d7d3bdfd53',
     ),
     'database.batch_pipeline_store.ready_owners': _legacy(
         'Durable compatibility cursor wraps at pass exhaustion',
@@ -301,7 +301,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         20,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        'bb1b9b5e5078d9411d6e413d0e8f21d5fb69698dcfd61b2865c130ccca5b9a97',
+        'fe8a8aaa10e39fa28b10c41f042ce35790e550ebbe25e28cdc8e2f7a41b9c609',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.committed_walk': _legacy(
         'Bounded committed cohort samples projection debt',

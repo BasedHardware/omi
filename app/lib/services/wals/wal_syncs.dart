@@ -497,15 +497,25 @@ class WalSyncs implements IWalSync {
   /// Every store is attempted even when one fails (a legacy store throws when
   /// its device is unreachable), so an unreachable store cannot keep the
   /// pendant ring from being cleared. The first failure is rethrown at the end.
-  Future<void> deleteAllPendingWals({WalDeleteProgress? onProgress, bool includeAccepted = true}) async {
+  ///
+  /// [phone] covers the phone's own store (including audio already read off
+  /// the pendant); [device] covers every store still on the pendant.
+  Future<void> deleteAllPendingWals({
+    WalDeleteProgress? onProgress,
+    bool includeAccepted = true,
+    bool phone = true,
+    bool device = true,
+  }) async {
     Object? firstError;
     StackTrace? firstStack;
     for (final leg in <Future<void> Function()>[
-      () => _phoneSync.deleteAllPendingWals(onProgress: onProgress, includeAccepted: includeAccepted),
-      _sdcardSync.deleteAllPendingWals,
-      _flashPageSync.deleteAllPendingWals,
-      _storageSync.deleteAllPendingWals,
-      _ringSync.deleteAllPendingWals,
+      if (phone) () => _phoneSync.deleteAllPendingWals(onProgress: onProgress, includeAccepted: includeAccepted),
+      if (device) ...[
+        _sdcardSync.deleteAllPendingWals,
+        _flashPageSync.deleteAllPendingWals,
+        _storageSync.deleteAllPendingWals,
+        _ringSync.deleteAllPendingWals,
+      ],
     ]) {
       try {
         await leg();

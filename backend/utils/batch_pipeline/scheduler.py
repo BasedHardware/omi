@@ -1259,7 +1259,7 @@ class Scheduler:
                     recover_page(query.primary('hint_ineligible'), query)
             elif protected:
                 size = max(1, min(limit, protected_share.RETRY_PAGE_SIZE))
-                reserved = max(1, size * protected_share.share_percent() // 100)
+                reserved = max(1, size * protected_share.retry_reserve_percent() // 100)
                 # Preserve at least one oldest-due discovery, even for limit=1.
                 ordinary = self.store.due(state, now, max(1, size - reserved))
                 with self._share_lock:
