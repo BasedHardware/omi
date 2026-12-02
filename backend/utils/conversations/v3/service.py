@@ -75,7 +75,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import handoff, pass_budget, triggers
+from utils.conversations.v3 import handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
@@ -1296,6 +1296,7 @@ async def _plan_projection(
 
 
 @_measure_reconcile_writes
+@pass_timing.measured
 async def reconcile(
     uid,
     *,
@@ -1385,6 +1386,7 @@ async def reconcile(
     promote = {'promote_llm': True} if on_open and promote_llm and flex_enabled and not derive else {}
     if not lean:
         token = await run_blocking(db_executor, leases.acquire, uid, key, **promote)
+    pass_timing.mark('lease')
     if token is None:
         metrics.RECONCILES.labels('busy').inc()
         return 'busy'
@@ -1444,6 +1446,7 @@ async def reconcile(
                 **reuse,
                 lease_token=token,
             )
+        pass_timing.mark('load')
         # The legacy backfill delete set must never depend on native Finish planning.
         if (
             derive
@@ -1517,6 +1520,7 @@ async def reconcile(
                 return 'stored'
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
             await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
+        pass_timing.mark('stretch')
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
@@ -1535,7 +1539,7 @@ async def reconcile(
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             **({'clock': clock} if lean else {}),
         )
-
+        pass_timing.mark('outline')
         refine_locked = (
             custom_timing
             and not (derive or on_open)
@@ -1626,6 +1630,7 @@ async def reconcile(
             report.update(outcome)
             commit_existing = {cid: existing[cid] for cid in touched if cid in existing}
             commit_recordings = {rid: recordings[rid] for rid in sources}
+        pass_timing.mark('plan')
         try:
             if live:
                 # The undo ledger is durable before the commit that changes its rows.
@@ -1659,6 +1664,7 @@ async def reconcile(
                 # again. If this cleanup fails too, the partition stays unfinished until resume or undo.
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
+        pass_timing.mark('commit')
         if not derive and not on_open:
             # Experiment fast_end_feedback: a client waiting on an ended conversation is woken as soon as
             # it is committed with its outline, before its summary starts. Off, nothing is published.
@@ -1695,6 +1701,7 @@ async def reconcile(
             lock_delay=lock_delay,
             now=now,
         )
+        pass_timing.mark('after')
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('committed').inc())
         deferred = preview_wakes(rows, recordings)
     except Conflict as error:
@@ -1791,6 +1798,7 @@ async def reconcile(
         return 'committed'
     with suspend_committed_write_count():
         await drain_processing(uid, **({'lane': lane} if lane != handoff.BACKGROUND else {}))
+    pass_timing.mark('summaries')
     if moved:
         return 'committed'
     # Size-quarantined recordings stay pending for repair; they must not keep the owner's pass chain hot.

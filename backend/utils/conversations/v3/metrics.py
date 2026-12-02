@@ -433,6 +433,14 @@ RECONCILE_BILLED_WRITES = Histogram(
 )
 
 
+PASS_STAGE_SECONDS = Histogram(
+    'omi_conversations_v3_pass_stage_seconds',
+    'Wall-clock seconds of one builder pass chain by stage (pass_timing.py); stage total is the whole chain',
+    ['caller', 'stage'],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 40, 80, 160),
+)
+
+
 RECONCILE_PROBE_MISSING = Counter(
     'omi_conversations_v3_reconcile_probe_missing_total',
     'Builder pass chains without an installed Firestore write probe when enabled',
