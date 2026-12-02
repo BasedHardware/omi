@@ -554,8 +554,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}" in workflow
     assert "fetch-depth: 1" in workflow
     assert "fetch-depth: 0" in workflow
-    assert "actions/upload-artifact@v4" in workflow
-    assert "actions/download-artifact@v4" in workflow
+    assert "actions/upload-artifact@v7" in workflow
+    assert "actions/download-artifact@v8" in workflow
     assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
     assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"' in workflow
     assert "backend unit shard wall: ${elapsed}s" in workflow

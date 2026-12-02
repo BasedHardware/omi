@@ -161,7 +161,7 @@ jobs:
         run: bash .github/actions/ci-tier/prepare_backend_unit_shards.sh
       - name: Upload backend unit changed-file list
         if: steps.unit-shards.outputs.has_changed_files == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/backend-unit-selection/changed-files.txt
@@ -221,7 +221,7 @@ jobs:
 
       - name: Download backend unit changed-file list
         if: needs.ci-tier.outputs.unit_has_changed_files == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: backend-unit-changed-files-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/backend-unit-selection
