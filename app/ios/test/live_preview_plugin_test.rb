@@ -11,12 +11,13 @@ class LivePreviewPluginTest < Minitest::Test
   RUNNER = File.expand_path('../Runner', __dir__)
   SELECTION = File.join(RUNNER, 'LivePreviewSelection.swift')
   PLUGIN = File.join(RUNNER, 'LivePreviewPlugin.swift')
+  SETUP = File.join(RUNNER, 'LivePreviewSetupPlugin.swift')
 
   def test_engine_order_reasons_and_segment_ids
     Dir.mktmpdir('omi-live-preview-selection') do |directory|
       harness = File.join(directory, 'main.swift')
       binary = File.join(directory, 'live-preview-selection-test')
-      File.write(harness, <<~SWIFT)
+      File.write(harness, <<~'SWIFT')
         import Foundation
 
         @main
@@ -36,18 +37,36 @@ class LivePreviewPluginTest < Minitest::Test
                 // Unknown reasons never leak onto the closed wire set.
                 precondition(S.choose(analyzer: .unavailable("weird"), sfSpeech: .unavailable("x"), bundledInstalled: false).reason == "engine_error")
 
-                precondition(S.languageCode("multi", deviceLanguage: "de") == "de")
-                precondition(S.languageCode("", deviceLanguage: nil) == "en")
-                precondition(S.languageCode("en-US", deviceLanguage: "de") == "en")
-                precondition(S.languageCode("pt_BR", deviceLanguage: nil) == "pt")
-
-                // Installed beats supported; the device locale wins among installed; never a download.
-                let pick = S.pickLocale(code: "en", installed: ["en-GB", "en-US", "fr-FR"], supported: ["en-AU"], device: "en-US")
-                precondition(pick.locale == "en-US" && pick.reason == "ok")
-                precondition(S.pickLocale(code: "en", installed: ["en-GB"], supported: [], device: "de-DE").locale == "en-GB")
-                let missing = S.pickLocale(code: "de", installed: ["en-US"], supported: ["de-DE"], device: "de-DE")
-                precondition(missing.locale == nil && missing.reason == "locale_asset_missing")
-                precondition(S.pickLocale(code: "xx", installed: [], supported: ["en-US"], device: "en-US").reason == "locale_unsupported")
+                let locales = ["de-DE", "en-GB", "en-US", "pt-BR", "zh-CN", "zh-TW"]
+                let mapping: [(String, String, String?)] = [
+                    ("multi", "de-DE", "de-DE"),
+                    (" AUTO ", "ru-RU", "en-US"),
+                    ("", "en-GB", "en-GB"),
+                    ("multi", "zh-Hans-SG", "zh-CN"),
+                    ("en", "en-GB", "en-GB"),
+                    ("en-US", "en-GB", "en-US"),
+                    ("EN_us", "de-DE", "en-US"),
+                    ("pt_BR", "de-DE", "pt-BR"),
+                    ("zh-Hans", "zh-TW", "zh-CN"),
+                    ("zh-Hant", "zh-CN", "zh-TW"),
+                    ("ru-RU", "en-US", nil),
+                ]
+                for (requested, device, expected) in mapping {
+                    let actual = S.pickLocale(language: requested, installed: locales, supported: [], device: device)
+                    precondition(actual.locale == expected, "map \(requested) on \(device): \(String(describing: actual.locale))")
+                }
+                let canton = S.pickLocale(
+                    language: "zh-Hant-HK", installed: ["zh-TW", "zh-HK"], supported: [], device: "zh-TW"
+                )
+                precondition(canton.locale == "zh-HK", "explicit region wins when Apple's tag omits the script")
+                let missing = S.pickLocale(language: "de", installed: ["en-US"], supported: ["de-DE"], device: "de-DE")
+                precondition(missing.locale == nil && missing.assetLocale == "de-DE" && missing.reason == "locale_asset_missing")
+                let preparing = S.pickLocale(language: "auto", installed: ["en-US"], supported: ["de-DE"], device: "de-DE")
+                precondition(preparing.locale == "en-US" && preparing.assetLocale == "de-DE" && preparing.reason == "ok")
+                let unsupported = S.pickLocale(language: "auto", installed: ["en-GB"], supported: ["en-US"], device: "ru-RU")
+                precondition(unsupported.locale == nil && unsupported.assetLocale == nil && unsupported.reason == "locale_unsupported")
+                precondition(S.recognizerLocales(language: "multi", available: locales, device: "de-DE") == ["de-DE", "en-US"])
+                precondition(S.recognizerLocales(language: "en-GB", available: locales, device: "en-US") == ["en-GB", "en-US"])
 
                 var ids = LivePreviewSegmentIds(prefix: "a")
                 precondition(ids.id(isFinal: false) == "a0")
@@ -96,16 +115,16 @@ class LivePreviewPluginTest < Minitest::Test
       stub = File.join(directory, 'Flutter.swift')
       File.write(stub, FLUTTER_STUB)
       handler = File.join(directory, 'Handler.swift')
-      # The plugin reuses AppDelegate's on-device recognizer lookup.
+      # The setup bridge reuses AppDelegate’s authorization request.
       File.write(handler, "import Speech\nclass SpeechRecognitionHandler: NSObject { " \
-                          "static func onDeviceRecognizer(for language: String) -> SFSpeechRecognizer? { nil } }\n")
+                          "static func requestAuthorization() async -> SFSpeechRecognizerAuthorizationStatus { .notDetermined } }\n")
       target = 'arm64-apple-ios15.1-simulator'
       stdout, stderr, status = Open3.capture3('xcrun', 'swiftc', '-emit-module', '-module-name', 'Flutter',
                                               '-parse-as-library', '-sdk', sdk, '-target', target, stub,
                                               '-emit-module-path', File.join(directory, 'Flutter.swiftmodule'))
       assert status.success?, "stub module failed:\n#{stdout}\n#{stderr}"
       stdout, stderr, status = Open3.capture3('xcrun', 'swiftc', '-typecheck', '-swift-version', '5', '-sdk', sdk,
-                                              '-target', target, '-I', directory, PLUGIN, SELECTION, handler)
+                                              '-target', target, '-I', directory, PLUGIN, SETUP, SELECTION, handler)
       assert status.success?, "plugin type-check failed:\n#{stdout}\n#{stderr}"
     end
   end
@@ -115,7 +134,8 @@ class LivePreviewPluginTest < Minitest::Test
     assert_includes delegate, 'private var livePreviewPlugin: LivePreviewPlugin?'
     assert_includes delegate, 'livePreviewPlugin = LivePreviewPlugin(messenger: messenger)'
     project = File.read(File.expand_path('../Runner.xcodeproj/project.pbxproj', __dir__))
-    %w[LivePreviewPlugin.swift LivePreviewSelection.swift].each do |name|
+    assert_includes delegate, 'livePreviewSetupPlugin = LivePreviewSetupPlugin(messenger: messenger)'
+    %w[LivePreviewPlugin.swift LivePreviewSetupPlugin.swift LivePreviewSelection.swift].each do |name|
       assert_equal 2, project.scan(%r{/\* #{Regexp.escape(name)} in Sources \*/ = \{isa = PBXBuildFile}).length,
                    "#{name} must compile in both app targets"
     end
@@ -125,6 +145,11 @@ class LivePreviewPluginTest < Minitest::Test
     refute_includes plugin, 'name: "com.omi/on_device"', 'must not share the single-flight overflow channel'
     refute_includes plugin, 'downloadAndInstall', 'the preview never downloads speech assets'
     refute_includes plugin, 'requestAuthorization', 'the preview never prompts from the capture path'
+    setup = File.read(SETUP)
+    assert_includes setup, '"com.omi/live_preview_setup"'
+    assert_includes setup, 'UIApplication.openSettingsURLString'
+    assert_includes setup, '!path.isExpensive && !path.isConstrained'
+    assert_includes setup, 'request.progress.cancel()'
     assert_includes plugin, 'await analyzer.cancelAndFinishNow()', 'stop replies only after the analyzer let go'
     assert_includes plugin, 'await retired.value', 'start and stop wait for the previous session cleanup'
     assert_includes plugin, '"failure": "engine_error"', 'runtime failures reach Dart with the closed reason'

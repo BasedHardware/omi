@@ -2776,6 +2776,14 @@
     "contracts/analytics/consumers/subscription-funnel.sql"
    ]
   },
+  "Subscription Cancel Help Tapped": {
+   "est_events_per_day": 1,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
+   ]
+  },
   "Subscription Cancel Kept Plan": {
    "est_events_per_day": 1,
    "identified": true,

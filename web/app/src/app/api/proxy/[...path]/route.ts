@@ -118,12 +118,22 @@ async function handleRequest(request: Request) {
     // Handle download/streaming responses (e.g., data export) — pass body through without buffering
     const contentDisposition = response.headers.get('content-disposition');
     if (contentDisposition) {
+      const downloadHeaders = forwardedResponseHeaders(response, {
+        'Content-Type': responseContentType || 'application/octet-stream',
+        'Content-Disposition': contentDisposition,
+      });
+      if (
+        path === 'v1/users/export' &&
+        requestUrl.searchParams.get('stream') === 'true'
+      ) {
+        for (const name of ['Cache-Control', 'X-Accel-Buffering']) {
+          const value = response.headers.get(name);
+          if (value !== null) downloadHeaders.set(name, value);
+        }
+      }
       return new Response(response.body, {
         status: response.status,
-        headers: forwardedResponseHeaders(response, {
-          'Content-Type': responseContentType || 'application/octet-stream',
-          'Content-Disposition': contentDisposition,
-        }),
+        headers: downloadHeaders,
       });
     }
 

@@ -147,11 +147,7 @@ Duration never determines discarding; described photos retain their normal path.
 `daily_recap_fingerprint.py` refreshes the same recap ID when input IDs, revisions
 or legacy summary content change, preserving the completed-delivery receipt.
 
-`utils/episodes/moment_render.py` uses the notes voice-key renderer and owner gate.
-Its `name_segments(segments, names)` contract is for L4; `incremental.render_moment`
-accepts optional `uid`/`conversation_id` for L3 cohort and L2 evidence lookup.
-Pass `conversation_language` or the resolved `output_language` to the incremental
-update. `conversation_topic.generate_conversation_topic` accepts optional segments
+`conversation_topic.generate_conversation_topic` accepts optional segments
 so it can exclude explicit `language_conformance=out_of_profile` inputs. These
 consumers never guess language conformance from short text. Persisting that
 classification belongs to the STT/transcript producer, outside this lane.

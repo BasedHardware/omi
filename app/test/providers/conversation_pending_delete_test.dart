@@ -31,7 +31,7 @@ class _SiriUndoHost extends SiriIndexApi {
 /// D5: a conversation delete is held back long enough for its Undo toast to be real.
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
     await SharedPreferencesUtil.init();
   });
 

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import 'package:flutter_archive/flutter_archive.dart';
+import 'package:http/http.dart' as http;
 import 'package:mcumgr_flutter/mcumgr_flutter.dart' as mcumgr;
 import 'package:nordic_dfu/nordic_dfu.dart';
 import 'package:path_provider/path_provider.dart';
@@ -36,9 +37,9 @@ enum FirmwareUpdateFailure {
   noReconnect,
 }
 
-/// Tests replace the latest-firmware request; production asks the server.
+/// Tests replace the latest-firmware request's response; production asks the server.
 @visibleForTesting
-Future<Map?> Function({
+Future<http.Response?> Function({
   required String deviceModelNumber,
   required String firmwareRevision,
   required String hardwareRevision,
@@ -449,15 +450,19 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     String? serialNumber,
     String? bootloaderSha256,
   }) async {
+    // Only CV1 reads the server's "nothing newer" answer as an outcome; other devices keep the failed check.
+    final noNewerAsUpToDate = isCv1FirmwareModel(deviceModelNumber);
     final debugLookup = debugLatestFirmwareLookup;
     final details = debugLookup != null
-        ? await debugLookup(
-            deviceModelNumber: deviceModelNumber,
-            firmwareRevision: firmwareRevision,
-            hardwareRevision: hardwareRevision,
-            manufacturerName: manufacturerName,
-            serialNumber: serialNumber,
-          )
+        ? latestFirmwareAnswer(
+            await debugLookup(
+              deviceModelNumber: deviceModelNumber,
+              firmwareRevision: firmwareRevision,
+              hardwareRevision: hardwareRevision,
+              manufacturerName: manufacturerName,
+              serialNumber: serialNumber,
+            ),
+            noNewerAsUpToDate: noNewerAsUpToDate)
         : await getLatestFirmwareVersion(
             deviceModelNumber: deviceModelNumber,
             firmwareRevision: firmwareRevision,
@@ -465,6 +470,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
             manufacturerName: manufacturerName,
             serialNumber: serialNumber,
             bootloaderSha256: bootloaderSha256,
+            noNewerAsUpToDate: noNewerAsUpToDate,
           );
     latestFirmwareDetails = details ?? {};
     if (details == null) return false;

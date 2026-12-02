@@ -91,7 +91,7 @@ and archive/coalescing stages dark. Those later changes cannot explain onset.
 | Pusher chunk flush | Former `_upload_batch` -> new IDs -> fingerprint invalidation -> entire conversation rebuild. Removed by this PR; metadata refresh continues. `/urls` detects later source changes. |
 | Explicit/smart conversation merge | `merge_conversations.py` and `smart_merge.py` enqueue the changed survivor's conversation version. |
 | Stuck-conversation backfill | `scripts/stuck_backfill.py` -> lifecycle finalization with SILENT_BACKFILL. `processing_trigger.py` marks it recovery/reprocess; process_conversation's `capture_audio` guard skips audio recreation. Not an independent MP3 writer. |
-| Episodes | `routers/episodes.py` and `utils/episodes/` use conversation/transcript evidence; no playback/merged writer or reader. Source conversation finalization can take the normal path above. |
+| Episodes | Retired (SCA-5535). `routers/episodes.py` answers disabled and has no playback/merged writer or reader. |
 | Daily recap | The notification/daily-summary job consumes conversation text; no playback/merged call. No independent audio writer. |
 | Retries | Named tasks + run lock coalesce identical logical work. The old random IDs escape naming; stamp failure escapes the old conversation cache check. Destructive-operation deferrals retain their fence and delayed retry behavior. |
 

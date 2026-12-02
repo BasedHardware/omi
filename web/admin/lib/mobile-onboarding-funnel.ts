@@ -1,7 +1,15 @@
 import { POSTHOG_SERVED_MAX_ROWS, withRowLimit } from "@/lib/posthog";
 
 export type MobileOnboardingKind = "first-run" | "tutorial" | "attach";
-type Step = { key: string; label: string; event: string; optional?: boolean };
+// `event` is the step's current event; `alsoCounts` are other events that complete the same step
+// (other onboarding arms, older app builds). A person counts once whichever they sent.
+type Step = {
+  key: string;
+  label: string;
+  event: string;
+  alsoCounts?: string[];
+  optional?: boolean;
+};
 
 // Audit §1: events fire on LEAVE. Independent person counts are intentional:
 // signed-in users skip Auth, saved speech is optional, and Setup is flag-gated.
@@ -29,9 +37,15 @@ export const MOBILE_STEPS: Step[] = [
     event: "Onboarding Step Permissions Completed",
   },
   {
+    // The voice step: Pocket's first conversation, the control arm's Continue, and the guided
+    // introduction older builds still send (saved, first run only; see the query).
     key: "speech",
-    label: "Guided intro saved",
-    event: "Guided Intro Completed",
+    label: "Voice step completed",
+    event: "Onboarding First Memory Completed",
+    alsoCounts: [
+      "Onboarding Step Speech Profile Continued",
+      "Guided Intro Completed",
+    ],
     optional: true,
   },
   {
@@ -55,9 +69,11 @@ export const TUTORIAL_STEPS = [
   "double_press_config",
   "all_set",
 ];
+const stepEvents = (s: Step) => [s.event, ...(s.alsoCounts ?? [])];
 const ACTOR = "COALESCE(person_id, distinct_id)";
 const MOBILE = "properties.platform IN ('ios', 'android')";
-const quote = (s: string) => `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+const quote = (s: string) =>
+  `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 
 function firstRunQuery(days: number) {
   return `WITH entrants AS (
@@ -69,7 +85,7 @@ function firstRunQuery(days: number) {
   )
   SELECT ${ACTOR} AS actor_id, event
   FROM events JOIN entrants ON ${ACTOR} = entrants.actor_id
-  WHERE event IN (${MOBILE_STEPS.map((s) => quote(s.event)).join(", ")})
+  WHERE event IN (${MOBILE_STEPS.flatMap(stepEvents).map(quote).join(", ")})
     AND ${MOBILE} AND timestamp >= now() - INTERVAL ${days} DAY
     AND timestamp >= entrants.entered_at
     AND (event != 'Guided Intro Completed' OR
@@ -172,12 +188,15 @@ function firstRun(rows: unknown[][]) {
   // Entrants without a step must remain in the denominator. They arrive via
   // a dedicated entry row in the query (see query union below).
   const totalUsers = byEvent.get("Product Journey Started")?.size ?? 0;
+  const stepUsers = (s: Step) =>
+    new Set(stepEvents(s).flatMap((e) => Array.from(byEvent.get(e) ?? [])))
+      .size;
   return {
     totalUsers,
     steps: MOBILE_STEPS.map((s) => ({
       ...s,
-      users: byEvent.get(s.event)?.size ?? 0,
-      completionRate: percentage(byEvent.get(s.event)?.size ?? 0, totalUsers),
+      users: stepUsers(s),
+      completionRate: percentage(stepUsers(s), totalUsers),
     })),
     methodology:
       "Coarse mobile completion funnel: distinct persons (COALESCE(person_id, distinct_id)) starting the onboarding product journey in the selected window. Steps fire on leave, not view; counts are independent per step, ordered by the wizard. Auth/consent include returning sign-ins; saved speech and flag-gated Setup do not gate later counts. No claim of first-ever onboarding or per-step drop-off.",

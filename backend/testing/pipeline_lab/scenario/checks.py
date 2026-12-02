@@ -1,17 +1,19 @@
 """Evaluate a scenario's expectations against the conversations a run produced (pure, stdlib only).
 
 A *snapshot* is the list of v3 conversations at one instant, each summarized by ``conversation_row``:
-recording labels, words, Home visibility and its reason, manual end, kind, status, whether it has a title
+recording labels, words, lines, Home visibility and its reason, manual end, kind, status, whether it has a title
 and notes, and in a ``speakers`` scenario a numbers-only speaker scorecard (``speakers``). No text.
 
 *Facts* are the rest of what a run observed, for the checks that do not read a snapshot: ``fast_finish``
 (recording label -> outcome), ``finish_taps`` (one row per tap, ``finish_tap_row``), ``ops``
-(``scenario/budget.py``) and ``paging`` (``scenario/home.page_to_end``).
+(``scenario/budget.py``), ``paging`` (``scenario/home.page_to_end``) and ``queues`` (the loopback Cloud Tasks
+counts per queue, ``v3/tasks.LoopbackTasks.stats``).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from typing import Any, Mapping, Optional, Sequence
 
 from testing.pipeline_lab.scenario import budget as budgets
@@ -42,6 +44,15 @@ def has_notes(row: Mapping[str, Any]) -> bool:
     return bool(str((structured.get('overview') if isinstance(structured, Mapping) else '') or '').strip())
 
 
+def notes_digest(row: Mapping[str, Any]) -> str:
+    """A short digest of the stored title and overview: equal digests mean equal text, and no text is kept."""
+    structured = row.get('structured') or {}
+    if not isinstance(structured, Mapping):
+        return ''
+    text = '\x00'.join(str(structured.get(key) or '').strip() for key in ('title', 'overview'))
+    return hashlib.sha256(text.encode()).hexdigest()[:12] if text.strip('\x00') else ''
+
+
 def finish_tap_row(outcome: str, conversation: Optional[Mapping[str, Any]], label_of) -> dict[str, Any]:
     """One Finish tap as the checks read it: the branch, and the returned conversation's shape (no text)."""
     row: dict[str, Any] = {'outcome': outcome}
@@ -60,15 +71,21 @@ def finish_tap_row(outcome: str, conversation: Optional[Mapping[str, Any]], labe
     return row
 
 
-def conversation_row(row: Mapping[str, Any], label_of, words: int) -> dict[str, Any]:
-    """The safe summary of one v3 conversation: no ids beyond the short handle, no text."""
+def conversation_row(row: Mapping[str, Any], label_of, words: int, lines: Optional[int] = None) -> dict[str, Any]:
+    """The safe summary of one v3 conversation: no ids beyond the short handle, no text. ``lines`` counts the
+    transcript lines with text (default: every stored segment)."""
     status = row.get('status')
     return {
         'titled': has_title(row),
         'has_notes': has_notes(row),
+        # The summary stage still owes this row its notes pass (the outline's own line already counts as notes).
+        'summary_owed': bool(row.get('v3_process_pending')),
+        'rewrites': row.get('v3_rewrites', 0),
+        'notes_digest': notes_digest(row),
         'handle': str(row.get('id') or '')[:8],
         'recordings': [label_of(str(r)) for r in row.get('v3_recording_ids') or []],
         'words': words,
+        'lines': len(row.get('transcript_segments') or []) if lines is None else lines,
         'visible': bool(
             not row.get('home_hidden')
             and not row.get('deleted')
@@ -128,6 +145,9 @@ def _matches(conv: Mapping[str, Any], fields: Mapping[str, Any]) -> list[str]:
         elif key == 'min_words':
             ok = conv['words'] >= want
             have = conv['words']
+        elif key == 'max_words':
+            ok = conv['words'] <= want
+            have = conv['words']
         elif key == 'on_home':
             # Set by scenario/home.py from the product's Home route; None = the route gave no answer.
             have = conv.get('on_home')
@@ -175,6 +195,20 @@ def _paging_result(paging: Optional[Mapping[str, Any]]) -> tuple[bool, str]:
     return (not problems), (summary + ('; ' + ', '.join(problems) if problems else ''))
 
 
+def _recording_facts(check: Check, facts: Mapping[str, Any]) -> dict[str, Any]:
+    """What the run knows about one recording for the fields the check names: its fast-finish outcome and,
+    with STT routing on, what routing decided for it (``None`` for a field routing did not answer)."""
+    route = (facts.get('stt_routes') or {}).get(check.recording) or {}
+    known = {
+        'fast_finish': (facts.get('fast_finish') or {}).get(check.recording, 'none'),
+        'route': route.get('route'),
+        'route_reason': route.get('reason'),
+        'lid_probes': route.get('lid_probes'),
+        'gpu_refused': route.get('gpu_refused'),
+    }
+    return {key: known[key] for key in check.fields} if check.fields else {'fast_finish': known['fast_finish']}
+
+
 def evaluate(
     check: Check,
     snapshot: Sequence[Mapping[str, Any]],
@@ -187,9 +221,10 @@ def evaluate(
         ok, detail, _ = budgets.evaluate_budget(key, cap, facts.get('ops'))
         return CheckResult(check, ok, detail)
     if check.recording is not None:
-        have = (facts.get('fast_finish') or {}).get(check.recording, 'none')
-        want = check.fields.get('fast_finish')
-        return CheckResult(check, have == want, f'fast_finish={have!r}' + ('' if have == want else f' (want {want!r})'))
+        have = _recording_facts(check, facts)
+        wrong = {key: want for key, want in check.fields.items() if have.get(key) != want}
+        detail = ', '.join(f'{key}={have.get(key)!r}' for key in check.fields)
+        return CheckResult(check, not wrong, detail + (f' (want {wrong})' if wrong else ''))
     if check.finish_response is not None:
         taps = list(facts.get('finish_taps') or [])
         if len(taps) < check.finish_response:
@@ -200,6 +235,15 @@ def evaluate(
     if check.home_paging is not None:
         ok, detail = _paging_result(facts.get('paging'))
         return CheckResult(check, ok, detail)
+    if check.queue is not None:
+        counts = (facts.get('queues') or {}).get(check.queue) or {}
+        misses = [
+            f'{key}={counts.get(key, 0)} (want {want})'
+            for key, want in check.fields.items()
+            if counts.get(key, 0) != want
+        ]
+        seen = ', '.join(f'{key}={counts.get(key, 0)}' for key in check.fields)
+        return CheckResult(check, not misses, '; '.join(misses) or seen)
     live = [c for c in snapshot if not c.get('deleted')]
     if check.no_hidden_with is not None:
         label = finish_label if check.no_hidden_with == FINISH_ALIAS else check.no_hidden_with
@@ -212,8 +256,6 @@ def evaluate(
     if label is None:
         return CheckResult(check, False, 'the Finish cut no recording')
     holders = [c for c in live if label in c['recordings']]
-    if not holders:
-        return CheckResult(check, False, f'no conversation holds {label}')
     fields = dict(check.fields)
     if 'holders' in fields:
         want = fields.pop('holders')
@@ -221,6 +263,8 @@ def evaluate(
             return CheckResult(check, False, f'holders={len(holders)} (want {want})')
         if not fields:
             return CheckResult(check, True, f'{label} in {len(holders)} conversation(s)')
+    if not holders:
+        return CheckResult(check, False, f'no conversation holds {label}')
     misses = {c['handle']: _matches(c, fields) for c in holders}
     good = [handle for handle, miss in misses.items() if not miss]
     if good:
@@ -250,7 +294,7 @@ def outcome(scenario: Scenario, results: Sequence[CheckResult], error: Optional[
 
 # What a verdict shows of a conversation: the fields checks and compare read; no handle (it is a random id).
 VERDICT_FIELDS = (
-    'recordings', 'words', 'visible', 'hidden_reason', 'manual_end', 'kind', 'status', 'titled', 'has_notes',
+    'recordings', 'words', 'lines', 'visible', 'hidden_reason', 'manual_end', 'kind', 'status', 'titled', 'has_notes',
 )  # fmt: skip
 
 
@@ -265,6 +309,8 @@ def expected_of(check: Check) -> dict[str, Any]:
         return {'finish_response': check.finish_response, **dict(check.fields)}
     if check.home_paging is not None:
         return {'home_paging': check.home_paging}
+    if check.queue is not None:
+        return {'queue': check.queue, **dict(check.fields)}
     return {'conversation_of': check.conversation_of, **dict(check.fields)}
 
 
@@ -280,16 +326,15 @@ def actual_of(
     if check.budget is not None:
         return {'budget': check.budget[0], 'count': budgets.measured(facts.get('ops') or {}, check.budget[0])}
     if check.recording is not None:
-        return {
-            'recording': check.recording,
-            'fast_finish': (facts.get('fast_finish') or {}).get(check.recording, 'none'),
-        }
+        return {'recording': check.recording, **_recording_facts(check, facts)}
     if check.finish_response is not None:
         taps = list(facts.get('finish_taps') or [])
         return {'tap': taps[check.finish_response - 1] if len(taps) >= check.finish_response else None}
     if check.home_paging is not None:
         paging = dict(facts.get('paging') or {})
         return {k: (len(v) if isinstance(v, list) else v) for k, v in paging.items() if k != 'requests'}
+    if check.queue is not None:
+        return {'queue': check.queue, **dict((facts.get('queues') or {}).get(check.queue) or {})}
     live = [c for c in snapshot if not c.get('deleted')]
     if check.no_hidden_with is not None:
         label = finish_label if check.no_hidden_with == FINISH_ALIAS else check.no_hidden_with
@@ -303,4 +348,7 @@ def actual_of(
     conversation = {k: chosen.get(k) for k in VERDICT_FIELDS}
     if 'speakers' in check.fields:  # the scorecard: numbers only
         conversation['speakers'] = chosen.get('speakers')
+    for key in ('memory_runs', 'memory_final', 'summary_owed', 'rewrites'):  # shown where a check asks for them
+        if key in check.fields:
+            conversation[key] = chosen.get(key)
     return {'label': label, 'conversation': conversation, 'holders': len(holders)}

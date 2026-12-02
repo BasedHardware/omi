@@ -44,9 +44,7 @@ extension _ConversationHomeFetch on ConversationProvider {
     final prefs = SharedPreferencesUtil();
     final ownerUid = prefs.uid;
     final hasOwnedCache = prefs.hasCachedConversationsFor(ownerUid);
-    final cached = hasOwnedCache
-        ? await _conversationCacheLoader()
-        : <ServerConversation>[];
+    final cached = hasOwnedCache ? await _conversationCacheLoader() : <ServerConversation>[];
     if (generation != _sessionGeneration ||
         fetchRevision != _conversationFetchRevision ||
         !_isSignedIn() ||

@@ -406,15 +406,21 @@ class FirestoreStore:
         return result
 
     def _run_committed(self, client, commit, last_view, *, before_attempt=None):
+        from database.firestore_document_probe import observe_transaction_attempt
+
+        def _observed_commit(transaction):
+            with observe_transaction_attempt():
+                return commit(transaction)
+
         if not contention_retry_enabled():
-            return commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
+            return _observed_commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
         # The outer budget owns fresh transaction IDs and all retries. The
         # SDK's same-ID commit loop would multiply the contention window.
         operation = current_operation()
         try:
             return run_with_transaction_contention_retry(
                 lambda: prepare_transaction(client, before_attempt, max_attempts=1),
-                commit,
+                _observed_commit,
                 operation_name=operation,
             )
         except FirestoreContentionExhausted as error:
@@ -445,6 +451,9 @@ class FirestoreStore:
 
     def oldest_admissible_ready(self, priority: int, now: float) -> float | None:
         return oldest_admissible_ready(self.client, self.namespace, priority, now)
+
+    def aged_ready(self, now: float, limit: int) -> list[dict[str, Any]]:
+        return aged_ready(self.client, self.namespace, now, limit)
 
     def control_candidate(self, priority: int, pool: str, now: float, *, worker_id: str = '', exclude=()) -> str | None:
         return control_candidate(self.client, self.namespace, priority, pool, now, worker_id=worker_id, exclude=exclude)
@@ -551,8 +560,8 @@ class FirestoreStore:
     def projection_followup_backfill_complete(self) -> bool:
         return followup_backfill_complete(self.client, self.namespace)
 
-    def projection_pending(self, limit: int = 100) -> list[str]:
-        return projection_pending(self.client, self.namespace, limit)
+    def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+        return projection_pending(self.client, self.namespace, limit, snapshots=snapshots)
 
     def projection_page(
         self,
@@ -563,6 +572,7 @@ class FirestoreStore:
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         page = projection_page(
             self.client,
@@ -573,6 +583,7 @@ class FirestoreStore:
             due_before=due_before,
             exclude_async=exclude_async,
             followup_due_before=followup_due_before,
+            snapshots=snapshots,
         )
         return page[0], page[1]
 
@@ -586,8 +597,8 @@ class FirestoreStore:
         return projection_successor(self.client, self.namespace, owner_key, previous)
 
 
-def projection_pending(client: Any, namespace: str, limit: int = 100) -> list[str]:
-    return projection_page(client, namespace, limit)[0]
+def projection_pending(client: Any, namespace: str, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+    return projection_page(client, namespace, limit, snapshots=snapshots)[0]
 
 
 def projection_page(
@@ -601,11 +612,13 @@ def projection_page(
     exclude_async: bool = False,
     followup_due_before: float | None = None,
     include_outbox: bool = False,
+    snapshots: dict | None = None,
 ):
     """Stable keyset page; the cursor survives removal of its source row.
 
     __name__ breaks committed_at ties (including siblings committed together).
     Cursor values are discovery hints, never authorization or ordering fences.
+    When supplied, ``snapshots`` receives the result documents already read for this page.
     ``states`` narrows the same ``in`` filter to a subset of the drain states.
     A seed cursor ``(committed_at, '')`` starts at that time, before every key
     (the follow-up desync offset); keys are never empty.
@@ -670,6 +683,8 @@ def projection_page(
     else:
         cursor = None
     ids = [doc.id for doc in docs]
+    if snapshots is not None:
+        snapshots.update((doc.id, doc) for doc in docs)
     if include_outbox:
         # Keep the raw page and cursor for telemetry, pagination and budgets.
         return ids, cursor, {doc.id for doc in docs if outbox.covered(doc.id, doc.to_dict())}
@@ -1059,6 +1074,28 @@ def oldest_admissible_ready(client: Any, namespace: str, priority: int, now: flo
         if is_admissible_ready(job, now):
             return job['enqueued_at']
     return None
+
+
+# Bounded prefix the vendor overflow pump reads per pass (at most one pass per 5 s fleet-wide).
+AGED_READY_SCAN_LIMIT = 100
+
+
+def aged_ready(client: Any, namespace: str, now: float, limit: int) -> list[dict[str, Any]]:
+    """Overflow-stamped ready jobs never offered to GPU admission whose overflow is due, oldest first.
+
+    Only stamped units carry ``overflow_due_at``, so units that may never move cannot fill the prefix. The pump
+    re-checks admissibility and the wait, and every move re-checks the row in its own transaction.
+    """
+    docs = (
+        client.collection(f'{namespace}_jobs')
+        .where('state', '==', 'ready')
+        .where('compute_decision.outcome', '==', 'unattempted')
+        .where('overflow_due_at', '<=', now)
+        .order_by('overflow_due_at')
+        .limit(max(1, min(limit, AGED_READY_SCAN_LIMIT)))
+        .stream()
+    )
+    return [doc.to_dict() for doc in docs]
 
 
 def oldest(client: Any, namespace: str, priority: int, *, ready_only: bool = False) -> float | None:

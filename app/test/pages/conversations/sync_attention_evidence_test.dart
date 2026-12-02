@@ -140,6 +140,12 @@ class _FakeSync extends ChangeNotifier implements SyncProvider {
   @override
   bool get isSyncing => false;
   @override
+  bool get isPendantTransferActive => false;
+  @override
+  bool get uploadsFailing => false;
+  @override
+  int get readyRingSeconds => 0;
+  @override
   bool get isRateLimited => false;
   @override
   int get missingWalsInSeconds => 0;
@@ -319,17 +325,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
   }
 
-  testWidgets('Device Settings with catch-up pending: the third tile is Catching up', (tester) async {
+  testWidgets('Device Settings with audio waiting on the pendant: the third tile is On Device, not Catching up',
+      (tester) async {
     await pumpDevice(
         tester,
         _FakeSync([
           _wal(_at(0, 7, 0), 300, WalStatus.miss, storage: WalStorage.sdcard),
           _wal(_at(0, 3, 0), 194, WalStatus.miss, storage: WalStorage.sdcard),
         ]));
-    final tile = find.byKey(const Key('device_stat_catching_up'));
+    // Nothing is moving it to the phone, so it is not catching up (ruling David 2026-11-29).
+    expect(find.byKey(const Key('device_stat_catching_up')), findsNothing);
+    final tile = find.byKey(const Key('device_stat_on_device'));
     expect(tile, findsOneWidget);
     expect(find.descendant(of: tile, matching: find.text('8h 14m')), findsOneWidget);
-    expect(find.byKey(const Key('device_stat_on_device')), findsNothing);
     expect(find.text('Waiting to sync'), findsNothing, reason: 'no stage words');
     expect(find.byKey(const Key('device_catching_up_span')), findsNothing, reason: 'no date range');
     await writeFrame(tester, '001-mobile-ios-device-catching-up-pending');
@@ -355,7 +363,7 @@ void main() {
 
   testWidgets('On the Way with mixed days', (tester) async {
     await pumpOnTheWay(tester);
-    for (final status in ['Uploading', 'Uploaded, awaiting server', 'Next', 'Queued']) {
+    for (final status in ['Uploading', 'Transcribing', 'Next', 'Queued']) {
       expect(find.text(status), findsOneWidget, reason: status);
     }
     expect(find.text('Try Again'), findsNothing);

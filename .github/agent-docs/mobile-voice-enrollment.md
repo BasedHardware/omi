@@ -1,107 +1,75 @@
-# Mobile guided voice introduction
+# Mobile voice enrollment
 
-First-run onboarding offers four optional sentence starters: identity/everyday
-context, a current activity, an interest, and a goal. A user explicitly starts the phone
-microphone, finishes a sentence, and presses Next. Alternative prompts, skipping,
-pause/resume, and an exit remain available. Settings > Profile also opens this
-flow without resetting the account. The existing Settings speech-profile redo
-continues to use SpeechProfileProvider.
+The app has one way to teach Omi the owner's voice: free talk. The reader is
+asked to "Tell Omi about your week" and talks for a few sentences while the live
+transcript comes in. Their talk becomes a real conversation on Home, and its
+audio becomes their voice profile.
 
-## Ownership and truthfulness
+## Where it lives
 
-`SpeechProfileWidget` renders `GuidedVoiceController`. `DeviceGuidedVoiceIO` owns
-microphone capture, transcription, enrollment, and explicit memory/goal submission.
-The controller has a fakeable I/O boundary for state-transition tests.
+- `app/lib/pages/voice_profile/teach_voice_view.dart` (`TeachVoiceView`) is the
+  whole experience: instruction and example topics, a transcript box shown from
+  the start with a sound meter, voice-sample progress, Continue (after 15 words)
+  and Skip. Hosts supply only the frame and their analytics names.
+- First run: `FirstMemoryStep` (`app/lib/pages/onboarding/first_memory/`) puts
+  it in the Pocket onboarding card after pairing or choosing to continue without a device.
+- Home's "Teach Omi your voice" card and Settings > Voice Profile open
+  `VoiceProfilePage` (`app/lib/pages/voice_profile/voice_profile_page.dart`)
+  through `openVoiceProfile`. The card shows only with a connected Omi and no
+  profile (`HomeProvider.hasSpeakerProfile`).
+- Capture: `PipelineActivationCapture`
+  (`app/lib/pages/voice_profile/activation_capture.dart`) records through the connected Omi using the app's own capture
+  pipeline (live transport; Transcribe Later is suspended while it runs).
 
-First-run onboarding reserves its back/progress header above the introduction's
-scroll viewport through `OnboardingStepLayout`. The host consumes the top safe
-area once; Settings already supplies an AppBar. Keep this spacing in the host,
-so scrolling and large text cannot move the page under the navigation controls.
+## What Continue does
 
-- Prompt progress advances only after Next or Skip. The separate audio-level
-  indicator measures PCM energy, not transcription or enrollment quality.
-- Recording does not auto-finish after five seconds. Each answer pauses at 45
-  seconds; backgrounding and recorder stalls pause capture and preserve drafts.
-- iOS uses its available on-device recognizer for preview and final transcription.
-  Other configurations use the existing transcription-only voice-message API.
-  No conversation socket is created, so unconfirmed statements are not
-  automatically ingested as conversation memories.
-- Review shows only transcribed user statements, never the sentence starters.
-  Users can edit and uncheck statements before choosing Save and finish.
-  Confirmed statements use the existing private canonical memory create API;
-  successful writes are retained on partial failure and excluded from retry.
-- Voice-profile saving has its own server receipt. Failed uploads retain the
-  same PCM for retry; a short sample asks for additional speech without clearing
-  answers. Only confirmed upload success sets hasSpeakerProfile.
-- Temporary audio files are task-owned, deleted after their request, and cleaned
-  when the screen closes. Drafts survive pauses within the session, not process
-  termination. The production app's existing identity/auth boundary remains.
-- This local evaluation adds English source copy through the localization tool.
-  Translation review is required before distributing the new copy broadly.
+- The recording is closed with `forceProcessingCurrentConversation`, so the
+  conversation is summarized now and lands on Home. Continue does not wait for it.
+- The dictation's PCM (phone mic, or the Omi's opus packets decoded) is uploaded
+  to `POST /v3/upload-audio` in the background when it has at least 6 seconds of
+  audio and 10 words. Only a 200 sets `hasSpeakerProfile` and fires
+  `Speech Profile Upload Succeeded` / `Speech Profile Embedding Stored`;
+  failures fire `Speech Profile Upload Failed` and the Home card stays.
+- First run records a sample only when no profile exists. The standalone page
+  (`standalone: true`) always records one and replaces the profile, then
+  restores Transcribe Later if it suspended it and reconnects live capture
+  (`onRecordProfileSettingChanged`) once the upload succeeds.
+- Skip, back and leaving the screen cancel the recording without a conversation.
+- The standalone page never stops, pauses or absorbs a recording the reader
+  already has running (it may be a meeting): any phone recording, or an Omi
+  conversation with words, photos or an open server conversation
+  (`liveTranscriptStartedAt`). `recordingInProgress` is checked before capture
+  is touched and again after every await in `start()`; the page shows why it
+  did not start (no Continue). At Continue, a conversation the server says
+  began before the page (its transcript landed late) is neither
+  force-processed nor used as the voice sample.
+- An Omi recording for Transcribe Later is not busy: the page turns Transcribe
+  Later off exactly as the Settings toggle does (same session, transport
+  flipped), and the native batch writer finalizes the open file on that edge
+  (`BatchAudioWriter.swift`, `OmiBatchAudioWriter.kt`), so it uploads as usual.
+- Stopping the page's phone recording always resumes an Omi that connected and
+  was parked behind it (`resumeHandedOffPendant: true`; a no-op otherwise). Pausing and
+  resuming cannot work: the dictation runs through the same capture session, so
+  it would land in that recording's conversation and close it.
 
 ## Verification
 
 From `app/`:
 
 ```sh
-flutter test test/providers/guided_voice_controller_test.dart test/widgets/speech_profile_onboarding_test.dart test/widgets/onboarding_header_spacing_test.dart test/providers/speech_profile_provider_test.dart
+flutter test test/widgets/teach_voice_view_test.dart test/widgets/voice_profile_running_recording_test.dart test/widgets/onboarding_header_spacing_test.dart
 ```
 
-Tests cover prompt progress, no five-second cutoff, skipped content, transcription
-and upload retries, independent memory writes, interruption, stale completion,
-and layout with large text on a small phone. Physical-device acceptance still
-requires real speech, enrollment, and memory save/readback against a dev backend.
-
-`app/integration_test/onboarding_header_capture.dart` is a native screenshot fixture
-for the first prompt, using the production page and layout with inert voice I/O.
-It captures the former floating-header layout and the reserved-header layout
-without signing in or resetting app data. Images are written to
-`omi-layout-evidence` under iOS Documents or Android external app storage.
-Use it only for layout evidence; it does not verify recording, enrollment, or
-saving. Selecting the fixture with `-t` leaves `app/lib/main.dart` unchanged. If the
-fixture is installed over the regular phone app, reinstall a normal app build
-afterward; no source entry-point edits are needed.
-
-## Guided introduction follow-up
-
-Next finalizes the current answer and starts recording the next prompt without a
-second tap. A pause or background event while transcription is pending suppresses
-automatic microphone restart. Skipping before the first Start never opens the mic.
-The fourth prompt is "Right now my number one goal is to ___." Review labels it as
-My goal; it writes through `POST /v1/goals/canonical` with a stable Idempotency-Key
-and the account generation. It never also creates a memory or fabricates a numeric
-tracker. A submitted goal stays fixed across uncertain retries; edit it later from
-Goals after a successful save. Skipped and unchecked goals are not written.
+Visual audit: `onboarding-first-memory`, `onboarding-first-memory-phone`,
+`settings-voice-profile`, `settings-voice-profile-device`,
+`settings-voice-profile-microphone`, `settings-voice-profile-recording`. Physical-device acceptance still requires
+real speech, a conversation on Home, and `GET /v3/speech-profile` turning true
+against a dev backend.
 
 Voice enrollment requires a real `HOSTED_SPEAKER_EMBEDDING_API_URL` service and
-speech-profile storage. Missing service configuration returns 503 even if local
-iOS transcription works. A 503 now displays service unavailability separately from
-recording/transcription errors. Local device QA must check the embedding service
-and `GET /v3/speech-profile/status`; transcription success alone is insufficient.
-
-## Finish and goal cleanup
-
-Review has one Save and finish action. It saves the voice profile and every
-checked answer, then advances automatically once all requested saves succeed.
-Failures retain per-item receipts: a voice failure does not block answers, and
-one failed answer does not block the others. Retry only sends unfinished writes.
-The user may continue with saved items after a partial failure. Busy saves block
-back navigation and duplicate taps. A short-sample recovery starts capture in
-one tap and preserves earlier answers.
-
-Mobile currently has local speech recognition but no integrated local text
-rewriter. `goal_text_cleanup.dart` therefore performs deterministic offline
-cleanup before review: anchored English prompt/filler removal, whitespace and
-sentence punctuation cleanup, with outcome details and negation preserved.
-The cleaned goal remains editable; Use original wording restores the transcript.
-Unfinished prompt-only speech does not create a goal. There is no model download
-or network request for cleanup.
-
-Review cards are compact. The final recording action is Review answers. Scrolling
-resets for each prompt and reveals save errors after a failed attempt; dragging
-the review dismisses the keyboard. Tests include partial saves, duplicate taps,
-cleanup meaning preservation, restore-original, and a small screen with large
-text and the keyboard open.
+speech-profile storage. Missing service configuration returns 503 even when
+transcription works. Local device QA must check the embedding service and
+`GET /v3/speech-profile/status`; a transcript alone is not enrollment.
 
 ## Labeling other speakers
 

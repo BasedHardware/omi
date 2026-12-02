@@ -19,6 +19,11 @@ class Packet:
     size: int
     source: tuple[str, int, int] | None = None
 
+    ring_mark: tuple[str, str, int, int, tuple[int, ...]] | None = None
+    mic_sample: int | None = None
+    mic_epoch: str | None = None
+    codec: str = 'opus'
+
     @property
     def identity(self) -> tuple[str, int, int]:
         return self.digest, self.ticks, self.size

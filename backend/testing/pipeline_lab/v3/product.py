@@ -17,12 +17,24 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack
+import importlib.util
+from pathlib import Path
 from typing import Any, Mapping
 
 from testing.pipeline_lab.chain.barrier import ExecutorBarrier, drain_event_loop
 from testing.pipeline_lab.sinks.capture import capture_scope
 from testing.pipeline_lab.stack.io import parse_time
 from testing.pipeline_lab.v3.feed import Arrival, pre_v3_row, speech_segments
+
+
+def _in_product_tree(module: str) -> bool:
+    """Whether the product tree on ``sys.path`` has this module's file, found without importing product code
+    (a ``scenario compare`` arm may run a ref that predates the module)."""
+    top, *rest = module.split('.')
+    spec = importlib.util.find_spec(top)
+    roots = list(spec.submodule_search_locations or ()) if spec is not None else []
+    return any((Path(root).joinpath(*rest)).with_suffix('.py').is_file() for root in roots)
+
 
 V3_MODULES = (
     'config.conversations_v3',
@@ -34,6 +46,9 @@ V3_MODULES = (
     'utils.conversations.v3.models',
     'utils.conversations.v3.service',
     'utils.conversations.v3.created',
+    # The split builder stages: imported up front when the product tree has them, so the loopback queue and
+    # the memory record are bound in them too.
+    *(m for m in ('utils.conversations.v3.memory', 'routers.conversations_v3_tasks') if _in_product_tree(m)),
     'database.conversations_v3',
 )
 
@@ -198,6 +213,34 @@ class ProductV3Ops:
 
         with capture_scope(None, 'v3_reconcile'):
             return str(await service.reconcile(uid))
+
+    async def stage_task(self, uid: str, task: Any) -> dict[str, Any]:
+        """A task of a split builder stage (``v3/driver.staged``), through the product's own route handler,
+        so the payload validation, the dispatch by ``stage`` and ``lane`` and the retry answers are the
+        product's. ``retry`` is what Cloud Tasks would do with the answer: any non-2xx is delivered again."""
+        from fastapi import HTTPException
+        from starlette.requests import Request
+        from starlette.responses import Response
+
+        from routers import conversations_v3_tasks as routes
+        from testing.pipeline_lab.v3.tasks import MEMORY_PATH
+
+        request = Request({'type': 'http', 'method': 'POST', 'path': task.path, 'headers': []})
+        stage = 'memory' if task.path == MEMORY_PATH else str(task.payload.get('stage') or task.payload.get('lane'))
+        with capture_scope(task.payload.get('cid'), 'v3_' + stage):
+            try:
+                if task.path == MEMORY_PATH:
+                    body = routes.MemoryRequest(**task.payload)
+                    answer = await routes.extract_memory(body, request, _retry=task.attempt)
+                else:
+                    answer = await routes.reconcile(
+                        routes.ReconcileRequest(**task.payload), request, _retry=task.attempt
+                    )
+            except HTTPException as refused:
+                return {'outcome': 'retry', 'retry': True, 'status': refused.status_code}
+        if isinstance(answer, Response):
+            return {'outcome': 'retry', 'retry': answer.status_code >= 300, 'status': answer.status_code}
+        return {'outcome': str((answer or {}).get('outcome') or 'ok')}
 
     async def sweep(self) -> int:
         from utils.conversations.v3 import service

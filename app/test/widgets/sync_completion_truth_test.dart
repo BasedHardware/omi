@@ -286,7 +286,7 @@ void main() {
       await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded, recordings: [wal]);
       // Card header and per-row label share one predicate (stalledUploadsAt), so they share one meaning.
       expect(find.text('Uploads waiting on the server'), findsOneWidget);
-      expect(find.text('Uploaded, awaiting server'), findsWidgets);
+      expect(find.text('Transcribing'), findsWidgets);
       expect(find.text('Transcription unavailable'), findsNothing);
       expect(find.byType(OmiSpinner), findsNothing);
       expect(find.textContaining('Turning'), findsNothing);
