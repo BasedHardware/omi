@@ -123,22 +123,35 @@ def test_projection_repair_receipt_prints_the_resolved_switch(monkeypatch, capsy
 
 
 @pytest.mark.parametrize(
-    'value,error',
-    [(None, 'must be set explicitly'), ('false', 'must be set explicitly'), ('off', 'switch is off')],
+    'value,apply,error',
+    [
+        (None, False, 'must be set explicitly'),
+        ('false', False, 'must be set explicitly'),
+        (None, True, 'must be set explicitly'),
+        ('off', True, 'switch is off'),
+    ],
 )
-def test_legacy_release_refuses_unless_the_switch_is_explicitly_on(monkeypatch, value, error):
+def test_legacy_release_refuses_unless_the_switch_is_explicit_and_on_for_apply(monkeypatch, value, apply, error):
     monkeypatch.delenv(SWITCH, raising=False)
     monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED', raising=False)
     if value is not None:
         monkeypatch.setenv(SWITCH, value)
     with pytest.raises(ValueError, match=error):
-        release.require_enabled()
+        release.require_enabled(apply=apply)
+
+
+@pytest.mark.parametrize('value', ['on', 'off'])
+def test_legacy_release_dry_run_sizes_the_release_while_dark(monkeypatch, value):
+    """Panel F3 (#27051): a dry run accepts off, so the release can be sized before activation."""
+    monkeypatch.setenv(SWITCH, value)
+    monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED', raising=False)
+    assert release.require_enabled(apply=False) == value
 
 
 def test_legacy_release_prints_the_resolved_switch_first(monkeypatch, capsys):
     from scripts import batch_pipeline_allowance_legacy_release as cli
 
-    monkeypatch.setenv(SWITCH, 'on')
+    monkeypatch.setenv(SWITCH, 'off')  # a dry run while dark
     monkeypatch.delenv('BATCH_ALLOWANCE_PARK_ENABLED', raising=False)
     monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
     monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
@@ -149,5 +162,76 @@ def test_legacy_release_prints_the_resolved_switch_first(monkeypatch, capsys):
     monkeypatch.setattr(cli, 'drive', drive)
     cli.main()
     first = capsys.readouterr().out.splitlines()[0]
-    assert json.loads(first) == {OPERATOR_FIELD: 'on', 'mode': 'dry_run'}
+    assert json.loads(first) == {OPERATOR_FIELD: 'off', 'mode': 'dry_run'}
     drive.assert_called_once()
+    assert drive.call_args.kwargs['restart'] is False
+
+
+def test_legacy_release_restart_is_apply_only(monkeypatch, capsys):
+    from scripts import batch_pipeline_allowance_legacy_release as cli
+
+    monkeypatch.setattr(sys, 'argv', ['release', '--stage', 'dev', '--dry-run', '--restart'])
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 2 and '--restart' in capsys.readouterr().err
+
+
+# --- Panel F2 (#27051): each receipt names the resolved switch -------------------------------------
+
+
+@pytest.fixture
+def operator_env(monkeypatch):
+    monkeypatch.setenv(SWITCH, 'off')
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
+    monkeypatch.setenv('SYNTHETIC_OWNER', 'synthetic-owner')
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-bucket')
+    monkeypatch.setenv('ENCRYPTION_SECRET', 's' * 32)
+
+
+def owner_jobs(job):
+    """A Firestore client whose owner query returns one synthetic quarantined unit."""
+    client = Mock()
+    doc = SimpleNamespace(id='unit-1', to_dict=lambda: dict(job))
+    client.collection.return_value.where.return_value.limit.return_value.stream.return_value = [doc]
+    return client
+
+
+HELD_JOB = {'state': 'quarantined', 'recovery_state': 'failed_held', 'quarantined_at': 10.0}
+
+
+def test_held_disposition_dry_run_receipt_names_the_switch(monkeypatch, capsys, operator_env):
+    from google.cloud import firestore, storage
+    from database import batch_pipeline_store
+    from utils.batch_pipeline import artifact_policy
+
+    module = load('batch_pipeline_held_disposition')
+    client = owner_jobs(HELD_JOB)
+    monkeypatch.setattr(firestore, 'Client', lambda **kw: client)
+    monkeypatch.setattr(storage, 'Client', lambda **kw: object())
+    monkeypatch.setattr(
+        batch_pipeline_store,
+        'FirestoreStore',
+        lambda namespace, **kw: SimpleNamespace(namespace=namespace, client=client),
+    )
+    monkeypatch.setattr(artifact_policy, 'create_artifact_store', lambda *a: SimpleNamespace())
+    monkeypatch.setattr(module, 'configure_rollout_runtime', lambda: None)
+    monkeypatch.setattr(module, 'inspect_unit', lambda *a: 'silent')
+    argv = ['--stage', 'prod', '--owner-env', 'SYNTHETIC_OWNER', '--quarantined-before', CUTOFF, '--expect-count', '1']
+    monkeypatch.setattr(sys, 'argv', ['held', *argv])
+    module.main()
+    output = json.loads(capsys.readouterr().out)
+    assert output['mode'] == 'dry_run' and output[OPERATOR_FIELD] == 'off'
+
+
+def test_terminal_empty_metadata_receipt_names_the_switch(monkeypatch, capsys, operator_env):
+    module = load('batch_pipeline_terminal_empty')
+    monkeypatch.setattr(module.firestore, 'Client', lambda **kw: owner_jobs(HELD_JOB))
+    monkeypatch.setattr(module, 'FirestoreStore', lambda *a, **kw: object())
+    monkeypatch.setattr(module, 'configure_rollout_runtime', lambda: None)
+    monkeypatch.setattr(module, 'checked_job', lambda store, sid, uid, key: dict(HELD_JOB))
+    argv = ['--stage', 'prod', '--owner-env', 'SYNTHETIC_OWNER', '--quarantined-before', CUTOFF]
+    monkeypatch.setattr(sys, 'argv', ['terminal', *argv, '--expect-count', '1', '--metadata-only'])
+    module.main()
+    output = json.loads(capsys.readouterr().out)
+    assert output['mode'] == 'metadata_only' and output[OPERATOR_FIELD] == 'off'

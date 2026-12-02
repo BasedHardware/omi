@@ -302,7 +302,7 @@ allowance check for every unit. It is read per decision on these roles:
 
 backend and backend-sync-backfill mount the same routers. The GPU workers, record-seal jobs and listen never call a reader. Operator scripts (speech redrive, projection repair, held disposition, terminal-empty, the release below) read their own process env.
 
-**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. While dark, export `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=off` in an operator shell before running any of the scripts above.
+**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. Each of those scripts refuses to run unless `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED` is set explicitly to `on` or `off`, and its receipt prints the value as `legacy_period_switch`. While dark, export `off`. The one exception is the release script below: its dry run accepts `off`, so it can size the release while dark, but apply requires `on`.
 
 | Allowance check site | Legacy handling |
 | --- | --- |
@@ -353,22 +353,26 @@ counted as `fenced` and left for the controller's revoke path.
 Dry-run (default; counts only; ro-prod or prod-operator):
 
 ```sh
-python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --dry-run --max-owner-pages 1000
+BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=off \
+  python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --dry-run --max-owner-pages 1000
 ```
 
 Apply (prod-operator, release owner, after the approval is on SCA-6157):
 
 ```sh
-python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --apply --confirm-approved-release \
+BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=on \
+  python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --apply --confirm-approved-release \
   --max-owner-pages 1000 --concurrency 8 --max-rows-per-second 50   # rate required, <= 100
 ```
 
 Run one driver process only. The checkpoint
 (`<namespace>_migrations/allowance_legacy_release_v1`) advances only after a
 whole owner page succeeds. A failed page is not checkpointed, and a rerun
-resumes at that page; replay is a no-op. Stop on any error line, or when a pass
-releases more than the dry-run candidate count plus 10%. Done when a second pass
-releases 0 rows.
+resumes at that page; replay is a no-op. Once a pass completes, an apply rerun
+reads nothing and prints `"skipped": "checkpoint_complete"`. A second full pass
+(a full pass of reads) needs `--restart`. Stop on any error line, or when a pass
+releases more than the dry-run candidate count plus 10%. Done when a `--restart`
+pass releases 0 rows.
 
 Planning: at about 200k held rows (`omi_batch_allowance_held_units` about 196k on
 2026-12-01, not all legacy), 50 rows/s is about 70 minutes per pass, and about

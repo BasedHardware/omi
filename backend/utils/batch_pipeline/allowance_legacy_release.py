@@ -54,6 +54,8 @@ def release_in_transaction(
     Scheduler.release_allowance_in_transaction(tx, job, now)
     if owner:
         owner['held_count'] = max(0, owner.get('held_count', 0) - 1)
+        if not owner['held_count']:
+            owner['active'] = False  # as the controller's finish: an emptied owner leaves the active walk
         tx.put(OWNERS, owner_key, owner)
     return True
 
@@ -146,14 +148,18 @@ class Releaser:
         return report
 
 
-def require_enabled() -> str:
-    """The resolved legacy switch, which an operator must set explicitly to ``on`` (SCA-6157)."""
+def require_enabled(*, apply: bool = True) -> str:
+    """The resolved legacy switch, which an operator must set explicitly (SCA-6157).
+
+    A dry run sizes the release while the services are dark, so it accepts ``off``; the
+    receipt shows the value. Apply requires ``on``.
+    """
     switch = operator_switch()
     if switch is None:
         raise ValueError('legacy period switch must be set explicitly to on or off')
     if not parking_enabled():
         raise ValueError('parking switch is off')
-    if switch != 'on':
+    if apply and switch != 'on':
         raise ValueError('legacy period switch is off')
     return switch
 
