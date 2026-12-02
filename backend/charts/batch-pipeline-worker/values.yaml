@@ -32,11 +32,11 @@ secretName: ""
 # until the worker's Redis route and scoped credentials have been verified.
 privacyDecisionRedisSecret: ""
 replicaCount: 1
-# Worker rolls replace pods in place with maxSurge 0 (no surge GPU). This is the
-# share of replicas that may be draining or starting at once; Kubernetes rounds
-# it down and never below one pod. 50% finishes a roll in two drain-plus-startup
-# waves, which fits the deploy workflow's single-wave rollout wait the way
-# Recreate did, while half the fleet keeps serving (Recreate stopped all of it).
+# Worker rolls replace pods in place with maxSurge 0 (no surge GPU). This is how
+# many replicas may be draining or starting at once: a pod count, or a share of
+# replicas that Kubernetes rounds down and never below one pod. 50% finishes a
+# roll in two drain-plus-startup waves while half the fleet keeps serving
+# (Recreate stopped all of it). Production overrides it to one pod at a time.
 # Rollback: 100% replaces every pod at once (Recreate's capacity drop, but each
 # replacement still keeps its node).
 rollout:
