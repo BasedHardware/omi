@@ -41,6 +41,40 @@ from uuid import NAMESPACE_URL, uuid5
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+# ruff: noqa: E402 -- the standalone script adds backend/ before importing its modules.
+from config.audio_archive import derived_audio_bucket
+from config.batch_language_recovery import MAX_AUDIO_SECONDS
+from config.conversations_v3 import backfill_enabled
+from config.home import home_transcription_deadline_seconds
+from database import conversations, conversations_v3 as store
+from database import conversations_v3_backfill_runs as runs, conversations_v3_leases as leases
+from database import conversations_v3_rederive as rederive_store
+from database._client import get_firestore_client
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
+from database.conversations_v3 import account_deletion_blocks_user_work
+from database.conversations_v3_rederive import (
+    live_row_protection,
+    live_source_block,
+    normalize_live_scope,
+    summary_edited,
+)
+from database.recurring_voice_privacy import filter_processing_write
+from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
+from google.cloud import firestore
+from scripts import conversations_v3_backfill as backfill_cli
+from utils.batch_pipeline.live import retained_record_units
+from utils.batch_pipeline.recovery_recognizers import canonical_wav
+from utils.batch_pipeline.source_audio import read_reference
+from utils.conversations.transcript_hash import canonicalize_transcript_segments_for_storage
+from utils.conversations.v3 import backfill
+from utils.encryption import decrypt, derive_key, encrypt
+from utils.other.local_storage import create_storage_client
+from utils.other.storage import list_audio_chunks, private_cloud_sync_bucket
+from utils.stt import soniox_batch
+from utils.stt.pre_recorded import postprocess_words
+from utils.stt.soniox_batch import MODEL
+
 OPERATION = 'conversation-retranscribe-v1'
 APPLY_ENV = 'CONVERSATION_RETRANSCRIBE_APPLY'
 # Each retained unit (the batch walker cuts at gaps and at one hour) is one Soniox call, so diarization
@@ -159,8 +193,6 @@ def row_block(row):
     for field in REFUSED_ROW_FIELDS:
         if stored.get(field):
             return 'edited_' + field
-    from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
-
     if stored.get(ACTION_ITEMS_EDIT_REVISION) or stored.get(EVENTS_EDIT_REVISION):
         return 'edited_tasks_or_events'
     return None
@@ -199,8 +231,6 @@ def record_lane_window_closed(recording, now=None):
     pending stamp plus the deadline length; or, for rows the lane sealed without either stamp, a seal
     that long ago with the audio closed on both device and server and no upload session open. No
     evidence is never closed."""
-    from config.home import home_transcription_deadline_seconds
-
     length = timedelta(seconds=home_transcription_deadline_seconds())
     closes = utc(recording.get('home_transcription_deadline_at'))
     pending = utc(recording.get('home_transcription_pending_at'))
@@ -263,8 +293,6 @@ def select(recordings, existing):
 
 
 def edit_counts(rows):
-    from database.conversations_v3_rederive import summary_edited
-
     counts = Counter()
     for row in rows.values():
         stored = original(row)
@@ -281,8 +309,6 @@ def edit_counts(rows):
 
 
 def load(uid, since, until, client):
-    from database import conversations_v3_rederive as rederive_store
-
     recordings, existing, _cache, loader_counts = rederive_store.load_live_rederive(
         uid, since=since, until=until, run_id=None, firestore_client=client
     )
@@ -292,14 +318,10 @@ def load(uid, since, until, client):
 
 
 def approved_scope(rows, sources):
-    from database.conversations_v3_rederive import normalize_live_scope
-
     return normalize_live_scope({'recording_ids': sorted(sources), 'conversation_ids': sorted(rows)})
 
 
 def plan_digest(uid, since, until, rows, sources):
-    from utils.stt.soniox_batch import MODEL
-
     return digest(
         {
             'operation': OPERATION,
@@ -375,13 +397,9 @@ class Ledger:
         return entries
 
     def seal(self, value):
-        from utils.encryption import encrypt
-
         return encrypt(json.dumps(value, default=_encode_value), self.uid)
 
     def open_sealed(self, token):
-        from utils.encryption import decrypt
-
         return json.loads(decrypt(token, self.uid), object_hook=_decode_value)
 
     # Paid-once: a claim is durable before the provider call; a claim without a result is never retried.
@@ -481,10 +499,6 @@ def _decode_value(obj):
 
 def unit_pcm(uid, rid, refs, duration, client, key, chunks_by_path):
     """One retained-record unit's PCM, placed exactly as the batch manifest reader places it."""
-    from config.audio_archive import derived_audio_bucket
-    from utils.batch_pipeline.source_audio import read_reference
-    from utils.other.storage import private_cloud_sync_bucket
-
     allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
     pcm = bytearray(round(duration * 16000) * 2)
     sources, previous = {}, 0
@@ -515,9 +529,6 @@ def unit_pcm(uid, rid, refs, duration, client, key, chunks_by_path):
 
 def recording_units(uid, rid, client, key):
     """Yield (absolute start, duration, pcm) for a recording's retained audio, batch-walker exact."""
-    from utils.batch_pipeline.live import retained_record_units
-    from utils.other.storage import list_audio_chunks
-
     chunks = list_audio_chunks(uid, rid, max_count=4096, require_archive=True)
     require(chunks, 'audio_missing')
     by_path = {}
@@ -534,10 +545,6 @@ def recording_units(uid, rid, client, key):
 
 
 def transcribe_unit(pcm, seconds):
-    from utils.batch_pipeline.recovery_recognizers import canonical_wav
-    from utils.stt import soniox_batch
-    from config.batch_language_recovery import MAX_AUDIO_SECONDS
-
     words, language = soniox_batch.transcribe(
         canonical_wav(pcm),
         seconds,
@@ -549,9 +556,6 @@ def transcribe_unit(pcm, seconds):
 
 def admit_unit(seconds):
     """The provider admission and key checks transcribe_unit runs first, before anything is spent."""
-    from config.batch_language_recovery import MAX_AUDIO_SECONDS
-    from utils.stt import soniox_batch
-
     soniox_batch.authorization(seconds, takeover_max_seconds=MAX_UNIT_SECONDS if seconds > MAX_AUDIO_SECONDS else None)
 
 
@@ -559,8 +563,6 @@ def unit_words(ledger, pcm, duration, budget, call=transcribe_unit, admit=None):
     """Soniox words for one whole unit, paid once: the unit is claimed durably before dispatch and its
     result cached under sha256(unit pcm)+model. A claim without a result is never paid again.
     Returns (words on the unit clock, 1 if paid now else 0)."""
-    from utils.stt.soniox_batch import MODEL
-
     seconds = len(pcm) / 32000
     key = hashlib.sha256(pcm + MODEL.encode()).hexdigest()
     words = ledger.result(key)
@@ -622,9 +624,6 @@ def segments_for(rid, recording, units):
     segment that overlaps a short gap is kept because Soniox received silence there and cannot replace it.
     Returns (segments, words left out, stored segments kept).
     """
-    from utils.conversations.transcript_hash import canonicalize_transcript_segments_for_storage
-    from utils.stt.pre_recorded import postprocess_words
-
     origin = utc(recording['started_at']).timestamp()
     length = (utc(recording['finished_at']) - utc(recording['started_at'])).total_seconds()
     words, dropped, spans = [], 0, []
@@ -642,6 +641,14 @@ def segments_for(rid, recording, units):
         for segment in recording.get('transcript_segments') or []
         if not _fully_covered(segment['start'], segment['end'], spans)
     ]
+    kept_intervals = [(segment['start'], segment['end']) for segment in kept]
+    retained_words = [
+        word
+        for word in words
+        if not any(word['timestamp'][0] < end and word['timestamp'][1] > start for start, end in kept_intervals)
+    ]
+    dropped += len(words) - len(retained_words)
+    words = retained_words
     segments = []
     if words:
         words.sort(key=lambda w: w['timestamp'][0])
@@ -672,16 +679,12 @@ def persisted_level(stored):
 
 
 def stored_segments(uid, raw):
-    from database import conversations
-
     return conversations.decode_transcript_segments_verified(
         uid, raw.get('transcript_segments') or [], bool(raw.get('transcript_segments_compressed'))
     )
 
 
 def authority(client, uid, ids, transaction=None, expected=None):
-    from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
-
     try:
         return assert_batch_write_allowed(
             client,
@@ -697,11 +700,6 @@ def authority(client, uid, ids, transaction=None, expected=None):
 
 def replace_source(client, uid, rid, revision, segments, generation, ledger):
     """Write-ahead the original, then replace one sealed recording's transcript in one transaction."""
-    from google.cloud import firestore
-    from database import conversations, conversations_v3 as store
-    from database.conversations_v3_rederive import live_source_block
-    from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
-
     ref = store.user_conversations(client, uid).document(rid)
     snapshot = ref.get()
     require(snapshot.exists and snapshot.update_time == revision, 'source_changed')
@@ -741,11 +739,6 @@ def replace_source(client, uid, rid, revision, segments, generation, ledger):
 
 def clear_row(client, uid, cid, revision, generation, ledger, *, since, until):
     """Write-ahead the original, then empty one row's speech and clear its edits so re-derive rebuilds it."""
-    from google.cloud import firestore
-    from database import conversations, conversations_v3 as store
-    from database.conversations_v3_rederive import live_row_protection, summary_edited
-    from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
-
     ref = store.user_conversations(client, uid).document(cid)
     snapshot = ref.get()
     require(snapshot.exists and snapshot.update_time == revision, 'row_changed')
@@ -793,15 +786,10 @@ def clear_row(client, uid, cid, revision, generation, ledger, *, since, until):
 def restore(client, uid, entry):
     """Undo one document apply changed, only while it still holds exactly what apply wrote, at the
     protection level apply saw, and while batch privacy authority allows writing it."""
-    from google.cloud import firestore
-    from database import conversations, conversations_v3 as store
-    from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
-    from database.conversations_v3 import account_deletion_blocks_user_work
-    from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
-
     require(not account_deletion_blocks_user_work(uid, firestore_client=client), 'account_deletion')
 
     ref = store.user_conversations(client, uid).document(entry['id'])
+    user = client.collection('users').document(uid)
     saved = entry['kind'] == 'recording' and SAVED_SOURCE_FIELDS or SAVED_ROW_FIELDS
 
     def write(tx):
@@ -836,6 +824,7 @@ def restore(client, uid, entry):
             conversation_state=stored,
             allow_offload=True,
         )
+        filter_processing_write(tx, user, encoded)
         for field in saved:
             encoded[field] = entry['raw'][field] if field in entry['raw'] else firestore.DELETE_FIELD
         tx.update(ref, encoded)
@@ -887,12 +876,6 @@ def checked_plan(args, uid, client):
 
 
 def cmd_candidate(args, uid, client):
-    from database import conversations_v3 as store
-    from database.conversations_v3 import account_deletion_blocks_user_work
-    from database.conversations_v3_rederive import live_source_block
-    from utils.encryption import derive_key
-    from utils.other.local_storage import create_storage_client
-
     since, until, rows, sources = checked_plan(args, uid, client)
     require(not account_deletion_blocks_user_work(uid, firestore_client=client), 'account_deletion')
     generation = authority(client, uid, sources)
@@ -934,12 +917,6 @@ def apply_gates(args):
 
 
 def cmd_apply(args, uid, client):
-    from config.conversations_v3 import backfill_enabled
-    from database import conversations_v3 as store, conversations_v3_backfill_runs as runs
-    from database import conversations_v3_leases as leases
-    from scripts import conversations_v3_backfill as backfill_cli
-    from utils.conversations.v3 import backfill
-
     apply_gates(args)
     require(backfill_enabled(), 'backfill_off')
     since, until, rows, sources = checked_plan(args, uid, client)
@@ -1070,8 +1047,6 @@ def main(argv=None, *, client=None):
         if args.soniox_key_file:
             load_secret(args.soniox_key_file, 'SONIOX_API_KEY')
         if client is None:
-            from database._client import get_firestore_client
-
             client = get_firestore_client()
         command = {'plan': cmd_plan, 'candidate': cmd_candidate, 'apply': cmd_apply, 'undo': cmd_undo}
         return command[args.command](args, uid, client)

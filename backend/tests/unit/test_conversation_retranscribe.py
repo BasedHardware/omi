@@ -16,6 +16,7 @@ import pytest
 
 from scripts import conversation_retranscribe as rt
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from database import recurring_voices
 
 T0 = datetime(2026, 11, 26, 2, 0, tzinfo=timezone.utc)
 OWNER = 'synthetic-owner'
@@ -328,13 +329,18 @@ def test_stored_segment_spanning_a_short_retained_audio_gap_is_kept():
             {'id': 'old-gap-edge', 'text': 'speech across gap', 'start': 11.5, 'end': 12.5, 'speaker': 'SPEAKER_00'}
         ],
     )
-    unit = [{'text': 'new speech', 'timestamp': [2.3, 2.5], 'speaker': 'SPEAKER_00'}]
+    unit = [
+        {'text': 'overlapping speech', 'timestamp': [2.3, 2.5], 'speaker': 'SPEAKER_00'},
+        {'text': 'speech after the retained segment', 'timestamp': [2.5, 2.8], 'speaker': 'SPEAKER_00'},
+    ]
     units = [(T0.timestamp() + 10.0, 10.0, unit, [(0.0, 1.8), (2.2, 10.0)])]
 
     segments, dropped, kept = rt.segments_for('r1', rec, units)
 
-    assert dropped == 0 and kept == 1
+    assert dropped == 1 and kept == 1
     assert 'old-gap-edge' in {segment['id'] for segment in segments}
+    transcribed = [segment for segment in segments if segment['id'] != 'old-gap-edge']
+    assert len(transcribed) == 1 and transcribed[0]['start'] == pytest.approx(12.5)
 
 
 # ------------------------------------------------------------------------------------------- ledger and gates
@@ -446,10 +452,9 @@ def store(codec, monkeypatch):
 
     monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
     monkeypatch.setattr(rt, 'authority', lambda *a, **k: 7)
-    monkeypatch.setattr('database.conversations_v3.account_deletion_blocks_user_work', lambda uid, **k: False)
+    monkeypatch.setattr(rt, 'account_deletion_blocks_user_work', lambda uid, **k: False)
     monkeypatch.setattr(
-        'database.transcript_pointer.run_preloaded_transaction_with_contention_retry',
-        lambda client, operation: client.run(operation),
+        rt, 'run_preloaded_transaction_with_contention_retry', lambda client, operation: client.run(operation)
     )
     return db
 
@@ -477,7 +482,7 @@ def segment(sid, text):
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 def test_replace_source_then_undo_round_trips(store, ledger_dir, level, monkeypatch):
-    monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
+    monkeypatch.setattr(rt, 'live_source_block', lambda raw: None)
     old = [segment('old', 'english sounding nonsense')]
     new = [segment('new', '我们 tomorrow 去')]
     store.put(
@@ -508,6 +513,25 @@ def test_replace_source_then_undo_round_trips(store, ledger_dir, level, monkeypa
     assert back['speaker_match_scores'] == [{'score': 0.9}] and back['sync_content_revision'] == 3
 
 
+def test_undo_does_not_restore_a_revoked_recurring_voice(store, ledger_dir, monkeypatch):
+    monkeypatch.setattr(rt, 'live_source_block', lambda raw: None)
+    monkeypatch.setattr(recurring_voices, 'active_ids', lambda transaction, user: set())
+    old = segment('old', 'owner-linked speech')
+    old['recurring_voice_id'] = 'revoked-voice'
+    store.put('r1', stored(None, [old]))
+    ledger = rt.Ledger(ledger_dir, OWNER)
+
+    rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], [segment('new', 'replacement speech')], 7, ledger)
+    entry = ledger.wal()[0]['r1']
+    assert entry['segments'][0]['recurring_voice_id'] == 'revoked-voice'
+
+    rt.restore(store, OWNER, entry)
+
+    restored = rt.stored_segments(OWNER, store.docs['r1'])
+    assert restored[0]['text'] == 'owner-linked speech'
+    assert 'recurring_voice_id' not in restored[0]
+
+
 def test_replace_source_refuses_a_moved_revision(store, ledger_dir):
     store.put('r1', stored(None, [segment('old', 'x')]))
     with pytest.raises(rt.Refused, match='source_changed'):
@@ -515,7 +539,7 @@ def test_replace_source_refuses_a_moved_revision(store, ledger_dir):
 
 
 def test_undo_refuses_a_source_changed_after_apply(store, ledger_dir, monkeypatch):
-    monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
+    monkeypatch.setattr(rt, 'live_source_block', lambda raw: None)
     store.put('r1', stored(None, [segment('old', 'x')]))
     ledger = rt.Ledger(ledger_dir, OWNER)
     rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], [segment('new', 'y')], 7, ledger)
@@ -525,7 +549,7 @@ def test_undo_refuses_a_source_changed_after_apply(store, ledger_dir, monkeypatc
 
 
 def test_clear_row_then_undo_restores_edits(store, ledger_dir, monkeypatch):
-    monkeypatch.setattr('database.conversations_v3_rederive.live_row_protection', lambda raw, **k: 'edited')
+    monkeypatch.setattr(rt, 'live_row_protection', lambda raw, **k: 'edited')
     monkeypatch.setattr(
         'database.conversations_v3.decode_row',
         lambda uid, snapshot: {'structured': {'title': 'T', 'overview': 'O', 'sections': [], 'action_items': [1]}},
@@ -553,7 +577,7 @@ def test_clear_row_then_undo_restores_edits(store, ledger_dir, monkeypatch):
 
 
 def test_undo_refuses_a_row_the_rederive_still_owns(store, ledger_dir, monkeypatch):
-    monkeypatch.setattr('database.conversations_v3_rederive.live_row_protection', lambda raw, **k: None)
+    monkeypatch.setattr(rt, 'live_row_protection', lambda raw, **k: None)
     monkeypatch.setattr('database.conversations_v3.decode_row', lambda uid, snapshot: {'structured': {}})
     raw = stored(None, [segment('s', 'x')], v3_derived=True)
     raw.pop('recording')
@@ -566,7 +590,7 @@ def test_undo_refuses_a_row_the_rederive_still_owns(store, ledger_dir, monkeypat
 
 
 def _cleared_row(store, ledger_dir, monkeypatch):
-    monkeypatch.setattr('database.conversations_v3_rederive.live_row_protection', lambda raw, **k: None)
+    monkeypatch.setattr(rt, 'live_row_protection', lambda raw, **k: None)
     raw = stored(
         None,
         [segment('s', 'x')],
@@ -603,7 +627,7 @@ def test_undo_refuses_tasks_added_after_apply(store, ledger_dir, monkeypatch):
 
 
 def test_undo_refuses_a_protection_level_change(store, ledger_dir, monkeypatch):
-    monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
+    monkeypatch.setattr(rt, 'live_source_block', lambda raw: None)
     store.put('r1', stored(None, [segment('old', 'x')]))
     ledger = rt.Ledger(ledger_dir, OWNER)
     rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], [segment('new', 'y')], 7, ledger)
@@ -614,7 +638,7 @@ def test_undo_refuses_a_protection_level_change(store, ledger_dir, monkeypatch):
 
 def test_undo_refuses_during_account_deletion(store, ledger_dir, monkeypatch):
     ledger = _cleared_row(store, ledger_dir, monkeypatch)
-    monkeypatch.setattr('database.conversations_v3.account_deletion_blocks_user_work', lambda uid, **k: True)
+    monkeypatch.setattr(rt, 'account_deletion_blocks_user_work', lambda uid, **k: True)
     with pytest.raises(rt.Refused, match='account_deletion'):
         rt.restore(store, OWNER, ledger.wal()[0]['a'])
 
@@ -635,8 +659,8 @@ def test_unit_pcm_places_refs_exactly_as_the_batch_manifest_reader(monkeypatch):
     def read_reference(client, ref, uid, cid, allowed, key, **_kwargs):
         return sources[ref['path']]
 
-    monkeypatch.setattr(source_audio, 'read_reference', read_reference)
-    monkeypatch.setattr('config.audio_archive.derived_audio_bucket', lambda: 'derived')
+    monkeypatch.setattr(rt, 'read_reference', read_reference)
+    monkeypatch.setattr(rt, 'derived_audio_bucket', lambda: 'derived')
     refs = [
         {
             'path': 'a',
@@ -675,7 +699,7 @@ def test_unit_pcm_places_refs_exactly_as_the_batch_manifest_reader(monkeypatch):
             {'owner_id': OWNER, 'conversation_id': 'r1', 'capture_at': 1.0, 'references': refs, 'context': {}}
         ).encode()
     )
-    monkeypatch.setattr('utils.batch_pipeline.source_audio.with_context', lambda wav, context: wav)
+    monkeypatch.setattr(source_audio, 'with_context', lambda wav, context: wav)
     wav = source_audio.materialize(body, item, lambda ref: sources[ref['path']])
     with wave.open(io.BytesIO(wav)) as reader:
         theirs = reader.readframes(reader.getnframes())
@@ -685,8 +709,8 @@ def test_unit_pcm_places_refs_exactly_as_the_batch_manifest_reader(monkeypatch):
 def test_unit_pcm_refuses_a_changed_source(monkeypatch):
     from utils.batch_pipeline import source_audio
 
-    monkeypatch.setattr(source_audio, 'read_reference', lambda *a, **k: b'changed!')
-    monkeypatch.setattr('config.audio_archive.derived_audio_bucket', lambda: 'derived')
+    monkeypatch.setattr(rt, 'read_reference', lambda *a, **k: b'changed!')
+    monkeypatch.setattr(rt, 'derived_audio_bucket', lambda: 'derived')
     ref = {
         'path': 'a',
         'bucket': 'b',
@@ -859,7 +883,7 @@ def test_a_projected_record_lane_recording_is_redone():
 
 def test_candidate_rechecks_the_source_before_every_paid_unit(store, ledger_dir, monkeypatch):
     """A source the owner changes (here: excludes a speaker) between units is never sent again."""
-    monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
+    monkeypatch.setattr(rt, 'live_source_block', lambda raw: None)
     monkeypatch.setattr(
         'database.conversations_v3.user_conversations',
         lambda client, uid: client.collection('users').document(uid).collection('conversations'),
@@ -869,9 +893,9 @@ def test_candidate_rechecks_the_source_before_every_paid_unit(store, ledger_dir,
     monkeypatch.setattr(
         rt, 'checked_plan', lambda *a: (T0, T0 + timedelta(hours=1), {'a': row('a', ['r1'])}, {'r1': source})
     )
-    monkeypatch.setattr('database.conversations_v3.account_deletion_blocks_user_work', lambda uid, **k: False)
-    monkeypatch.setattr('utils.encryption.derive_key', lambda uid: b'k' * 32)
-    monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: None)
+    monkeypatch.setattr(rt, 'account_deletion_blocks_user_work', lambda uid, **k: False)
+    monkeypatch.setattr(rt, 'derive_key', lambda uid: b'k' * 32)
+    monkeypatch.setattr(rt, 'create_storage_client', lambda: None)
     sent = []
 
     def units(uid, rid, storage, key):

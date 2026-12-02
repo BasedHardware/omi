@@ -14,6 +14,7 @@ import threading
 from typing import Any, Protocol
 
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL
+from utils.stt import soniox_batch
 
 
 class Engine(Protocol):
@@ -41,8 +42,6 @@ class SonioxEngine:
         self.model = SONIOX_HELD_RECOVERY_MODEL
 
     def transcribe(self, audio: bytes, seconds: float) -> tuple[list[dict[str, Any]], str]:
-        from utils.stt import soniox_batch
-
         return soniox_batch.transcribe(audio, seconds, failover=True)
 
 
