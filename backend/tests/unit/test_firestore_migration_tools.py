@@ -215,3 +215,23 @@ def test_api_retries_transient_errors_then_raises_with_status():
     with pytest.raises(FirestoreRestError) as caught:
         api.request('GET', 'x', retryable=frozenset({429, 503}))
     assert caught.value.status == 504 and api.calls == 1
+
+
+class _RecordingApi:
+    def __init__(self):
+        self.calls = []
+
+    def request(self, method, path, params=None, body=None, **_):
+        self.calls.append((method, path, params, body))
+        return {}
+
+
+def test_apply_sends_field_mask_as_the_update_mask_query_parameter():
+    plan = copy_config.Plan(
+        patch_fields=[(f'{DST}/collectionGroups/c/fields/x', {'ttlConfig': {}}, ['indexConfig', 'ttlConfig'])]
+    )
+    api = _RecordingApi()
+    assert copy_config.apply_plan(api, plan, pause=0) == []
+    assert api.calls == [
+        ('PATCH', f'{DST}/collectionGroups/c/fields/x', {'updateMask': 'indexConfig,ttlConfig'}, {'ttlConfig': {}})
+    ]

@@ -176,7 +176,7 @@ def apply_plan(api: Api, plan: Plan, *, pause: float = 0.5) -> list[str]:
         time.sleep(pause)
     for name, body, mask in plan.patch_fields:
         try:
-            api.request('PATCH', name, params={'updateMask.fieldPaths': mask}, body=body)
+            api.request('PATCH', name, params={'updateMask': ','.join(mask)}, body=body)
         except FirestoreRestError as error:
             errors.append(f'patch {name}: {error}')
         time.sleep(pause)
