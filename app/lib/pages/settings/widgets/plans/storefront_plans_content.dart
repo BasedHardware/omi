@@ -17,6 +17,7 @@ class StorefrontPlansContent extends StatefulWidget {
     this.busy = false,
     this.livePlan,
     this.cancelScheduled = false,
+    this.prepaidCodeEntry,
     required this.onRetry,
     required this.onSelect,
     required this.onManage,
@@ -28,6 +29,7 @@ class StorefrontPlansContent extends StatefulWidget {
   final bool busy;
   final PlanType? livePlan;
   final bool cancelScheduled;
+  final Widget? prepaidCodeEntry;
   final Future<void> Function() onRetry;
   final Future<void> Function(StorefrontTier tier, StorefrontPrice price) onSelect;
   final Future<void> Function() onManage;
@@ -85,6 +87,7 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
             ],
             const SizedBox(height: OmiSpacing.sm),
           ],
+          if (widget.prepaidCodeEntry case final entry?) entry,
           if (widget.loading)
             const OmiLoadingState()
           else if (widget.failed)
@@ -198,13 +201,20 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
         border: Border.all(color: highlight ? OmiColors.accent : OmiColors.border, width: highlight ? 2 : 1),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: Semantics(header: true, child: Text(tier.name, style: OmiType.title3))),
-          Wrap(spacing: OmiSpacing.xxs, runSpacing: OmiSpacing.xxs, alignment: WrapAlignment.end, children: [
-            if (tier.recommended && !cancelScheduled) _badge(context.l10n.paywallRecommended),
-            if (tier.isCurrent) _badge(context.l10n.paywallYourPlan),
-          ]),
-        ]),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: OmiSpacing.sm,
+          runSpacing: OmiSpacing.xs,
+          children: [
+            Semantics(header: true, child: Text(tier.name, style: OmiType.title3)),
+            if ((tier.recommended && !cancelScheduled) || tier.isCurrent)
+              Wrap(spacing: OmiSpacing.xxs, runSpacing: OmiSpacing.xxs, children: [
+                if (tier.recommended && !cancelScheduled) _badge(context.l10n.paywallRecommended),
+                if (tier.isCurrent) _badge(context.l10n.paywallYourPlan),
+              ]),
+          ],
+        ),
         if (price != null) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(

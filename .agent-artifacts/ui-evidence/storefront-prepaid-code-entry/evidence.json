@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-storefront-prepaid-code.png",
+      "platform": "mobile-ios",
+      "description": "Eligible prepaid code entry above paid plans in the iOS-themed Flutter widget harness",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-storefront-prepaid-active.png",
+      "platform": "mobile-ios",
+      "description": "Prepaid plan status and end date in the iOS-themed Flutter widget harness",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-compact-prepaid-entry.png",
+      "platform": "mobile-ios",
+      "description": "Prepaid entry at 320 by 568 with 2x text and a wrapped plan badge",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
