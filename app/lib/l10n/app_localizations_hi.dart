@@ -13238,6 +13238,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get paywallTrialFeatureModels => 'नवीनतम AI मॉडल';
 
   @override
+  String get paywallTrialProofLabel => 'लोग क्या कहते हैं';
+
+  @override
   String get paywallTrialFeatureAsk => 'असीमित Ask Omi';
 
   @override

@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "{days} দিনের মধ্যে",
     "paywallTrialEndsBody": "ট্রায়াল শেষ হবে। বাতিল না করলে আপনার থেকে চার্জ নেওয়া হবে।",
     "paywallTrialFeatureModels": "সর্বশেষ এআই মডেল",
+    "paywallTrialProofLabel": "লোকে কী বলছে",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "মাসিক বিল করা হয়",
     "paywallTrialBilledYearly": "বার্ষিক বিল করা হয়",

@@ -13263,6 +13263,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De senaste AI-modellerna';
 
   @override
+  String get paywallTrialProofLabel => 'Det här säger folk';
+
+  @override
   String get paywallTrialFeatureAsk => 'Obegränsad Ask Omi';
 
   @override

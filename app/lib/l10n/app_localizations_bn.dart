@@ -13254,6 +13254,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialFeatureModels => 'সর্বশেষ এআই মডেল';
 
   @override
+  String get paywallTrialProofLabel => 'লোকে কী বলছে';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

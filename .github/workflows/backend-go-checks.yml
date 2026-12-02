@@ -157,9 +157,13 @@ jobs:
       - name: Install firebase-tools
         if: steps.scope.outputs.has_candidates == 'true'
         run: npm install -g firebase-tools@15
-      - uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+      - uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         if: steps.scope.outputs.has_candidates == 'true'
         with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock.toml
       - name: Compare replay results at each merge and first parent
@@ -317,8 +321,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
-      - uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84
+      - uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
+          # v7.4 resolves an exact version offline; 7.5 and later fetch the
+          # astral-sh/versions manifest on every install and hard-fail CI when
+          # that single request blips. Matches backend/Dockerfile UV_VERSION.
+          version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock.toml
       - name: Install locked Python replay dependencies

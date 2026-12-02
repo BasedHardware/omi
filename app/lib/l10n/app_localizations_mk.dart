@@ -13316,6 +13316,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Најновите AI модели';
 
   @override
+  String get paywallTrialProofLabel => 'Што велат луѓето';
+
+  @override
   String get paywallTrialFeatureAsk => 'Неограничен Ask Omi';
 
   @override

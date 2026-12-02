@@ -13341,6 +13341,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Τα πιο πρόσφατα μοντέλα AI';
 
   @override
+  String get paywallTrialProofLabel => 'Τι λένε οι άλλοι';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

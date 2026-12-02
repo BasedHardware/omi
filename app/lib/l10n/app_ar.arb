@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "في غضون {days} أيام",
     "paywallTrialEndsBody": "تنتهي التجربة. سيتم تحصيل الرسوم منك ما لم تقم بالإلغاء.",
     "paywallTrialFeatureModels": "أحدث نماذج الذكاء الاصطناعي",
+    "paywallTrialProofLabel": "ماذا يقول الناس",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "يتم الفوترة شهريًا",
     "paywallTrialBilledYearly": "يتم الفوترة سنويًا",

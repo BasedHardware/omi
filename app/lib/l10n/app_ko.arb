@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days}일 후",
     "paywallTrialEndsBody": "체험 기간 종료. 취소하지 않으면 요금이 부과됩니다.",
     "paywallTrialFeatureModels": "최신 AI 모델",
+    "paywallTrialProofLabel": "사용자 후기",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "월별 청구",
     "paywallTrialBilledYearly": "연간 청구",

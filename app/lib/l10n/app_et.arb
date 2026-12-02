@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days} päeva pärast",
     "paywallTrialEndsBody": "Prooviperiood lõpeb. Sulle esitatakse arve, kui sa ei tühista.",
     "paywallTrialFeatureModels": "Uusimad AI mudelid",
+    "paywallTrialProofLabel": "Mida inimesed ütlevad",
     "paywallTrialFeatureAsk": "Piiramatu Ask Omi",
     "paywallTrialBilledMonthly": "Arveldatakse igakuiselt",
     "paywallTrialBilledYearly": "Arveldatakse iga-aastaselt",

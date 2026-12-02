@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "En {days} días",
     "paywallTrialEndsBody": "La prueba termina. Se te cobrará a menos que canceles.",
     "paywallTrialFeatureModels": "Los últimos modelos de IA",
+    "paywallTrialProofLabel": "Lo que dice la gente",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Facturado mensualmente",
     "paywallTrialBilledYearly": "Facturado anualmente",

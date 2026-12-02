@@ -4122,6 +4122,7 @@
     "paywallTrialInDaysTitle": "Через {days} дней",
     "paywallTrialEndsBody": "Пробный период заканчивается. С вас будет списана плата, если вы не отмените подписку.",
     "paywallTrialFeatureModels": "Новейшие модели ИИ",
+    "paywallTrialProofLabel": "Что говорят люди",
     "paywallTrialFeatureAsk": "Безлимитный Ask Omi",
     "paywallTrialBilledMonthly": "Оплата ежемесячно",
     "paywallTrialBilledYearly": "Оплата ежегодно",
