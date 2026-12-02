@@ -13,6 +13,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
@@ -612,7 +613,7 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
     {bool userInitiated = false}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId',
-    headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'},
+    headers: conversationDetailHeaders(userOpen: userInitiated),
     method: 'GET',
     body: '',
   );
@@ -820,7 +821,7 @@ class ConversationApi {
       request: ApiRequest(
           url: '${_baseUrl}v1/conversations/$id',
           method: 'GET',
-          headers: {if (userInitiated) 'X-Omi-Recording-Detail': '1'}),
+          headers: conversationDetailHeaders(userOpen: userInitiated)),
       send: _send,
       decode: (body) => body,
     );
