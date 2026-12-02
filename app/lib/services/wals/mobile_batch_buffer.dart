@@ -208,13 +208,20 @@ class MobileBatchBuffer {
     String? recordingSessionId,
     BatchLiveContext? liveContext,
     int? Function()? observeLiveOrdinal,
+    /// Use only for the already-bounded account-change custody queue. While a
+    /// background usage scan is pending, its counts may be stale; journal these
+    /// frames without an inline directory census or dropping the old owner's audio.
+    bool preserveAccountChangeFrames = false,
   }) {
-    _refreshIfRefused(() => (_writer == null && _files >= _fileLimit) || _bytes + payload.length + 4 > maxBytes);
+    final preserveOverPendingRescan = preserveAccountChangeFrames && _pendingRescans > 0;
+    if (!preserveOverPendingRescan) {
+      _refreshIfRefused(() => (_writer == null && _files >= _fileLimit) || _bytes + payload.length + 4 > maxBytes);
+    }
     if (failed ||
-        (_writer == null && _files >= _fileLimit) ||
+        (!preserveOverPendingRescan && _writer == null && _files >= _fileLimit) ||
         uid.isEmpty ||
         !codec.isOpusSupported() ||
-        _bytes + payload.length + 4 > maxBytes) {
+        (!preserveOverPendingRescan && _bytes + payload.length + 4 > maxBytes)) {
       return false;
     }
     if (!batchRingProofEnabled) liveContext = null;
@@ -230,8 +237,10 @@ class MobileBatchBuffer {
       }
       if (_writer == null) {
         // A codec/origin change can seal an existing writer above.
-        _refreshIfRefused(() => _files >= _fileLimit);
-        if (_files >= _fileLimit) return false;
+        if (!preserveOverPendingRescan) {
+          _refreshIfRefused(() => _files >= _fileLimit);
+        }
+        if (!preserveOverPendingRescan && _files >= _fileLimit) return false;
         final token = const Uuid().v4().replaceAll('-', '');
         final start = now.microsecondsSinceEpoch / 1000000;
         final name = 'audio_omimobilebatch${token}_${codec}_16000_1_fs${codec.getFrameSize()}_$start.bin';
