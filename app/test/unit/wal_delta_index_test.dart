@@ -51,6 +51,16 @@ class _CountedWal extends Wal {
   }
 }
 
+class _EncodingProbe {
+  final SendPort port;
+  _EncodingProbe(this.port);
+
+  String toJson() {
+    port.send('encoded');
+    return 'value';
+  }
+}
+
 class _Listener implements IWalSyncListener {
   @override
   void onWalUpdated() {}
@@ -74,6 +84,40 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  test('batched worker output matches whole-index JSON across writes', () async {
+    final file = File('${dir.path}/wals.json');
+    final worker = await WalIndexWorker.start(file.path);
+    addTearDown(worker.close);
+    final rows = {
+      for (var i = 200; i >= 0; i--) i: {..._CountedWal(i).toJson(), 'label': '日本語 "🎙"'}
+    };
+    await worker.apply(rows, []);
+    final bytes = await file.readAsBytes();
+    final timestamp = jsonDecode(utf8.decode(bytes))['timestamp'];
+    expect(
+        bytes,
+        utf8.encode(jsonEncode({
+          'version': 1,
+          'timestamp': timestamp,
+          'wals': [for (var i = 0; i <= 200; i++) rows[i]],
+        })));
+  });
+
+  test('a later save does not re-encode an unchanged row', () async {
+    final events = ReceivePort();
+    addTearDown(events.close);
+    final worker = await WalIndexWorker.start('${dir.path}/wals.json');
+    addTearDown(worker.close);
+    await worker.apply({
+      1: {'probe': _EncodingProbe(events.sendPort)}
+    }, []);
+    await worker.apply({
+      2: {'probe': _EncodingProbe(events.sendPort)}
+    }, []);
+    events.sendPort.send('done');
+    expect(await events.takeWhile((event) => event != 'done').toList(), ['encoded', 'encoded']);
   });
 
   test('70k history: one mutation serializes one identity and never fingerprints history', () {
