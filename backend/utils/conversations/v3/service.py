@@ -1102,6 +1102,11 @@ async def _plan_projection(
             if tail_only:
                 unseen_words = new_words
                 row[policy.END_RECORD] = False
+            # The landing that brings such a row's stored speech up to its End's last live word completes
+            # the transcript: one more pass, likewise outside the one late rewrite, and owed once.
+            complete = bool(prior and not prior.get('deleted') and end_record.caught_up(prior, row))
+            if complete:
+                row[policy.END_WORDS_UNTIL] = None
             if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
                 row[live_tail.CREDIT_FIELD] = tail_credit
                 # A summary pass still running read these words as tail: mark the landing, so its
@@ -1176,6 +1181,7 @@ async def _plan_projection(
                 and was_ended
                 and (
                     tail_only
+                    or complete
                     or not custom_timing
                     and planner.late_rewrite(
                         previous_words=before,
@@ -1244,7 +1250,8 @@ async def _plan_projection(
                         )
                 else:
                     row.pop('v3_process_retry_after', None)
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not tail_only)
+                uncounted = tail_only or complete
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not uncounted)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')

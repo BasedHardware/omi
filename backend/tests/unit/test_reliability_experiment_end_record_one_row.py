@@ -412,3 +412,123 @@ async def test_off_the_same_passes_read_no_end_and_write_no_record(off, monkeypa
     assert planner.is_unlocked(row) and offsets(row) == WHOLE
     assert policy.END_RECORD not in row and planner.CUT_FIELD not in row
     assert account.neighbour_reads == [] and account.end_reads == 0
+
+
+# --- The same rule for a conversation built from stored text and closed by an End -------------------------
+#
+# The End is the key: the conversation an End closed owns the unclaimed speech of the stretch that End
+# closed, whenever it lands and in whatever order, whether the row was written from live words or built
+# from stored text.
+
+
+async def ended_from_stored_text(account, *segments):
+    """A conversation built from stored text while open, then closed by the End. Returns its id."""
+    account.lands(phone_file(*segments))
+    await account.builds(-4)
+    (opened,) = account.home()
+    assert planner.is_unlocked(opened)
+    account.ends.append(stored_end(first=0.5, last=12.5))
+    await account.builds(1)
+    account.summarised()
+    (closed,) = account.home()
+    assert closed['id'] == opened['id'] and closed[planner.CUT_FIELD] == END and policy.END_RECORD not in closed
+    return closed['id']
+
+
+@pytest.mark.asyncio
+async def test_earlier_pieces_landing_after_the_end_join_the_conversation_built_from_stored_text(on, monkeypatch):
+    # The last unit was stored when End was pressed; the two before it land afterwards, newest first.
+    account = Account(monkeypatch)
+    late_c, late_d = segment('c', 7.0, 13.48, words=30), segment('d', 13.5, 17.9, words=30)
+    cid = await ended_from_stored_text(account, late_c, late_d)
+
+    middle = segment('b', 1.84, 7.0, words=30)
+    account.lands(phone_file(middle, late_c, late_d))
+    await account.builds(10)
+    account.summarised()
+    (row,) = account.home()
+    assert row['id'] == cid and [s[0] for s in offsets(row)] == ['b', 'c', 'd']
+    assert row['v3_rewrites'] == 1, 'this landing spent the one late rewrite'
+
+    # The first unit lands last. The one-rewrite absorb rule no longer applies; the End's reach does.
+    account.lands(phone_file(segment('a', 0, 1.84, words=30), middle, late_c, late_d))
+    await account.builds(20)
+    (row,) = account.home()
+    assert row['id'] == cid and [s[0] for s in offsets(row)] == ['a', 'b', 'c', 'd']
+    assert (row['started_at'], row['finished_at']) == (T0, at(17.9))
+    assert offsets(row)[0] == ('a', 0.0, 1.84), 'stored offsets move with the start'
+    assert account.claimants() == ({cid}, (T0, at(17.9)))
+
+
+@pytest.mark.asyncio
+async def test_a_piece_from_another_recording_inside_its_time_joins_it_too(on, monkeypatch):
+    account = Account(monkeypatch)
+    first, last = segment('a', 0, 3.0, words=30), segment('d', 13.5, 17.9, words=30)
+    cid = await ended_from_stored_text(account, first, last)
+    # Spend the late rewrite on a first late landing, then land a second one from another recording row.
+    account.lands(phone_file(segment('b', 0.2, 3.0, words=30), rid='second', started=at(3.2)))
+    await account.builds(10)
+    account.summarised()
+    account.lands(phone_file(segment('c', 0.0, 3.0, words=30), rid='third', started=at(8.0)))
+    await account.builds(20)
+    (row,) = account.home()
+    assert row['id'] == cid and [s[0] for s in offsets(row)] == ['a', 'b', 'c', 'd']
+    assert account.claimants('third')[0] == {cid}
+
+
+@pytest.mark.asyncio
+async def test_speech_before_its_stretch_stays_out_of_a_conversation_built_from_stored_text(on, monkeypatch):
+    account = Account(monkeypatch)
+    cid = await ended_from_stored_text(account, segment('c', 7.0, 13.48, words=30))
+    # Six minutes before its start: more than the silence gap, so another conversation's speech.
+    account.lands(phone_file(segment('old', 0, 8.0, words=30), rid='old-file', started=T0 - timedelta(minutes=6)))
+    await account.builds(20)
+    assert account.rows[cid]['started_at'] == at(7.0) and [s[0] for s in offsets(account.rows[cid])] == ['c']
+    assert len(account.rows) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_piece_that_reaches_the_last_live_word_owes_the_notes_one_more_pass(on, monkeypatch):
+    # Four pieces. Before: notes from the first landing and one late rewrite, so the third and fourth
+    # pieces were in the transcript and in no note, memory or task.
+    account = Account(monkeypatch, ends=[stored_end()])
+    record_id = end_record.identifier('u', END)
+    await account.builds(1.5)
+    assert account.rows[record_id][policy.END_WORDS_UNTIL] == at(13.215)
+    account.summarised()
+
+    def owed():
+        row = account.rows[record_id]
+        state = (row['v3_process_pending'], row['v3_rewrites'], row.get(policy.END_WORDS_UNTIL))
+        account.summarised()
+        return state
+
+    account.lands(phone_file(A))
+    await account.builds(7)
+    assert owed() == (True, 0, at(13.215)), 'the first stored words: a pass, not the late rewrite'
+    account.lands(phone_file(A, B))
+    await account.builds(14)
+    assert owed() == (True, 1, at(13.215)), 'the ordinary late rewrite'
+    account.lands(phone_file(A, B, C))
+    await account.builds(24)
+    assert owed() == (True, 1, None), 'the stored text has reached the last live word: one more pass, owed once'
+    account.lands(phone_file(A, B, C, segment('d', 13.5, 17.9)))
+    await account.builds(41)
+    assert owed() == (False, 1, None), 'a straggler after that follows the ordinary rule, which is spent'
+    (row,) = account.home()
+    assert [s[0] for s in offsets(row)] == ['a', 'b', 'c', 'd']
+
+
+@pytest.mark.asyncio
+async def test_text_that_lands_whole_owes_one_pass_not_two(on, monkeypatch):
+    account = Account(monkeypatch, ends=[stored_end()])
+    record_id = end_record.identifier('u', END)
+    await account.builds(1.5)
+    account.summarised()
+    account.lands(phone_file(A, B, C))
+    await account.builds(7)
+    row = account.rows[record_id]
+    assert (row['v3_process_pending'], row['v3_rewrites'], row[policy.END_WORDS_UNTIL]) == (True, 0, None)
+    account.summarised()
+    await account.builds(20)
+    assert account.rows[record_id]['v3_process_pending'] is False, 'a pass with nothing new owes nothing'

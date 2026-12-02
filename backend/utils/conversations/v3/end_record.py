@@ -19,16 +19,19 @@ The row is an ordinary user-ended conversation: the End instant (``planner.CUT_F
 of the live words, no transcript, its summary owed. Nothing else is new: the summary stage already adds an
 End's live words to the notes prompt (``live_tail.for_conversation``), a user-ended row is kept whatever
 its transcript holds (``policy.manual_intent``), and stored speech from before an End already joins the
-row that End closed (``planner.Ownership``). Three rules complete it, all keyed on ``policy.END_RECORD``:
+row that End closed (``planner.Ownership``). Three rules complete it:
 
-* ``planner.Ownership`` lets such a row own unclaimed speech of its whole time before the End, not only
-  after its last stored line: stored text lands in pieces, in any order, and each one joins the row. The
-  time starts a little before the first live word (the stored text is timed by another recogniser), never
-  before the previous End or the end of an earlier conversation;
+* ``planner.Ownership``: the End is the key. Every conversation its owner ended at a stored End (the row
+  carries that instant, whether it was written here or built from stored text) owns the unclaimed speech
+  of the stretch that End closed, whenever it lands and in whatever order. The stretch starts a little
+  before the row's start (stored text is timed by another recogniser than the live words), never before
+  the previous End or the end of an earlier conversation;
 * ``planner.build`` lets the row's start and audio claim grow to the stored speech it is given;
 * the first stored words to land owe one more summary pass that does not count as the row's one late
   rewrite (``first_stored_words``), so notes, memories and tasks rest on the stored transcript. Until
-  then the row owes no conversation-created delivery (``policy.created_eligible``).
+  then the row owes no conversation-created delivery (``policy.created_eligible``). The landing that
+  brings the stored speech up to the End's last live word owes one more, the same way (``caught_up``):
+  text lands in pieces, and the last piece completes the transcript the notes should rest on.
 
 No word is written to a transcript, a recording row or anywhere but the stored End. A record whose stored
 text never lands stays as it is: a conversation with notes and no transcript.
@@ -188,6 +191,7 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
             'v3_rewrites': 0,
             planner.CUT_FIELD: at,
             policy.END_RECORD: True,
+            policy.END_WORDS_UNTIL: finish,
             '_v3_claims': {},
         }
         # Counts only: the words themselves are never logged.
@@ -231,3 +235,26 @@ def first_stored_words(prior, stored_before: int, new_words: int) -> bool:
     one summary pass, outside the row's one late rewrite.
     """
     return bool(prior and prior.get(policy.END_RECORD) and stored_before == 0 and new_words > 0)
+
+
+# Stored text and live words are timed by different recognisers: the last stored line may end this much
+# before the last live word and still be that word.
+CAUGHT_UP_SLACK = timedelta(seconds=2)
+
+
+def caught_up(prior, row) -> bool:
+    """Whether this landing brings the stored speech of a record up to its End's last live word.
+
+    Stored text lands in pieces (10 s batch units). The first piece owes a pass (``first_stored_words``)
+    and the ordinary rule allows one late rewrite, so a longer conversation would keep notes, memories
+    and tasks from its first pieces only. The landing that reaches the last word the phone showed at End
+    is the one that completes the transcript: it owes one more pass, outside the row's one late rewrite.
+    ``prior`` is the stored conversation and ``row`` the same conversation as this pass builds it; the
+    service clears ``policy.END_WORDS_UNTIL`` on that landing, so the pass is owed once.
+    """
+    until = (prior or {}).get(policy.END_WORDS_UNTIL)
+    segments = row.get('transcript_segments') or []
+    if not isinstance(until, datetime) or not segments or not isinstance(row.get('started_at'), datetime):
+        return False
+    stored_until = _utc(row['started_at']) + timedelta(seconds=max(float(s.get('end') or 0) for s in segments))
+    return stored_until >= _utc(until) - CAUGHT_UP_SLACK

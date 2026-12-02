@@ -240,15 +240,35 @@ def test_once_it_holds_stored_speech_it_still_owns_its_whole_time_before_the_end
     assert owners.owner_of(line(9)) is None, 'speech from the End on starts the next conversation'
 
 
-def test_an_ended_conversation_built_from_stored_text_keeps_the_ordinary_reach():
-    # No END_RECORD field: the row was not written from live words, and nothing changes for it.
+def test_an_ended_conversation_built_from_stored_text_owns_its_stretch_the_same_way():
+    # No END_RECORD field: the row was built from stored text and closed by the End. The End is the key,
+    # not how the row came to be, so its reach is the same.
     row = landed_row()
     del row[policy.END_RECORD]
     owners = planner.Ownership({row['id']: row}, {'rec': {'claims': [claim(row['id'], 4, 6)]}}, cuts=[END])
-    assert owners.owner_of(line(7))['id'] == row['id']
-    assert owners.owner_of(line(3.2, 0.5, sid='new')) is None, 'before its last line the baseline reach does not apply'
-    assert owners.owner_of(line(2, 0.5, sid='new')) is None, 'nor before its start'
-    assert owners.owner_of(line(5.5, 1, sid='new')) is None, 'nor across the edge of its own claim'
+    assert owners.owner_of(line(7))['id'] == row['id'], 'after its last line'
+    assert owners.owner_of(line(3.2, 0.5, sid='new'))['id'] == row['id'], 'before its last line'
+    assert owners.owner_of(line(2, 0.5, sid='new'))['id'] == row['id'], 'before its start, inside the stretch'
+    assert owners.owner_of(line(5.5, 1, sid='new'))['id'] == row['id'], 'across the edge of its own claim'
+    assert owners.owner_of(line(9)) is None, 'speech from the End on starts the next conversation'
+    assert owners.owner_of(line(-310, 1)) is None, 'a silence gap before its start is another conversation'
+
+
+@pytest.mark.parametrize(
+    'change, why',
+    [
+        ({planner.CUT_FIELD: None}, 'no stored End closed it (the baseline, and every row with the experiment off)'),
+        ({'manual_end': False}, 'it was not ended by its owner'),
+        ({'v3_unlocked': True}, 'it is still open: ordinary planning owns its extent'),
+        ({'deleted': True}, 'it is deleted: a tombstone owns only what it published'),
+    ],
+)
+def test_a_row_no_end_closed_has_no_reach_beyond_what_it_published(change, why):
+    row = {**landed_row(), **change}
+    row.pop(policy.END_RECORD)
+    owners = planner.Ownership({row['id']: row}, {'rec': {'claims': [claim(row['id'], 4, 6)]}}, cuts=[END])
+    assert owners.owner_of(line(3.2, 0.5, sid='new')) is None, why
+    assert owners.owner_of(line(7, sid='new')) is None, why
 
 
 @pytest.mark.parametrize('mark', [True, False])
@@ -340,8 +360,12 @@ def test_a_line_before_its_start_moves_the_start_and_the_stored_offsets_with_it(
         {'start': NOW + timedelta(seconds=2.4), 'end': NOW + timedelta(seconds=3.4)},
         {'start': NOW + timedelta(seconds=4), 'end': NOW + timedelta(seconds=6)},
     ]
-    # Any other finished row keeps its start and its claim, as before.
+    # The same for a row built from stored text that the End closed: the End is the key.
     del row[policy.END_RECORD]
+    same = planner.build('u', window, recordings, row)
+    assert same['started_at'] == built['started_at'] and same['_v3_claims'] == built['_v3_claims']
+    # A finished row no End closed keeps its start and its claim, as before.
+    del row[planner.CUT_FIELD]
     kept = planner.build('u', window, recordings, row)
     assert kept['started_at'] == row['started_at']
     assert kept['_v3_claims']['rec'] == [{'start': NOW + timedelta(seconds=4), 'end': NOW + timedelta(seconds=6)}]
@@ -437,3 +461,22 @@ def test_the_summary_reads_the_records_live_words(monkeypatch):
     monkeypatch.setattr(cuts_db, 'tail', Mock(return_value=words((3, 5), (5, 8))))
     text, used, since = live_tail.for_conversation('u', row, now=END + timedelta(seconds=5))
     assert text == 'one two three\none two three' and used == 6 and since == NOW + timedelta(seconds=3)
+
+
+def test_the_landing_that_reaches_the_last_live_word_completes_the_transcript():
+    row = record_row()
+    until = row[policy.END_WORDS_UNTIL]
+    assert until == NOW + timedelta(seconds=8), 'the record keeps the instant of its last live word'
+
+    def built(last_end, **extra):
+        segments = [{'id': 's', 'text': 'stored', 'start': 0.0, 'end': last_end}]
+        return {**row, 'transcript_segments': segments, **extra}
+
+    assert end_record.caught_up(row, built(2.0)) is False, 'stored speech ends 3 s short of it'
+    assert end_record.caught_up(row, built(3.1)) is True, 'within the slack between two recognisers'
+    assert end_record.caught_up(row, built(9.0)) is True
+    assert end_record.caught_up(row, {**row, 'transcript_segments': []}) is False
+    # Owed once: the service clears the field on that landing. Any other row never carries it.
+    assert end_record.caught_up({**row, policy.END_WORDS_UNTIL: None}, built(9.0)) is False
+    assert end_record.caught_up(conversation(start=NOW, seconds=6), built(9.0)) is False
+    assert end_record.caught_up(None, built(9.0)) is False
