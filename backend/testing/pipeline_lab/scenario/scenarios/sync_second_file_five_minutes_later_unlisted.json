@@ -1,6 +1,6 @@
 {
   "name": "sync_second_file_five_minutes_later_unlisted",
-  "description": "Same timeline as sync_second_file_five_minutes_later for an owner off CONVERSATIONS_V3_SETTLE_OLDER_OWNERS: nothing is held, F1 is published on arrival, and F2, landing 5 min 4 s later, becomes a conversation of its own, as on main.",
+  "description": "Same timeline as sync_second_file_five_minutes_later for an owner off CONVERSATIONS_V3_SETTLE_OLDER_OWNERS: nothing is held, F1 is published on arrival, and F2, landing on F1's recording 5 min 4 s later, becomes a conversation of its own, as on main.",
   "env": {
     "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": ""
   },
@@ -82,7 +82,8 @@
             "SPEAKER_01"
           ]
         }
-      ]
+      ],
+      "appends_to": "F1"
     }
   ],
   "expect": [
@@ -93,23 +94,13 @@
       "recordings": [
         "F1"
       ],
+      "lines": 30,
       "holders": 1
     },
     {
-      "label": "first_file_apart",
+      "label": "second_file_is_a_second_conversation",
       "conversation_of": "F1",
-      "recordings": [
-        "F1"
-      ],
-      "holders": 1
-    },
-    {
-      "label": "second_file_apart",
-      "conversation_of": "F2",
-      "recordings": [
-        "F2"
-      ],
-      "holders": 1
+      "holders": 2
     },
     {
       "label": "newer_talk_apart",
@@ -122,14 +113,14 @@
     }
   ],
   "budget": {
-    "reads": 502,
-    "writes": 132,
+    "reads": 494,
+    "writes": 133,
     "deletes": 3,
     "noop_writes": 13,
     "vendor_calls": {
       "stt": 0,
       "llm": 18
     },
-    "note": "Measured 2026-12-01 at the head that added it (456 reads, 120 writes, 3 deletes, 11 no-op, 0 STT, 16 LLM; caps about +10%)."
+    "note": "Measured 2026-12-01 with F2 appended to F1's recording (449 reads, 121 writes, 3 deletes, 11 no-op, 0 STT, 16 LLM; caps about +10%)."
   }
 }

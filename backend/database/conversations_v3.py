@@ -91,6 +91,7 @@ from utils.conversations.v3.outline import (
     capture_span_without_transcript,
     device_sync_landing,
     instant,
+    settle_older_due,
     shifted,
 )
 from utils.conversations import terminal_settled
@@ -950,13 +951,11 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         device = row.get('client_device_id')
         if row.get('claims') or not device_sync_landing(row) or not isinstance(device, str) or not device:
             continue
-        landed = instant(row.get('v3_speech_landed_at'))
         start, end = capture_span_without_transcript(row, lock_delay)
         if start is None or end is None:
             continue
-        if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
-            landed is not None and now - landed < policy.settle_older_wait(lock_delay) and landed - end >= lock_delay
-        ):
+        due, late = settle_older_due([row], end, lock_delay)  # the plan's rule: a late landing waits the sync window
+        if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (late and due is not None and now < due):
             seeds.append((device, start, end, row))
     clusters = []
     for device, start, end, row in sorted(seeds, key=lambda seed: (seed[0], seed[1], seed[3]['id'])):
@@ -1045,6 +1044,7 @@ def load(
     batch_gets=False,
     firestore_client=None,
     sibling_reads: SiblingReads | None = None,
+    settle_now: datetime | None = None,
 ):
     """Load the pass's recording rows, the conversations they feed and the stored outlines.
 
@@ -1118,7 +1118,7 @@ def load(
             unreadable,
             quarantined=quarantined,
             budget=sibling_reads or SiblingReads(),
-            now=datetime.now(timezone.utc),
+            now=settle_now or datetime.now(timezone.utc),  # the pass's pre-read settlement clock, when it gives one
             silence_gap=silence_gap,
             lock_delay=lock_delay,
             margin=margin,

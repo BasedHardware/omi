@@ -242,12 +242,25 @@ timing settles from the later of recorded speech end and `v3_speech_landed_at`, 
 batch of short topics joins its sit-down instead of locking on arrival. For owners listed in
 `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (default empty: off), an older stretch
 of device-sync recordings from one device, followed by newer speech from that same device,
-whose speech is older than the lock delay but landed less than the lock delay ago, with no
-transcribed audio covering the silence gap after it, and that no conversation has placed
-yet, is left out of live passes and its recordings stay pending until 10 minutes
-(`policy.SETTLE_OLDER_SYNC_WINDOW`, never less than the lock delay) after its latest landing
-have passed, so the next file of an offline-synced talk joins it even when its batch
-transcription takes minutes; a file landing inside the wait restarts it. Only when the held
+whose speech is older than the lock delay and whose wait after its latest landing has not
+passed, with no transcribed audio covering the silence gap after it, and that no conversation
+has placed yet, is left out of live passes and its recordings stay pending until that wait has
+passed. The wait is 10 minutes (`policy.SETTLE_OLDER_SYNC_WINDOW`, never less than the lock
+delay) after the latest valid landing of its own recordings when that landing came at least the
+lock delay after its speech ended (a synced backlog), so the next file of an offline-synced
+talk joins it even when its batch transcription takes minutes. A stretch that landed while its
+speech was fresher than that, or that has no readable landing stamp, waits the lock delay as
+before (`outline.settle_older_due`, the one rule the plan and the loader share; a stored stamp
+that is no instant is counted as a `record_fallback` and logged `event=v3_settle_older
+outcome=landing_unreadable`). The window slides and has no cap: every file landing inside the
+wait restarts it, and a held stretch with a pending same-device sibling off the loaded pending
+page waits for it up to `policy.TRANSCRIPT_WAIT` (15 minutes) past its deadline, so a stretch
+can stay pending more than 20 minutes after its first landing. The decision reads one clock the
+pass takes before it reads its recordings, so a file landing while the pass runs is not
+released on the deadline it just moved. On a full pending page the loader's off-page sibling
+query (16 documents a query, 32 documents and 10 seconds a pass, unchanged) is issued for a
+late-landed file through that same wait, so it can run in more passes than under the lock delay.
+Only when the held
 stretch is planned moves, never its boundaries. Every other capture keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
 once the stretch is planned), and the builder is woken at it by a Cloud Task with payload
 `trigger: "settlement_deadline"`, which answers 503 while the builder lease is busy so the

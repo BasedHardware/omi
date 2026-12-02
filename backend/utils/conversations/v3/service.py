@@ -408,7 +408,15 @@ def _within(options, ceiling):
 
 
 async def _load_live_batch(
-    uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None, lease_row=None, clock=None
+    uid,
+    token,
+    parked,
+    unlocked_page=None,
+    seed_ceiling=None,
+    sibling_reads=None,
+    lease_row=None,
+    clock=None,
+    settle_now=None,
 ):
     """Reduce pending seeds without clipping any selected source's ownership closure.
 
@@ -450,6 +458,8 @@ async def _load_live_batch(
     for index, options in enumerate(attempts):
         try:
             extra: dict[str, Any] = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
+            if settle_now is not None:
+                extra['settle_now'] = settle_now
             if lease_row is not None:
                 extra['batch_gets'] = True
                 if not index:
@@ -1428,6 +1438,11 @@ async def reconcile(
             ):
                 raise Conflict('rederive_live_timing')
             silence_seconds, lock_seconds = HISTORICAL_SITDOWN_TIMING
+        # Older-stretch settlement (#26771) reads one clock, taken before the pass reads its sources: a file landing
+        # on a held recording during the pass moves its deadline, and a clock taken after the read would release the
+        # stale plan on the old one. Only for an owner it serves; every other pass makes main's calls.
+        settles_older = not (derive or on_open) and settle_older_enabled(uid)
+        settle_clock: dict[str, Any] = {'settle_now': datetime.now(timezone.utc)} if settles_older else {}
         if derive and live:
             recordings, existing, cached, skipped = await run_blocking(
                 db_executor, rederive_store.load_live_rederive, uid, since=since, until=until, run_id=run_id
@@ -1453,6 +1468,7 @@ async def reconcile(
                 _seed_ceiling,
                 sibling_reads,
                 **({'lease_row': lease_row, 'clock': clock} if lean else {}),
+                **settle_clock,
             )
         else:
             reuse: dict[str, Any] = {'lease_state': lease_row, 'batch_gets': True} if lean else {}
@@ -1462,6 +1478,7 @@ async def reconcile(
                 uid,
                 **({'conversation_id': conversation_id} if on_open and conversation_id else {}),
                 **reuse,
+                **settle_clock,
                 lease_token=token,
             )
         # The legacy backfill delete set must never depend on native Finish planning.
@@ -1515,8 +1532,13 @@ async def reconcile(
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=continuity,
-                settle_older=not (derive or on_open) and settle_older_enabled(uid),
+                settle_older=settles_older,
+                **settle_clock,
             )
+            if settles_older and any(row.get(outline.SETTLE_LANDING_UNREADABLE) for row in eligible):
+                # A stored landing stamp that is no valid instant: no sync window for that stretch (main's plan).
+                logger.warning('event=v3_settle_older outcome=landing_unreadable')
+                record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         if not (derive or on_open):
             held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
             if held:

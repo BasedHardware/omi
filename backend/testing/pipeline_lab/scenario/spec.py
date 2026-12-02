@@ -443,9 +443,17 @@ class Scenario:
 
     def label_of(self, doc_id: str) -> str:
         for rec in self.recordings:
-            if rec.doc_id == doc_id:
+            if rec.doc_id == doc_id and rec.appends_to is None:  # named after the fragment that made the recording
                 return rec.label
         return '?' + doc_id[:8]
+
+    def landed_on(self, rec: Recording) -> tuple[Recording, ...]:
+        """The sync fragments on ``rec``'s recording once ``rec`` has landed, in landing order (``plan_events``):
+        the fragment that made it, then every file appended to it up to and including ``rec``."""
+        order = {r.label: (r.arrives_at, index) for index, r in enumerate(self.recordings)}
+        made = self.recording(rec.appends_to) if rec.appends_to else rec
+        appended = [r for r in self.recordings if r.appends_to == made.label and order[r.label] <= order[rec.label]]
+        return (made, *sorted(appended, key=lambda r: order[r.label]))
 
     def open_at(self, seconds: float) -> list[Recording]:
         """Batch recordings still ``in_progress`` at a Finish tap at ``seconds``: from their first audio
@@ -1094,12 +1102,12 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
             and target.appends_to is None
             and target.origin == rec.origin
             and not (target.audio_file or rec.audio_file)
-            and target.arrives_at <= rec.arrives_at
+            and target.arrives_at < rec.arrives_at  # its recording exists before anything is appended to it
             and target.audio[0] <= rec.audio[0]
         ):
             raise ScenarioError(
-                f'sync {rec.label}: appends_to names an earlier scripted sync fragment of the same origin '
-                'that appends to nothing itself'
+                f'sync {rec.label}: appends_to names a scripted sync fragment of the same origin that arrives '
+                'earlier and appends to nothing itself'
             )
     finish = None
     if raw.get('finish') is not None:

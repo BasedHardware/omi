@@ -4,13 +4,30 @@
 
 For owners `settle_older_enabled` admits (`CONVERSATIONS_V3_SETTLE_OLDER_OWNERS`), an older device-sync stretch held
 while its speech settles (`outline._settle_older`, #26771) now waits `policy.settle_older_wait(lock_delay)` after the
-latest landing of its own sources: `policy.SETTLE_OLDER_SYNC_WINDOW` (10 minutes), never less than the lock delay. It
-waited the lock delay (5 minutes). The loader's seed check for the off-page sibling lookup
-(`conversations_v3._held_sync_clusters`) uses the same wait.
+latest valid landing of its own sources: `policy.SETTLE_OLDER_SYNC_WINDOW` (10 minutes), never less than the lock
+delay. It waited the lock delay (5 minutes).
 
-Nothing else moves. Which stretches are eligible, the stored `v3_settle_until` deadline, the settlement wake, the
-sibling wait and the retry are #26771's. A held stretch is left out whole and planned whole, so the change cannot cut
-a recording: it only moves when the hold ends. No field, query, wake, metric or switch is added.
+- **Which landings get the window.** Only a landing at least the lock delay after the stretch's speech ended (old
+  speech that landed late: a synced backlog). A stretch that landed while its speech was fresher, or that has no
+  readable landing stamp, waits the lock delay, as on main. `outline.settle_older_due` is that one rule; the plan and
+  the loader's seed check for the off-page sibling lookup (`conversations_v3._held_sync_clusters`) both call it.
+- **Sliding, no cap.** Every landing of the stretch's own sources inside the wait restarts it, as #26771's wait did.
+  The deadline is the latest of the stored `v3_settle_until` deadlines and that landing deadline. A held stretch with
+  a pending same-device sibling off the loaded page still waits for it up to `policy.TRANSCRIPT_WAIT` (15 minutes)
+  past its deadline. So a stretch can stay pending more than 20 minutes after its first landing.
+- **One pre-read clock.** `service.reconcile` takes the settlement clock before it reads the pass's recordings and
+  passes it to the bounded and the plain loader (`settle_now`) and to `outline.stretches`. A file that lands while the
+  pass runs moved the deadline after the pass read the stretch; a clock taken at planning time released the stretch
+  it had read without that file. Every other clock of the pass is unchanged, and the commit's moved-speech retry
+  still runs.
+- **Read cost.** No query is added. On a full pending page the existing sibling query (16 documents a query, against
+  the pass's 32-document and 10-second allowance) is issued for a late-landed file through the 10-minute wait instead
+  of the 5-minute one, so it can run in more passes: one more query at a one-seed page and at a 32-row page in the
+  full-page test. An owner off the allowlist issues exactly the queries it did before.
+
+Which stretches are eligible, the stored `v3_settle_until` deadline, the settlement wake and the retry are #26771's.
+A held stretch is left out whole and planned whole, so the change cannot cut a recording: it only moves when the hold
+ends. No field, query, wake, metric or switch is added.
 
 Contract: [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
 
@@ -36,14 +53,20 @@ sources, as #26771's lock-delay wait already does.
 
 ## Trade-off
 
-For listed owners an older synced talk's card can appear up to 10 minutes after its last file lands (5 before). A next
-file landing more than 10 minutes after the previous one still becomes a second card.
+For listed owners an older synced talk's card can appear up to 10 minutes after its last file lands (5 before), and
+later still while a pending sibling of it sits off the loaded page (above). A next file landing more than 10 minutes
+after the previous one still becomes a second card.
 
 ## Fail-open
 
 A clock the wait cannot place (`outline.shifted` returns None) keeps main's plan for that stretch, as before. Owners
-off the allowlist and `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` never reach the wait. No new fallback path is added, so
-no new fallback event: the loader's existing `v3_settle_siblings` degraded event is unchanged.
+off the allowlist and `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` never reach the wait.
+
+One fallback is new. A stored `v3_speech_landed_at` that is not a valid instant cannot start the window: the stretch
+waits the lock delay from its speech, as on main, and the pass logs `event=v3_settle_older outcome=landing_unreadable`
+and calls `record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')`
+(`.github/agent-docs/fallback-telemetry.md`). A legacy recording without the field takes the same plan silently: that
+is the ordinary path. The loader's existing `v3_settle_siblings` degraded event is unchanged.
 
 ## Rollout and rollback
 
@@ -53,11 +76,17 @@ Ships with the backend release, for allowlisted owners only. Rollback is a rever
 ## Tests
 
 - `tests/unit/test_conversations_v3_settle_sync_window.py`: the 5 min 4 s file (two cards with the lock-delay wait, one
-  with the window), a file after the window (two cards), a landing that restarts the window, the loader seed, owners
-  off the allowlist (main's plan), and the concurrent finished card (11 cards on #26927, one late card now).
+  with the window), a file after the window (two cards), a landing that restarts the window, a file landing during a
+  pass that plans after the deadline (no stale card, one card at the moved deadline), the pre-read clock reaching both
+  loaders, missing and unreadable landing stamps (main's plan, the fallback counted, a stored wait kept), landings on
+  both sides of the late-landing rule in the plan and the loader, a full pending page at 1 and 32 rows for a listed
+  and an unlisted owner (query sequence), owners off the allowlist (main's plan), and the concurrent finished card
+  (11 cards on #26927, one late card now).
 - `tests/unit/test_conversations_v3_settle_older.py` replays #26771's hold mechanics with the window pinned to the lock
   delay.
-- Pipeline lab: `sync_second_file_five_minutes_later` (one card; fails on main before this change),
-  `sync_second_file_five_minutes_later_unlisted` (main's two cards), `late_sync_inside_concurrent_finished_card`
-  (12 holders on #26927's code, 2 now), and `sync_files_after_newer_speech` (combined card at 6061 s). Sync fragments
-  in a scenario may now give `appends_to`, so a later file lands on an earlier file's recording.
+- Pipeline lab: `sync_second_file_five_minutes_later` (F2 lands on F1's recording 304 s later, as in production: one
+  60-line card on Home; two 30-line cards on main), `sync_second_file_five_minutes_later_unlisted` (main's two cards),
+  `late_sync_inside_concurrent_finished_card` (12 holders on #26927's code, 2 now), and `sync_files_after_newer_speech`
+  (combined card at 6061 s). Sync fragments in a scenario may give `appends_to`, so a later file lands on an earlier
+  file's recording: every file appended so far stays on it, and the target must arrive first
+  (`tests/unit/test_pipeline_lab_scenario.py`).
