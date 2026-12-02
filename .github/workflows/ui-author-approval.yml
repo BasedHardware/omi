@@ -25,6 +25,7 @@ jobs:
     permissions:
       actions: write
       contents: write
+      issues: write
       pull-requests: read
       statuses: write
     runs-on: ubuntu-latest

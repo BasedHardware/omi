@@ -107,6 +107,11 @@ function mergeGroupContext(f, tail = 1) {
     head_ref:`refs/heads/gh-readonly-queue/main/pr-${tail}`,
   }}};
 }
+test('merge-group resolver can create approval marker comments', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const [resolveJob] = workflow.split('\n  guard:\n');
+  assert.match(resolveJob,/^      issues: write$/m);
+});
 test('over 100 same-head requests coalesce on main and keep the latest decision', async () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const [requestJob, workerJob] = workflow.split('\n  guard:\n');
