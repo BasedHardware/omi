@@ -47,7 +47,9 @@ class _AllowanceBlockObservationState extends State<AllowanceBlockObservation> {
   Widget build(BuildContext context) {
     final subscription = widget.subscription;
     final reason = allowanceExhaustionReason(subscription);
-    if (reason == null) return widget.child;
+    if (reason == null) {
+      return widget.child;
+    }
     final currentPlan = subscription!.subscription.plan.wireName;
     final presentation = widget.presentation ?? _presentation;
     final source = widget.source;

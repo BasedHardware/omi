@@ -123,7 +123,9 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
         if (!mounted ||
             _reportedPresented ||
             ModalRoute.of(context)?.isCurrent != true ||
-            !context.read<UsageProvider>().showSubscriptionUI) return;
+            !context.read<UsageProvider>().showSubscriptionUI) {
+          return;
+        }
         _reportedPresented = true;
         widget.onPresented?.call();
       });

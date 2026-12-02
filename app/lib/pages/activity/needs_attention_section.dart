@@ -387,7 +387,9 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
               : _retry,
       onTap: () => widget.openConversation(context, c.id),
     );
-    if (upgradeMinutes == null || widget.heldPresentation == null) return row;
+    if (upgradeMinutes == null || widget.heldPresentation == null) {
+      return row;
+    }
     return AllowanceBlockObservation(
       subscription: usage?.subscription,
       source: AllowanceBlockShownSource.heldRecording,
