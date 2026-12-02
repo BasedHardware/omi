@@ -235,12 +235,7 @@ class ProjectionFollowups:
         # try (rule commit_wake; ``projection_closing_retry``).
         hints = getattr(projector, 'followup_owners', None)
         self.owner_hints = hints if isinstance(hints, OwnerHints) else OwnerHints()
-        self.retries = ClosingRetries(
-            self.relaunch,
-            lambda: self.closed,
-            self.close,
-            lambda timer: start_background_task(timer, name=TASK_NAME),
-        )
+        self.retries = ClosingRetries(self.relaunch, lambda: self.closed, self.close, self.start_retry_timer)
 
     def seed_offset(self):
         """Start this process's first pass at a hashed point between the oldest receipt and now.
@@ -524,6 +519,10 @@ class ProjectionFollowups:
         self.pending_sources.update(dict.fromkeys(owed, 'owed'))
         self.pending = deque(queued + owed)
         self.launch()
+
+    def start_retry_timer(self, timer):
+        """A retry's timer as a tracked background task: shutdown cancels it like a follow-up."""
+        return start_background_task(timer, name=TASK_NAME)
 
     def relaunch(self, segment) -> bool:
         """Queue a failed owed or targeted row for one more attempt, behind everything queued.
