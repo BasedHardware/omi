@@ -101,7 +101,7 @@ class WalIndexWorker {
 void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
   final (path, seedPath, events, beforeWrite) = args;
   final requests = ReceivePort();
-  final rows = <int, String>{};
+  final rows = <int, Map<String, dynamic>>{};
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
   if (seedPath != null) {
@@ -110,7 +110,7 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       final decoded = jsonDecode(await source.readAsString()) as Map<String, dynamic>;
       final entries = decoded['wals'] as List;
       for (var i = 0; i < entries.length; i++) {
-        rows[i] = jsonEncode(Wal.fromJson(Map<String, dynamic>.from(entries[i] as Map)).toJson());
+        rows[i] = Wal.fromJson(Map<String, dynamic>.from(entries[i] as Map)).toJson();
       }
     } catch (error) {
       events.send('startup: $error');
@@ -123,12 +123,11 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
     final (id, changed, removed) = message as (int, Map<int, Map<String, dynamic>>, List<int>);
     // Keep admitted state on write failure: a later retry overwrites these same
     // tokens. No failed delta may silently vanish from a subsequent save.
+    rows.addAll(changed);
+    for (final token in removed) {
+      rows.remove(token);
+    }
     try {
-      final encoded = changed.map((token, row) => MapEntry(token, jsonEncode(row)));
-      rows.addAll(encoded);
-      for (final token in removed) {
-        rows.remove(token);
-      }
       if (beforeWrite != null) {
         final resume = ReceivePort();
         beforeWrite.send(resume.sendPort);
@@ -153,24 +152,13 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       // Tokens retain admission order; map insertion order would reorder ties
       // after restart and change the upload queue's stable tie-breaker.
       final orderedTokens = rows.keys.toList()..sort();
+      final content = jsonEncode({
+        'version': 1,
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+        'wals': [for (final token in orderedTokens) rows[token]],
+      });
       final tmp = File('$path.tmp');
-      final output = await tmp.open(mode: FileMode.write);
-      try {
-        final batch = StringBuffer('{"version":1,"timestamp":${DateTime.now().millisecondsSinceEpoch},"wals":[');
-        for (var i = 0; i < orderedTokens.length; i++) {
-          if (i > 0) batch.write(',');
-          batch.write(rows[orderedTokens[i]]!);
-          if (batch.length >= 65536) {
-            await output.writeString(batch.toString());
-            batch.clear();
-          }
-        }
-        batch.write(']}');
-        await output.writeString(batch.toString());
-        await output.flush();
-      } finally {
-        await output.close();
-      }
+      await tmp.writeAsString(content, flush: true);
       await tmp.rename(path);
       events.send((id, null));
     } catch (error) {
