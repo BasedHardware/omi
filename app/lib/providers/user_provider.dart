@@ -96,6 +96,7 @@ class UserProvider with ChangeNotifier {
   bool _isUpdatingSingleLanguageMode = false;
   bool _isUpdatingVocabulary = false;
   int _sessionGeneration = 0;
+  int _privateCloudSyncRevision = 0;
 
   // Transcription preferences getters
   bool get singleLanguageMode => _singleLanguageMode;
@@ -240,14 +241,16 @@ class UserProvider with ChangeNotifier {
   /// Reads the cloud audio setting from the server and tells listeners. People and the tag outcome
   /// card call it so they can say why a voice was not learned.
   Future<void> loadPrivateCloudSyncStatus() async {
-    await _loadPrivateCloudSyncStatus(_sessionGeneration);
-    notifyListeners();
+    final generation = _sessionGeneration;
+    await _loadPrivateCloudSyncStatus(generation);
+    if (generation == _sessionGeneration) notifyListeners();
   }
 
   Future<void> _loadPrivateCloudSyncStatus(int generation) async {
+    final revision = ++_privateCloudSyncRevision;
     try {
       final enabled = await _privateCloudSyncFetcher();
-      if (generation != _sessionGeneration) return;
+      if (generation != _sessionGeneration || revision != _privateCloudSyncRevision) return;
       // A failed fetch returns null — keep the last known state instead of
       // flipping the toggle off, which would misreport cloud sync as disabled
       // (and lose recordings the user meant to keep) on a transient error.
@@ -423,6 +426,8 @@ class UserProvider with ChangeNotifier {
       if (!success) {
         throw Exception('Server rejected private cloud sync update');
       }
+      // Outstanding reads may have captured the setting before the write.
+      _privateCloudSyncRevision++;
       _privateCloudSyncEnabled = value;
       _privateCloudSyncKnown = true;
       notifyListeners();

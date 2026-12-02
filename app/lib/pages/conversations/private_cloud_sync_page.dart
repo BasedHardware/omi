@@ -18,7 +18,22 @@ class PrivateCloudSyncPage extends StatefulWidget {
 }
 
 class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
+  bool _isRefreshing = true;
   bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshPrivateCloudSync();
+    });
+  }
+
+  Future<void> _refreshPrivateCloudSync() async {
+    setState(() => _isRefreshing = true);
+    await context.read<UserProvider>().loadPrivateCloudSyncStatus();
+    if (mounted) setState(() => _isRefreshing = false);
+  }
 
   Future<void> _togglePrivateCloudSync(bool value) async {
     final userProvider = context.read<UserProvider>();
@@ -54,24 +69,26 @@ class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
       builder: (context, userProvider, child) {
         return Scaffold(
           appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnCloud)),
-          body: userProvider.isLoading
+          body: _isRefreshing
               ? const OmiLoadingState()
-              : ListView(
-                  padding: const EdgeInsets.all(OmiSpacing.md),
-                  children: [
-                    OmiSettingsGroup(
-                      footer: l10n.storeAudioCloudDescription,
+              : !userProvider.privateCloudSyncKnown
+                  ? OmiErrorState(message: l10n.couldNotLoadPage, onRetry: _refreshPrivateCloudSync)
+                  : ListView(
+                      padding: const EdgeInsets.all(OmiSpacing.md),
                       children: [
-                        OmiSettingsRow.toggle(
-                          leading: const FaIcon(FontAwesomeIcons.cloud),
-                          title: l10n.enableCloudStorage,
-                          value: userProvider.privateCloudSyncEnabled,
-                          onChanged: _isSaving ? null : _togglePrivateCloudSync,
+                        OmiSettingsGroup(
+                          footer: l10n.storeAudioCloudDescription,
+                          children: [
+                            OmiSettingsRow.toggle(
+                              leading: const FaIcon(FontAwesomeIcons.cloud),
+                              title: l10n.enableCloudStorage,
+                              value: userProvider.privateCloudSyncEnabled,
+                              onChanged: _isSaving ? null : _togglePrivateCloudSync,
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
         );
       },
     );

@@ -50,6 +50,44 @@ void main() {
 
       expect(provider.privateCloudSyncEnabled, isTrue);
     });
+
+    test('a read started before disabling cloud audio cannot turn the switch back on', () async {
+      final staleRead = Completer<bool?>();
+      var readCount = 0;
+      final provider = UserProvider(
+        privateCloudSyncFetcher: () => ++readCount == 1 ? Future<bool?>.value(true) : staleRead.future,
+        privateCloudSyncSetter: (_) async => true,
+      );
+      addTearDown(provider.dispose);
+
+      await provider.loadPrivateCloudSyncStatus();
+      expect(provider.privateCloudSyncEnabled, isTrue);
+
+      final pendingRead = provider.loadPrivateCloudSyncStatus();
+      await provider.setPrivateCloudSync(false);
+      staleRead.complete(true);
+      await pendingRead;
+
+      expect(provider.privateCloudSyncKnown, isTrue);
+      expect(provider.privateCloudSyncEnabled, isFalse);
+    });
+
+    test('a slower refresh cannot replace the most recent refresh', () async {
+      final oldRead = Completer<bool?>();
+      var readCount = 0;
+      final provider = UserProvider(
+        privateCloudSyncFetcher: () => ++readCount == 1 ? oldRead.future : Future<bool?>.value(false),
+      );
+      addTearDown(provider.dispose);
+
+      final pendingRead = provider.loadPrivateCloudSyncStatus();
+      await provider.loadPrivateCloudSyncStatus();
+      oldRead.complete(true);
+      await pendingRead;
+
+      expect(provider.privateCloudSyncKnown, isTrue);
+      expect(provider.privateCloudSyncEnabled, isFalse);
+    });
   });
 
   group('UserProvider private cloud sync writing', () {

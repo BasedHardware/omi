@@ -1010,6 +1010,24 @@ extension SettingsContentView {
     errorText: String? = nil,
     onChange: @escaping (Bool) -> Void
   ) -> some View {
+    privacySettingRow(icon: icon, title: title, subtitle: subtitle, errorText: errorText) {
+      Toggle("", isOn: isOn)
+        .toggleStyle(OmiToggleStyle())
+        .labelsHidden()
+        .controlSize(.small)
+        .onChange(of: isOn.wrappedValue) { _, newValue in
+          onChange(newValue)
+        }
+    }
+  }
+
+  func privacySettingRow<Control: View>(
+    icon: String,
+    title: String,
+    subtitle: String,
+    errorText: String? = nil,
+    @ViewBuilder control: () -> Control
+  ) -> some View {
     VStack(alignment: .leading, spacing: OmiSpacing.sm) {
       HStack(alignment: .top, spacing: OmiSpacing.md) {
         Image(systemName: icon)
@@ -1036,13 +1054,7 @@ extension SettingsContentView {
 
         Spacer(minLength: 12)
 
-        Toggle("", isOn: isOn)
-          .toggleStyle(OmiToggleStyle())
-          .labelsHidden()
-          .controlSize(.small)
-          .onChange(of: isOn.wrappedValue) { _, newValue in
-            onChange(newValue)
-          }
+        control()
       }
     }
   }
