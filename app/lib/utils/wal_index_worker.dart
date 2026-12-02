@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:omi/services/wals/wal.dart';
 
 /// Owns serialized index state and all whole-index work off the UI isolate.
@@ -104,9 +106,10 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
   final rows = <int, Map<String, dynamic>>{};
   // Each save rewrites the whole index; re-encode only rows that changed.
   final encodedRows = <int, String>{};
-  // The exact bytes this worker last wrote as the main index (jsonEncode output,
-  // so valid JSON). A main that still holds them needs no re-decode before backup.
-  String? written;
+  // Digest of the exact bytes this worker last wrote as the main index (jsonEncode
+  // output, so valid JSON). A main still holding them needs no re-decode before
+  // backup. A digest, not a copy: the index can be tens of megabytes.
+  Digest? written;
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
   if (seedPath != null) {
@@ -145,8 +148,8 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       // copying also stay on this isolate, including first save after restart.
       try {
         if (await file.exists()) {
-          final current = await file.readAsString();
-          if (current != written) jsonDecode(current);
+          final current = await file.readAsBytes();
+          if (written == null || sha256.convert(current) != written) jsonDecode(utf8.decode(current));
           final tmp = File('${backup.path}.tmp');
           await file.copy(tmp.path);
           await tmp.rename(backup.path);
@@ -165,9 +168,10 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       final content = '{"version":1,"timestamp":${DateTime.now().millisecondsSinceEpoch},"wals":[${wals.join(',')}]}';
       final tmp = File('$path.tmp');
       written = null;
-      await tmp.writeAsString(content, flush: true);
+      final bytes = utf8.encode(content);
+      await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(path);
-      written = content;
+      written = sha256.convert(bytes);
       events.send((id, null));
     } catch (error) {
       events.send((id, error.toString()));
