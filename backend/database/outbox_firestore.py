@@ -29,6 +29,7 @@ import logging
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
+from google.cloud.firestore_v1.base_document import DocumentSnapshot
 from google.cloud.firestore_v1.document import DocumentReference
 
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
@@ -109,10 +110,14 @@ def _outbox():
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class _VersionedClaim(Claim):
     write_version: tuple[DocumentReference, datetime] = dataclasses.field(repr=False, compare=False)
+    held_source: DocumentSnapshot | None = dataclasses.field(default=None, repr=False, compare=False)
 
 
 def _claim(
-    row: Mapping[str, Any], row_id: str, write_version: tuple[DocumentReference, datetime] | None = None
+    row: Mapping[str, Any],
+    row_id: str,
+    write_version: tuple[DocumentReference, datetime] | None = None,
+    held_source: DocumentSnapshot | None = None,
 ) -> Claim:
     fields = (
         _PAYLOAD_FIELDS
@@ -131,7 +136,7 @@ def _claim(
         policy_id=row.get('policy_id'),
     )
     if write_version is not None:
-        return _VersionedClaim(**vars(claim), write_version=write_version)
+        return _VersionedClaim(**vars(claim), write_version=write_version, held_source=held_source)
     return claim
 
 
@@ -419,7 +424,11 @@ class FirestoreEnrichmentOutbox:
         claim_owner = []
         committed_version: list[tuple[DocumentReference, datetime]] = []
 
-        def claim(old, load_created_at=None, source=None):
+        held_source = None
+
+        def claim(old, load_created_at=None, source_snapshot=None):
+            nonlocal held_source
+            held_source = None
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -448,6 +457,7 @@ class FirestoreEnrichmentOutbox:
                 if status == 'deferred':
                     return row, (Outcome.DEFERRED, row)
             row['claim_attempts'] = int(row.get('claim_attempts') or 0) + 1
+            source = source_snapshot.to_dict() if source_snapshot is not None else None
             if (
                 source
                 and source.get(ENGINE_FIELD) == 'go'
@@ -475,6 +485,11 @@ class FirestoreEnrichmentOutbox:
                     and not present(source.get('structured'))
                 ):
                     return None, (Outcome.DONE, None)
+            if source and row.get('sync_hold') and not row.get('effects_only') and not row.get('summary_repair'):
+                from utils.sync.go_finalization import eligible_held_source
+
+                if eligible_held_source(source):
+                    held_source = source_snapshot
             row.update(lease_until=now + lease_seconds, owner=owner)
             return row, (None, row)
 
@@ -507,7 +522,7 @@ class FirestoreEnrichmentOutbox:
         if outcome is Outcome.DEFERRED:
             self._rearmed(row)
             return outcome
-        return _claim(row, row_id, committed_version[0] if committed_version else None)
+        return _claim(row, row_id, committed_version[0] if committed_version else None, held_source)
 
     def claim(self, n: int, lease_seconds: float, *, now: float) -> list[Claim]:
         """Pull: claim up to ``n`` due, unleased rows by their stored wake token.

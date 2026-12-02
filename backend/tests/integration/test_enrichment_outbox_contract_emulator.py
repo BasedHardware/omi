@@ -521,6 +521,55 @@ def test_claim_reuses_its_privacy_transaction_reads(outbox, monkeypatch, created
         assert saved['owner'] == claim.lease_token
 
 
+def test_held_delivery_reuses_the_authorized_source_version(outbox, monkeypatch):
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    from utils.enrichment.consumer import EnrichmentConsumer
+    from utils.sync import go_finalization, processing_hold
+    from utils.workers.consumer import run_push
+
+    client, uid, _ = outbox
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    source = client.collection('users').document(uid).collection('conversations').document('c')
+    source.set(
+        {
+            'id': 'c',
+            'source': 'omi',
+            'status': 'completed',
+            'data_protection_level': 'standard',
+            'sync_content_revision': 1,
+            'has_photos': False,
+            processing_hold.FIELD: {'held': True, processing_hold.GO_CANDIDATE: True},
+        }
+    )
+    reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
+    key = reprocess.key(uid, 'c')
+    original = row(client, uid, 'c')
+    get = DocumentReference.get
+    version = get(source).update_time
+    reads = []
+
+    def count_get(ref, *args, **kwargs):
+        if ref.path == source.path:
+            reads.append(kwargs.get('transaction'))
+        return get(ref, *args, **kwargs)
+
+    def process(owner, conversation, _language):
+        observed, completed = go_finalization.callback_source(owner, conversation, force=False)
+        assert not completed
+        assert observed['sync_content_revision'] == 1
+        assert observed['updated_at'] == version
+        return SUMMARY
+
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
+    monkeypatch.setattr('utils.enrichment.callback.enrich_conversation', process)
+    store = FirestoreEnrichmentOutbox(client)
+    result = run_push(EnrichmentConsumer(store), store, key, original['task_token'], now=original['due_at'])
+
+    assert result.outcome is Outcome.DONE
+    assert len(reads) == 1 and reads[0] is not None
+
+
 @pytest.mark.parametrize(
     'source_state', ['in_flight', 'discarded', 'summarized', 'deletion_started', 'purging', 'leased']
 )

@@ -174,11 +174,13 @@ def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dic
     from database import conversations
     from utils.conversations.summary_delivery import PROCESS_CONTEXT, REPAIR_CONTEXT
 
-    row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
+    context = PROCESS_CONTEXT.get()
+    snapshot = context.pop('held_source_snapshot', None) if context is not None else None
+    kwargs = {'source_snapshot': snapshot} if snapshot is not None else {}
+    row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True, **kwargs)
     if row is None or python_owns_finalization(row):
         return row, False
     if completed_revision(row):
-        context = PROCESS_CONTEXT.get()
         if context is not None and not force and REPAIR_CONTEXT.get() is None:
             context['completed_go_revision'] = True
         return row, True

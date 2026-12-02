@@ -13,6 +13,8 @@ from uuid import uuid4
 from enum import Enum
 from typing import Any
 
+from google.cloud.firestore_v1.base_document import DocumentSnapshot
+
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.batch_account_authority_schema import PRIVACY_COLLECTION as PRIVACY_COLLECTION
@@ -144,7 +146,7 @@ def assert_batch_write_allowed(
     conversation_ids: Iterable[str] = (),
     expected_generation: int | None = None,
     snapshots: dict | None = None,
-    live_conversations_out: dict[str, dict[str, Any]] | None = None,
+    live_conversations_out: dict[str, DocumentSnapshot] | None = None,
     allow_token_mint: bool = True,
     read_budget=None,
     verified_out: set | None = None,
@@ -159,7 +161,7 @@ def assert_batch_write_allowed(
     partial export. Shadow never publishes snapshots, raises its failure or
     changes a decision.
 
-    ``live_conversations_out`` exports conversation rows read by the
+    ``live_conversations_out`` exports conversation snapshots read by the
     authorizing walk. Memo hits may omit entries and do not export cached payloads.
 
     ``verified_out`` optionally receives every conversation document id this
@@ -352,7 +354,7 @@ def _assert_batch_write_allowed_memo(
     conversation_ids: Iterable[str] = (),
     expected_generation: int | None = None,
     snapshots: dict | None = None,
-    live_conversations_out: dict[str, dict[str, Any]] | None = None,
+    live_conversations_out: dict[str, DocumentSnapshot] | None = None,
     allow_token_mint: bool = True,
     read_budget=None,
     verified_out: set | None = None,
@@ -647,7 +649,7 @@ def _owner_decision(
     evidence,
     started: float,
     verified_out: set | None = None,
-    live_conversations_out: dict[str, dict[str, Any]] | None = None,
+    live_conversations_out: dict[str, DocumentSnapshot] | None = None,
     shared_owner: str | None = None,
 ) -> int | None:
     """Serve one check from the owner-level memo; None when it cannot certify.
@@ -779,7 +781,7 @@ def _assert_batch_write_allowed_live(
     conversation_ids: Iterable[str] = (),
     expected_generation: int | None = None,
     snapshots: dict | None = None,
-    live_conversations_out: dict[str, dict[str, Any]] | None = None,
+    live_conversations_out: dict[str, DocumentSnapshot] | None = None,
     read_budget=None,
     privacy_snapshot: Any = None,
     deletion_snapshot: Any = None,
@@ -877,7 +879,7 @@ def _verify_conversation_ids(
     read,
     walk_out: dict | None = None,
     verified_out: set | None = None,
-    live_conversations_out: dict[str, dict[str, Any]] | None = None,
+    live_conversations_out: dict[str, DocumentSnapshot] | None = None,
 ) -> None:
     """Check every source id (and its redirect chain) inside this transaction.
 
@@ -924,7 +926,7 @@ def _verify_conversation_ids(
             if snapshots is not None:
                 snapshots.setdefault('conversations', {})[conversation_id] = row
             if live_conversations_out is not None:
-                live_conversations_out[conversation_id] = row
+                live_conversations_out[conversation_id] = conversation
             if recording_policy_denies(row, user_sync_enabled):
                 raise BatchPrivacyBlocked('recording_privacy_changed')
             if redirected and not conversation.exists:

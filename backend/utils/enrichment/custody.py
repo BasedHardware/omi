@@ -37,7 +37,7 @@ def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool 
 
 def mutate_with_privacy_fence(
     document_id: str,
-    operation: Callable[[Row, Callable[[], object], Row | None], tuple[Row | None, ResultT]],
+    operation: Callable[[Row, Callable[[], object], firestore.DocumentSnapshot | None], tuple[Row | None, ResultT]],
     *,
     wake_token: str | None,
     stale: GateResultT,
@@ -59,7 +59,7 @@ def mutate_with_privacy_fence(
         # The active wake and sweeper still check privacy before acting.
         if not row or (wake_token is not None and row.get('task_token') != wake_token):
             return stale
-        live_sources: dict[str, Row] = {}
+        live_sources: dict[str, firestore.DocumentSnapshot] = {}
         source = None
         if not row.get('dormant') or outbox.ownership_parked(row):
             try:
@@ -82,7 +82,7 @@ def mutate_with_privacy_fence(
             conversation_id = row['conversation_id']
             # A memo hit can authorize the claim without reading the source.
             if conversation_id in live_sources:
-                return live_sources[conversation_id].get('created_at')
+                return (live_sources[conversation_id].to_dict() or {}).get('created_at')
             return age_gate.conversation_created_at(row, client, transaction=transaction)
 
         updated, result = operation(row, load_created_at, source)
