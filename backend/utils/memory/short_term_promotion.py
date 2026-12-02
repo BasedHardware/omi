@@ -14,6 +14,8 @@ from typing import Any, Callable, Dict, Optional
 
 from database import knowledge_graph as kg_db
 from database._client import db as default_db_client
+from database.account_deletion_policy import account_deletion_restorable
+from database.account_deletion_projection_fence import read_account_deletion_projection_fence
 from database.memory_collections import MemoryCollections
 from database.memory_outbox_worker import (
     CanonicalMemoryOutboxSideEffects,
@@ -34,7 +36,11 @@ from models.product_memory import (
     awaiting_memory_decision,
     undecided_visible,
 )
-from utils.memory.atom_keyword_index import delete_atom_keyword_doc, sync_atom_keyword_index_for_item
+from utils.memory.atom_keyword_index import (
+    delete_atom_keyword_doc,
+    sync_atom_keyword_index_for_item,
+    typesense_configured,
+)
 from models.memory_apply import MemoryControlState, WriterMode
 from utils.memory.canonical_consolidation import (
     ConsolidationAgentDecision,
@@ -144,6 +150,13 @@ def _canonical_outbox_side_effects(*, db_client: Any) -> CanonicalMemoryOutboxSi
 
     def projection_delete(uid: str, memory_id: str, account_generation: int) -> bool:
         del account_generation
+        deletion = read_account_deletion_projection_fence(uid, db_client=db_client)
+        if account_deletion_restorable(deletion.status):
+            return False
+        if deletion.provider_cleanup_authorized:
+            # The worker may be compensating for its own late provider call.
+            # A runtime without Typesense cannot prove that call was erased.
+            return typesense_configured() and delete_atom_keyword_doc(uid, memory_id, db_client=db_client)
         return _delete_atom_projection_and_citations(uid, memory_id, db_client=db_client)
 
     def vector_upsert(item: MemoryItem, commit_id: str) -> bool:

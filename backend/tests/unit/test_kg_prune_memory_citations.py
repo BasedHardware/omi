@@ -36,6 +36,11 @@ class _DocRef:
     def collection(self, name: str):
         return _CollectionRef(self._db, f"{self.path}/{name}")
 
+    def get(self, *, transaction):
+        assert transaction is not None
+        self._db.transaction_reads += 1
+        return _StreamDoc(self._db, self.path)
+
 
 class _StreamDoc:
     def __init__(self, db, path: str):
@@ -43,9 +48,13 @@ class _StreamDoc:
         self._db = db
         self._path = path
         self.reference = _DocRef(db, path)
+        self.exists = path in db.docs
 
     def to_dict(self):
-        return self._db.docs.get(self._path)
+        row = self._db.docs.get(self._path)
+        if self._db.after_snapshot is not None:
+            self._db.after_snapshot(self._path)
+        return row
 
 
 class _CollectionRef:
@@ -90,15 +99,48 @@ class _Query(_CollectionRef):
                     yield _StreamDoc(self._db, path)
 
 
+class _Transaction:
+    _max_attempts = 1
+    _read_only = False
+
+    def __init__(self):
+        self._clean_up()
+
+    def _begin(self, retry_id=None):
+        self._id = retry_id or b'kg-test'
+
+    def update(self, ref, patch):
+        self._writes.append(lambda: ref.set(patch, merge=True))
+
+    def delete(self, ref):
+        self._writes.append(ref.delete)
+
+    def _commit(self):
+        for write in self._writes:
+            write()
+
+    def _rollback(self):
+        self._clean_up()
+
+    def _clean_up(self):
+        self._writes = []
+        self._id = None
+
+
 class _KgFakeDb:
     def __init__(self, docs=None):
         self.docs = dict(docs or {})
         self.reads = 0
+        self.transaction_reads = 0
         self.query_count = 0
         self.fail_query_at = None
+        self.after_snapshot = None
 
     def collection(self, name: str):
         return _CollectionRef(self, name)
+
+    def transaction(self):
+        return _Transaction()
 
 
 @pytest.fixture
@@ -137,6 +179,76 @@ def test_prune_memory_citations_removes_dangling_edges_when_node_deleted(kg_modu
     assert pruned >= 2
 
 
+@pytest.mark.parametrize('kind', ['knowledge_nodes', 'knowledge_edges'])
+@pytest.mark.parametrize('account_erased', [True, False])
+def test_prune_rechecks_old_snapshot_before_mutating(kind, account_erased, kg_module):
+    kg_mod, store = kg_module
+    uid = 'synthetic-kg-race'
+    prefix = f'users/{uid}'
+    path = f'{prefix}/{kind}/candidate'
+    store.docs[f'{prefix}/knowledge_nodes/source'] = {'id': 'source', 'memory_ids': ['keep']}
+    store.docs[f'{prefix}/knowledge_nodes/target'] = {'id': 'target', 'memory_ids': ['keep']}
+    original = {
+        'id': 'candidate',
+        'label': 'Original label',
+        'memory_ids': ['old', 'keep'],
+        **({'source_id': 'source', 'target_id': 'target'} if kind == 'knowledge_edges' else {}),
+    }
+    store.docs[path] = original
+
+    def interleave(candidate_path):
+        if candidate_path != path:
+            return
+        store.after_snapshot = None
+        if account_erased:
+            store.docs.clear()
+            store.docs[f'account_deletions/{uid}'] = {'wipe_status': 'completed'}
+        else:
+            store.docs[path] = {**original, 'label': 'New label', 'memory_ids': ['old', 'keep', 'new']}
+
+    store.after_snapshot = interleave
+    pruned = kg_mod.prune_memory_citations_from_kg(uid, ['old'], db_client=store)
+
+    if account_erased:
+        assert path not in store.docs
+        assert pruned == 0
+    else:
+        assert store.docs[path]['memory_ids'] == ['keep', 'new']
+        assert store.docs[path]['label'] == 'New label'
+        assert pruned == 1
+
+
+def test_prune_preserves_citations_during_deletion_grace(kg_module):
+    kg_mod, store = kg_module
+    uid = 'synthetic-kg-grace'
+    path = f'users/{uid}/knowledge_nodes/candidate'
+    store.docs[f'account_deletions/{uid}'] = {'wipe_status': 'pending_deletion'}
+    store.docs[path] = {'memory_ids': ['old', 'keep']}
+
+    assert kg_mod.prune_memory_citations_from_kg(uid, ['old'], db_client=store) == 0
+    assert store.docs[path]['memory_ids'] == ['old', 'keep']
+
+
+def test_prune_keeps_apparently_orphaned_edge_after_new_reference(kg_module):
+    kg_mod, store = kg_module
+    uid = 'synthetic-kg-relinked'
+    prefix = f'users/{uid}'
+    path = f'{prefix}/knowledge_edges/edge'
+    for node_id in ['source', 'target']:
+        store.docs[f'{prefix}/knowledge_nodes/{node_id}'] = {'memory_ids': ['keep']}
+    row = {'source_id': 'missing', 'target_id': 'target', 'memory_ids': ['keep']}
+    store.docs[path] = row
+
+    def relink(candidate_path):
+        if candidate_path == path:
+            store.after_snapshot = None
+            store.docs[path] = {**row, 'source_id': 'source'}
+
+    store.after_snapshot = relink
+    assert kg_mod.prune_memory_citations_from_kg(uid, ['old'], db_client=store) == 0
+    assert store.docs[path] == {**row, 'source_id': 'source'}
+
+
 def test_reverse_index_reduces_reads_and_preserves_global_orphan_cleanup(kg_module, monkeypatch):
     kg_mod, indexed = kg_module
     uid = 'synthetic-kg'
@@ -172,6 +284,7 @@ def test_reverse_index_reduces_reads_and_preserves_global_orphan_cleanup(kg_modu
     assert indexed.docs == legacy.docs
     assert indexed.reads == 106
     assert legacy.reads == 206
+    assert indexed.transaction_reads == legacy.transaction_reads == 14
 
 
 def test_bulk_citations_retain_legacy_scan_without_read_amplification(kg_module, monkeypatch):
@@ -192,6 +305,7 @@ def test_bulk_citations_retain_legacy_scan_without_read_amplification(kg_module,
     assert store.docs == legacy.docs
     assert store.query_count == 0
     assert store.reads == legacy.reads == 4
+    assert store.transaction_reads == legacy.transaction_reads == 2
 
 
 def test_thirty_distinct_citations_use_one_query_even_with_duplicate_inputs(kg_module):

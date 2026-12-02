@@ -193,6 +193,12 @@ Typesense, compatibility, Pinecone, and derived graph delivery. Restricted
 items are delete-only. Provider identity is the stable `memproj:` hash of
 `(uid, memory_id)`; cleanup also removes the retired bare-ID identity.
 
+Projection workers defer during account deletion grace, preserving any provider
+repair needed after restoration. Once the deletion marker confirms irreversible
+erasure, workers settling a provider operation use that marker for delete-only
+cleanup. Graph citation cleanup verifies live account authority, current
+citations, and edge endpoints inside its transaction.
+
 `memory_graph_assertions/{memory_id}` is graph authority. Retained historical
 graph data is a bounded read overlay only and cannot admit, mutate, or delete a
 memory. Public graph mutation routes therefore preserve canonical assertion
