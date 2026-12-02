@@ -16141,6 +16141,89 @@ class AppLocalizationsCs extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Používáte jiné zařízení? Zobrazit všechna podporovaná zařízení';
 
   @override
+  String get connectAgentChatApps => 'Chatovací aplikace';
+
+  @override
+  String get connectClaudeTitle => 'Připojit Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Zabere to asi minutu. Přidejte Omi do Claude jen jednou a bude fungovat v telefonu i počítači.';
+
+  @override
+  String get connectClaudeStepCopy => 'Zkopírujeme odkaz na server Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Až se otevře Claude, odkaz už bude ve schránce.';
+
+  @override
+  String get connectClaudeStepAdd => 'Vložte ho do vlastního konektoru';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude otevře formulář „Přidat vlastní konektor“. Pojmenujte ho Omi a vložte odkaz.';
+
+  @override
+  String get connectClaudeStepApprove => 'Klepněte na „Přidat“, potom na „Připojit“ a přihlaste se do Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Použijte stejný účet jako tady a pak se vraťte. Připojení ověříme automaticky.';
+
+  @override
+  String get connectClaudeOpen => 'Zkopírovat odkaz a otevřít Claude';
+
+  @override
+  String get disconnectClaude => 'Odpojit Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Odpojit Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude už nebude moct číst vaše vzpomínky, konverzace ani úkoly v Omi.';
+
+  @override
+  String get connectAiPromptTitle => 'Připojte Omi k AI, kterou už používáte';
+
+  @override
+  String get connectAiPromptSubtitle => 'Připojte ji jednou a pak se ptejte na své konverzace, vzpomínky a úkoly.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Jedním klepnutím';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Asi minuta';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Nepoužívám nástroje AI';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Pokud Claude požádá o OAuth Client ID, zadejte $clientId a tajný klíč klienta nechte prázdný.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Připojit se můžete kdykoli v Nastavení › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor a další';
+
+  @override
+  String get connectAiPromptGearHint => 'ChatGPT, Claude nebo své agenty můžete připojit kdykoli v Nastavení.';
+
+  @override
+  String get recapNotifyTitle => 'Váš denní přehled je připraven';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi shrnuje váš den: nejdůležitější okamžiky, rozhodnutí a úkoly. Zapněte si oznámení, abyste měli každé shrnutí k dispozici hned, jakmile bude připravené.';
+
+  @override
+  String get recapNotifyAllow => 'Zapnout oznámení';
+
+  @override
   String get livePreviewLiveTextReason => 'Sledujte, jak se vaše slova objevují, když mluvíte.';
 
   @override

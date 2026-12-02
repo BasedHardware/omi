@@ -3,6 +3,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'dart:async';
 
+import 'package:omi/services/agent_connect/connect_ai_prompt.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -16,7 +17,6 @@ import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_checker.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
@@ -116,7 +116,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           if (!SharedPreferencesUtil().aiConsentGiven) {
             _showConsent();
           } else if (SharedPreferencesUtil().onboardingCompleted && !_rerunForTesting) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
             _enterSteps();
           }
@@ -144,18 +144,11 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     _onboardingAttempt = null;
   }
 
-  Future<void> _routeWithPermissionsCheck(BuildContext context) async {
+  /// A returning account (onboarding already done on the server) goes straight Home. Home asks for
+  /// notifications next to the first daily recap and for location at the first recording, instead
+  /// of a permissions screen before Omi has shown anything.
+  Future<void> _routeHome(BuildContext context) async {
     if (_entryPage != null) _stepTelemetry.exit();
-    if (!SharedPreferencesUtil().permissionsCompleted) {
-      final granted = await arePermissionsGranted();
-      if (!granted) {
-        if (context.mounted) {
-          routeToPage(context, const PermissionsInterstitialPage(), replace: true);
-        }
-        return;
-      }
-      SharedPreferencesUtil().permissionsCompleted = true;
-    }
     if (context.mounted) {
       routeToPage(context, const HomePageWrapper(), replace: true);
     }
@@ -173,9 +166,10 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       return false;
     }
     SharedPreferencesUtil().onboardingCompleted = true;
-    SharedPreferencesUtil().permissionsCompleted = true;
     SharedPreferencesUtil().remove('onboarding/resumeStep/${SharedPreferencesUtil().uid}');
     SignupOffers.clear(SharedPreferencesUtil().uid);
+    // Home offers connecting ChatGPT, Claude or an agent once the first day has some data in it.
+    ConnectAiPrompt.instance.armAfterOnboarding();
     if (_entryPage != null) _stepTelemetry.exit();
     _completeOnboardingTelemetry();
     PlatformManager.instance.analytics.onboardingCompleted();
@@ -314,7 +308,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           if (!SharedPreferencesUtil().aiConsentGiven) {
             _showConsent();
           } else if (SharedPreferencesUtil().onboardingCompleted) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
             _enterSteps();
           }
@@ -329,7 +323,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           // straight to home — their first-time onboarding ran in a previous
           // session and we don't want to re-run it.
           if (SharedPreferencesUtil().onboardingCompleted) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
             _enterSteps();
           }

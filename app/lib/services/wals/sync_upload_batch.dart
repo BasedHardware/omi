@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -248,6 +249,26 @@ const maxValidBatchesBeforeClockRecovery = 36;
 /// days ago stops deferring a backlog that is now alone.
 const drainRecordingShareWindowSeconds = 24 * 3600;
 
+/// An End-tagged upload can certify only a committed capture prefix. Leave incomplete
+/// prefixes to the existing bounded End wait and late-tail repair while uploading the audio normally.
+void clearEndTagForUncommittedPrefix(Wal closing, Iterable<Wal> indexed) {
+  final path = closing.filePath;
+  if (path == null || EndCheckpointUploads.endIdFor([path]) == null) return;
+  if (!hasCommittedEndPrefix(closing, indexed)) EndCheckpointUploads.forget(path);
+}
+
+bool hasCommittedEndPrefix(Wal closing, Iterable<Wal> indexed) {
+  final session = closing.recordingSessionId;
+  return session != null &&
+      !indexed.any((wal) =>
+          !identical(wal, closing) &&
+          wal.filePath != closing.filePath &&
+          wal.recordingSessionId == session &&
+          isMobileStandardBatchWal(wal) &&
+          wal.timerStart <= closing.timerStart &&
+          wal.status != WalStatus.synced);
+}
+
 /// Upload priority for a pending set: live capture first (newest first), then
 /// the historical backlog oldest first, then unknown/future clocks. Untrusted
 /// clocks remain eligible for recovery, without spending valid audio's turn or
@@ -273,6 +294,8 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
     });
   if (indexed.isEmpty) return const [];
   final ordered = [for (final entry in indexed) entry.$1];
+  bool isEndFile(Wal wal) => EndCheckpointUploads.endIdFor([wal.filePath ?? '']) != null;
+  if (isEndFile(ordered.first)) return [ordered.first];
   final conversationId = ordered.first.conversationId;
   final recordingSessionId = ordered.first.recordingSessionId;
   final locationKey = _walLocationBatchKey(ordered.first);
@@ -281,6 +304,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   final group = ordered
       .where(
         (wal) =>
+            !isEndFile(wal) &&
             wal.conversationId == conversationId &&
             wal.recordingSessionId == recordingSessionId &&
             (walClockPriorityOff ||

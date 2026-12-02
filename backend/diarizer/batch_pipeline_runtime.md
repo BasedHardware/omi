@@ -129,7 +129,10 @@ process, 16.5 GB device peak with three capped clients).
 Host memory scales with the count: the chart takes pod resources from
 `processResources.<count>` and refuses a count without an entry. Two processes
 double the one-process sizing (24Gi request / 26Gi limit, 6 / 8 CPU; the limit stays under node allocatable minus daemons) inside
-`g2-standard-8` allocatable; three do not fit that machine shape.
+`g2-standard-8` allocatable. Three processes share the same envelope and run as
+MPS clients with `worker.mpsClientMemoryLimit` (for example `7G`): on the dev
+L4 they peaked at 24.0 GiB host on units up to 3600 s, including the bench's
+in-memory corpus copies, and 16.5 GB device with the cap (SCA-5987).
 
 ## Encrypted staging and results
 
