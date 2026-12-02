@@ -11,7 +11,6 @@ from config.llm_spend import (
 )
 from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
-
 from database import conversations_v3_processing as writers
 
 from database import conversations_v3_backfill_runs as backfill_runs
@@ -76,7 +75,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import handoff, pass_budget, triggers
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, triggers
 from utils.conversations.v3 import live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.llm import margin_attribution
@@ -794,18 +793,7 @@ async def _after_projection(
             # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
             # wake's own name, retried while the builder is busy.
             unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
-    for row in rows:
-        prior = existing.get(row['id']) or {}
-        if (
-            not row.get('home_hidden')
-            and row.get('home_hidden_reason') == 'wearer_recognition_uncertain'
-            and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
-        ):
-            metrics.safe_metric(lambda: metrics.UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
-            metrics.safe_metric(
-                lambda: metrics.VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds()))
-            )
+    metrics.observe_projection_rows(rows, existing, now)
     if not derive and not on_open and live_title_enabled():
         for row in rows:
             if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
@@ -1343,6 +1331,7 @@ async def reconcile(
     background=False,
     report=None,
     lane=handoff.BACKGROUND,
+    finish_landed_at: datetime | None = None,
     _pass=0,
     _seed_ceiling=None,
     _sibling_reads=None,
@@ -1424,6 +1413,7 @@ async def reconcile(
     unlocked_page = None
     unlocked_wake = None
     try:
+        finish_landing.observe_builder_run(finish_landed_at)
         # The reliability experiments below are read on this event loop, which answers from what was last
         # learned for the account. Learn it on a worker thread first, so a pass never misses a switch.
         await reliability_experiments.warm(uid)
@@ -1522,6 +1512,17 @@ async def reconcile(
                 continuity=continuity,
                 settle_older=not (derive or on_open) and settle_older_enabled(uid),
             )
+        if not (derive or on_open):
+            held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
+            if held:
+                await run_blocking(
+                    db_executor,
+                    finish_landing.arm,
+                    uid,
+                    held['id'],
+                    held[outline.HOLD_UNTIL],
+                    held[outline.HELD_TRANSCRIPTS],
+                )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
             raise Conflict('rederive_live_open')
@@ -1689,6 +1690,10 @@ async def reconcile(
                 # again. If this cleanup fails too, the partition stays unfinished until resume or undo.
                 await run_blocking(db_executor, rederive_store.drop_unwritten_priors, uid, run_id, priors)
             raise
+        if not derive and continuity:
+            applied_cuts = [group['applied_manual_cut'] for group in groups if 'applied_manual_cut' in group]
+            if applied_cuts:
+                await run_blocking(db_executor, finish_landing.observe_release, uid, applied_cuts, recordings, now)
         if not derive and not on_open:
             # Experiment fast_end_feedback: a client waiting on an ended conversation is woken as soon as
             # it is committed with its outline, before its summary starts. Off, nothing is published.
