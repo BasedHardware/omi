@@ -3510,6 +3510,13 @@ FIELD_SITES = {
             ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
         ),
         ('complete_orphan_batch_capture', 'status', "'completed'", ('status',)),
+        # The authenticated Go status overlays the Python response in memory.
+        (
+            'get_finalization_status',
+            'status',
+            "projection['status']",
+            ('attempt_count', 'status', 'terminal_outcome'),
+        ),
         (
             'get_finalization_status',
             'status',
