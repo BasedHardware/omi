@@ -29,7 +29,7 @@ from utils.batch_pipeline import admission
 from utils.batch_pipeline import allowance_legacy_release as release
 from utils.batch_pipeline.allowance_legacy_release import Releaser
 from utils.batch_pipeline.contracts import ProjectionBinding
-from utils.batch_pipeline.scheduler import Scheduler, owner_key
+from utils.batch_pipeline.scheduler import Priority, Scheduler, owner_key
 from utils.observability.stt_cap_dispatch import DispatchPath
 
 UTC = timezone.utc
@@ -344,9 +344,9 @@ def held_rows(store, key, after, limit):
     return [(segment, [capture, segment], dict(store.rows['jobs', segment])) for capture, segment in found[:limit]]
 
 
-def parked(store, queue, *segments, owner='owner', enqueued_at=NOV_ENQUEUE):
+def parked(store, queue, *segments, owner='owner', enqueued_at=NOV_ENQUEUE, priority=Priority.DEEP):
     for capture, segment in enumerate(segments, start=1):
-        queue.enqueue(item(segment, owner=owner, capture=OCT_CAPTURE + capture), enqueued_at)
+        queue.enqueue(item(segment, owner=owner, capture=OCT_CAPTURE + capture, priority=priority), enqueued_at)
     for _ in segments:
         lease = queue.pull(enqueued_at + 1)[0]
         assert queue.defer(lease.item.segment_id, lease.token, enqueued_at + 2, held_reason='allowance_exhausted')
@@ -379,6 +379,34 @@ def test_release_returns_legacy_rows_and_leaves_this_month_refusals(world):
     assert store.rows[OWNERS, key]['held_count'] == held - 2
     # Released rows rejoin the owner's FIFO for the normal admission decision.
     assert {lease.item.segment_id for lease in queue.pull(DEC_NOW, 5)} == {'nov-1', 'nov-2'}
+
+
+@pytest.mark.parametrize(
+    'enqueued_at,switch,priority',
+    [
+        (NOV_ENQUEUE, None, Priority.DEEP),  # legacy stock rejoins below new work
+        (DEC_ENQUEUE, None, Priority.FRESH),  # a December refusal keeps its class
+        (NOV_ENQUEUE, 'off', Priority.FRESH),  # switch off: today's release
+    ],
+)
+def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueued_at, switch, priority):
+    """Panel F3: a released pre-rollover row never outranks incident-window or new work."""
+    store, queue = world
+    parked(store, queue, 'fresh-1', enqueued_at=enqueued_at, priority=Priority.FRESH)
+    if switch:
+        monkeypatch.setenv(SWITCH, switch)
+    key = owner_key('owner')
+    assert store.run(lambda tx: release.release_in_transaction(tx, 'fresh-1', key, DEC_NOW, enqueued_before=DEC_NOW))
+    job = store.rows['jobs', 'fresh-1']
+    assert job['state'] == 'ready' and job['priority'] == priority
+    # The row's admitted identity is kept; only its service class drops.
+    assert job.get('admitted_priority', job['priority']) == Priority.FRESH
+    heads = {
+        int(level): (store.rows.get(('queues', f'{int(level)}_{key}')) or {}).get('head', '') for level in Priority
+    }
+    assert heads == {int(level): 'fresh-1' if level == priority else '' for level in Priority}
+    [lease] = queue.pull(DEC_NOW, 5)
+    assert lease.item.segment_id == 'fresh-1'
 
 
 def test_release_dry_run_counts_and_writes_nothing(world):
