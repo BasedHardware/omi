@@ -1195,6 +1195,17 @@ overlay:
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
           BATCH_VENDOR_OVERFLOW_PRIORITIES: {value: 'fresh,recent', category: config}
+          # Vendor overflow, step 1 (2026-12-01). A stamped unit moves to a vendor after 10 min of GPU wait
+          # (default 20), and the vendors' fleet-wide in-flight slots rise from the code defaults 16/6 to 64
+          # Modulate and 20 Soniox: the slots sat at their limit for 30 h while ~1.5M ready units waited for
+          # the GPU. Admission here stamps each unit's overflow due time from the enter seconds. The same
+          # seconds are the backlog age at which this service's FRESH-lane upload gate (the priorities line
+          # above) and the legacy capacity fallback read a class saturated; they stop below half. Slots bind
+          # where vendor calls run (backend-integration); here the JSON keeps the health gauges on one limit.
+          # Pinned by tests/unit/test_batch_vendor_route_table_prod.py. Rollback: remove both lines on the
+          # three services (1200 s, 16/6). Kill switch: BATCH_VENDOR_OVERFLOW_ENABLED=false.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -1678,6 +1689,10 @@ overlay:
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
+          # Vendor overflow, step 1 (2026-12-01; see backend-sync). Admission here stamps each unit's overflow
+          # due time from the enter seconds; the JSON keeps the health gauges on the serving slot limit.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted batch units park 2 h between admission re-checks instead of 30 min
           # (David 065da8, 2026-11-04; interim pending the upgrade-latency ruling). Authorize-compute
           # reads it per decision. Kill switch: '60' restores the short cycle; removing the line
@@ -2121,6 +2136,10 @@ overlay:
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
+          # Vendor overflow, step 1 (2026-12-01; see backend-sync). The overflow pump and every vendor call run
+          # here: the pump moves units past the enter seconds, and these are the slot limits that bind.
+          BATCH_VENDOR_OVERFLOW_ENTER_SECONDS: {value: '600', category: config}
+          BATCH_VENDOR_HEALTH_THRESHOLDS: {value: '{"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}', category: config}
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;

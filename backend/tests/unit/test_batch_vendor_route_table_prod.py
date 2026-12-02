@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from config import batch_pipeline_vendor_health as health_config
+from config import batch_pipeline_vendor_overflow as overflow_config
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
 from utils.batch_pipeline.provider_stt_admission import resolve_route
@@ -23,6 +25,11 @@ BACKEND = Path(__file__).resolve().parents[2]
 TABLE_PATH = BACKEND / 'deploy' / 'batch-pipeline' / 'vendor_route_table.prod.json'
 OVERLAY_PATH = BACKEND / 'deploy' / 'runtime_env' / 'prod.overlay.yaml'
 SYNC_SERVICES = ('backend-sync', 'backend-sync-backfill', 'backend-integration')
+MANIFEST_PATH = BACKEND / 'deploy' / 'runtime_env.yaml'
+OVERFLOW_SETTINGS = ('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', 'BATCH_VENDOR_HEALTH_THRESHOLDS')
+# Concurrent requests each vendor allows our account (their consoles, read 2026-12-01): Modulate's batch
+# model 500, Soniox 50 transcriptions. A slot bound at or above these is refused by the vendor, not by us.
+VENDOR_CONCURRENCY_CAPS = {'modulate': 500, 'soniox': 50}
 SUPPORTED = 'en'  # deployed Parakeet serves it, and it is the one overflow language
 OTHER_SUPPORTED = 'de'  # Parakeet serves it; English-only overflow keeps it on GPU
 UNSUPPORTED = 'ja'  # deployed Parakeet cannot; Modulate can
@@ -178,3 +185,55 @@ def test_the_runtime_overlay_serves_this_file_on_every_sync_service(service):
     env = overlay['overlay']['cloud_run']['services'][service]['env']
     served = json.loads(env['BATCH_VENDOR_ROUTE_TABLE']['value'])
     assert served == json.loads(TABLE_PATH.read_text())
+
+
+# --- overflow wait and vendor slots served in production (2026-12-01) -------------------------------
+
+
+def _overlay_env(service):
+    return yaml.safe_load(OVERLAY_PATH.read_text())['overlay']['cloud_run']['services'][service]['env']
+
+
+@pytest.mark.parametrize('service', SYNC_SERVICES)
+def test_the_overlay_serves_a_ten_minute_wait_the_reader_accepts(service, monkeypatch):
+    # The reader keeps its 1200 s default for anything malformed or outside 60..21600, so pin the value
+    # through the reader: admission stamps the due time with it and the pump moves by it.
+    value = _overlay_env(service)['BATCH_VENDOR_OVERFLOW_ENTER_SECONDS']['value']
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', value)
+    assert overflow_config.thresholds() == (600.0, 300.0)
+    assert overflow_config.SECONDS_MIN <= float(value) <= overflow_config.SECONDS_MAX
+
+
+@pytest.mark.parametrize('service', SYNC_SERVICES)
+def test_the_overlay_slot_bounds_parse_and_stay_below_the_vendor_caps(service):
+    value = _overlay_env(service)['BATCH_VENDOR_HEALTH_THRESHOLDS']['value']
+    settings = health_config.parse_settings(json.loads(value))  # raises ThresholdsInvalid when unusable
+    # The serving ladder returns the same settings; a fresh ladder, so no other test sees this text.
+    assert health_config._Ladder().resolve(value) == settings
+    limits = {v: health_config.in_flight_limit(v, settings.for_vendor(v)) for v in VENDOR_CONCURRENCY_CAPS}
+    assert limits == {'modulate': 64, 'soniox': 20}
+    for vendor, cap in VENDOR_CONCURRENCY_CAPS.items():
+        assert health_config.DEFAULT_MAX_IN_FLIGHT[vendor] <= limits[vendor] <= cap // 2, vendor
+    # Slots only: every breaker threshold stays at its default and no runway balance is entered.
+    assert settings.default == health_config.Thresholds() and not settings.runway
+    for vendor in VENDOR_CONCURRENCY_CAPS:
+        assert json.loads(value)['vendors'][vendor] == {'max_in_flight': limits[vendor]}
+
+
+def test_every_reader_serves_the_same_overflow_values_and_no_other_service_carries_them():
+    # Admission (backend-sync, backend-sync-backfill) stamps the due time; the pump and the vendor
+    # calls run on backend-integration; backend-projection-pump inherits integration's env. A split
+    # would stamp with one wait and move with another, or show two slot limits on one gauge.
+    envs = [_overlay_env(service) for service in SYNC_SERVICES]
+    for name in OVERFLOW_SETTINGS:
+        assert len({json.dumps(env[name], sort_keys=True) for env in envs}) == 1, name
+        assert envs[0][name]['category'] == 'config'
+    prod = yaml.safe_load(MANIFEST_PATH.read_text())['environments']['prod']
+    carriers = {
+        f'{platform}/{service}'
+        for platform in ('cloud_run', 'gke')
+        for group in ('services', 'jobs')
+        for service, spec in ((prod[platform].get(group) or {}) if platform == 'cloud_run' else prod[platform]).items()
+        if isinstance(spec, dict) and set(OVERFLOW_SETTINGS) & set(spec.get('env') or {})
+    }
+    assert carriers == {f'cloud_run/{service}' for service in (*SYNC_SERVICES, 'backend-projection-pump')}

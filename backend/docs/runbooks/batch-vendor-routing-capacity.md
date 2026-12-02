@@ -329,11 +329,30 @@ vendor, oldest first, whatever its priority, but only into a free vendor
 in-flight slot. The GPU keeps serving in priority order; the vendors take
 whatever has waited longest. A unit that does not fit stays in the GPU ring
 and waits for the GPU or the next free slot; it is never held or failed for
-lack of a slot. This replaced admission-time overflow
-(`BATCH_VENDOR_OVERFLOW_PRIORITIES`, retired), which started the newest
-units of saturated priorities on a vendor with no bound on volume and tripped
-the 2026-11-30 ramp (Modulate slowed under about 4x our usual concurrency,
-then Soniox answered 429s).
+lack of a slot. This replaced admission-time overflow, which started the
+newest units of saturated priorities on a vendor with no bound on volume and
+tripped the 2026-11-30 ramp (Modulate slowed under about 4x our usual
+concurrency, then Soniox answered 429s).
+
+**Production values (target until applied; 2026-12-01).** The prod overlay
+sets `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS=600` and
+`BATCH_VENDOR_HEALTH_THRESHOLDS={"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}`
+on backend-sync, backend-sync-backfill and backend-integration
+(backend-projection-pump inherits). Until that train serves, production runs
+the code defaults: 1200 s, 16 Modulate and 6 Soniox slots. Why, limits and
+rollback:
+[change note](../listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
+Before the train: check Modulate's prepaid balance and auto top-up (credits
+ran out on 1 Dec, about 15:00 to 17:10 UTC).
+
+**Upload gate on backend-sync (SCA-5315, restored 2026-11-30).** A FRESH-lane
+upload admitted on backend-sync is not stamped. Instead, while its priority
+class reads saturated (the sampler below; priorities from
+`BATCH_VENDOR_OVERFLOW_PRIORITIES`, `fresh,recent` on backend-sync), a new
+English unit starts on a vendor at admission and waits in `provider_pending`
+for a slot. Every other admission (the backfill lane, backend-sync-backfill)
+is stamped for the pump. The gate reads the same enter seconds: at 600 a class
+reads saturated from a 10-minute backlog and stops below 5 minutes.
 
 - **Who may move.** Admission stamps `overflow_language` on a unit it starts
   on GPU by row order or price inside the vendor-routing cohort, with legacy
@@ -359,7 +378,10 @@ then Soniox answered 429s).
   for all vendor traffic (overflow and unsupported languages) and gives it
   back at settle, hold or terminal. Defaults: Modulate 16, Soniox 6 (11-30
   measurement: Modulate's breaker opened near 35-45 in flight, Soniox 429s
-  near 7). Tune per vendor with `max_in_flight` in
+  near 7). Production target: 64 and 20 (2026-12-01: the slots sat at their
+  limit for 30 hours at about 4.4 calls a minute per slot; the vendors'
+  own limits are 500 concurrent requests on Modulate and 50 concurrent
+  transcriptions on Soniox). Tune per vendor with `max_in_flight` in
   `BATCH_VENDOR_HEALTH_THRESHOLDS`. Without shared state a slot fails closed
   (the unit waits), as the caps do. Gauges `omi_batch_pipeline_vendor_in_flight`
   and `_in_flight_limit`; counters
@@ -371,8 +393,8 @@ then Soniox answered 429s).
   vendor.
 
 **Legacy capacity fallback** (owners whose legacy sync is still `on`; lead
-ruling ec4a93) keeps its own FRESH saturation sampler
-(`utils/batch_pipeline/gpu_overflow.py`): while the oldest admissible FRESH unit
+ruling ec4a93) reads the FRESH saturation sampler
+(`utils/batch_pipeline/gpu_overflow.py`, shared with the upload gate above): while the oldest admissible FRESH unit
 is at least `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` old with at least
 `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting (it stops below half of
 each), a new fresh upload stays on legacy sync, through the same intake exit
@@ -409,6 +431,12 @@ one oldest-first rule).
   `price_usd_per_audio_hour` 0.06 (list) makes $ table-driven.
 - Alert: overflow spend above $50/day (David 49b7e4 episode bound) pages. The
   kill is manual: cohort percent 0 or `BATCH_VENDOR_OVERFLOW_ENABLED=false`.
+  It is `omi-batch-vendor-overflow-spend` in
+  `backend/charts/monitoring/alerts/backend-sync.json`: Modulate audio billed
+  to units that chose a vendor over a capable GPU, over 24 hours, at $0.06 an
+  audio-hour, so it fires above 833 audio-hours. With 64 Modulate slots full
+  (about 285 calls a minute) that is any day whose mean unit is longer than
+  7.3 s. Soniox overflow is not in this alert.
 - `gpu_floor_percent` 0. Overflow throughput is capped by the vendors' in-flight slots.
 - Triggers (defaults): saturated when the oldest admissible fresh unit is
   `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (1200 s) old with at least
