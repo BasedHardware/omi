@@ -179,8 +179,11 @@ void main() {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
       await SharedPreferencesUtil.init();
-      await PhoneFirst.setCapable(true);
+      PhoneFirst.debugReset();
+      PhoneFirst.update(active: true, capable: true);
     });
+
+    tearDown(PhoneFirst.debugReset);
 
     test('only a free plan with exactly 0 seconds left is known to be out', () {
       expect(freeOutOfCloudMinutes(subscription(remaining: 0)), isTrue);
@@ -188,6 +191,66 @@ void main() {
       expect(freeOutOfCloudMinutes(subscription(remaining: null)), isFalse);
       expect(freeOutOfCloudMinutes(subscription(remaining: 0, plan: PlanType.plus)), isFalse);
       expect(freeOutOfCloudMinutes(subscription(remaining: 0, plan: PlanType.unknown('enterprise_x'))), isFalse);
+    });
+
+    test('0 seconds for another reason (a dependency failed) is not out of minutes', () {
+      UserSubscriptionResponse zeroFor(String reason) => UserSubscriptionResponse(
+            subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+            transcriptionSecondsUsed: 0,
+            transcriptionSecondsLimit: 18000,
+            wordsTranscribedUsed: 0,
+            wordsTranscribedLimit: 0,
+            insightsGainedUsed: 0,
+            insightsGainedLimit: 0,
+            transcriptionAllowance: TranscriptionAllowanceSnapshot(
+                mode: TranscriptionAllowanceSnapshot.modeOnDevice, reason: reason, remainingSeconds: 0),
+          );
+      expect(freeOutOfCloudMinutes(zeroFor('plan_allowance_exhausted')), isTrue);
+      expect(freeOutOfCloudMinutes(zeroFor('allowance_unavailable')), isFalse);
+      expect(freeOutOfCloudMinutes(zeroFor('usage_invalid')), isFalse);
+    });
+
+    test('an allowance_unavailable read with 0 seconds does not skip uploads', () async {
+      final usage = UsageProvider(
+          subscriptionRequest: () async => UserSubscriptionResponse(
+                subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+                transcriptionSecondsUsed: 0,
+                transcriptionSecondsLimit: 18000,
+                wordsTranscribedUsed: 0,
+                wordsTranscribedLimit: 0,
+                insightsGainedUsed: 0,
+                insightsGainedLimit: 0,
+                transcriptionAllowance: const TranscriptionAllowanceSnapshot(
+                    mode: TranscriptionAllowanceSnapshot.modeOnDevice,
+                    reason: 'allowance_unavailable',
+                    remainingSeconds: 0),
+              ),
+          now: () => now);
+      addTearDown(usage.dispose);
+      await usage.fetchSubscription();
+      await Future<void>.delayed(Duration.zero);
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+    });
+
+    test('a read that went before phone-first was evaluated is read again once it is on', () async {
+      PhoneFirst.debugReset();
+      var reads = 0;
+      final usage = UsageProvider(
+          subscriptionRequest: () async {
+            reads++;
+            return subscription();
+          },
+          now: () => now);
+      addTearDown(usage.dispose);
+      await usage.fetchSubscription();
+      expect(reads, 1);
+      await usage.refreshIfCloudHeldMissed();
+      expect(reads, 1, reason: 'still not evaluated: the header would not go either');
+      PhoneFirst.update(active: true, capable: false);
+      await usage.refreshIfCloudHeldMissed();
+      expect(reads, 2);
+      await usage.refreshIfCloudHeldMissed();
+      expect(reads, 2, reason: 'the last read already asked for cloud_held_audio');
     });
 
     test('a subscription read records it, and a later read with minutes clears it', () async {
@@ -212,7 +275,7 @@ void main() {
       await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: DateTime.utc(2026, 11, 30, 23, 55));
       expect(PhoneFirst.knownOutOfMinutes(DateTime.utc(2026, 12, 1, 0, 1)), isFalse);
       await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
-      await PhoneFirst.setCapable(false);
+      PhoneFirst.update(active: true, capable: false);
       expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
     });
   });

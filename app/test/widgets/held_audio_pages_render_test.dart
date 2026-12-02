@@ -377,6 +377,8 @@ void main() {
                 'or upgrade.'),
             findsOneWidget);
         expect(find.text('Process Now'), findsOneWidget);
+        // The body offers "…or upgrade", so the free plan gets the button.
+        expect(find.text('Upgrade'), findsOneWidget);
         await _shot(tester, 'conversation-detail-process-now', dark);
       });
     });
@@ -438,4 +440,47 @@ void main() {
       });
     });
   }
+
+  group('On the Way: held audio with nothing else on its way', () {
+    Future<void> pumpOnTheWay(WidgetTester tester, {required List<Wal> wals, CloudHeldAudio? held}) async {
+      final usage = _usage(_subscription(remaining: 0, held: held));
+      addTearDown(usage.dispose);
+      final controller = _controller();
+      addTearDown(controller.dispose);
+      final original = OnDeviceTranscriptionController.instance;
+      OnDeviceTranscriptionController.instance = controller;
+      addTearDown(() => OnDeviceTranscriptionController.instance = original);
+      await _pumpPage(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), dark: false, providers: [
+        ChangeNotifierProvider<UsageProvider>.value(value: usage),
+        ChangeNotifierProvider<SyncProvider>.value(value: _FakeSync(wals)),
+        ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),
+      ]);
+    }
+
+    testWidgets('only a recording kept on the phone: its card shows, not All synced', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await pumpOnTheWay(tester, wals: [_kept(DateTime.utc(2026, 12, 2, 7, 40), 50 * 60)]);
+        expect(find.text('50m on your phone'), findsOneWidget);
+        expect(find.text('Process on Phone Now'), findsOneWidget);
+        expect(find.text('All recordings are synced'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('only audio held in the cloud: its card shows, not All synced', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await pumpOnTheWay(tester, wals: const [], held: _held);
+        expect(find.text('3h 5m waiting'), findsOneWidget);
+        expect(find.text('All recordings are synced'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('no held audio and nothing pending: All synced', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await pumpOnTheWay(tester, wals: const []);
+        expect(find.text('All recordings are synced'), findsOneWidget);
+      });
+    });
+  });
 }

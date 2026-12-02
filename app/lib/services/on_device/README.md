@@ -6,7 +6,9 @@ Everything, including the enhanced iOS freemium provider, is behind the default-
 **Phone-first free tier (SCA-6157 C).** A free user's upload over this month's cloud minutes is
 answered `kept_on_device` when the app sent `X-Omi-Phone-First: 1`. The app sends it only while
 the runner is on (`mobile-on-device-runner-disabled` unset), `mobile-phone-first-disabled` is unset,
-and this phone can run an engine (`OnDeviceTranscriptionController.phoneFirstCapable`). Kept WALs
+and this phone can run an engine (`OnDeviceTranscriptionController.phoneFirstCapable`), as evaluated
+in this process: until the controller has read both kill gates since launch, uploads and the
+subscription read go without the header and nothing is skipped (`PhoneFirst.update`). Kept WALs
 (`keptForAllowance`) run on this runner with no overflow opt-in and the same default schedule
 (while charging); a missing model starts its Wi-Fi-only setup. `mobile-on-device-overflow` is not
 read on this path and still holds the at-cap storefront. When a subscription read from the last

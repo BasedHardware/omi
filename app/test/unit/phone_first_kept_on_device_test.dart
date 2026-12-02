@@ -44,6 +44,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    PhoneFirst.debugReset();
     SyncRateLimiter.instance.clear();
     SyncJobPoller.instance.resetForTesting(clock: () => now);
     dir = await Directory.systemTemp.createTemp('phone_first_kept_');
@@ -57,6 +58,7 @@ void main() {
   tearDown(() async {
     SyncRateLimiter.instance.clear();
     SyncJobPoller.instance.resetForTesting();
+    PhoneFirst.debugReset();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
@@ -95,14 +97,26 @@ void main() {
       expect(PhoneFirst.isKeptOnDeviceBody('not json'), isFalse);
     });
 
-    test('the header is advertised only when the phone can honour the answer', () async {
+    test('the header is advertised only when the phone can honour the answer', () {
       expect(PhoneFirst.headers(), isEmpty);
-      await PhoneFirst.setCapable(true);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
+      PhoneFirst.update(active: true, capable: true);
       expect(PhoneFirst.headers(), {'X-Omi-Phone-First': '1'});
-      await PhoneFirst.setCapable(false);
+      expect(PhoneFirst.subscriptionHeaders(), {'X-Omi-Phone-First': '1'});
+      // A phone that cannot transcribe still reads cloud_held_audio (contract §3).
+      PhoneFirst.update(active: true, capable: false);
       expect(PhoneFirst.headers(), isEmpty);
-      // The subscription read always says this app reads cloud_held_audio (contract §3).
-      expect(PhoneFirst.subscriptionHeaders, {'X-Omi-Phone-First': '1'});
+      expect(PhoneFirst.subscriptionHeaders(), {'X-Omi-Phone-First': '1'});
+      // The kill drops both.
+      PhoneFirst.update(active: false, capable: true);
+      expect(PhoneFirst.headers(), isEmpty);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
+    });
+
+    test('a receipt wait may answer kept_on_device', () {
+      expect(_kept('j').isSettled, isTrue);
+      expect(SyncJobStatusResponse.fromJson({'job_id': 'j', 'status': 'completed'}).isSettled, isTrue);
+      expect(SyncJobStatusResponse.fromJson({'job_id': 'j', 'status': 'processing'}).isSettled, isFalse);
     });
 
     test('the kept flag survives the WAL index', () {
@@ -189,7 +203,7 @@ void main() {
 
     group('known out of minutes (David 2026-12-01)', () {
       Future<(LocalWalSyncImpl, Wal, List<int>)> drain({required bool outOfMinutes}) async {
-        await PhoneFirst.setCapable(true);
+        PhoneFirst.update(active: true, capable: true);
         await PhoneFirst.recordAllowance(freeOutOfMinutes: outOfMinutes, at: now);
         final uploads = <int>[];
         final gate = SyncUploadGate(

@@ -575,6 +575,10 @@ class GetAppsWidgets extends StatelessWidget {
               final started = heldFreeProcessingStarted(capturedAt, clock.now());
               final date = heldFreeDateLabel(OmiDateFormat.of(context).localeName, heldFreeProcessingDate(capturedAt));
               if (!started && usage != null && usage.hasAllowanceLeft) {
+                // The body offers "…or upgrade": a free plan that can see plans gets the button.
+                final plan = usage.subscription?.subscription.plan;
+                final canUpgrade = upgradeMinutes != null ||
+                    (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
                 return SliverToBoxAdapter(
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
@@ -582,8 +586,8 @@ class GetAppsWidgets extends StatelessWidget {
                     body: l.heldConversationBody(date),
                     actionLabel: l.processNow,
                     onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
-                    secondaryLabel: upgradeMinutes == null ? null : l.upgrade,
-                    onSecondary: upgradeMinutes == null ? null : upgrade,
+                    secondaryLabel: canUpgrade ? l.upgrade : null,
+                    onSecondary: canUpgrade ? upgrade : null,
                   ),
                 );
               }

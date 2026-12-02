@@ -800,6 +800,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       onDevice.ensureLoaded().then((_) {
         if (!mounted) return;
         updateEntitlement();
+        unawaited(usage.refreshIfCloudHeldMissed());
         // Phone-first: audio the server kept on this phone needs the runner even for readers who
         // never chose on-device transcription.
         if (!onDevice.isActive && !onDevice.phoneFirstActive) return;

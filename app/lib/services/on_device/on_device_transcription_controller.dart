@@ -78,7 +78,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   Future<void> _syncPhoneFirstCapability() async {
     if (!manageNativeCustody) return;
-    await PhoneFirst.setCapable(phoneFirstCapable);
+    PhoneFirst.update(active: phoneFirstActive, capable: phoneFirstCapable);
   }
 
   /// The runner is on and the held storefront flag is on too: the at-cap offer, the held-audio
@@ -170,7 +170,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     if (manageNativeCustody) {
       await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
       await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
-      await PhoneFirst.setCapable(false);
+      PhoneFirst.update(active: false, capable: false);
     }
   }
 
@@ -188,7 +188,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       if (manageNativeCustody) {
         await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
         await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
-        await PhoneFirst.setCapable(false);
+        PhoneFirst.update(active: false, capable: false);
       }
       return;
     }
@@ -207,6 +207,9 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     model.addListener(notifyListeners);
     model.addListener(_onModelChanged);
     await _syncNativeCustody();
+    // The kill gates are evaluated: the subscription read can ask for cloud_held_audio now; uploads
+    // carry the header once the model check below says this phone can run an engine.
+    await _syncPhoneFirstCapability();
     await model.refresh();
     await _syncPhoneFirstCapability();
     try {

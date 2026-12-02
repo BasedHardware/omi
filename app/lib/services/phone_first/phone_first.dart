@@ -1,7 +1,9 @@
-import 'package:omi/services/experiments/phone_first_gate.dart';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/phone_first_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 
 /// Phone-first free tier (SCA-6157 C, David 2026-12-01).
@@ -19,7 +21,6 @@ abstract final class PhoneFirst {
   static const header = 'X-Omi-Phone-First';
   static const keptStatus = 'kept_on_device';
   static const keptReasonCode = 'keep_on_device';
-  static const _capablePref = 'phoneFirstCapable';
 
   /// Whether a sync answer (upload or job status) tells the phone to keep the recording.
   static bool isKeptOnDevice({String? status, String? reasonCode}) =>
@@ -38,23 +39,32 @@ abstract final class PhoneFirst {
     }
   }
 
-  /// Last capability the on-device controller computed, persisted so an upload that starts before
-  /// the controller loads still carries the right header.
-  static bool get capable {
-    try {
-      return SharedPreferencesUtil().getBool(_capablePref);
-    } catch (_) {
-      return false;
-    }
+  static bool _evaluated = false;
+  static bool _active = false;
+  static bool _capable = false;
+
+  /// Phone-first is on in this process: the on-device controller evaluated the runner and
+  /// `mobile-phone-first-disabled` kill gates since launch, and neither is killed. False until then,
+  /// so a kill flipped while the app was closed takes effect before the first request.
+  static bool get active => _evaluated && _active;
+
+  /// [active], and this phone can run a speech engine, so it can honour `kept_on_device`. Kept in
+  /// memory only: an upload that starts before the controller has evaluated the gates in this process
+  /// goes without the header, and the server parks it in the cloud as before.
+  static bool get capable => _evaluated && _capable;
+
+  /// Called by the on-device controller after it evaluated the gates (and on every change).
+  static void update({required bool active, required bool capable}) {
+    _evaluated = true;
+    _active = active;
+    _capable = active && capable;
   }
 
-  static Future<void> setCapable(bool value) async {
-    if (capable == value) return;
-    try {
-      await SharedPreferencesUtil().saveBool(_capablePref, value);
-    } catch (_) {
-      // The header falls back to absent (server parks as today).
-    }
+  @visibleForTesting
+  static void debugReset() {
+    _evaluated = false;
+    _active = false;
+    _capable = false;
   }
 
   static const _outOfMinutesAtPref = 'phoneFirstFreeOutOfMinutesAtMs';
@@ -94,9 +104,9 @@ abstract final class PhoneFirst {
   /// Headers for sync uploads: only a phone that can transcribe kept audio asks for it.
   static Map<String, String> headers() => capable ? const {header: '1'} : const {};
 
-  /// Headers for the subscription read. There the header only says "this app reads
-  /// `cloud_held_audio`" (contract §3), which every build with this code does, capable or not.
-  static const subscriptionHeaders = {header: '1'};
+  /// Headers for the subscription read, where the header asks for `cloud_held_audio` (contract §3).
+  /// Sent while phone-first is [active] in this process, capable or not, so the kill drops it too.
+  static Map<String, String> subscriptionHeaders() => active ? const {header: '1'} : const {};
 }
 
 /// A recording the server kept on this phone that still waits for on-device transcription.

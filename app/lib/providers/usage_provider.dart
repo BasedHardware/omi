@@ -31,13 +31,19 @@ typedef ProcessingBacklogRequest = Future<ProcessingBacklog?> Function({required
 typedef CloudHeldProcessRequest = Future<CloudHeldProcessOutcome> Function(
     {required String idempotencyKey, String? conversationId});
 
+/// The allowance reason for a plan that used this month's cloud seconds (backend `subscription.py`).
+const planAllowanceExhaustedReason = 'plan_allowance_exhausted';
+
 /// Phone-first (SCA-6157 C): a free plan whose allowance snapshot says exactly 0 cloud seconds
-/// remain. Unknown (an unknown plan, no snapshot, null remaining) is not "out": the upload goes and
-/// the server decides (it keeps on device only for its `free` entitlement class).
+/// remain because the month's minutes are used up. Unknown (an unknown plan, no snapshot, null
+/// remaining) is not "out", and neither is 0 for another reason (`allowance_unavailable` or
+/// `usage_invalid` when a dependency failed): the upload goes and the server decides (it keeps on
+/// device only for its `free` entitlement class).
 bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
   final plan = subscription.subscription.plan;
   if (plan.isUnknown || plan.isPaid) return false;
-  return subscription.transcriptionAllowance?.remainingSeconds == 0;
+  final allowance = subscription.transcriptionAllowance;
+  return allowance != null && allowance.remainingSeconds == 0 && allowance.reason == planAllowanceExhaustedReason;
 }
 
 /// What Restore Purchases found: a paid plan, the free plan, or no answer.
@@ -670,6 +676,7 @@ class UsageProvider with ChangeNotifier {
 
     final generation = _sessionGeneration;
     final backlogGeneration = _backlogMutationGeneration;
+    final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
     _subscriptionReadFailed = false;
     _error = null;
@@ -684,6 +691,7 @@ class UsageProvider with ChangeNotifier {
         return;
       }
       _subscription = subscription;
+      _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
       unawaited(PhoneFirst.recordAllowance(freeOutOfMinutes: freeOutOfCloudMinutes(subscription), at: _now()));
@@ -721,6 +729,16 @@ class UsageProvider with ChangeNotifier {
     final canUseManaged = _isPaidPlan && (allowance == null || allowance.isManaged);
     if (!canUseManaged || prefs.paywallOnDeviceSttConfigId.isEmpty) return;
     if (await PhoneTranscriptionChoice.release(prefs)) _onPhoneChoiceChanged?.call();
+  }
+
+  bool _lastReadAskedCloudHeld = false;
+
+  /// Phone-first turned on in this process after the last subscription read went without
+  /// [PhoneFirst.header] (the launch read usually starts before the on-device controller has
+  /// evaluated its gates): read once more so `cloud_held_audio` shows.
+  Future<void> refreshIfCloudHeldMissed() async {
+    if (_subscription == null || _lastReadAskedCloudHeld || !PhoneFirst.active) return;
+    await fetchSubscription(fresh: true);
   }
 
   /// Alias for fetchSubscription - refreshes subscription data from backend

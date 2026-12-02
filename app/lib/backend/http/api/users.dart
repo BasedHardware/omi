@@ -696,7 +696,7 @@ Future<bool> setTranscriptionPreferences({bool? singleLanguageMode, List<String>
 Future<UserSubscriptionResponse?> getUserSubscription() async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/me/subscription',
-    headers: PhoneFirst.subscriptionHeaders,
+    headers: PhoneFirst.subscriptionHeaders(),
     method: 'GET',
     body: '',
   );

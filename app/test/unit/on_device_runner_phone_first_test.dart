@@ -49,6 +49,7 @@ void main() {
   tearDown(() async {
     OnDeviceRunnerGate.debugReset();
     PhoneFirstGate.debugReset();
+    PhoneFirst.debugReset();
     AnalyticsManager.resetForTesting();
     await directory.delete(recursive: true);
   });
@@ -171,13 +172,40 @@ void main() {
       expect(controller.phoneFirstActive, isTrue);
       expect(controller.phoneFirstCapable, isFalse);
       expect(PhoneFirst.headers(), isEmpty);
+      // It still reads its held cloud audio.
+      expect(PhoneFirst.subscriptionHeaders(), {'X-Omi-Phone-First': '1'});
       controller.dispose();
+    });
+
+    test('a kill set while the app was closed holds before the gates are read in this process', () async {
+      // The last process left phone-first on and a fresh out-of-minutes read behind.
+      final now = DateTime.now().toUtc();
+      await SharedPreferencesUtil().saveBool('phoneFirstCapable', true);
+      await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+      PhoneFirst.debugReset();
+      // Before the controller has read the gates: no header anywhere, and uploads are not skipped.
+      expect(PhoneFirst.headers(), isEmpty);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+
+      final killed = await loaded(phoneFirst: false);
+      expect(PhoneFirst.headers(), isEmpty);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
+      expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+      killed.dispose();
+
+      PhoneFirst.debugReset();
+      final on = await loaded(phoneFirst: true);
+      expect(PhoneFirst.headers(), {'X-Omi-Phone-First': '1'});
+      expect(PhoneFirst.knownOutOfMinutes(now), isTrue);
+      on.dispose();
     });
 
     test('the kill switch stops the header; a runner kill stops it too', () async {
       final killed = await loaded(phoneFirst: false);
       expect(killed.phoneFirstActive, isFalse);
       expect(PhoneFirst.headers(), isEmpty);
+      expect(PhoneFirst.subscriptionHeaders(), isEmpty);
       expect(SharedPreferencesUtil().getBool('onDeviceOverflowConfigured'), isFalse);
       killed.dispose();
 

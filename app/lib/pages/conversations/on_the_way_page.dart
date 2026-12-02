@@ -19,6 +19,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -100,9 +101,12 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final refusals = p.refusalSummary;
         final pipeline = p.pipelineStatus(online: online, nowSeconds: nowSeconds);
         final cloudHeldDescribed = context.select<UsageProvider?, bool>((u) => u?.cloudHeldAudio != null);
+        // Held audio is not pending work (a kept recording waits for the phone, cloud-held audio may
+        // have no recording here), but its cards must show even when nothing else is on its way.
+        final heldAudio = cloudHeldDescribed || phoneKeptSeconds(p.allWals) > 0;
 
         final Widget body;
-        if (work.isEmpty && !quiet && stalled.isEmpty) {
+        if (work.isEmpty && !quiet && stalled.isEmpty && !heldAudio) {
           body = OmiEmptyState(icon: Icons.check_circle_outline, title: l.allRecordingsSynced);
         } else {
           final dates = dateFormat(context, widget.clock);
@@ -330,7 +334,10 @@ class _PendingWork {
                     DateTime.fromMillisecondsSinceEpoch(block.representative.timerStart * 1000, isUtc: true)),
                 step: 2,
                 allowanceHeldUntil: heldUntil)
-            : _PendingItem.block(block, label: l.syncDetailsTranscribing, step: 2);
+            : _PendingItem.block(block,
+                // A hold that has ended is processing (contract §5), not yet transcribing.
+                label: heldUntil > 0 ? l.cloudHeldAudioProcessing : l.syncDetailsTranscribing,
+                step: 2);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
         // Backup copies of a conversation the server already has are not on their way to anything
         // (ruling David 2026-11-29): only the Offline Sync inventory lists them. They still upload.
