@@ -75,6 +75,7 @@ GPU_AGED_RELEASE_BUDGET_WINDOW_SECONDS = (
     GPU_AGED_RELEASE_INTERVAL_SECONDS * GPU_AGED_RELEASES_PER_PROJECTION_WATERMARK_MAX
 )
 GPU_AGED_RELEASE_SWITCH = 'BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED'
+QUEUED_GPU_FRESH_BYPASS_SWITCH = 'BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED'
 _WAIT_BUCKETS = (60, 120, 300, 600, 1800)
 # Unready states that may still produce a result within the head wait however old the row is:
 # a unit in a vendor call, and a privacy fence that an account action can lift at any moment.
@@ -189,6 +190,16 @@ def _vendor_may_arrive(job: dict, state: str, now: float, wait: float) -> bool:
 
 def _number(value) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _queued_gpu_head(job: dict, now: float) -> bool:
+    available = job.get('available_at')
+    return (
+        job.get('state') == 'ready'
+        and (job.get('stt_route') or {}).get('stt_route') in (None, 'parakeet')
+        and _number(available)
+        and available <= now
+    )
 
 
 def _gone(job: dict, now: float, wait: float) -> str | None:
@@ -653,6 +664,7 @@ class OrderedMerge:
             skip_wait: bool = False,
             allow_aged_gpu: bool = False,
             skip_gone: dict | None = None,
+            require_queued_gpu_head: bool = False,
         ):
             blocked.clear()  # Firestore may retry this callback.
             backlog.clear()
@@ -670,7 +682,9 @@ class OrderedMerge:
             # Terminal quarantine atomically removes merge_pending; it never
             # enters this success log or the projection predecessor chain.
             candidate = tx.first_pending(key)
-            if candidate and candidate.get('shadow'):
+            if not candidate or candidate.get('shadow'):
+                return None
+            if require_queued_gpu_head and not _queued_gpu_head(candidate, now):
                 return None
             if candidate and candidate['state'] == 'retry':
                 stale[candidate['segment_id']] = candidate
@@ -808,6 +822,7 @@ class OrderedMerge:
                         head_state=candidate['state'],
                         catch_up=_catch_up(candidate),
                         starved=_starved(candidate, now),
+                        queued_gpu=_queued_gpu_head(candidate, now),
                         gone=_gone(candidate, now, wait) if wait > 0 else None,
                     )
                     return None
@@ -1272,18 +1287,26 @@ class OrderedMerge:
             if held and not held.get('backlog'):
                 # The released ready row is catch-up and the owner is at depth.
                 self.held_owners.add(owner_id)
+            queued_gpu_bypass = (
+                strict_blocked.get('queued_gpu')
+                and held.get('catch_up')
+                and kill_switch(QUEUED_GPU_FRESH_BYPASS_SWITCH, log=False)
+            )
             if (
                 entry is None
-                and held.get('backlog')
+                and (held.get('backlog') or queued_gpu_bypass)
                 and fresh_query
                 and kill_switch('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', log=False)
                 and time.monotonic() >= self._fresh_tx_retry_at
             ):
-                # An unready fresh/legacy head can hide held provider stock
-                # before ready fresh work. The head wait keeps selecting that
-                # stock; reselect fresh in one transaction after the same wait.
+                # The head wait can select held provider stock or a catch-up result at the
+                # depth cap. Re-select fresh after the same wait. For queued GPU heads, check
+                # the head again so a concurrent lease or settlement keeps its normal path.
+                require_queued_gpu_head = not held.get('backlog')
                 try:
-                    entry = self.store.run(lambda tx: commit(tx, tx_fresh=True))
+                    entry = self.store.run(
+                        lambda tx: commit(tx, tx_fresh=True, require_queued_gpu_head=require_queued_gpu_head)
+                    )
                 except BatchPrivacyBlocked:
                     return None
                 except _FreshGateReadError as failure:

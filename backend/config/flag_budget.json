@@ -245,6 +245,11 @@
     "BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-09",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED": {
       "owner": "q12-post-seal",
       "review_by": "2026-12-18",
@@ -1005,6 +1010,11 @@
     "RECORD_FRESH_MERGE_ENABLED": {
       "owner": "q12-post-seal",
       "review_by": "2026-12-14",
+      "registry": "config/feature-flags.yaml"
+    },
+    "RECORD_INTAKE_EXTENDED_FRESH_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-09",
       "registry": "config/feature-flags.yaml"
     },
     "RECORD_NOTES_EAGER_ENABLED": {
