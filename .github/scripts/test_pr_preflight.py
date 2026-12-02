@@ -980,6 +980,31 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotIn(reference, text, f"{path}: update {reference} to a non-Node-20 action")
 
 
+    def test_setup_uv_pin_keeps_version_resolution_offline(self) -> None:
+        """Every install must resolve the exact version without a network call.
+
+        setup-uv 7.5 replaced its bundled version manifest with the online
+        astral-sh/versions manifest ("Use astral-sh/versions as primary version
+        provider"), and it fetches that manifest for exact-version pins too,
+        with one 5-second attempt and no retry. A single failed fetch hard-failed
+        Backend Checks (Static Contracts, run 46847538971) and the OpenAPI
+        contract job (run 45882901728). 7.4 is the last release that resolves an
+        exact version from the manifest bundled in the action itself, so every
+        use stays on that commit.
+        """
+        pinned = "astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a"
+        workflow_files = (*REPO_ROOT.glob(".github/workflows/*.yml"), *REPO_ROOT.glob(".github/actions/*/action.yml"))
+        for path in workflow_files:
+            text = path.read_text(encoding="utf-8")
+            for fragment in text.split("astral-sh/setup-uv@")[1:]:
+                reference = "astral-sh/setup-uv@" + fragment.split()[0].strip("\"'")
+                self.assertEqual(
+                    reference,
+                    pinned,
+                    f"{path}: setup-uv must stay on the v7.4 pin that resolves exact versions offline",
+                )
+
+
 class SingleFlightTests(unittest.TestCase):
     def run_runner(
         self,
