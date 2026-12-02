@@ -38,8 +38,6 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   bool get isSyncing => state.isSyncing;
   @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
-  @override
   String? get syncError => null;
   @override
   Wal? get failedWal => null;

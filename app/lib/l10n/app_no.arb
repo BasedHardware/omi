@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "Venter på denne telefonen",
     "syncDetailsTranscribing": "Transkriberer",
     "syncDetailsAudioFiles": "Lydfiler",
-    "syncDetailsServerJobs": "Serverjobber (ferdig / totalt)",
+    "syncDetailsUploadedFilesAwaitingResults": "Opplastede filer som venter på resultater",
     "syncDetailsCopy": "Kopier detaljer til kundestøtte",
     "chatAppsChannelPlanRequired": "Tilgjengelig med Omi Pro",
     "chatAppsAtCapacity": "{app} er fullt",

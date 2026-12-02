@@ -11483,7 +11483,7 @@
     "syncDetailsWaitingOnPhone": "Čeka na ovom telefonu",
     "syncDetailsTranscribing": "Pretvaranje u tekst",
     "syncDetailsAudioFiles": "Audio datoteke",
-    "syncDetailsServerJobs": "Poslovi na serveru (gotovo / ukupno)",
+    "syncDetailsUploadedFilesAwaitingResults": "Učitane datoteke koje čekaju rezultate",
     "syncDetailsCopy": "Kopiraj detalje za podršku",
     "chatAppsChannelPlanRequired": "Dostupno uz Omi Pro",
     "chatAppsAtCapacity": "{app} je popunjen",

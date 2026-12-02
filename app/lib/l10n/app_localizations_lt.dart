@@ -13374,7 +13374,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Garso failai';
 
   @override
-  String get syncDetailsServerJobs => 'Serverio užduotys (atlikta / iš viso)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Įkelti failai, kurių rezultatų dar laukiama';
 
   @override
   String get syncDetailsCopy => 'Kopijuoti informaciją palaikymo komandai';

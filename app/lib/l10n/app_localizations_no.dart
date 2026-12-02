@@ -13352,7 +13352,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Lydfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobber (ferdig / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Opplastede filer som venter på resultater';
 
   @override
   String get syncDetailsCopy => 'Kopier detaljer til kundestøtte';

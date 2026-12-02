@@ -50,32 +50,7 @@ class OfflineProcessingDisplay {
     return (normalized.processed / normalized.total).clamp(0.0, 1.0);
   }
 
-  /// Server-side job progress for uploads that returned 202.
-  ///
-  /// [trackedUploadedWalIds] is the upload batch scope (accepted in one or more
-  /// passes). Only WALs in that set count toward the meter so a partial drain
-  /// never treats still-missing recordings as processed, and a later sync does
-  /// not mix its missing count with global `uploaded` queue length.
-  static ({int processed, int total}) serverJobCounts({
-    required Set<String> trackedUploadedWalIds,
-    required Iterable<Wal> wals,
-  }) {
-    if (trackedUploadedWalIds.isEmpty) {
-      final pending = wals.where((w) => w.status == WalStatus.uploaded).length;
-      if (pending <= 0) {
-        return (processed: 0, total: 0);
-      }
-      return (processed: 0, total: pending);
-    }
-
-    final total = trackedUploadedWalIds.length;
-    final stillWaiting =
-        wals.where((w) => trackedUploadedWalIds.contains(w.id) && w.status == WalStatus.uploaded).length;
-    final processed = (total - stillWaiting).clamp(0, total);
-    return (processed: processed, total: total);
-  }
-
-  /// [serverJobCounts] weighed by audio length, for the status card.
+  /// Server-side processing progress measured by audio length, for the status card.
   ///
   /// [tracked] is false when no upload batch is being followed (the app
   /// restarted with recordings still processing): the total is known, how

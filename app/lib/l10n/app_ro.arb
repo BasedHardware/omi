@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "Așteaptă pe acest telefon",
     "syncDetailsTranscribing": "Se transcrie",
     "syncDetailsAudioFiles": "Fișiere audio",
-    "syncDetailsServerJobs": "Joburi pe server (finalizate / total)",
+    "syncDetailsUploadedFilesAwaitingResults": "Fișiere încărcate în așteptarea rezultatelor",
     "syncDetailsCopy": "Copiază detaliile pentru asistență",
     "chatAppsChannelPlanRequired": "Disponibil cu Omi Pro",
     "chatAppsAtCapacity": "{app} este plin",

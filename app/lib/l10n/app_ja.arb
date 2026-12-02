@@ -4114,7 +4114,7 @@
     "syncDetailsWaitingOnPhone": "このスマホで待機中",
     "syncDetailsTranscribing": "文字起こし中",
     "syncDetailsAudioFiles": "音声ファイル",
-    "syncDetailsServerJobs": "サーバージョブ (完了 / 合計)",
+    "syncDetailsUploadedFilesAwaitingResults": "結果待ちのアップロード済みファイル",
     "syncDetailsCopy": "サポート用に詳細をコピー",
     "chatAppsChannelPlanRequired": "Omi Proで利用できます",
     "chatAppsAtCapacity": "{app}は定員に達しています",
