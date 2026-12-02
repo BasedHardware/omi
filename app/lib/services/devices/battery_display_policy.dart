@@ -19,6 +19,10 @@ enum BatteryHideReason {
   /// A near-empty reading has not moved for a long time. A real near-empty Omi
   /// keeps stepping down and powers itself off; a stuck filter stays flat.
   flat,
+
+  /// A near-empty reading this connection has not yet seen fall. A stuck filter never
+  /// falls, so the number waits for that proof (or turns [flat] after [BatteryDisplayPolicy.flatHold]).
+  unconfirmed,
 }
 
 /// Where readings judged stuck are remembered across reconnects and app restarts.
@@ -44,8 +48,8 @@ class InMemoryBatteryStuckStore implements BatteryStuckStore {
 /// wrong and alarming, so the app shows the device without a percentage instead.
 ///
 /// Raw readings are untouched: firmware-update gating, diagnostics and telemetry keep
-/// using the value the pendant sent. A falling reading always shows, because a real
-/// near-empty battery drops and a stuck one does not.
+/// using the value the pendant sent. A near-empty reading shows only after it falls on
+/// this connection, because a real near-empty battery drops and a stuck one does not.
 class BatteryDisplayPolicy {
   BatteryDisplayPolicy({DateTime Function()? clock, BatteryStuckStore? store})
       : _clock = clock ?? DateTime.now,
@@ -82,7 +86,11 @@ class BatteryDisplayPolicy {
   final Set<String> _firstPairing = {};
 
   String? _deviceId;
-  int _lastLevel = -1;
+
+  /// The last off-charger notification on this connection, or -1. The opening read is not one:
+  /// 3.0.19/3.0.21 refresh the readable value only while connected, so it can be the previous
+  /// connection's number.
+  int _drainBase = -1;
   int? _flatLevel;
   DateTime? _flatSince;
 
@@ -97,7 +105,7 @@ class BatteryDisplayPolicy {
   void beginConnection(String deviceId) {
     _chargeStartedAt.remove(deviceId);
     _deviceId = deviceId;
-    _lastLevel = -1;
+    _drainBase = -1;
     _flatLevel = null;
     _flatSince = null;
     _confirmedDrain = false;
@@ -122,8 +130,12 @@ class BatteryDisplayPolicy {
     }
   }
 
-  /// Records a battery sample from the current connection.
-  void onSample(int level, {required bool charging}) {
+  /// The largest one-step fall that counts as a real drain; a bigger jump is a stale value catching up.
+  static const maxDrainStep = 2;
+
+  /// Records a battery sample from the current connection. [opening] marks the read made when the
+  /// link comes up, which may still hold the previous connection's value.
+  void onSample(int level, {required bool charging, bool opening = false}) {
     if (level < 0 || level > 100) return;
     final now = _clock();
     final id = _deviceId;
@@ -138,7 +150,9 @@ class BatteryDisplayPolicy {
         _longChargeEndedAt.remove(id);
         _forgetStuck(id);
       }
-    } else if (!charging && _lastLevel >= 0 && _lastLevel <= nearEmpty && level < _lastLevel) {
+    } else if (!charging && _drainBase >= 0 && level < _drainBase && _drainBase - level <= maxDrainStep) {
+      // A small off-charger step into or within the near-empty band on this connection: a stuck
+      // filter never moves, and a stale opening or pre-charge value does not count as the step's start.
       _confirmedDrain = true;
       if (id != null) _forgetStuck(id);
     }
@@ -146,7 +160,7 @@ class BatteryDisplayPolicy {
       _flatLevel = level;
       _flatSince = now;
     }
-    _lastLevel = level;
+    _drainBase = charging || opening ? -1 : level;
   }
 
   /// The reason [level] should be withheld, or null to show it.
@@ -168,7 +182,7 @@ class BatteryDisplayPolicy {
     if (remembered != null && remembered.$1 == level && _clock().difference(remembered.$2) <= stuckMemory) {
       return BatteryHideReason.flat;
     }
-    return null;
+    return BatteryHideReason.unconfirmed;
   }
 
   /// Remembers [level] for the current device when it is proven stuck (flat, or near empty
@@ -194,10 +208,10 @@ class BatteryDisplayPolicy {
     if (readings.remove(id) != null) _store.save(readings);
   }
 
-  /// How long until a near-empty reading that is shown now would turn flat, or null.
+  /// How long until an unconfirmed near-empty reading would turn flat, or null.
   Duration? untilFlat(int level, {required bool charging}) {
     if (!enabled || charging || level <= 0 || level > nearEmpty || _confirmedDrain) return null;
-    if (hideReason(level, charging: charging) != null) return null;
+    if (hideReason(level, charging: charging) != BatteryHideReason.unconfirmed) return null;
     final since = _flatSince;
     if (_flatLevel != level || since == null) return null;
     final remaining = flatHold - _clock().difference(since);

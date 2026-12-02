@@ -16564,4 +16564,8 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Byt';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.';
 }

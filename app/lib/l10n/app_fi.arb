@@ -4985,5 +4985,6 @@
     "onDeviceModelLowMemory": "Puhelimessa on alle 6 Gt muistia, joten se käyttää Whisper base -mallia suurempien mallien sijaan.",
     "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
     "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
-    "onDeviceModelSwitch": "Vaihda"
+    "onDeviceModelSwitch": "Vaihda",
+    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut."
 }

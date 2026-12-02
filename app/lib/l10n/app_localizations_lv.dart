@@ -16593,4 +16593,8 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'Pārslēgt';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.';
 }

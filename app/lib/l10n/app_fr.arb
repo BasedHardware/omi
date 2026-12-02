@@ -5020,5 +5020,6 @@
     "onDeviceModelLowMemory": "Ce téléphone dispose de moins de 6 Go de mémoire. Il utilise donc Whisper base à la place des modèles plus volumineux.",
     "onDeviceModelSwitchTitle": "Changer de modèle vocal ?",
     "onDeviceModelSwitchMessage": "Le modèle actuel sera supprimé de ce téléphone et {model} ({size}) sera téléchargé.",
-    "onDeviceModelSwitch": "Changer"
+    "onDeviceModelSwitch": "Changer",
+    "firmwareBatteryNeedsCharger": "Placez Omi sur son chargeur pour le mettre à jour. Le niveau de batterie indiqué peut être obsolète."
 }
