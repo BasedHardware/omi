@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "Täna makstud {price}. Uueneb igakuiselt.",
     "processingDeleteScopeChanged": "Töötlemise loend on muutunud. Vaata see üle ja proovi uuesti.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} tasuta minut} other{{limit} tasuta minutit}} kasutatud",
+    "freeMinutesResets": "Lähtestub {date}",
     "freeCapTitle": "Oled selle kuu {minutes} minutit ära kasutanud",
     "freeCapBody": "Omi salvestab edasi. Vali, kuidas transkribeerimist jätkata.",
     "omiProPlanName": "Omi Pro",

@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "Šodien samaksāts {price}. Atjaunojas katru mēnesi.",
     "processingDeleteScopeChanged": "Apstrādes saraksts ir mainījies. Pārskatiet to un mēģiniet vēlreiz.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "Izmantotas {used} no {limit, plural, one{{limit} bezmaksas minūtes} other{{limit} bezmaksas minūtēm}}",
+    "freeMinutesResets": "Atjaunojas {date}",
     "freeCapTitle": "Esat izmantojis šī mēneša {minutes} minūtes",
     "freeCapBody": "Omi joprojām ieraksta. Izvēlieties, kā turpināt transkribēšanu.",
     "omiProPlanName": "Omi Pro",

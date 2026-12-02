@@ -12141,6 +12141,8 @@
     "monthlySwitchDoneBody": "Денес платено {price}. Се обновува месечно.",
     "processingDeleteScopeChanged": "Списокот за обработка се промени. Прегледајте го и обидете се повторно.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "Искористени {used} од {limit, plural, one{{limit} бесплатна минута} other{{limit} бесплатни минути}}",
+    "freeMinutesResets": "Се обновува на {date}",
     "freeCapTitle": "Ги искористивте {minutes} минути за овој месец",
     "freeCapBody": "Omi сè уште снима. Изберете како да продолжи транскрипцијата.",
     "omiProPlanName": "Omi Pro",

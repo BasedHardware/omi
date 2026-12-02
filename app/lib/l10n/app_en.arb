@@ -18749,6 +18749,29 @@
         "description": "Deletion was cancelled because recordings left the visible processing scope during confirmation. Review the current list before deleting again."
     },
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} of {limit, plural, one{{limit} free minute} other{{limit} free minutes}} used",
+    "@freeMinutesUsedTitle": {
+        "description": "Home row title for a free plan past half of this month's cloud transcription minutes: whole minutes used, of the month's whole free minutes. The noun agrees with limit.",
+        "placeholders": {
+            "used": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "limit": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "freeMinutesResets": "Resets {date}",
+    "@freeMinutesResets": {
+        "description": "Line under the free minutes Home row: the day this month's free minutes start again, as a short local date (month and day).",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
     "freeCapTitle": "You've used this month's {minutes} minutes",
     "@freeCapTitle": {
         "description": "Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes",

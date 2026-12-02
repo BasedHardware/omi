@@ -12141,6 +12141,8 @@
     "monthlySwitchDoneBody": "{price} שולמו היום. מתחדש מדי חודש.",
     "processingDeleteScopeChanged": "רשימת העיבוד השתנתה. יש לבדוק את הרשימה ולנסות שוב.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "נוצלו {used} מתוך {limit, plural, one{דקת חינם {limit}} other{{limit} דקות חינם}}",
+    "freeMinutesResets": "מתאפס ב-{date}",
     "freeCapTitle": "ניצלת את {minutes} הדקות של החודש",
     "freeCapBody": "Omi ממשיך להקליט. בחרו איך להמשיך בתמלול.",
     "omiProPlanName": "Omi Pro",

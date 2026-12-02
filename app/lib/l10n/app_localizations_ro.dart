@@ -15366,6 +15366,28 @@ class AppLocalizationsRo extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString de minute gratuite',
+      few: '$limitString minute gratuite',
+      one: '$limitString minut gratuit',
+    );
+    return '$usedString din $_temp0 folosite';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Se resetează pe $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Ai folosit cele $minutes minute din această lună';
   }

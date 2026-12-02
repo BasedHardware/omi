@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "今日已支付 {price}。按月续订。",
     "processingDeleteScopeChanged": "处理列表已更改。请检查列表后重试。",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "已用 {used}/{limit, plural, one{{limit} 分钟免费时长} other{{limit} 分钟免费时长}}",
+    "freeMinutesResets": "{date} 重置",
     "freeCapTitle": "本月的 {minutes} 分钟已用完",
     "freeCapBody": "Omi 仍在录音。选择继续转录的方式。",
     "omiProPlanName": "Omi Pro",

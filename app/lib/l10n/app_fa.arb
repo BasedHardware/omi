@@ -12141,6 +12141,8 @@
     "monthlySwitchDoneBody": "امروز {price} پرداخت شد. ماهانه تمدید می‌شود.",
     "processingDeleteScopeChanged": "فهرست پردازش تغییر کرده است. فهرست را بررسی کنید و دوباره تلاش کنید.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} از {limit, plural, one{{limit} دقیقه رایگان} other{{limit} دقیقه رایگان}} استفاده شده",
+    "freeMinutesResets": "تمدید در {date}",
     "freeCapTitle": "{minutes} دقیقهٔ این ماه را استفاده کرده‌اید",
     "freeCapBody": "Omi همچنان در حال ضبط است. انتخاب کنید رونویسی چگونه ادامه پیدا کند.",
     "omiProPlanName": "Omi Pro",

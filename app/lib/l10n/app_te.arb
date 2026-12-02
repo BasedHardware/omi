@@ -12141,6 +12141,8 @@
     "monthlySwitchDoneBody": "ఈరోజు {price} చెల్లించబడింది. ప్రతి నెలా పునరుద్ధరించబడుతుంది.",
     "processingDeleteScopeChanged": "ప్రాసెసింగ్ జాబితా మారింది. జాబితాను పరిశీలించి మళ్లీ ప్రయత్నించండి.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ఉచిత నిమిషం} other{{limit} ఉచిత నిమిషాలు}} వాడారు",
+    "freeMinutesResets": "{date}న రీసెట్",
     "freeCapTitle": "ఈ నెల {minutes} నిమిషాలు వాడేశారు",
     "freeCapBody": "Omi ఇంకా రికార్డ్ చేస్తోంది. ట్రాన్స్‌క్రిప్షన్ ఎలా కొనసాగించాలో ఎంచుకోండి.",
     "omiProPlanName": "Omi Pro",

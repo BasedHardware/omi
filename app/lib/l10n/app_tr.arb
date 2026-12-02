@@ -4670,6 +4670,8 @@
     "monthlySwitchDoneBody": "Bugün {price} ödendi. Her ay yenilenir.",
     "processingDeleteScopeChanged": "İşleme listesi değişti. Listeyi gözden geçirip yeniden deneyin.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ücretsiz dakika} other{{limit} ücretsiz dakika}} kullanıldı",
+    "freeMinutesResets": "{date} tarihinde yenilenir",
     "freeCapTitle": "Bu ayın {minutes} dakikasını kullandınız",
     "freeCapBody": "Omi kayda devam ediyor. Transkripsiyona nasıl devam edileceğini seçin.",
     "omiProPlanName": "Omi Pro",

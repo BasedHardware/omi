@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "오늘 {price}이 결제되었습니다. 매월 갱신됩니다.",
     "processingDeleteScopeChanged": "처리 중인 목록이 변경되었습니다. 목록을 확인하고 다시 시도하세요.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "무료 {used}/{limit, plural, one{{limit}분} other{{limit}분}} 사용",
+    "freeMinutesResets": "{date} 초기화",
     "freeCapTitle": "이번 달 {minutes}분을 모두 사용했습니다",
     "freeCapBody": "Omi는 계속 녹음 중입니다. 전사를 이어갈 방법을 선택하세요.",
     "omiProPlanName": "Omi Pro",

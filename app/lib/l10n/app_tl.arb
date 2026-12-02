@@ -12141,6 +12141,8 @@
     "monthlySwitchDoneBody": "Nabayaran ang {price} ngayon. Nire-renew buwan-buwan.",
     "processingDeleteScopeChanged": "Nagbago ang listahan ng pinoproseso. Suriin ang listahan at subukang muli.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} sa {limit, plural, one{{limit} libreng minuto} other{{limit} libreng minuto}} ang nagamit",
+    "freeMinutesResets": "Magre-reset sa {date}",
     "freeCapTitle": "Nagamit mo na ang {minutes} minuto ngayong buwan",
     "freeCapBody": "Nagre-record pa rin ang Omi. Piliin kung paano magpapatuloy ang transcription.",
     "omiProPlanName": "Omi Pro",
