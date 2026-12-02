@@ -858,11 +858,7 @@ def upload_audio_chunk(
     Returns:
         GCS path of the uploaded chunk
     """
-    bucket = _get_storage_client().bucket(
-        audio_archive.regional_bucket(uid, private_cloud_sync_bucket)
-        if audio_archive.admitted(uid, 'SYNC')
-        else private_cloud_sync_bucket
-    )
+    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
     protection_level = (
         data_protection_level if data_protection_level is not None else users_db.get_data_protection_level(uid)
     )
@@ -2782,10 +2778,8 @@ def delete_record_wal_original(uid, receipt):
 
 
 def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optional[Dict[str, Any]] = None) -> List[str]:
-    """Archive every admitted original before decode; preserve mobile prefix/format."""
-    selected = [
-        p for p in paths if Path(p).name.startswith('audio_omimobilebatch') or audio_archive.admitted(uid, 'SYNC')
-    ]
+    """Archive every mobile batch original before decode; preserve mobile prefix/format."""
+    selected = [p for p in paths if Path(p).name.startswith('audio_omimobilebatch')]
     if not selected:
         return []
     consent_enabled = users_db.get_user_private_cloud_sync_enabled(uid)
@@ -2794,7 +2788,6 @@ def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optiona
     protection = users_db.get_data_protection_level(uid) if consent_enabled else None
     archived = []
     for path in selected:
-        mobile = Path(path).name.startswith('audio_omimobilebatch')
         if not consent_enabled:
             continue
         raw = Path(path).read_bytes()
@@ -2811,7 +2804,7 @@ def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optiona
             archive_capture_bytes(
                 uid,
                 raw,
-                'raw-mobile-batch' if mobile else 'raw-sync',
+                'raw-mobile-batch',
                 Path(path).name,
                 details,
                 data_protection_level=protection,

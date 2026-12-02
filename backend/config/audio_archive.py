@@ -33,10 +33,6 @@ def _phase_enabled(phase: str) -> bool:
         return rollout_default_on(
             'AUDIO_ARCHIVE_READ_ENABLED', os.getenv('AUDIO_ARCHIVE_READ_ENABLED', 'true').lower() == 'true'
         )
-    if phase == 'SYNC':
-        return rollout_default_off(
-            'AUDIO_ARCHIVE_SYNC_ENABLED', os.getenv('AUDIO_ARCHIVE_SYNC_ENABLED', 'false').lower() == 'true'
-        )
     if phase == 'REGIONAL_CACHE':
         return rollout_default_off(
             'AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED',
