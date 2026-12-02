@@ -557,3 +557,47 @@ def test_display_adapter_requires_generated_values_at_every_rest_consumer(tmp_pa
         encoding='utf-8',
     )
     assert not inventory_app_client_schemas.scan_dart_schema_file(model).generated_backed
+
+
+def test_route_scope_counts_only_unqualified_helper_calls():
+    """A qualified `Type.fromJson(...)` invokes that type's method, not a
+    same-file function that happens to share the name. Treating it as a helper
+    dragged an unrelated decoder's raw field reads into every route in the file
+    (SCA-6157 C: CloudHeldProcessReleased.fromJson leaked into users.dart
+    routes), which reddened main's targeted route gate."""
+    source = '''
+class WireBacked {
+  static WireBacked fromJson(Map<String, dynamic> json) {
+    return WireBacked();
+  }
+}
+
+Future<bool> qualifiedRoute() async {
+  final data = WireBacked.fromJson(jsonDecode(response.body));
+  return data.status == 'ok';
+}
+
+Future<bool> unqualifiedRoute() async {
+  return fromJson(jsonDecode(response.body));
+}
+'''
+    functions = inventory_app_client_schemas._function_ranges(source)
+    by_name = {function.name: function for function in functions}
+    called = inventory_app_client_schemas._called_function_ranges(by_name['qualifiedRoute'], functions)
+    assert called == ()
+    called = inventory_app_client_schemas._called_function_ranges(by_name['unqualifiedRoute'], functions)
+    assert any(name == 'fromJson' for name, _, _ in called)
+
+
+def test_wire_backed_names_include_model_rest_dto_adapters(tmp_path):
+    """Model-owned REST DTO adapters (subscription.dart, announcement.dart,
+    user_usage.dart) delegate to wire.Generated*, so a route decoding through
+    their fromJson is generated-backed."""
+    model = tmp_path / 'subscription.dart'
+    model.write_text(
+        'factory UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse generated) '
+        '=> UserSubscriptionResponse();\n',
+        encoding='utf-8',
+    )
+    assert 'UserSubscriptionResponse' in inventory_app_client_schemas._collect_wire_backed_type_names([model])
+    assert 'UserSubscriptionResponse' in inventory_app_client_schemas._WIRE_BACKED_NAMES
