@@ -869,15 +869,21 @@ async def _assert_live_stt_attempt_metrics(stack: Stack) -> None:
 async def _request_rest_finalization(
     stack: Stack, conversation_id: str, uid: str, *, requests: int = 4
 ) -> list[httpx.Response]:
-    """Issue one or more public REST admissions through the durable outbox."""
+    """Issue one or more public REST admissions through the durable outbox.
+
+    The burst is deliberately contended (see REST_FINALIZATION_RACE_TIMEOUT_SECONDS), so its
+    duration is reported rather than asserted: the scenario owns durable behavior, and the log
+    line keeps a route-latency regression visible without letting runner speed fail a run.
+    """
     if requests < 1:
         raise ValueError('REST finalization requires at least one request')
     limits = httpx.Limits(max_connections=requests, max_keepalive_connections=requests)
+    started = time.monotonic()
     async with httpx.AsyncClient(
         timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS, trust_env=False, limits=limits
     ) as client:
         try:
-            return list(
+            responses = list(
                 await asyncio.gather(
                     *(
                         client.post(
@@ -894,9 +900,14 @@ async def _request_rest_finalization(
             # wall-clock budget re-running a gauntlet that already reached this
             # point.
             raise StackFailure(
-                f'REST finalization burst of {requests} parties did not answer within '
-                f'{REST_FINALIZATION_RACE_TIMEOUT_SECONDS:.0f}s'
+                f'REST finalization burst of {requests} parties failed with {type(error).__name__} '
+                f'(budget {REST_FINALIZATION_RACE_TIMEOUT_SECONDS:.0f}s)'
             ) from error
+    print(
+        f'rest_finalization_burst parties={requests} elapsed_seconds={time.monotonic() - started:.2f}',
+        flush=True,
+    )
+    return responses
 
 
 def _wait_for_job(

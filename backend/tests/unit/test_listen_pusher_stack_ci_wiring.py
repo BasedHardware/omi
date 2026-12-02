@@ -325,9 +325,6 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
 class _TimingOutFinalizeClient:
     """Minimal AsyncClient stand-in that reproduces a client read timeout."""
 
-    def __init__(self, **options):
-        del options
-
     async def __aenter__(self):
         return self
 
@@ -359,6 +356,7 @@ def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
 
     assert created['timeout'] == stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS
     assert '4 parties' in str(error.value)
+    assert 'ReadTimeout' in str(error.value)
     # StackFailure is an AssertionError, which the supervisor's REAL signature
     # list matches, so the timeout is never laundered into a retried attempt.
     assert isinstance(error.value, AssertionError)
