@@ -4670,6 +4670,8 @@
     "monthlySwitchDoneBody": "Zapłacono dziś {price}. Odnawia się co miesiąc.",
     "processingDeleteScopeChanged": "Lista przetwarzania się zmieniła. Sprawdź ją i spróbuj ponownie.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "Wykorzystano {used} z {limit, plural, one{{limit} darmowej minuty} other{{limit} darmowych minut}}",
+    "freeMinutesResets": "Odnowienie {date}",
     "freeCapTitle": "Wykorzystano {minutes} minut w tym miesiącu",
     "freeCapBody": "Omi wciąż nagrywa. Wybierz, jak kontynuować transkrypcję.",
     "omiProPlanName": "Omi Pro",

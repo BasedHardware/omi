@@ -88,6 +88,11 @@ KNOWN_RAW = {
         1,
         'Client platform registration can provision a profile. Keep its current request-path read/write budget.',
     ),
+    ('database/users.py', 'record_user_platform', 'users', 'update'): (
+        1,
+        'Existing profile only: exists-precondition update of last-active telemetry and signup_* set-once '
+        'fields, no privacy field, so it keeps the batch privacy token (SCA-3508 step a).',
+    ),
     ('database/users.py', 'set_user_cancellation_feedback', 'users', 'set'): (
         1,
         'Feedback can provision a profile. Existing observer records the upsert.',

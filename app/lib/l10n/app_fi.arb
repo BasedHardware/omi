@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "{price} maksettu tänään. Uusiutuu kuukausittain.",
     "processingDeleteScopeChanged": "Käsittelylista muuttui. Tarkista lista ja yritä uudelleen.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ilmainen minuutti} other{{limit} ilmaista minuuttia}} käytetty",
+    "freeMinutesResets": "Nollautuu {date}",
     "freeCapTitle": "Olet käyttänyt tämän kuun {minutes} minuuttia",
     "freeCapBody": "Omi tallentaa yhä. Valitse, miten litterointi jatkuu.",
     "omiProPlanName": "Omi Pro",

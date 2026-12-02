@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "{price} dibayar hari ini. Diperbaharui setiap bulan.",
     "processingDeleteScopeChanged": "Senarai pemprosesan telah berubah. Semak senarai dan cuba lagi.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} daripada {limit, plural, one{{limit} minit percuma} other{{limit} minit percuma}} digunakan",
+    "freeMinutesResets": "Ditetapkan semula pada {date}",
     "freeCapTitle": "Anda telah menggunakan {minutes} minit bulan ini",
     "freeCapBody": "Omi masih merakam. Pilih cara untuk terus mentranskripsi.",
     "omiProPlanName": "Omi Pro",

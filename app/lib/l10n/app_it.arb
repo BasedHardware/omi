@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "{price} pagati oggi. Si rinnova ogni mese.",
     "processingDeleteScopeChanged": "L'elenco in elaborazione è cambiato. Controllalo e riprova.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} di {limit, plural, one{{limit} minuto gratuito} other{{limit} minuti gratuiti}} usati",
+    "freeMinutesResets": "Si rinnova il {date}",
     "freeCapTitle": "Hai usato i {minutes} minuti di questo mese",
     "freeCapBody": "Omi continua a registrare. Scegli come continuare la trascrizione.",
     "omiProPlanName": "Omi Pro",

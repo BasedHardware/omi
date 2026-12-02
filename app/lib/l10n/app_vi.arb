@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "Đã thanh toán {price} hôm nay. Gia hạn hằng tháng.",
     "processingDeleteScopeChanged": "Danh sách đang xử lý đã thay đổi. Hãy kiểm tra danh sách rồi thử lại.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "Đã dùng {used}/{limit, plural, one{{limit} phút miễn phí} other{{limit} phút miễn phí}}",
+    "freeMinutesResets": "Đặt lại vào {date}",
     "freeCapTitle": "Bạn đã dùng hết {minutes} phút của tháng này",
     "freeCapBody": "Omi vẫn đang ghi âm. Chọn cách tiếp tục chép lời.",
     "omiProPlanName": "Omi Pro",

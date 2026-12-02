@@ -4731,6 +4731,8 @@
     "monthlySwitchDoneBody": "Ma kifizetve: {price}. Havonta megújul.",
     "processingDeleteScopeChanged": "A feldolgozási lista megváltozott. Ellenőrizd, és próbáld újra.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ingyenes perc} other{{limit} ingyenes perc}} felhasználva",
+    "freeMinutesResets": "Újraindul: {date}",
     "freeCapTitle": "Felhasználtad a havi {minutes} percet",
     "freeCapBody": "Az Omi továbbra is rögzít. Válaszd ki, hogyan folytatódjon az átírás.",
     "omiProPlanName": "Omi Pro",

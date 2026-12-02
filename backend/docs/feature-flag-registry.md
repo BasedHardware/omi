@@ -117,6 +117,7 @@ entries are exempt: they are queued for removal, not running.
 
 | key | terminal | owner | prereg | review_by |
 | --- | --- | --- | --- | --- |
+| `onboarding-trial-paywall-after-connect` | undecided | Goal: Conversion | [product/experiments/onboarding-trial-paywall-after-connect.md](../../product/experiments/onboarding-trial-paywall-after-connect.md) | 2026-12-16 |
 | `paywall-variant` | on | uicleanup | [product/experiments/paywall-variant.md](../../product/experiments/paywall-variant.md) | 2026-11-12 |
 
 ## Overdue for a decision
@@ -138,6 +139,7 @@ and an explicit empty literal renders as `''`.
 | key | summary | surfaces | kind | fail | _base | dev | prod | PostHog row | decision | terminal | review_by | owner |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
+| `onboarding-trial-paywall-after-connect` | Mobile first-run onboarding experiment, dormant and not ready to enable: the app ignores this rule until a build turns on OnboardingTrialPaywallPlacement.enrollmentBuilt (false today). In a build with it, an account this rule enrolls is split 50/50 on the phone; one half gets the trial paywall and its 30-day downsell when the reader leaves the Connect step, paired or not, the other half keeps them right after sign-up as the measured control. Same page, prices and onboarding source. Default off; absent, inactive or false enrolls nobody and keeps the sign-up order | mobile | posthog | closed | — | — | — | absent (enable) | pending | undecided | 2026-12-16 | Goal: Conversion |
 | `paywall-variant` | Mobile paywall A/B test: control (current PlansSheet) / outline (PR #21412 soft paywall, native) / web (webview paywall whose page is the variant) / trial (native free-trial paywall shown once right after sign-up, Stripe checkout with trial_days). Client-evaluated multivariate flag; control collapses to the shipped sheet, paid readers and App Review builds never see a variant | mobile | posthog | closed | — | — | — | expected (exposure) | graduate | on | 2026-11-12 | uicleanup |
 
 ### rollout
@@ -481,6 +483,7 @@ and an explicit empty literal renders as `''`.
 | `BATCH_VENDOR_ROUTING_ENABLED` | Default on; all-vendor batch route selection at intake. false serves today's routing (GPU where Parakeet serves, else Modulate) to every owner | backend | env | open | — | — | — | — | keep | keep | — | two-lane lead |
 | `BATCH_VENDOR_SPEAKER_TURNS_ENABLED` | Default on: vendor-route batch units keep the vendor's own speaker turns and join the GPU unit scope, sync-off centroids and conversation linking | backend | env | open | — | — | — | — | keep | keep | — | backlog-refactor |
 | `BILLING_RENEWAL_OBSERVATIONS_ENABLED` | Default on; best-effort immutable renewal attempt observations; off performs no observation IO | backend | env | open | — | — | — | — | keep | keep | — | churn-lead |
+| `BPP_FENCE_PRECONDITION_EXEMPT` | Default on; field-masked metadata updates of existing users and conversations (exists or update_time precondition, no privacy field in the mask) no longer rotate the batch privacy token, and record_user_platform plus the two processing-result writers use such updates | backend | env | open | {value: 'true', category: ops_kill} | true (backend-listen (chart), pusher (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher) | true (backend-listen (chart), pusher (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher) | — | keep | keep | — | Goal: Margin (Firestore) |
 | `CAPTURE_GROUP_PRIMARY_NOTES_REFRESH_ENABLED` | Default on; regenerate a capture-group primary's notes once per group revision when confirmed same-event members carry meeting context the primary lacks | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `CAP_HOLD_DURABLE_REDRIVE_ENABLED` | Default on; awaited periodic recovery of persisted processing choices, staged live sources and fragment cleanup | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `CAP_HOLD_FLEET_SNAPSHOT_ENABLED` | Default on; refresh the held-content fleet gauge asynchronously with its own bounded RPC budget | backend | env | open | — | — | — | — | keep | keep | — | auditfix |

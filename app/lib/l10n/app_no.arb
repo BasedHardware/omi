@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "{price} betalt i dag. Fornyes månedlig.",
     "processingDeleteScopeChanged": "Behandlingslisten er endret. Se gjennom listen og prøv igjen.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} av {limit, plural, one{{limit} gratis minutt} other{{limit} gratis minutter}} brukt",
+    "freeMinutesResets": "Tilbakestilles {date}",
     "freeCapTitle": "Du har brukt månedens {minutes} minutter",
     "freeCapBody": "Omi tar fortsatt opp. Velg hvordan du vil fortsette å transkribere.",
     "omiProPlanName": "Omi Pro",

@@ -4635,6 +4635,8 @@
     "monthlySwitchDoneBody": "Šiandien sumokėta {price}. Atnaujinama kas mėnesį.",
     "processingDeleteScopeChanged": "Apdorojimo sąrašas pasikeitė. Peržiūrėkite jį ir bandykite dar kartą.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "Panaudota {used} iš {limit, plural, one{{limit} nemokamos minutės} other{{limit} nemokamų minučių}}",
+    "freeMinutesResets": "Atsinaujina {date}",
     "freeCapTitle": "Išnaudojote šio mėnesio {minutes} min.",
     "freeCapBody": "Omi vis dar įrašinėja. Pasirinkite, kaip tęsti transkribavimą.",
     "omiProPlanName": "Omi Pro",
