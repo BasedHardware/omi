@@ -1464,7 +1464,7 @@ def test_end_to_summary_is_split_by_how_the_conversation_ended_and_leaves_backen
         assert re.fullmatch(keep['regex'], f'omi_conversations_v3_end_to_summary_seconds_{suffix}')
 
 
-def test_end_to_summary_companion_copies_the_legacy_sample_and_splits_the_flag(monkeypatch):
+def test_end_to_summary_companion_observes_each_experiment(monkeypatch):
     from config import reliability_experiments
     from unittest.mock import Mock, call
 
@@ -1473,13 +1473,20 @@ def test_end_to_summary_companion_copies_the_legacy_sample_and_splits_the_flag(m
     monkeypatch.setattr(service.metrics, 'SUMMARY_LATENCY_BY_ARM', by_arm)
     monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     monkeypatch.setattr(
-        reliability_experiments, '_resolver', lambda key, uid: key == 'fast_end_feedback' and uid == 'in'
+        reliability_experiments,
+        '_resolver',
+        lambda key, uid: (key, uid) in {('fast_end_feedback', 'in'), ('manual_end_landing_wake', 'out')},
     )
     for manual, uid in ((False, 'in'), (True, 'out')):
         service.metrics.observe_summary_latency({'finished_at': AT}, manual, AT + timedelta(seconds=45), uid)
     assert legacy.labels.call_args_list == [call('auto'), call('manual')]
-    assert by_arm.labels.call_args_list == [call('auto', 'on'), call('manual', 'off')]
-    assert by_arm.labels.return_value.observe.call_args_list == [call(45), call(45)]
+    assert by_arm.labels.call_args_list == [
+        call('auto', 'fast_end_feedback', 'on'),
+        call('auto', 'manual_end_landing_wake', 'off'),
+        call('manual', 'fast_end_feedback', 'off'),
+        call('manual', 'manual_end_landing_wake', 'on'),
+    ]
+    assert by_arm.labels.return_value.observe.call_args_list == [call(45)] * 4
 
 
 def test_server_summary_clock_prefers_the_manual_cut_when_it_is_later_than_landing(monkeypatch):

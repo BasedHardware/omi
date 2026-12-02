@@ -45,6 +45,7 @@ class ProjectionDiscovery:
         # Clock-filtered pages use a different order and cursor shape.
         self.due_mode = False
         self.clock_mode = None
+        self.recent_failed = False
 
     def next(
         self,
@@ -139,6 +140,33 @@ class ProjectionDiscovery:
             return newest + [segment for segment in segments if segment not in seen]
         return segments
 
+    def newest(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str] | None:
+        """Only the newest-commits half of ``next``; the main cursor keeps its place.
+
+        For a pass whose read of the old stock is paced
+        (``push_pace.stock_interval_seconds``). ``None`` means that read is off
+        here or has just failed, and the caller must read a whole page instead: a paced pass
+        never reads nothing because of it."""
+        if (
+            limit < 2  # too small for a newest-commits half page: ``recent_page`` would read nothing
+            or not self.recent
+            or self.clock_mode is not None
+            or not projection_pagination_enabled()
+            or projection_recent_discovery_seconds() <= 0
+        ):
+            return None
+        scope: dict[str, Any] = {} if self.states is None else {'states': self.states}
+        if self.outbox_coverage is not None and self.outbox_coverage() is True:
+            scope['include_outbox'] = True
+        self.recent_failed = False
+        rows, _ = self.recent_page(limit, scope, snapshots=snapshots)
+        if self.recent_failed:
+            return None
+        now = time.time()
+        for segment in rows:
+            self.offered[segment] = now
+        return rows
+
     def observe(self, rows: list[str], scope: dict) -> None:
         if self.on_page is not None:
             # This is diagnostic only. A failed observer cannot alter discovery or its cursor.
@@ -182,6 +210,7 @@ class ProjectionDiscovery:
             segments, _, read = self.read_page(limit=limit // 2, after=(start, ''), snapshots=recent_snapshots, **scope)
         except Exception:
             # The main cursor still reads this tick; record that the newest-commits read did not.
+            self.recent_failed = True
             record_fallback(
                 component='firestore_read',
                 from_mode='recent_discovery',

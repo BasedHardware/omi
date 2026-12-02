@@ -1625,6 +1625,17 @@ def test_conversation_latency_producer_samples_survive_sidecar_relabeling(profil
         ]
         counters += ['omi_conversations_v3_summary_wait_total', 'omi_conversations_v3_fast_finish_skipped_total']
 
+    if profile == 'sync':
+        histograms += [
+            'omi_conversations_v3_finish_landing_to_builder_seconds',
+            'omi_conversations_v3_finish_landing_to_release_by_arm_seconds',
+        ]
+        counters += [
+            'omi_conversations_v3_finish_landing_wakes_total',
+            'omi_conversations_v3_finish_landing_held_cuts_total',
+            'omi_conversations_v3_finish_landing_extra_tasks_total',
+        ]
+
     samples = counters + [f'{family}_{suffix}' for family in histograms for suffix in ('bucket', 'count', 'sum')]
     for sample in samples:
         for rule in endpoint['metricRelabeling']:

@@ -535,10 +535,12 @@ def test_the_cut_waits_for_a_predecessor_named_by_the_loader_or_loaded(loaded):
     assert group['finish_held_until'] == cut + policy.FINISH_WAIT
     finishing = next(m for m in members if m['id'] == 'b')
     assert finishing[outline.HOLD_UNTIL] == cut + policy.FINISH_WAIT
+    assert finishing[outline.HELD_TRANSCRIPTS] == ('a',)
     assert preview_wakes([], {'b': finishing}) == {'b': cut + policy.FINISH_WAIT}
     (group,) = outline.stretches(members, cut + policy.FINISH_WAIT, continuity=True)
     assert group['manual_end'] and group['locked'] and 'finish_held_until' not in group
     assert outline.HOLD_UNTIL not in finishing
+    assert outline.HELD_TRANSCRIPTS not in finishing
 
 
 @pytest.mark.parametrize(

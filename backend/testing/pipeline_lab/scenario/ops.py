@@ -360,10 +360,10 @@ class ScenarioOps(ProductV3Ops):
     def _stt(self, rec: Recording) -> dict[str, str]:
         return {'stt': self.stt_sources[rec.label]} if rec.label in self.stt_sources else {}
 
-    def _wake(self, uid: str, rec: Recording) -> None:
+    def _wake(self, uid: str, rec: Recording, **projection: Any) -> None:
         from utils.conversations.v3 import triggers
 
-        triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id})
+        triggers.committed_sync_assignment(uid, {'recording': True, 'id': rec.doc_id, **projection})
 
     # ---- events ---------------------------------------------------------------------------------
 
@@ -411,6 +411,11 @@ class ScenarioOps(ProductV3Ops):
         if current:
             # Production: finalize_conversation -> client_finalize job -> capture close stores the request.
             label = self.scenario.label_of(str(current.get('id')))
+            if self.scenario.finish and self.scenario.finish.checkpoint:
+                await asyncio.to_thread(
+                    self._ref(uid, self.scenario.recording(label)).update,
+                    {'end_checkpoint_at': self.scenario.at(self.scenario.finish.at)},
+                )
             self.requested.add(label)
             if self.finish_label is None:  # a later tap does not move the Finish target
                 self.finish_label = label
@@ -491,6 +496,7 @@ class ScenarioOps(ProductV3Ops):
         return detail
 
     async def _on_transcript(self, uid: str, rec: Recording) -> dict[str, Any]:
+        from config.conversations_v3 import SPEECH_LANDED_FIELD
         from database import conversations as conversations_db
         from utils.sync import capture_end
 
@@ -509,7 +515,14 @@ class ScenarioOps(ProductV3Ops):
             self._ref(uid, rec).update,
             {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, **landed},
         )
-        await asyncio.to_thread(self._wake, uid, rec)
+        projection = {}
+        if wrote is not False:
+            row = await asyncio.to_thread(self._raw, uid, rec)
+            projection = {
+                'record_projection_revision': PROJECTION_REVISION,
+                SPEECH_LANDED_FIELD: row.get(SPEECH_LANDED_FIELD),
+            }
+        await asyncio.to_thread(self._wake, uid, rec, **projection)
         return {'outcome': 'landed' if wrote is not False else 'refused', 'words': rec.words(), **self._stt(rec)}
 
     async def _on_sync(self, uid: str, rec: Recording) -> dict[str, Any]:
