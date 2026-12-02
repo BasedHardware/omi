@@ -5740,7 +5740,7 @@
     "gcp_diarizer.yml": {
       "name": "Deploy Diarizer to GKE",
       "owner": "CI maintainers",
-      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. The dormant T4 repin adds one choice to the existing manual dispatch and uses the same runner and shared lock.",
+      "rationale": "B5 prod-train lock and worker digest promotion (2026-10-19): break_glass_lock and image_digest dispatch inputs added. 2026-10-24: diarizer-batch service option added so the prod-omi-diarizer-batch Helm release has a CI deploy path (W1); triggers otherwise unchanged; SCA-2149 adds opt-in preserve_live_worker and admitted worker_live_baseline dispatch inputs; manual-only trigger and runner unchanged; SCA-2160 adds the guarded worker_rollback_receipt dispatch input; rollback reuses the existing prod environment and shared writer; SCA-2944 (David 2026-11-19) adds the worker_dry_run input: a server-dry-run-only preserve-live run under the same prod-train lock that never writes, builds or pushes; SCA-3276 adds a production-only depth mode with separate manual plan and apply dispatches under the existing prod-train lock. Both use the same deploy job and runner. There are no new automatic triggers. SCA-2225 adds the publish-only choice to the existing manual worker dispatch. The dormant T4 repin adds one mode and a default-plan, explicit-apply input to the existing manual dispatch. Both operations use the same runner and shared lock.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5826,6 +5826,15 @@
                 "batch-pipeline-worker"
               ],
               "required": "true",
+              "type": "choice"
+            },
+            "t4_operation": {
+              "default": "plan",
+              "description": "Dormant T4 repin only: server rehearsal (plan), or rehearse and repin (apply)",
+              "options": [
+                "plan",
+                "apply"
+              ],
               "type": "choice"
             },
             "target_depth": {

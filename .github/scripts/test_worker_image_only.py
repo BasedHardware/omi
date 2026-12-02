@@ -1192,11 +1192,26 @@ class WorkflowTests(unittest.TestCase):
             "SERVICE": "batch-pipeline-worker", "MODE": "worker-t4-repin", "GITHUB_REF": "refs/heads/main",
             "SOURCE_REF": "a" * 40, "CANDIDATE_DIGEST": "sha256:" + "1" * 64, "LIVE_BASELINE": "{}",
         }
-        for change in (
-            {}, {"DRY_RUN": "true"}, {"SERVICE": "diarizer"}, {"GITHUB_REF": "refs/heads/unmerged"},
-            {"BREAK_GLASS_LOCK": "true"}, {"SOURCE_REF": "main"}, {"CANDIDATE_DIGEST": ""},
-            {"LIVE_BASELINE": ""}, {"PRESERVE_LIVE": "true"}, {"ROLLBACK_RECEIPT": "{}"}, {"TARGET_DEPTH": "3"},
-            {"TEST_ENVIRONMENT": "development"},
+        for change, admitted in (
+            ({}, True),
+            ({"DRY_RUN": "true"}, True),
+            ({"T4_OPERATION": "plan"}, True),
+            ({"T4_OPERATION": "apply"}, True),
+            ({"T4_OPERATION": "apply", "DRY_RUN": "true"}, False),
+            ({"T4_OPERATION": "invalid"}, False),
+            ({"T4_OPERATION": "apply", "MODE": "standard"}, False),
+            ({"T4_OPERATION": "apply", "MODE": "worker-depth-only"}, False),
+            ({"T4_OPERATION": "apply", "MODE": "publish-only"}, False),
+            ({"SERVICE": "diarizer"}, False),
+            ({"GITHUB_REF": "refs/heads/unmerged"}, False),
+            ({"BREAK_GLASS_LOCK": "true"}, False),
+            ({"SOURCE_REF": "main"}, False),
+            ({"CANDIDATE_DIGEST": ""}, False),
+            ({"LIVE_BASELINE": ""}, False),
+            ({"PRESERVE_LIVE": "true"}, False),
+            ({"ROLLBACK_RECEIPT": "{}"}, False),
+            ({"TARGET_DEPTH": "3"}, False),
+            ({"TEST_ENVIRONMENT": "development"}, False),
         ):
             with self.subTest(change=change):
                 environment = change.get("TEST_ENVIRONMENT", "prod")
@@ -1204,16 +1219,20 @@ class WorkflowTests(unittest.TestCase):
                 result = subprocess.run(
                     ["bash", "-e", "-c", code], env=expected | change, capture_output=True,
                 )
-                self.assertEqual(result.returncode == 0, not change or change == {"DRY_RUN": "true"})
+                self.assertEqual(result.returncode == 0, admitted, result.stderr.decode())
 
     def test_t4_workflow_keeps_other_writers_and_checks_separate(self):
         for name in ("Build and Push Docker image", "Deploy Diarizer to GKE cluster using Helm", "Verify rollout"):
             self.assertIn("inputs.mode != 'worker-t4-repin'", self.step(name)["if"])
         rehearsal = self.step("Dry-run the dormant T4 image repin")
+        self.assertEqual(rehearsal["if"], "inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply'")
         self.assertEqual(rehearsal["env"][worker.DRY_RUN_ENV], "1")
         self.assertIn("worker_image_only.py dry-run-t4", rehearsal["run"])
         writer = self.step("Repin only the dormant T4 worker")
-        self.assertTrue(self.excludes_dry_run(writer["if"]))
+        self.assertEqual(
+            writer["if"],
+            "inputs.mode == 'worker-t4-repin' && inputs.t4_operation == 'apply' && inputs.worker_dry_run != true",
+        )
         self.assertIn("worker_image_only.py repin-t4", writer["run"])
         self.assertIn("rollout status deploy/prod-omi-batch-pipeline-worker-t4", writer["run"])
         self.assertIn("worker_image_only.py verify-t4", writer["run"])
@@ -1455,14 +1474,14 @@ class WorkflowTests(unittest.TestCase):
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
-        ("deploy", 0, "Validate Environment Input"): "d1e2d3ee3da39d5496e0daf12903f21963e3b822b7c0532fc5a4d10372a22170",
+        ("deploy", 0, "Validate Environment Input"): "1b19bfe677d3d78a67868a962fc09d124c78b8b173ebbba226482193c9e2f463",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
         ("deploy", 3, "Select merged production source and image tag"): "bce820069df8cb578edb7c96a9344f6b60d3ee1391995761d0009ad027a618d6",
         ("deploy", 7, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
         ("deploy", 11, None): "37e80faecb6c46539e3d79a02169716302de6d9ec0e83e2b7ad178fbf2a580ad",  # gcloud auth configure-docker
         ("deploy", 13, "Verify promoted worker digest"): "9080586f173024cb3c3fd20295f495db90547de05fb4c7b42c43964241b16970",
         ("deploy", 18, "Dry-run worker image preserving live runtime"): "acd9ee9cabcdf823a376156bc96452bf17c1b7b5c19ffa080e65f1ecc45adaf6",
-        ("deploy", 22, "Dry-run the dormant T4 image repin"): "d2ff363f692cd2283a21b0adc05095a620ececa57baa4803b388db7fa97ac187",
+        ("deploy", 22, "Dry-run the dormant T4 image repin"): "36575bb2f80af303b58264e80fb44971d41bd2d566f37da141c9ddfcf41417e4",
     }
 
     @staticmethod
@@ -1505,8 +1524,8 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
         ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ("deploy", 24, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "ebd41fec1eb603e951050b4b84a5732f9ba347f868923099bce47e266de85316",
-        ("deploy", 25, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "e267501e80d613067d90a97863f681837f67bd19527dc1dc88c17d3011f888d2",
+        ("deploy", 24, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "ae31e5a6e5d3ee49138cbb6f27742f65ea74623639c4debd530ab700ecc543b8",
+        ("deploy", 25, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "3becf75fe0cf6b73aa4f0c48c85633d84ffcc12e0d10865eab9d514d920aabd8",
     }
 
     @staticmethod
@@ -1613,7 +1632,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "4444d7a69701165504714f4034de66dabf0cdf0d9254a75201308d8e06a6d3e4"
+    INPUTS_DIGEST = "23aaa3bbb45253de969d656988df4dd0886ae586b6b18c1a734040d7f26d0742"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.
@@ -1624,6 +1643,8 @@ class WorkflowTests(unittest.TestCase):
         inputs = self.workflow[True]["workflow_dispatch"]["inputs"] if True in self.workflow else self.workflow["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["worker_dry_run"]["type"], "boolean")
         self.assertFalse(inputs["worker_dry_run"]["default"])
+        self.assertEqual(inputs["t4_operation"]["default"], "plan")
+        self.assertEqual(inputs["t4_operation"]["options"], ["plan", "apply"])
         # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputs
         self.assertLessEqual(len(inputs), 25)  # GitHub.com workflow_dispatch input limit
         # Every input's declaration (type, default, required, options) is reviewed with this mode.
@@ -1653,6 +1674,10 @@ class WorkflowTests(unittest.TestCase):
     def test_dry_run_notifications_are_marked(self):
         for name in ("Generate deployment summary", "Notify deployment status on Telegram"):
             self.assertIn("DRY-RUN (no write)", self.step(name)["with"]["release_version"])
+            self.assertIn(
+                "(inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')",
+                self.step(name)["with"]["release_version"],
+            )
 
     def test_dry_run_keeps_the_shared_prod_train_lock(self):
         group = self.workflow["concurrency"]["group"]

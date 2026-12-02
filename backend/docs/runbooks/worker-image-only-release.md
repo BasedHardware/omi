@@ -180,7 +180,8 @@ uses the shared prod-train lock and existing Release and environment
 approvals. It requires a merged runtime source SHA containing the v2
 provider backlog gate from #25469 and verifies that digest's source tree.
 It refuses if T4 has autoscaling, nonzero desired or observed replicas, or
-any matching Pods, including terminating ones.
+any matching Pods, including terminating ones. Both worker Deployments must
+use Recreate or a rolling update with explicit `maxSurge: 0`.
 
 Before dispatch, keep the provider release gate closed. Record the primary
 digest and source and review the complete committer inventory, including
@@ -193,19 +194,23 @@ python3 .github/scripts/worker_image_only.py inventory > worker-baseline.json
 gh workflow run gcp_diarizer.yml --ref main \
   -f environment=prod -f service=batch-pipeline-worker -f mode=worker-t4-repin \
   -f branch="$PRIMARY_MERGED_SOURCE_SHA" -f image_digest="$PRIMARY_WORKER_DIGEST" \
-  -F worker_dry_run=true -f worker_live_baseline="$(cat worker-baseline.json)"
+  -f t4_operation=plan -f worker_live_baseline="$(cat worker-baseline.json)"
 ```
 
-After an approved, successful server rehearsal, refresh and review the
-baseline again and dispatch with `worker_dry_run=false`. The workflow checks
+If `t4_operation` is omitted, the workflow rehearses server admission without
+changing the Deployment. After an approved, successful rehearsal, refresh and
+review the baseline and dispatch with `t4_operation=apply`. An apply dispatch
+rejects `worker_dry_run=true`. The workflow checks
 server admission again, patches only the T4 image with UID/resourceVersion
 and prior-image tests, waits for its rollout to be observed, and verifies that
 T4 is still dormant, the primary and siblings are unchanged, and the worker
 health report passes. Keep the printed image receipt in the release packet.
-There is no T4 rollback below the v2 floor in this mode. If verification
-fails, leave T4 dormant and keep the gate closed until Release reconciles the
-live state. Reverify all eligible committers and their effective gate settings
-before a separately approved provider release activation.
+There is no T4 rollback below the v2 floor in this mode. A rollout-status
+timeout can occur after the image patch. The apply step does not scale T4.
+If verification fails, leave T4 dormant and keep the gate closed until
+Release confirms the live image, observed generation, and replica counts.
+Reverify all eligible committers and their effective gate settings before a
+separately approved provider release activation.
 
 Offline verification:
 

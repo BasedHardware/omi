@@ -75,6 +75,13 @@ on:
         options:
           - plan
           - apply
+      t4_operation:
+        description: 'Dormant T4 repin only: server rehearsal (plan), or rehearse and repin (apply)'
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
       target_depth:
         description: 'Worker depth mode only: target literal depth (3 or 4)'
         type: string
@@ -131,6 +138,7 @@ jobs:
           DRY_RUN: ${{ inputs.worker_dry_run }}
           MODE: ${{ inputs.mode || 'standard' }}
           DEPTH_OPERATION: ${{ inputs.depth_operation || 'plan' }}
+          T4_OPERATION: ${{ inputs.t4_operation || 'plan' }}
           TARGET_DEPTH: ${{ inputs.target_depth }}
           EXPECTED_CURRENT_DEPTH: ${{ inputs.expected_current_depth }}
           EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
@@ -140,6 +148,10 @@ jobs:
         run: |
           if [[ "${{ github.event.inputs.environment }}" != "development" && "${{ github.event.inputs.environment }}" != "prod" ]]; then
             echo "Invalid environment: ${{ github.event.inputs.environment }}. Must be 'development' or 'prod'."
+            exit 1
+          fi
+          if [[ "${MODE:-standard}" != worker-t4-repin && "${T4_OPERATION:-plan}" != plan ]]; then
+            echo "T4 apply requires worker-t4-repin mode" >&2
             exit 1
           fi
           if [[ "${MODE:-standard}" == worker-depth-only ]]; then
@@ -178,6 +190,14 @@ jobs:
               echo "T4 repin cannot be combined with primary preserve-live or rollback inputs" >&2
               exit 1
             }
+            [[ "${T4_OPERATION:-plan}" =~ ^(plan|apply)$ ]] || {
+              echo "T4 operation must be plan or apply" >&2
+              exit 1
+            }
+            if [[ "${T4_OPERATION:-plan}" == apply && "$DRY_RUN" == true ]]; then
+              echo "T4 apply cannot be combined with worker_dry_run=true" >&2
+              exit 1
+            fi
             exit 0
           fi
           if [[ "$MODE" == publish-only ]]; then
@@ -637,7 +657,7 @@ jobs:
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
       - name: Dry-run the dormant T4 image repin
-        if: inputs.mode == 'worker-t4-repin' && inputs.worker_dry_run == true
+        if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply'
         env:
           DEPLOY_ENV: ${{ vars.ENV }}
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
@@ -655,7 +675,7 @@ jobs:
             --receipt "$RUNNER_TEMP/worker-t4-repin-receipt.json"
 
       - name: Repin only the dormant T4 worker
-        if: inputs.mode == 'worker-t4-repin' && inputs.worker_dry_run != true
+        if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation == 'apply' && inputs.worker_dry_run != true
         env:
           DEPLOY_ENV: ${{ vars.ENV }}
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
@@ -681,7 +701,7 @@ jobs:
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
           environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ inputs.worker_dry_run == true && 'DRY-RUN (no write)' || inputs.mode == 'worker-t4-repin' && 'T4 image-only' || github.event.inputs.release_version }}
+          release_version: ${{ (inputs.worker_dry_run == true || (inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')) && 'DRY-RUN (no write)' || inputs.mode == 'worker-t4-repin' && 'T4 image-only' || github.event.inputs.release_version }}
           status: ${{ job.status }}
           service: ${{ env.SERVICE }}
 
@@ -691,7 +711,7 @@ jobs:
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
           environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ inputs.worker_dry_run == true && 'DRY-RUN (no write)' || inputs.mode == 'worker-t4-repin' && 'T4 image-only' || github.event.inputs.release_version }}
+          release_version: ${{ (inputs.worker_dry_run == true || (inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')) && 'DRY-RUN (no write)' || inputs.mode == 'worker-t4-repin' && 'T4 image-only' || github.event.inputs.release_version }}
           status: ${{ job.status }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
