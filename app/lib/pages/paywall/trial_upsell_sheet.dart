@@ -16,7 +16,14 @@ import 'package:omi/utils/platform/platform_manager.dart';
 abstract final class TrialUpsellSheet {
   static const int trialDays = 30;
 
-  static Future<bool?> show(BuildContext context, {required String source}) async {
+  /// [firstPresentation]: asked when the sheet is about to open, right where it is counted as
+  /// shown. True counts it, false is the same sheet coming back after the app was killed on it (not
+  /// counted again), null means it could not be kept and no sheet is shown.
+  static Future<bool?> show(
+    BuildContext context, {
+    required String source,
+    Future<bool?> Function()? firstPresentation,
+  }) async {
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return null;
     if (usage.subscription?.subscription.plan.isPaid == true) return null;
@@ -28,8 +35,16 @@ abstract final class TrialUpsellSheet {
     final offer = PaywallOffer.fromCatalog(usage.availablePlans);
     final price = offer?.yearly ?? offer?.monthly;
     if (offer == null || price == null) return null;
-    PlatformManager.instance.analytics
-        .track('Trial Upsell Shown', properties: {'source': source, 'trial_days': trialDays});
+    var counted = true;
+    if (firstPresentation != null) {
+      final first = await firstPresentation();
+      if (first == null || !context.mounted) return null;
+      counted = first;
+    }
+    if (counted) {
+      PlatformManager.instance.analytics
+          .track('Trial Upsell Shown', properties: {'source': source, 'trial_days': trialDays});
+    }
     final started = await showOmiSheet<bool>(
       context: context,
       showCloseButton: false,

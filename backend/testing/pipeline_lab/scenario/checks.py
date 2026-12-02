@@ -13,11 +13,12 @@ counts per queue, ``v3/tasks.LoopbackTasks.stats``).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 from typing import Any, Mapping, Optional, Sequence
 
 from testing.pipeline_lab.scenario import budget as budgets
-from testing.pipeline_lab.scenario.spec import FINISH_ALIAS, Check, Scenario
+from testing.pipeline_lab.scenario.spec import END_ALIAS, FINISH_ALIAS, Check, Scenario
 
 # Process exit codes for ``scenario run`` (one scenario): passed / xfail 0, failed / xpass 1, error 2.
 # ``nondeterministic``: ``--repeat`` saw results differ between repeats of the same scenario.
@@ -80,6 +81,7 @@ def conversation_row(row: Mapping[str, Any], label_of, words: int, lines: Option
         'has_notes': has_notes(row),
         # The summary stage still owes this row its notes pass (the outline's own line already counts as notes).
         'summary_owed': bool(row.get('v3_process_pending')),
+        'rewrites': row.get('v3_rewrites', 0),
         'notes_digest': notes_digest(row),
         'handle': str(row.get('id') or '')[:8],
         'recordings': [label_of(str(r)) for r in row.get('v3_recording_ids') or []],
@@ -97,6 +99,8 @@ def conversation_row(row: Mapping[str, Any], label_of, words: int, lines: Option
         'status': getattr(status, 'value', status),
         'deleted': bool(row.get('deleted')),
         'started_at': row.get('started_at'),
+        # The owner's End that closed it (``@end`` checks); None for every other conversation.
+        'end_cut': row.get('v3_manual_cut_at'),
     }
 
 
@@ -126,6 +130,18 @@ def speaker_misses(card: Optional[Mapping[str, Any]], want: Mapping[str, Any]) -
         if not ok:
             misses.append(f'{SPEAKER_RATE.get(stem, stem)}={have!r} (want {">=" if side == "min" else "<="} {bound})')
     return misses
+
+
+def _instant(value: Any) -> Any:
+    """An instant as the rows carry it (ISO text) or as a datetime, comparable; None when it is neither."""
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc)
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(timezone.utc)
+        except ValueError:
+            return None
+    return None
 
 
 def _matches(conv: Mapping[str, Any], fields: Mapping[str, Any]) -> list[str]:
@@ -254,7 +270,11 @@ def evaluate(
     label = finish_label if check.conversation_of == FINISH_ALIAS else check.conversation_of
     if label is None:
         return CheckResult(check, False, 'the Finish cut no recording')
-    holders = [c for c in live if label in c['recordings']]
+    if label == END_ALIAS:
+        end_at = facts.get('end_at')
+        holders = [c for c in live if end_at is not None and _instant(c.get('end_cut')) == _instant(end_at)]
+    else:
+        holders = [c for c in live if label in c['recordings']]
     fields = dict(check.fields)
     if 'holders' in fields:
         want = fields.pop('holders')
@@ -340,14 +360,18 @@ def actual_of(
         hidden = [c for c in live if label in c['recordings'] and not c['visible']]
         return {'label': label, 'hidden': [{k: c.get(k) for k in VERDICT_FIELDS} for c in hidden]}
     label = finish_label if check.conversation_of == FINISH_ALIAS else check.conversation_of
-    holders = [c for c in live if label is not None and label in c['recordings']]
+    if label == END_ALIAS:
+        end_at = facts.get('end_at')
+        holders = [c for c in live if end_at is not None and _instant(c.get('end_cut')) == _instant(end_at)]
+    else:
+        holders = [c for c in live if label is not None and label in c['recordings']]
     if not holders:
         return {'label': label, 'conversation': None}
     chosen = next((c for c in holders if not _matches(c, check.fields)), holders[0])
     conversation = {k: chosen.get(k) for k in VERDICT_FIELDS}
     if 'speakers' in check.fields:  # the scorecard: numbers only
         conversation['speakers'] = chosen.get('speakers')
-    for key in ('memory_runs', 'memory_final', 'summary_owed'):  # shown where a check asks for them
+    for key in ('memory_runs', 'memory_final', 'summary_owed', 'rewrites'):  # shown where a check asks for them
         if key in check.fields:
             conversation[key] = chosen.get(key)
     return {'label': label, 'conversation': conversation, 'holders': len(holders)}

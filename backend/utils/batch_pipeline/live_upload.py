@@ -57,6 +57,7 @@ from utils.batch_pipeline import record_wal_duplicate
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
+from utils.sync import designed_refusal
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
 from utils.sync.record_token_lease import handoff_committed
@@ -92,6 +93,18 @@ class _WaitResponse(JSONResponse):
     retry_coverage: tuple[str, str, int] | None = None
     coverage_wait: bool = False
     coverage_wait_conversation: str | None = None
+
+
+# A failed read or write is not an intentional wait, even though it shares the same
+# 503 code and body. Those reasons stay unmarked so the rollout guard counts them.
+_WAIT_FAILURES = frozenset(
+    {
+        RecordUploadWait.ARTIFACT_LOOKUP_FAILED,
+        RecordUploadWait.COVERAGE_CHECK_FAILED,
+        RecordUploadWait.ALIAS_WRITE_FAILED,
+        RecordUploadWait.RECEIPT_STATUS_READ_FAILED,
+    }
+)
 
 
 def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str = '-', memo: str = '-'):
@@ -131,6 +144,10 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
             ),
         },
     )
+    if reason not in _WAIT_FAILURES:
+        # Designed custody wait: mark the request's own final 503 for the rollout guard,
+        # using the trace bound by the handler. The failure reasons stay unmarked and count.
+        designed_refusal.mark_designed_refusal(f'record_wait_{reason.value}')
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
     return response
 

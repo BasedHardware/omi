@@ -32,8 +32,12 @@ HeldCapture? holdCapture(CaptureProvider provider) => provider.segments.isEmpty 
     : (segments: List<TranscriptSegment>.of(provider.segments), photos: List<ConversationPhoto>.of(provider.photos));
 
 /// The account's live window is a valid Finish target only if this device captures it.
-String? ownedLiveFinishId(BuildContext context, CaptureProvider capture) {
-  final live = context.read<ConversationsV3Provider?>()?.live;
+String? ownedLiveFinishId(BuildContext context, CaptureProvider capture) =>
+    ownedLiveConversationId(context.read<ConversationsV3Provider?>(), capture);
+
+/// [ownedLiveFinishId] for a caller that holds the providers rather than a context.
+String? ownedLiveConversationId(ConversationsV3Provider? conversations, CaptureProvider capture) {
+  final live = conversations?.live;
   return live != null &&
           LiveConversationEndButton.phoneCaptures(live, capture,
               currentLiveId: live.id, liveCaptureDeviceId: live.v3?.captureDeviceId)
@@ -79,6 +83,7 @@ Future<FinishOutcome> finishLiveCapture(
     // the server already closed is the previous window's, not the one this tap finishes.
     final verified = provider.verifiedLiveServerRecordingId;
     final finishingRecording = verified != null && !provider.hasClosedServerRecording(verified) ? verified : null;
+    final reportEnd = retry ? null : provider.beginHomeRowEndTap(conversationId: liveConversationId);
     provider.noteClientFinish();
     final thisFinish = provider.lastClientFinish;
     FinishOutcome outcome;
@@ -105,6 +110,7 @@ Future<FinishOutcome> finishLiveCapture(
     } catch (_) {
       outcome = const FinishFailed(FinishFailure.exception);
     }
+    reportEnd?.call(outcome is! FinishNothingNew && outcome is! FinishSavedForLater && outcome is! FinishDiscarded);
     // Nothing was processed, so the next Finish must still send it.
     if (outcome is FinishFailed || outcome is FinishNotReceived) provider.lastClientFinish = previousFinish;
     return outcome;
