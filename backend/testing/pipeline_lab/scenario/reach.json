@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "measured_at": "2026-12-02",
- "ref": "6d7777a11bc88dc2f90946ce9308e6df95f81505",
+ "ref": "ebf179d7af225c45bbb2fcd313703c0fee09e311",
  "dirty": false,
  "how": "scenario run --trace-calls, then scenario reach (scenario/reach.py)",
  "common": [
@@ -135,6 +135,7 @@
   "backend/utils/conversations/v3/metrics.py",
   "backend/utils/conversations/v3/outline.py",
   "backend/utils/conversations/v3/pass_budget.py",
+  "backend/utils/conversations/v3/pass_timing.py",
   "backend/utils/conversations/v3/planner.py",
   "backend/utils/conversations/v3/policy.py",
   "backend/utils/conversations/v3/service.py",
