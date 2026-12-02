@@ -236,9 +236,6 @@ overlay:
         SPEAKER_GROUPING_SHADOW_PERCENT:
           value: '0'
           category: rollout
-        SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout

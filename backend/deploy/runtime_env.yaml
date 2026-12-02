@@ -3297,7 +3297,6 @@ environments:
           MENTOR_PIPELINE: {value: cohort, category: rollout}
           SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
           SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
-          SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: {value: '', category: rollout}
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS:
             value: '12'
