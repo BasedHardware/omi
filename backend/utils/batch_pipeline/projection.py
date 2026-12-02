@@ -48,6 +48,7 @@ from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCKED_
 from database.batch_pipeline_projection_protocol import normalized_binding
 from database.batch_pipeline_quarantine_recovery import held_candidates
 from database.batch_pipeline_store import PROJECTION_ASSIGNMENT_STATES, PROJECTION_FINISH_STATES, FirestoreStore
+from database.batch_pipeline_upload_metrics import observe_full_completion
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
@@ -842,10 +843,16 @@ class Projector:
                 retained = self.store.ref('results', sibling).get().to_dict() or {}
                 if retained.get('projection_state') == 'erased':
                     continue
+                count_this_ack = sibling == binding.segment_ids[0]
                 with projection_phase('retention', policy, unit_key=sibling):
                     if not expire_completed_segment(self.store.store, binding.owner_id, sibling, self.clock()):
                         raise ProjectionBlocked('completion retention receipt unavailable')
-                    self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                    acknowledged = self.store.acknowledge(sibling, binding, self.clock(), policy=policy)
+                if acknowledged and count_this_ack:
+                    # The binding order is stable across attempts. Only its first sibling can claim the
+                    # unit sample, so a retry that applies a later sibling after this ack committed
+                    # cannot count the same multipart unit again.
+                    observe_full_completion(binding, result)
         return result
 
     def complete_held(self, binding):

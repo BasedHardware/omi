@@ -11,6 +11,11 @@ def worker_directory() -> str | None:
     return os.environ.get('OMI_SYNC_WORKER_DIRECTORY') if opted_in() else None
 
 
+def staging_telemetry_enabled() -> bool:
+    """The local ``syncing/`` tree exists only on the backend-sync service, in both worker shapes."""
+    return os.environ.get('K_SERVICE') == 'backend-sync'
+
+
 def worker_budget(total: int) -> int:
     """Split a process-local limit without changing single-worker callers."""
     return max(1, total // 2) if worker_directory() and total > 0 else total
