@@ -90,6 +90,7 @@ def _install_stub_modules() -> None:
     db_mod = sys.modules["database"]
     db_mod.__path__ = [str(PAYMENT_SOURCE.parents[1] / "database")]
     db_mod.users = _shared_mock()
+    db_mod.apps = _shared_mock()
     db_mod.conversations = _shared_mock()
     db_mod.memories = _shared_mock()
     db_mod.action_items = _shared_mock()

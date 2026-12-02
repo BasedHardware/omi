@@ -88,7 +88,8 @@
             "resume",
             "adapter_on",
             "backoff",
-            "native_retry"
+            "native_retry",
+            "accessory_migrated"
           ]
         },
         "attempt": {
@@ -4347,35 +4348,6 @@
       "correlation": null
     },
     {
-      "id": "subscriptionCancelHelpTapped",
-      "wire_name": "Subscription Cancel Help Tapped",
-      "status": "active",
-      "replaced_by": null,
-      "phase": "point",
-      "intent": null,
-      "properties": {
-        "reason": {
-          "type": "enum",
-          "wire_name": "reason",
-          "values": [
-            "too_expensive",
-            "not_using_enough",
-            "missing_features",
-            "audio_quality",
-            "battery_drain",
-            "found_alternative",
-            "other",
-            "none",
-            "unknown"
-          ]
-        }
-      },
-      "consumers": [
-        "subscription-funnel"
-      ],
-      "correlation": null
-    },
-    {
       "id": "subscriptionYearlySwitchShown",
       "wire_name": "Subscription Yearly Switch Shown",
       "status": "active",
@@ -4520,7 +4492,7 @@
     {
       "id": "guidedIntroPayoffShown",
       "wire_name": "Guided Intro Payoff Shown",
-      "status": "active",
+      "status": "deprecated",
       "replaced_by": null,
       "phase": "point",
       "intent": null,
@@ -4550,7 +4522,7 @@
     {
       "id": "guidedIntroPayoffContinued",
       "wire_name": "Guided Intro Payoff Continued",
-      "status": "active",
+      "status": "deprecated",
       "replaced_by": null,
       "phase": "point",
       "intent": null,
@@ -5917,6 +5889,81 @@
       "correlation": null
     },
     {
+      "id": "conversationAudioReady",
+      "wire_name": "Conversation Audio Ready",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "values": [
+            "server_conversation",
+            "server_parts",
+            "local",
+            "server_after_local_failure"
+          ]
+        },
+        "localCoverage": {
+          "type": "enum",
+          "wire_name": "local_coverage",
+          "values": [
+            "not_checked",
+            "none",
+            "partial",
+            "full"
+          ]
+        },
+        "loadMs": {
+          "type": "int",
+          "wire_name": "load_ms"
+        },
+        "pollCount": {
+          "type": "int",
+          "wire_name": "poll_count"
+        },
+        "conversationAgeHours": {
+          "type": "int",
+          "wire_name": "conversation_age_hours"
+        }
+      },
+      "consumers": [
+        "conversation-playback-readiness"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionCancelHelpTapped",
+      "wire_name": "Subscription Cancel Help Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "too_expensive",
+            "not_using_enough",
+            "missing_features",
+            "audio_quality",
+            "battery_drain",
+            "found_alternative",
+            "other",
+            "none",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "conversationManualEnd",
       "wire_name": "Conversation Manual End",
       "status": "active",
@@ -5941,6 +5988,184 @@
         "mobile-conversation-manual-end"
       ],
       "correlation": null
+    },
+    {
+      "id": "homeRowClockStarted",
+      "wire_name": "home_row_clock_started",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "attempt",
+      "intent": "product_journey",
+      "properties": {
+        "journey": {
+          "type": "enum",
+          "wire_name": "journey",
+          "values": [
+            "search",
+            "chat_text",
+            "chat_voice",
+            "subscription_cancel",
+            "summary_feedback",
+            "recording_feedback",
+            "notification_open",
+            "integration_connect",
+            "integration_sync",
+            "onboarding",
+            "permission",
+            "task_mutation",
+            "conversation_load",
+            "capture"
+          ]
+        },
+        "surface": {
+          "type": "enum",
+          "wire_name": "start_app_state",
+          "values": [
+            "background",
+            "foreground_preview_on",
+            "foreground_preview_off"
+          ]
+        },
+        "holdArm": {
+          "type": "enum",
+          "wire_name": "hold_arm",
+          "values": [
+            "held",
+            "unheld"
+          ]
+        },
+        "clock": {
+          "type": "enum",
+          "wire_name": "clock",
+          "values": [
+            "first_visible",
+            "completed_visible"
+          ]
+        }
+      },
+      "consumers": [
+        "mobile-home-row-latency"
+      ],
+      "correlation": {
+        "type": "random_attempt_id",
+        "field": "correlation_id"
+      }
+    },
+    {
+      "id": "homeRowFirstVisible",
+      "wire_name": "home_row_first_visible",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "progress",
+      "intent": "product_journey",
+      "properties": {
+        "journey": {
+          "type": "enum",
+          "wire_name": "journey",
+          "values": [
+            "search",
+            "chat_text",
+            "chat_voice",
+            "subscription_cancel",
+            "summary_feedback",
+            "recording_feedback",
+            "notification_open",
+            "integration_connect",
+            "integration_sync",
+            "onboarding",
+            "permission",
+            "task_mutation",
+            "conversation_load",
+            "capture"
+          ]
+        },
+        "surface": {
+          "type": "enum",
+          "wire_name": "start_app_state",
+          "values": [
+            "background",
+            "foreground_preview_on",
+            "foreground_preview_off"
+          ]
+        },
+        "holdArm": {
+          "type": "enum",
+          "wire_name": "hold_arm",
+          "values": [
+            "held",
+            "unheld"
+          ]
+        },
+        "elapsedMs": {
+          "type": "int",
+          "wire_name": "elapsed_ms"
+        }
+      },
+      "consumers": [
+        "mobile-home-row-latency"
+      ],
+      "correlation": {
+        "type": "random_attempt_id",
+        "field": "correlation_id"
+      }
+    },
+    {
+      "id": "homeRowCompletedVisible",
+      "wire_name": "home_row_completed_visible",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "progress",
+      "intent": "product_journey",
+      "properties": {
+        "journey": {
+          "type": "enum",
+          "wire_name": "journey",
+          "values": [
+            "search",
+            "chat_text",
+            "chat_voice",
+            "subscription_cancel",
+            "summary_feedback",
+            "recording_feedback",
+            "notification_open",
+            "integration_connect",
+            "integration_sync",
+            "onboarding",
+            "permission",
+            "task_mutation",
+            "conversation_load",
+            "capture"
+          ]
+        },
+        "surface": {
+          "type": "enum",
+          "wire_name": "start_app_state",
+          "values": [
+            "background",
+            "foreground_preview_on",
+            "foreground_preview_off"
+          ]
+        },
+        "holdArm": {
+          "type": "enum",
+          "wire_name": "hold_arm",
+          "values": [
+            "held",
+            "unheld"
+          ]
+        },
+        "elapsedMs": {
+          "type": "int",
+          "wire_name": "elapsed_ms"
+        }
+      },
+      "consumers": [
+        "mobile-home-row-latency"
+      ],
+      "correlation": {
+        "type": "random_attempt_id",
+        "field": "correlation_id"
+      }
     }
   ],
   "transport_dispositions": {

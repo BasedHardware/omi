@@ -65,6 +65,54 @@ def test_older_v3_preview_keeps_its_individual_home_card_and_outline():
     assert home_step.classify({**preview, 'finished_at': NOW - timedelta(days=1)}) == 'failed'
 
 
+def test_debt_past_the_repair_age_gate_is_not_writing_notes_forever(monkeypatch):
+    """2026-11-30 Activity screenshot: Oct captures stamped with debt days later stayed Writing notes."""
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    old = NOW - timedelta(days=50)
+    stand_in = minimum(
+        'Buy the half wear stuff.',
+        created_at=old,
+        started_at=old,
+        finished_at=old,
+        summary_first_pending_at=(NOW - timedelta(days=40)).timestamp(),
+        summary_due_at=(NOW - timedelta(days=40)).timestamp(),
+    )
+    # A final stand-in title takes its settled disposition: noise.
+    assert home_step.classify(stand_in) == 'noise'
+    # Either clock past the gate closes the window: created_at alone parks it.
+    fresh_pending = {**stand_in, 'summary_first_pending_at': NOW.timestamp(), 'summary_due_at': NOW.timestamp()}
+    assert home_step.classify(fresh_pending) == 'noise'
+    # Row-level projection provenance keeps the speech on Home as a finished card.
+    projected = {
+        **stand_in,
+        'structured': {'title': '', 'overview': ''},
+        'summary_title_provenance': 'server_minimum',
+    }
+    assert home_step.classify(projected) == 'ready'
+    # A summary that does land still wins.
+    assert home_step.classify({**stand_in, 'summary_output_present': True}) == 'ready'
+
+
+def test_debt_inside_the_repair_window_still_writes_notes(monkeypatch):
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    recent = NOW - timedelta(hours=60)
+    data = minimum(created_at=recent, summary_first_pending_at=recent.timestamp(), summary_due_at=recent.timestamp())
+    assert home_step.classify(data) == 'writing_notes'
+    # A disabled age gate (0 hours) never closes the window.
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    assert home_step.classify(minimum(created_at=NOW - timedelta(days=50))) == 'writing_notes'
+
+
+def test_open_first_week_window_keeps_old_debt_waiting(monkeypatch):
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'true')
+    old = NOW - timedelta(days=5)
+    data = minimum(created_at=old, first_week_summary={'window_end_at': (NOW + timedelta(days=2)).timestamp()})
+    assert home_step.classify(data) == 'writing_notes'
+    closed = {**data, 'first_week_summary': {'window_end_at': (NOW - timedelta(hours=1)).timestamp()}}
+    assert home_step.classify(closed) == 'noise'
+
+
 def test_row_level_projection_provenance_is_writing_notes_without_structured_provenance():
     stamped = row(
         structured={'title': '', 'overview': ''},
@@ -456,6 +504,20 @@ def test_past_age_gate_projection_stamp_stays_on_home_through_the_feed_mask(prep
     read = {key: value for key, value in projected.items() if key in prepared_conversation_fields}
     # The feed, slim list and full-row list reads agree: a finished card, never hidden as noise.
     assert home_step.classify(read) == home_step.classify(projected) == 'ready'
+
+
+def test_open_first_week_window_survives_the_feed_mask(monkeypatch, prepared_conversation_fields):
+    """Masked Home reads must load the first-week exemption the repair window relies on."""
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'true')
+    old = NOW - timedelta(days=5)
+    data = minimum(
+        created_at=old,
+        summary_first_pending_at=old.timestamp(),
+        first_week_summary={'window_end_at': (NOW + timedelta(days=2)).timestamp()},
+    )
+    read = {key: value for key, value in data.items() if key in prepared_conversation_fields}
+    assert home_step.classify(read) == home_step.classify(data) == 'writing_notes'
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-client-success-literal-diverges-from-server",
+  "family": "cross-boundary-contract",
+  "violated_contract": "A client that decides success from a response field must compare against the value the server actually sends. DELETE /v1/payments/subscription has always answered a recorded Stripe cancellation with {\"status\": \"ok\"} (the mobile app checks exactly that), but both web cancel flows checked status === 'success', so every cancellation that went through was shown as 'Failed to cancel subscription' and the plan never refreshed.",
+  "canonical_prevention": "A client test drives the success branch with the server's literal response body (taken from the route, not invented for the test) and asserts the success UI and refresh; refusals carry the server's own detail sentence rather than a generic failure.",
+  "canonical_prevention_artifact": [
+    "web/app/src/components/settings/__tests__/PlansSheet.cancel.test.tsx",
+    "web/app/src/components/settings/__tests__/SettingsSubscriptionClarity.test.tsx",
+    "web/app/src/lib/__tests__/cancelSubscriptionApi.test.ts"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "web/app/src/components/settings/",
+    "web/app/src/lib/api.ts"
+  ],
+  "status": "open"
+}

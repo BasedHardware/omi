@@ -26,6 +26,8 @@ from dataclasses import dataclass, fields
 import asyncio
 import io
 import logging
+import math
+import random
 import re
 import time
 from typing import Any, Awaitable, Callable, ClassVar, Literal
@@ -68,7 +70,15 @@ from utils.batch_pipeline.recovery_disposition import (
 )
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueue
-from utils.batch_pipeline.provider_stt_admission import PENDING, SttRoute
+from utils.batch_pipeline.provider_stt_admission import (
+    ELIGIBILITY_SOURCE_FIELD,
+    ELIGIBILITY_SOURCE_OBSERVED,
+    ELIGIBILITY_SOURCE_DEFERRED,
+    ELIGIBILITY_SOURCE_REDRIVE,
+    ELIGIBLE_AT_FIELD,
+    PENDING,
+    SttRoute,
+)
 from utils.batch_pipeline.vendor_route_contracts import (
     ATTEMPTS_FIELD,
     HOLD_FIELD,
@@ -114,6 +124,9 @@ _TRANSIENT_FENCES = frozenset(
 ABANDON_SECONDS = 900.0
 # Same wait as batch compute admission's cap deferral (admission.authorize).
 FUNDING_RETRY_SECONDS = 60.0
+# A unit whose vendors are all at their in-flight bound looks again after 5-10 s (jittered): about
+# one vendor call's wall time, so it takes the next free slot without polling hot.
+SLOT_RETRY_SECONDS = 5.0
 
 # Services this stage can actually call: Velma batch and Soniox async (the route table decides which
 # starts a unit and which is failover). Deepgram is retired.
@@ -187,6 +200,8 @@ def _settled(attempt: VendorAttempt, outcome: VendorAttemptOutcome, now: float, 
         privacy_generation=attempt.privacy_generation,
         started_at=attempt.started_at,
         table_version=attempt.table_version,
+        eligible_at=attempt.eligible_at,
+        eligibility_source=attempt.eligibility_source,
         outcome=outcome,
         settled_at=now,
         audio_seconds=audio_seconds if outcome not in contracts.UNBILLED_OUTCOMES else 0.0,
@@ -281,7 +296,35 @@ class ProviderSttStore:
                 return None
             attempts = bounding_attempts(attempts_of(job))
             number = check_new_attempt(attempts, service)
-            attempt = VendorAttempt(number, service, token, binding.privacy_generation, now, table_version)
+            eligible_at = job.get(ELIGIBLE_AT_FIELD)
+            eligibility_source = job.get(ELIGIBILITY_SOURCE_FIELD)
+            if (
+                isinstance(eligible_at, bool)
+                or not isinstance(eligible_at, (int, float))
+                or not math.isfinite(eligible_at)
+                or eligible_at > now
+                or eligibility_source == ELIGIBILITY_SOURCE_OBSERVED
+            ):
+                # A start-time observation is not an eligibility boundary. Keep legacy and
+                # otherwise unstamped attempts missing instead of manufacturing a zero wait.
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+                eligible_at = None
+                eligibility_source = None
+            elif not isinstance(eligibility_source, str) or not eligibility_source:
+                eligibility_source = 'unknown'
+            if eligible_at is not None:
+                eligible_at = float(eligible_at)
+            attempt = VendorAttempt(
+                number,
+                service,
+                token,
+                binding.privacy_generation,
+                now,
+                table_version,
+                eligible_at=eligible_at,
+                eligibility_source=eligibility_source,
+            )
             # A failover still owns the same immutable audio. Keep earlier
             # evidence if its next inspection is unavailable or lower.
             prior = (job.get('provider_intent') or {}).get('measured_vad_speech_seconds')
@@ -299,6 +342,9 @@ class ProviderSttStore:
                 'privacy_generation': binding.privacy_generation,
                 'started_at': now,
             }
+            if eligible_at is not None:
+                job['provider_intent']['eligible_at'] = eligible_at
+                job['provider_intent']['eligibility_source'] = eligibility_source
             if measurements:
                 job['provider_intent']['measured_vad_speech_seconds'] = max(measurements)
             if vendor_skipped:
@@ -435,13 +481,15 @@ class ProviderSttStore:
             if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
                 return False
             job['state'] = VENDOR_HELD
+            job.pop(ELIGIBLE_AT_FIELD, None)
+            job.pop(ELIGIBILITY_SOURCE_FIELD, None)
             job[HOLD_FIELD] = hold.to_dict()
             tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
 
-    def redrive(self, segment_id: str) -> dict | None:
+    def redrive(self, segment_id: str, now: float) -> dict | None:
         """CAS vendor_held -> pending (attempts preserved, the hold kept as history). Returns the job."""
 
         def commit(tx):
@@ -452,8 +500,30 @@ class ProviderSttStore:
             hold['redrives'] = int(hold.get('redrives', 0)) + 1
             job[HOLD_FIELD] = hold
             job['state'] = PENDING
+            job[ELIGIBLE_AT_FIELD] = now
+            job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_REDRIVE
             tx.put('jobs', segment_id, job)
             return job
+
+        return self.store.run(commit)
+
+    def invalidate_eligibility(self, segment_id: str, *, eligible_at: float | None = None) -> bool:
+        """Clear a parked period, or persist the next period's scheduled eligibility boundary."""
+
+        def commit(tx):
+            job, _ = self.fence.checked(tx, segment_id)
+            if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
+                return False
+            if eligible_at is None:
+                if ELIGIBLE_AT_FIELD not in job and ELIGIBILITY_SOURCE_FIELD not in job:
+                    return True
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+            else:
+                job[ELIGIBLE_AT_FIELD] = eligible_at
+                job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_DEFERRED
+            tx.put('jobs', segment_id, job)
+            return True
 
         return self.store.run(commit)
 
@@ -929,6 +999,9 @@ class ProviderSttStage:
     def _prepare(self, segment_id: str) -> UnitOutcome | _Call:
         job = self.protocol.read(segment_id)
         if job.get('state') not in STAGE_STATES:
+            # Settled, purged or back on the GPU: no attempt can be running, so a slot the overflow
+            # pump reserved for it is free now rather than at its lease.
+            self._release_slots(segment_id, sorted(contracts.VENDOR_SERVICES))
             return UnitOutcome('done', 'superseded')
         item = WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
         route = SttRoute(**job['stt_route'])
@@ -945,14 +1018,25 @@ class ProviderSttStage:
         # A BYOK unit was funded at admission; the keyless re-check would hold it forever.
         if route.provider_reason == 'byok':
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.BYOK)
-        elif (
-            wait := funding_retry_seconds(
+        else:
+            funding_now = self.clock()
+            wait = funding_retry_seconds(
                 self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
                 job=job,
-                now=self.clock(),
+                now=funding_now,
             )
-        ) is not None:
-            return UnitOutcome('deferred', 'not_due', self.clock() + wait)
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                self._release_slots(segment_id, (route.provider_service,))
+                return UnitOutcome('deferred', 'not_due', retry_at)
+        attempts = attempts_of(job)
+        candidates = self._candidates(route)
+        open_services = [service for service in candidates if _can_attempt(attempts, service)]
+        if open_services and not any(self._take_slot(service, segment_id) for service in open_services):
+            # Every vendor this unit may use is full: wait for a slot before reading its audio, so
+            # a slot wait costs no download, decode or inspection.
+            return self._slot_wait(open_services[0])
         audio = self.artifacts.fetch_audio(item)
         inspected, failure = None, None
         try:
@@ -961,21 +1045,18 @@ class ProviderSttStage:
             failure = {'stage': error.stage, 'reason': error.reason}
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
-        if (
-            route.provider_reason != 'byok'
-            and (
-                wait := funding_retry_seconds(
-                    self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
-                    job=job,
-                    now=self.clock(),
-                )
+        if route.provider_reason != 'byok':
+            funding_now = self.clock()
+            wait = funding_retry_seconds(
+                self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
+                job=job,
+                now=funding_now,
             )
-            is not None
-        ):
-            return UnitOutcome('deferred', 'not_due', self.clock() + wait)
-        attempts = attempts_of(job)
-        candidates = self._candidates(route)
-        open_services = [service for service in candidates if _can_attempt(attempts, service)]
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                self._release_slots(segment_id, candidates)
+                return UnitOutcome('deferred', 'not_due', retry_at)
         if not open_services:
             # Only after a failover back to pending: every permitted vendor is spent or forbidden.
             reason = (job.get('provider_intent') or {}).get('failure') or {
@@ -985,12 +1066,16 @@ class ProviderSttStage:
             speech = _speech_seconds(inspected) if failure is None else None
             if self.protocol.terminal(segment_id, self.clock(), reason, measured_held_vad_speech_seconds=speech):
                 self._log('failed_held', reason['reason'])
+            self._release_slots(segment_id, candidates)
             return UnitOutcome('done', 'processed', provider_reason='provider_failed')
         skip_vendor = failure is None and _skips_vendor(inspected)
         if failure is not None or inspected is None or skip_vendor or not self._armed():
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
-            # admitted vendor, no health gate, no hold (pre-D semantics).
+            # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
             service = open_services[0]
+            if not self._take_slot(service, segment_id):
+                self._release_slots(segment_id, candidates)
+                return self._slot_wait(service)
         else:
             # A vendor that just refused unbilled (429, credits, client breaker) is not re-called on
             # the immediate failover delivery: another vendor, or vendor_held until the redrive.
@@ -999,6 +1084,8 @@ class ProviderSttStage:
             service = self._healthy(segment_id, job, open_services, refused)
             if isinstance(service, UnitOutcome):
                 return service
+        # Only the chosen vendor keeps a slot (the early check may have taken another one).
+        self._release_slots(segment_id, [other for other in candidates if other != service])
         token = uuid4().hex
         try:
             started = self.protocol.start(
@@ -1041,6 +1128,8 @@ class ProviderSttStage:
 
     def _finish(self, plan: _Call, response: dict | RecoveryFailure, latency: float | None = None) -> UnitOutcome:
         segment_id, item, route, token = plan.segment_id, plan.item, plan.route, plan.token
+        # The vendor call is over (or never happened): its in-flight slot is free whatever settles.
+        self._release_slots(segment_id, (plan.service, *plan.failover_to))
         duration = item.duration_seconds
         if isinstance(response, dict):
             try:
@@ -1071,7 +1160,7 @@ class ProviderSttStage:
                 route, plan.service, 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
             )
             if plan.failure is None:
-                self._record_attempt(plan.service, outcome, latency)
+                self._record_attempt(plan.service, outcome, latency, duration)
             if settled == 'failover':
                 self._log('failover', failure['reason'])
                 # Immediate redelivery picks the next healthy unpaid vendor, or parks in vendor_held.
@@ -1106,7 +1195,7 @@ class ProviderSttStage:
             if silence and plan.skip_vendor and plan.inspected and plan.inspected[2]:
                 vendor_metrics.short_speech_skip(plan.service, duration)
             if not silence:
-                self._record_attempt(plan.service, outcome, latency)
+                self._record_attempt(plan.service, outcome, latency, duration)
         else:
             log_result_held('provider', 'settle', reason='refused')
             # The attempt was settled elsewhere (abandoned, then failed over): never overwrite.
@@ -1131,26 +1220,37 @@ class ProviderSttStage:
     def _healthy(
         self, segment_id: str, job: dict, services: list[str], just_refused: VendorAttempt | None = None
     ) -> str | UnitOutcome:
-        """The first healthy service, or park the unit in vendor_held waiting for the refused ones."""
+        """The first healthy service with a free in-flight slot; else wait for a slot, or park the
+        unit in vendor_held waiting for the refused ones."""
         refused: list[tuple[str, VendorHealthReason]] = []
+        full: list[str] = []
         for service in services:
             if just_refused is not None and service == just_refused.service:
                 allowed, reason = False, _REFUSAL_HEALTH[just_refused.outcome]
             else:
                 try:
+                    # The slot first: a full vendor is not unhealthy (try the next one, else wait for
+                    # a slot), and the half-open probe ``allows`` may hand out must lead to a call.
+                    if not self._take_slot(service, segment_id):
+                        full.append(service)
+                        continue
                     allowed, reason = self.health.allows(service)
                     reserve = getattr(self.health, 'reserve', None)
                     if allowed and reserve is not None:
                         # Slice C: count the unit against the vendor's daily cap and month budget
                         # before the mint (never inside a retried transaction body). A cap is
-                        # unhealthy, not an error: try the next vendor, else hold.
+                        # unhealthy, not an error: try the next vendor, else hold. The slot is
+                        # taken first, so a unit waiting for a slot never spends the cap.
                         allowed, reason = reserve(service, float(job.get('duration_seconds') or 0.0))
                 except Exception:
                     allowed, reason = False, VendorHealthReason.STATE_UNAVAILABLE
             if allowed:
                 return service
+            self._release_slots(segment_id, (service,))
             refused.append((service, reason))
         now = self.clock()
+        if full:
+            return self._slot_wait(full[0])
         previous = job.get(HOLD_FIELD) or {}
         hold = VendorHold(
             reason=_HOLD_REASONS.get(refused[0][1], VendorHoldReason.NO_HEALTHY_VENDOR),
@@ -1161,6 +1261,7 @@ class ProviderSttStage:
         )
         if not self.protocol.hold(segment_id, hold):
             return UnitOutcome('done', 'superseded')
+        self._release_slots(segment_id, services)
         vendor_metrics.hold_transition(VendorHoldOutcome.HELD)
         self._log('vendor_held', hold.reason.value)
         return UnitOutcome('deferred', 'not_due', hold.redrive_at)
@@ -1181,17 +1282,38 @@ class ProviderSttStage:
             early = any(self._allows_quietly(service) for service in hold.waiting_for)
             if now < hold.redrive_at and not early:
                 return UnitOutcome('deferred', 'not_due', hold.redrive_at)
-        if self.protocol.redrive(segment_id) is None:
+        if self.protocol.redrive(segment_id, now) is None:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.REDRIVEN)
         self._log('redriven', hold.reason.value if hold else 'malformed_hold')
         return None
+
+    def _slot_wait(self, service: str) -> UnitOutcome:
+        """Every vendor with capacity for this unit is busy: keep it pending (not held, not failed)
+        and look again shortly; the overflow pump only moves units into free slots."""
+        vendor_metrics.slot_wait(service)
+        return UnitOutcome('deferred', 'not_due', self.clock() + SLOT_RETRY_SECONDS * (1 + random.random()))
 
     def _armed(self) -> bool:
         try:
             return bool(self.armed())
         except Exception:
             return False
+
+    def _take_slot(self, service: str, segment_id: str) -> bool:
+        take = getattr(self.health, 'take_slot', None)
+        return True if take is None else bool(take(service, segment_id))
+
+    def _release_slots(self, segment_id: str, services) -> None:
+        """Give back any in-flight slot this unit holds (taken here, or by the overflow pump)."""
+        release = getattr(self.health, 'release_slot', None)
+        if release is None:
+            return
+        for service in services:
+            try:
+                release(service, segment_id)
+            except Exception:
+                pass
 
     def _allows_quietly(self, service: str) -> bool:
         # Never the half-open probe (slice C ``peek``): it belongs to the mint in ``_healthy``; one
@@ -1201,13 +1323,15 @@ class ProviderSttStage:
         except Exception:
             return False
 
-    def _record_attempt(self, service: str, outcome: VendorAttemptOutcome, latency: float | None) -> None:
+    def _record_attempt(
+        self, service: str, outcome: VendorAttemptOutcome, latency: float | None, audio: float | None = None
+    ) -> None:
         """Feed a settled vendor attempt to slice C's breaker windows, when the health has them."""
         record = getattr(self.health, 'record_attempt', None) if self._armed() else None
         if record is None:
             return
         try:
-            record(service, outcome, latency_seconds=latency)
+            record(service, outcome, latency_seconds=latency, audio_seconds=audio)
         except Exception:
             pass
 
@@ -1344,12 +1468,16 @@ class ProviderSttConsumer:
         clock=time.time,
         *,
         settled: Callable[[str], None] | None = None,
+        pump: Callable[[ProviderSttStage], Any] | None = None,
     ):
         self.stage_factory, self.clock = stage_factory, clock
         # Called with the owner id after a delivery that changed the owner's merge order (a result,
         # or a terminal unit leaving it), so the host can wake that owner's ordered merge. Only the
         # serving route passes one; a hint, never a dependency of the delivery.
         self.settled = settled
+        # Called with the stage after every delivery (one may have freed a vendor slot): the
+        # serving route passes the GPU-overflow pump, which paces itself fleet-wide. A hint too.
+        self.pump = pump
 
     def _wake_merge(self, owner_id: str, unit: UnitOutcome) -> None:
         if self.settled is None or (unit.outcome, unit.reason) != ('done', 'processed'):
@@ -1389,4 +1517,12 @@ class ProviderSttConsumer:
         stage = await run_sync(self.stage_factory)
         unit = await stage.run_async(segment_id, run_sync)
         self._wake_merge(claim.owner_id, unit)
+        if self.pump is not None:
+            try:
+                await run_sync(self.pump, stage)
+            except Exception as error:
+                logger.warning(
+                    'event=batch_provider_stt action=overflow_pump outcome=failed exception_type=%s',
+                    type(error).__name__,
+                )
         return self._result(unit)

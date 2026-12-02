@@ -155,6 +155,48 @@ def test_network_flags_still_required(monkeypatch):
         _MODULE['_render_flags']({'--network': {'env_var': 'CLOUD_RUN_VPC_NETWORK'}})
 
 
+def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
+    mode = 'RECORD_TOKEN_LEASE_MODE'
+    epoch = 'RECORD_TOKEN_LEASE_DEPLOYED_AT'
+    percent = 'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'
+    duration = 'RECORD_TOKEN_LEASE_SECONDS'
+    for name in (mode, epoch, percent, duration):
+        monkeypatch.delenv(name, raising=False)
+    overrides = {'BACKEND_SYNC_' + mode: 'shadow', 'BACKEND_SYNC_' + epoch: '1795662310'}
+    original = _MANIFEST['environments']['prod']
+    bind = _MODULE['bind_backend_sync_lease']
+
+    with pytest.raises(ValueError, match='requires both'):
+        bind(original, 'prod', {'BACKEND_SYNC_' + mode: 'shadow'})
+
+    def render(config):
+        return {
+            name: dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](service['env'])))
+            for name, service in config['cloud_run']['services'].items()
+        }
+
+    for service in original['cloud_run']['services'].values():
+        for entry in service['env'].values():
+            if 'env_var' in entry and 'default' not in entry:
+                monkeypatch.setenv(entry['env_var'], 'fixture-value')
+
+    before = render(original)
+    after = render(bind(original, 'prod', overrides))
+    expected = deepcopy(before)
+    for service in ('backend', 'backend-sync'):
+        assert {name: before[service][name] for name in (mode, epoch, percent, duration)} == {
+            mode: 'off',
+            epoch: '0',
+            percent: '0',
+            duration: '3600',
+        }
+        expected[service].update({mode: 'shadow', epoch: '1795662310'})
+    assert after == expected
+    assert render(bind(original, 'prod', {})) == before
+    development = _MANIFEST['environments']['dev']
+    assert bind(development, 'dev', overrides) is development
+
+
 def test_selected_job_renders_only_shared_network_and_named_job_outputs(monkeypatch):
     monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-dev-vpc-1')
     monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-dev-subnet-1')
@@ -917,8 +959,15 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     }
     # Version-pinned, single-role bindings. David 2026-11-20 (SCA-3063): the internal TestFlight
     # live-recap cohort mounts version 1 on the conversation API role only; other roles must not bind it.
+    # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
+    # builder runner; the projection pump inherits it from integration.
+    settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
     pinned = {
-        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1')},
+        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older},
+        **{
+            ('services', name): {settle_older}
+            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump')
+        },
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):
@@ -1311,7 +1360,7 @@ def test_cli_emits_only_resource_metadata_never_runtime_credential_value(
 
 # Ops keys the lead re-set by hand after every Cloud Run train until the prod overlay carried them.
 _TRAIN_DRIFT_KEYS = {
-    'backend': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED',),
+    'backend': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED', 'MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'),
     'backend-sync': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED', 'SUMMARY_DEBT_REPAIR_ENABLED'),
     'backend-sync-backfill': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED',),
     'backend-integration': ('BATCH_PIPELINE_RECOVERY_ALL_ADMITTED', 'BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED'),

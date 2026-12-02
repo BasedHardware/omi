@@ -30,6 +30,7 @@ from prometheus_client import Counter
 
 from utils import encryption
 from ._client import db, get_firestore_client
+from database import transcript_multipart
 from .conversations import conversations_collection, is_soft_deleted, prepare_conversation_for_read
 from .firestore_retry import FIRESTORE_NO_RETRY
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
@@ -409,15 +410,28 @@ _CONTENT_WINDOW_FIELDS = [
 
 
 def get_conversation_content_window_fields(
-    uid: str, conversation_id: str, *, rpc_timeout: Optional[float] = None
+    uid: str,
+    conversation_id: str,
+    *,
+    rpc_timeout: Optional[float] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> Dict[str, Any] | None:
     """Only what the content window needs (decoded segments), in one bounded read."""
-    snapshot = _conversation_ref(uid, conversation_id).get(
-        field_paths=_CONTENT_WINDOW_FIELDS, **_rpc_bounds(rpc_timeout)
+    local_deadline = (
+        transcript_multipart.ReadDeadline.start(rpc_timeout)
+        if rpc_timeout is not None
+        else transcript_multipart.ReadDeadline.start()
     )
-    if not getattr(snapshot, 'exists', False):
-        return None
-    return prepare_conversation_for_read(snapshot.to_dict() or {}, uid)
+    if deadline_monotonic is not None:
+        # Queue time consumes the caller's budget before this worker starts.
+        local_deadline = transcript_multipart.ReadDeadline(min(local_deadline.expires_at, deadline_monotonic))
+    with transcript_multipart.use_read_deadline(local_deadline) as deadline:
+        snapshot = _conversation_ref(uid, conversation_id).get(
+            field_paths=_CONTENT_WINDOW_FIELDS, **_rpc_bounds(deadline.remaining())
+        )
+        if not getattr(snapshot, 'exists', False):
+            return None
+        return prepare_conversation_for_read(snapshot.to_dict() or {}, uid)
 
 
 def get_conversation_screen_frames_selection_fingerprint(uid: str, conversation_id: str, *, bucket: str):

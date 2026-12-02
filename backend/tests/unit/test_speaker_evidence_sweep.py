@@ -18,7 +18,15 @@ def test_post_root_sweep_coverage(monkeypatch, case):
     parents.list_documents.return_value = iter(conversations)
     if case == 'parent_failure':
         parents.list_documents.side_effect = RuntimeError('parent unavailable')
-    collections = [conversation.collection.return_value for conversation in conversations]
+    collections = [Mock() for _ in conversations]
+    parts = [Mock() for _ in conversations]
+    for conversation, evidence, transcript_parts in zip(conversations, collections, parts):
+        transcript_parts.list_documents.return_value = iter(())
+        conversation.collection.side_effect = {
+            'speaker_evidence': evidence,
+            'transcript_parts': transcript_parts,
+        }.__getitem__
+    expected_deletes = [collection for pair in zip(parts, collections) for collection in pair]
     deleted = []
 
     def delete(collection, *, client):
@@ -26,7 +34,7 @@ def test_post_root_sweep_coverage(monkeypatch, case):
         deleted.append(collection)
 
     def children():
-        assert deleted == collections
+        assert deleted == expected_deletes
         if case in ('survivors', 'later_page_failure'):
             yield object()
             if case == 'later_page_failure':
@@ -66,7 +74,7 @@ def test_post_root_sweep_coverage(monkeypatch, case):
     assert tuple(counter._value.get() - start for counter, start in zip(counters, before)) == expected[case]
     parents.list_documents.assert_called_once_with()
     if case != 'parent_failure':
-        assert deleted == collections
+        assert deleted == expected_deletes
     if case == 'disabled':
         for collection in collections:
             collection.list_documents.assert_not_called()

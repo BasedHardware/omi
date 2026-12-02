@@ -14,21 +14,29 @@ dataPlaneProject: based-hardware
 stage: prod
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets
-# Floor 6 (David, 2026-11-20, superseding D4's floor 4 of 2026-11-06): over the
-# prior 3 days the HPA never asked for fewer than 6 workers, so the floor costs
-# ~0 extra machine-hours at current demand and keeps 6 L4s standing through an
-# L4 stockout (incident SCA-3274). The batch-pipeline-pool node minimum matches
-# it (operator-managed, docs/runbooks/batch-vendor-routing-capacity.md).
-# Ceiling 16 (David, 2026-11-16 16:41Z: backlog 25k ready at 8 pods; applied
-# live 16:50Z and persisted here so a worker Helm upgrade keeps it; node pool
-# max is 18). replicaCount and autoscaling.minReplicas are one floor setting;
-# change both with the matching node pool minimum (see the capacity runbook).
-# Routine tuning rollback keeps floor 6. OD-first placement stays unchanged.
-replicaCount: 6
+# Floor 12 (2026-12-01, superseding floor 6 of 2026-11-20): the weekday peak
+# needs 12.5-14.7 workers and GCE hands out L4 nodes at about one an hour or
+# slower while the fleet is short (16-30 Nov, every day), so capacity has to be
+# standing before 12:00Z. With floor 6 the fleet started that ramp at 7-10
+# workers on 23, 24, 25 and 30 Nov. 12 is the most the on-demand pool holds today
+# (total maximum 12, operator-managed). The HPA ceiling is 12 to match it, so
+# nothing asks for a 13th worker and the fleet is a fixed 12. Apply it while 12 nodes are standing; a floor raised
+# overnight has to be bought from GCE.
+# The batch-pipeline-pool node minimum must match it (operator-managed,
+# docs/runbooks/batch-vendor-routing-capacity.md).
+# Ceiling 12 (David, 2026-12-01): it matches the batch-pipeline-pool total
+# maximum of 12. The ceiling of 16 (David, 2026-11-16, when the pool maximum was
+# 18) left four workers Pending for good once the pool maximum became 12, and a
+# rollout that waits for every desired replica could never finish. Raise this
+# together with the pool maximum, never ahead of it. Rollback: 16. replicaCount and autoscaling.minReplicas
+# are one floor setting; change both with the matching node pool minimum (see
+# the capacity runbook). Rollback: floor 6 (values-only; the HPA then sheds one
+# worker per 10 minutes). OD-first placement stays unchanged.
+replicaCount: 12
 autoscaling:
   enabled: true
-  minReplicas: 6
-  maxReplicas: 16
+  minReplicas: 12
+  maxReplicas: 12
   balancedPools:
     enabled: false
 # OD-first placement: the worker pins to the on-demand pool so the guaranteed
