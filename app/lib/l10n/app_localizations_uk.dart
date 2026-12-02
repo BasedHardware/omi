@@ -13288,6 +13288,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Найновіші моделі ШІ';
 
   @override
+  String get paywallTrialProofLabel => 'Що кажуть люди';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

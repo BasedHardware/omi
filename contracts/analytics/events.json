@@ -4865,6 +4865,24 @@
       "correlation": null
     },
     {
+      "id": "paywallProofShown",
+      "wire_name": "Paywall Proof Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "quotes": {
+          "type": "int",
+          "wire_name": "quotes"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
       "id": "onboardingWebviewShown",
       "wire_name": "Onboarding Webview Shown",
       "status": "active",

@@ -16021,6 +16021,10 @@
     "@paywallTrialFeatureModels": {
         "description": "Paywall feature row"
     },
+    "paywallTrialProofLabel": "What people say",
+    "@paywallTrialProofLabel": {
+        "description": "Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English."
+    },
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "@paywallTrialFeatureAsk": {
         "description": "Paywall feature row"

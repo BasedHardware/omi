@@ -23709,6 +23709,12 @@ abstract class AppLocalizations {
   /// **'The latest AI models'**
   String get paywallTrialFeatureModels;
 
+  /// Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English.
+  ///
+  /// In en, this message translates to:
+  /// **'What people say'**
+  String get paywallTrialProofLabel;
+
   /// Paywall feature row
   ///
   /// In en, this message translates to:

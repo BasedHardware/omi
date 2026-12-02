@@ -13348,6 +13348,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialFeatureModels => 'சமீபத்திய AI மாதிரிகள்';
 
   @override
+  String get paywallTrialProofLabel => 'மக்கள் என்ன சொல்கிறார்கள்';
+
+  @override
   String get paywallTrialFeatureAsk => 'வரம்பற்ற Ask Omi';
 
   @override

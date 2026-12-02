@@ -13287,6 +13287,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Model AI terkini';
 
   @override
+  String get paywallTrialProofLabel => 'Apa kata orang';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

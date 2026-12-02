@@ -13270,6 +13270,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'جدید ترین AI ماڈلز';
 
   @override
+  String get paywallTrialProofLabel => 'لوگ کیا کہتے ہیں';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

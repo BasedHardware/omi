@@ -63,6 +63,7 @@ void main() {
     expect(find.text('Use Free Plan'), findsOneWidget);
     expect(find.text('Cancel anytime.'), findsOneWidget);
     expect(find.byKey(const Key('outline_paywall_close')), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing, reason: 'the quotes are the trial page only');
   });
 
   testWidgets('the button sends the yearly price by default and closes on purchase', (tester) async {

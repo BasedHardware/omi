@@ -13241,6 +13241,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De nyeste AI-modeller';
 
   @override
+  String get paywallTrialProofLabel => 'Det siger folk';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

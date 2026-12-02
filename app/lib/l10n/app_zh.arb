@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days} 天后",
     "paywallTrialEndsBody": "试用期结束。除非您取消，否则将开始收费。",
     "paywallTrialFeatureModels": "最新 AI 模型",
+    "paywallTrialProofLabel": "用户评价",
     "paywallTrialFeatureAsk": "无限 Ask Omi",
     "paywallTrialBilledMonthly": "按月计费",
     "paywallTrialBilledYearly": "按年计费",

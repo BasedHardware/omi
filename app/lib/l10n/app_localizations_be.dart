@@ -13292,6 +13292,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Найноўшыя мадэлі штучнага інтэлекту';
 
   @override
+  String get paywallTrialProofLabel => 'Што кажуць людзі';
+
+  @override
   String get paywallTrialFeatureAsk => 'Неабмежаваны Ask Omi';
 
   @override

@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "ในอีก {days} วัน",
     "paywallTrialEndsBody": "การทดลองใช้สิ้นสุดลง คุณจะถูกเรียกเก็บเงินเว้นแต่คุณจะยกเลิก",
     "paywallTrialFeatureModels": "โมเดล AI ล่าสุด",
+    "paywallTrialProofLabel": "เสียงจากผู้ใช้",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "เรียกเก็บเงินรายเดือน",
     "paywallTrialBilledYearly": "เรียกเก็บเงินรายปี",

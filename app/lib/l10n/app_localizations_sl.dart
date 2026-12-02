@@ -13283,6 +13283,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Najnovejši modeli umetne inteligence';
 
   @override
+  String get paywallTrialProofLabel => 'Kaj pravijo ljudje';
+
+  @override
   String get paywallTrialFeatureAsk => 'Neomejeno Ask Omi';
 
   @override

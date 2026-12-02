@@ -13260,6 +13260,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Uusimmat tekoälymallit';
 
   @override
+  String get paywallTrialProofLabel => 'Mitä ihmiset sanovat';
+
+  @override
   String get paywallTrialFeatureAsk => 'Rajoittamaton Ask Omi';
 
   @override
