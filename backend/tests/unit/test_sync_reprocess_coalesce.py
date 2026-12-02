@@ -32,7 +32,9 @@ def state(monkeypatch):
             rows[key] = deepcopy(new)
         return result
 
-    def fenced_mutation(key, operation, *, wake_token, stale, blocked, client, committed_version=None, live_user_out=None):
+    def fenced_mutation(
+        key, operation, *, wake_token, stale, blocked, client, committed_version=None, live_user_out=None
+    ):
         def apply(old):
             if not old or old.get('task_token') != wake_token:
                 return old, stale
