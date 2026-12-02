@@ -14,7 +14,6 @@ from config.dream_agent import enabled, HTTP_TIMEOUT_SECONDS
 from omi_logging import trace_context
 from utils.executors import get_executor_metrics
 
-
 # Leave headroom for Cloud Run's 600-second backend-sync request deadline.
 SYNC_DEADLINE_WARNING_SECONDS = 590
 
