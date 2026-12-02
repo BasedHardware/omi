@@ -62,7 +62,10 @@ struct ChatBudgetPauseView: View {
                       _ = try await APIClient.shared.upgradeSubscription(priceId: id)
                     } else {
                       let result = try await APIClient.shared.createCheckoutSession(priceId: id)
-                      if let address = result.url, let url = URL(string: address) { NSWorkspace.shared.open(url) }
+                      if let address = result.url, let url = URL(string: address), NSWorkspace.shared.open(url) {
+                        AnalyticsManager.shared.checkoutOpened(
+                          plan: tier.planId, billingInterval: price.interval.rawValue, source: .chat)
+                      }
                     }
                     await limiter.fetchPlan()
                     showingSheet = false

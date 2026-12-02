@@ -28,6 +28,8 @@ import 'package:omi/widgets/extensions/string.dart';
 import 'package:omi/widgets/omi_map_preview.dart';
 import 'maps_util.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 /// The detail page's length label: the same rule and format as the conversation list row
 /// ([ServerConversation.getDurationInSeconds], [OmiDuration.compact]), so both always agree.
@@ -547,16 +549,23 @@ class GetAppsWidgets extends StatelessWidget {
             final conversation = provider.conversation;
             if (conversation.isTranscriptionAllowanceHeld) {
               final l = context.l10n;
-              final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, context.watch<UsageProvider?>());
+              final usage = context.watch<UsageProvider?>();
+              final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, usage);
               return SliverToBoxAdapter(
-                child: _SummaryWaitingNotice(
-                  key: const Key('conversation_detail_held_recording'),
-                  title: l.summaryTranscriptionPendingTitle,
-                  body: upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
-                  actionLabel: upgradeMinutes == null ? null : l.upgrade,
-                  onAction: upgradeMinutes == null
-                      ? null
-                      : () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail'),
+                child: AllowanceBlockObservation(
+                  key: ValueKey(conversation.id),
+                  subscription: upgradeMinutes == null ? null : usage?.subscription,
+                  source: AllowanceBlockShownSource.heldRecordingDetail,
+                  child: _SummaryWaitingNotice(
+                    key: const Key('conversation_detail_held_recording'),
+                    title: l.summaryTranscriptionPendingTitle,
+                    body: upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
+                    actionLabel: upgradeMinutes == null ? null : l.upgrade,
+                    onAction: upgradeMinutes == null
+                        ? null
+                        : () =>
+                            FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail'),
+                  ),
                 ),
               );
             }

@@ -1631,6 +1631,22 @@ class AnalyticsManager {
         plan: plan, billingInterval: billingInterval, source: source))
   }
 
+  enum CheckoutSource: String {
+    case settings = "macos_settings_view"
+    case chat = "macos_chat"
+  }
+
+  func checkoutOpened(plan: String, billingInterval: String, source: CheckoutSource) {
+    PostHogManager.shared.track(
+      "Checkout Opened",
+      properties: [
+        "plan": SubscriptionFunnelWire.plan(plan),
+        "billing_interval": SubscriptionFunnelWire.interval(billingInterval),
+        "source": source.rawValue,
+        "provider": "stripe",
+      ])
+  }
+
   func upgradeSucceeded(plan: String, billingInterval: String) {
     let properties = SubscriptionFunnelWire.upgradeSucceededProperties(plan: plan, billingInterval: billingInterval)
     PostHogManager.shared.track("Upgrade Succeeded Attributed", properties: properties)
