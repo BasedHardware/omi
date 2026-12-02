@@ -339,13 +339,13 @@
       "display_name": "Backend unit guardrails",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 76,
+      "expected_runs_per_day": 77,
       "if": "needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "ci-tier",
       "owner": "CI maintainers",
-      "rationale": "#21780 runs 38823920783/38827426342 hit the 10m whole-job ceiling; the second completed all 2040 assertions in 535.44s before setup/cleanup pushed it over. A bounded 15m ceiling admits the complete suite. Retain the 3m p50 improvement target and existing runner, triggers, matrix and daily forecast. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The guardrails keep their full_ci condition and now also require the suite to apply, on the same path list, so executions are expected to stay at 75/day; one extra daily run is budgeted conservatively.",
+      "rationale": "#21780 runs 38823920783/38827426342 hit the 10m whole-job ceiling; the second completed all 2040 assertions in 535.44s before setup/cleanup pushed it over. A bounded 15m ceiling admits the complete suite. Retain the 3m p50 improvement target and existing runner, triggers, matrix and daily forecast. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The guardrails keep their full_ci condition and now also require the suite to apply, on the same path list, so executions are expected to stay at 75/day; one extra daily run is budgeted conservatively. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -358,7 +358,7 @@
       "display_name": "Backend unit shard ${{ matrix.shard }}/8",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 122,
+      "expected_runs_per_day": 123,
       "if": "needs.ci-tier.outputs.applies == 'true'",
       "matrix": {
         "shard": [
@@ -375,7 +375,7 @@
       "matrix_size": 8,
       "needs": "ci-tier",
       "owner": "CI maintainers",
-      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The shards run only when that scope step says the suite applies, and the path list is the one the trigger used, so executions are expected to stay at 121/day; one extra daily run is budgeted conservatively.",
+      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The shards run only when that scope step says the suite applies, and the path list is the one the trigger used, so executions are expected to stay at 121/day; one extra daily run is budgeted conservatively. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -388,7 +388,7 @@
       "display_name": "Backend unit suite",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 211,
+      "expected_runs_per_day": 212,
       "if": "${{ always() && !cancelled() }}",
       "matrix": {},
       "matrix_size": 1,
@@ -398,7 +398,7 @@
         "backend-unit-guardrails"
       ],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -411,13 +411,13 @@
       "display_name": "Resolve CI Tier",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 212,
+      "expected_runs_per_day": 213,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This one-minute job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This one-minute job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4253,7 +4253,7 @@
     "backend-unit-tests.yml": {
       "name": "Backend Unit Tests",
       "owner": "CI maintainers",
-      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged.",
+      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively.",
       "triggers": {
         "pull_request": "",
         "push": {
@@ -4301,6 +4301,10 @@
             ".github/scripts/verify_auto_backend_release_admission.py",
             ".github/scripts/verify_backend_release_admission.py",
             ".github/scripts/verify_release_eligibility.py",
+            ".github/scripts/listen_helm_env_overrides.py",
+            ".github/scripts/listen_overlay_evidence.py",
+            ".github/scripts/listen_runtime.py",
+            ".github/scripts/listen_runtime_manifest.json",
             ".github/workflows/sync_ledger_fence_cutover.yml",
             ".github/workflows/**",
             "scripts/changed-files",
