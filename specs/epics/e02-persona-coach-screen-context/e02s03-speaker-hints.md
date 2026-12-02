@@ -20,4 +20,3 @@ Deferred: no verification script until the meeting-app probe gates this story fo
 
 - Probe artifact `specs/archive/spikes/SPIKE-meeting-app-speaker-probe.md` records whether a live meeting window exposes speaker names (AX or CGWindowList).
 - Only after the probe: sliced tasks with runnable verifies, per e02s03 scope.
-
