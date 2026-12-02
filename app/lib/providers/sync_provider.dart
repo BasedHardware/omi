@@ -1365,7 +1365,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       await syncWal(failedWal);
       return;
     }
-    if (!_isLegacySdReadError && retryableAttentionWals.isNotEmpty) {
+    if (retryableAttentionWals.isNotEmpty) {
       await retryNeedsAttentionWals();
       return;
     }

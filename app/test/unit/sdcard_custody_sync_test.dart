@@ -61,11 +61,13 @@ class _FakeLocalSync implements LocalWalSync {
 }
 
 class _FakeSdCard implements DeviceConnection {
-  _FakeSdCard({required this.packets, this.clearAccepted = true, this.onCancel});
+  _FakeSdCard({required this.packets, this.clearAccepted = true, this.onCancel, this.onRead, this.listStorage});
 
   final List<List<int>> packets;
   final bool clearAccepted;
   final Future<void> Function()? onCancel;
+  final void Function()? onRead;
+  final Future<List<int>> Function()? listStorage;
   final writes = <List<int>>[];
   void Function(List<int>)? _onBytes;
   int firstWriteEvent = -1;
@@ -90,6 +92,7 @@ class _FakeSdCard implements DeviceConnection {
     writes.add([numFile, command, offset]);
     if (command == 0) {
       scheduleMicrotask(() {
+        onRead?.call();
         for (final p in packets) {
           _onBytes!(p);
         }
@@ -101,6 +104,9 @@ class _FakeSdCard implements DeviceConnection {
     }
     return true;
   }
+
+  @override
+  Future<List<int>> getStorageList() async => await listStorage?.call() ?? [0];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -301,6 +307,56 @@ void main() {
       expect(card.writes, isEmpty);
     });
   }
+
+  test('a pending attachment listing settles before inventory is read', () async {
+    final response = Completer<List<int>>();
+    final card = _FakeSdCard(packets: [], listStorage: () => response.future);
+    final sync = SDCardWalSyncImpl(_Listener())..testConnection = card;
+    sync.setDevice(BtDevice(
+      id: 'devkit-1',
+      name: 'Omi',
+      type: DeviceType.omi,
+      rssi: -40,
+      firmwareRevision: '3.0.16',
+    ));
+    var settled = false;
+    final inventory = sync.getMissingWals().then((wals) {
+      settled = true;
+      return wals;
+    });
+    await pumpEventQueue();
+    expect(settled, isFalse);
+    response.complete([0]);
+    expect(await inventory, isEmpty);
+  });
+
+  test('switching firmware during a legacy read keeps the pendant audio and hides old inventory', () async {
+    final wal = makeWal(totalBytes: 80);
+    final local = _FakeLocalSync();
+    late final SDCardWalSyncImpl sync;
+    final card = _FakeSdCard(
+      packets: [
+        _legacyPacket(10),
+        [100]
+      ],
+      onRead: () => sync.setDevice(BtDevice(
+        id: wal.device,
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+        firmwareRevision: '3.0.18',
+      )),
+    );
+    sync = syncWith(local, card, wal);
+
+    await expectLater(sync.syncAll(), throwsStateError);
+    expect(wal.status, WalStatus.miss);
+    expect(local.added, isEmpty);
+    expect(card.writes, [
+      [1, 0, 0]
+    ]);
+    expect(await sync.getMissingWals(), isEmpty);
+  });
 
   test('explicit retry transfers and clears audio when the device accepts the fresh read', () async {
     final wal = makeWal(totalBytes: 80);

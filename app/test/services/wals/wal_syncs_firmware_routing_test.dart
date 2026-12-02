@@ -332,16 +332,16 @@ void main() {
 
   group('legacy SD isolation', () {
     for (final firmware in [null, '', 'Unknown', '3.0.bad', '3.1']) {
-      test('unknown firmware ($firmware) defers SD and multi-file discovery', () async {
+      test('unknown firmware ($firmware) keeps the multi-file fallback and defers legacy SD', () async {
         final sdcard = _SpySdcard();
         final storage = _SpyStorage();
         final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync(), storageSync: storage);
         final raw = BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: firmware);
         syncs.setDevice(raw, firmwareVersion: firmware);
         expect(sdcard.attached, isNull);
-        expect(storage.attached, isNull);
-        expect(await syncs.getMissingWals(), isEmpty);
-        expect(await syncs.getAllWals(), isEmpty);
+        expect(storage.attached?.id, raw.id);
+        expect(await syncs.getMissingWals(), [storage.pending]);
+        expect(await syncs.getAllWals(), [storage.pending]);
         await expectLater(syncs.syncWal(wal: sdcard.phantom), throwsStateError);
         syncs.start();
         await syncs.syncAll();
@@ -349,8 +349,8 @@ void main() {
         expect(sdcard.syncAllCalls, 0);
         expect(sdcard.listings, 0);
         expect(sdcard.reads, 0);
-        expect(storage.refreshes, 0);
-        expect(storage.reads, 0);
+        expect(storage.refreshes, 1);
+        expect(storage.reads, 1);
       });
     }
 
@@ -388,7 +388,7 @@ void main() {
         final storage = _SpyStorage();
         final syncs = WalSyncs(_Listener(), sdcardSync: sdcard, phoneSync: _PhoneSync(), storageSync: storage);
         syncs.setDevice(_pendant);
-        expect(storage.attached, isNull);
+        expect(storage.attached?.firmwareRevision, 'Unknown');
         syncs.updateFirmwareVersion(_pendant.id, firmware);
         expect(storage.attached?.firmwareRevision, firmware);
         expect(sdcard.attached, isNull);

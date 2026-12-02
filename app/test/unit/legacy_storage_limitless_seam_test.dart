@@ -652,6 +652,7 @@ void main() {
 
     expect(local.added, hasLength(1), reason: 'A-side audio persists independently of the device switch');
     expect(card.deletes, isEmpty, reason: 'the source connection must not delete after a device switch');
+    expect(await sync.getMissingWals(), isEmpty, reason: 'the previous attachment no longer owns the inventory');
     await card.controller.close();
     await sync.stop();
   });

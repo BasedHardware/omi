@@ -26,6 +26,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
   LocalWalSync? _localSync;
 
   int _attachmentGeneration = 0;
+  Future<void>? _listing;
 
   // Automatic wakes must not repeat a rejected command on the same attachment.
   int? _readRejectedStatus;
@@ -297,6 +298,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
 
   @override
   Future<List<Wal>> getMissingWals() async {
+    if (_usesLegacySdcard) await _listing;
     // Detached inventory is cached metadata. WalSyncs only exposes it while
     // the active device has confirmed legacy firmware.
     if (_device != null && !_usesLegacySdcard) return [];
@@ -304,11 +306,17 @@ class SDCardWalSyncImpl implements SDCardWalSync {
   }
 
   @override
-  Future start() async {
+  Future<void> start() async {
     if (!_usesLegacySdcard) return;
     final generation = _attachmentGeneration;
     final syncingWal = _wals.where((w) => w.isSyncing).firstOrNull;
-    final wals = await _getMissingWals();
+    final List<Wal> wals;
+    try {
+      wals = await _getMissingWals();
+    } catch (error) {
+      Logger.debug('SDCardWalSync: storage listing failed: $error');
+      return;
+    }
     if (generation != _attachmentGeneration) return;
     _wals = wals;
     // Re-add the syncing WAL if it was lost
@@ -321,6 +329,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
   @override
   Future stop() async {
     _attachmentGeneration++;
+    _listing = null;
     _wals = [];
     _storageStream?.cancel();
   }
@@ -1024,18 +1033,16 @@ class SDCardWalSyncImpl implements SDCardWalSync {
 
   @override
   void setDevice(BtDevice? device) {
-    final changed = _device?.id != device?.id || _device?.firmwareRevision != device?.firmwareRevision;
     _device = device;
-    if (changed) {
-      _attachmentGeneration++;
-      _readRejectedStatus = null;
-      if (device != null) _wals = [];
-    }
+    _attachmentGeneration++;
+    _listing = null;
+    _readRejectedStatus = null;
+    if (device != null) _wals = [];
     if (!_usesLegacySdcard) {
       listener.onWalUpdated();
       return;
     }
-    unawaited(start());
+    _listing = start();
   }
 
   @override

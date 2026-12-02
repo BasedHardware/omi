@@ -275,7 +275,7 @@ class WalSyncs implements IWalSync {
     final firmware = _resolvedFirmware;
     final resolvedDevice = device?.firmwareRevision == firmware ? device : device?.copyWith(firmwareRevision: firmware);
     _ringSync.setDevice(resolvedDevice);
-    _storageSync.setDevice(_usesMultiFile ? resolvedDevice : null);
+    _storageSync.setDevice(_canProbeMultiFile ? resolvedDevice : null);
     _sdcardSync.setDevice(_usesLegacySdcard ? resolvedDevice : null);
     if (usesIndependentRingDrain && (changedDevice || !wasRing)) unawaited(wakeRingDrain());
   }
@@ -289,8 +289,12 @@ class WalSyncs implements IWalSync {
   bool get _usesLegacySdcard =>
       RingProtocol.storageProtocolForFirmware(_resolvedFirmware) == DeviceStorageProtocol.legacySdcard;
 
-  bool get _usesMultiFile =>
-      RingProtocol.storageProtocolForFirmware(_resolvedFirmware) == DeviceStorageProtocol.multiFile;
+  // If DIS has not returned a revision, keep the existing multi-file status
+  // probe. Legacy SD commands still require a confirmed legacy revision.
+  bool get _canProbeMultiFile {
+    final protocol = RingProtocol.storageProtocolForFirmware(_resolvedFirmware);
+    return _device != null && (protocol == null || protocol == DeviceStorageProtocol.multiFile);
+  }
 
   bool get hasLegacySdReadRejection => _usesLegacySdcard && _sdcardSync.hasReadRejection;
 
@@ -422,7 +426,7 @@ class WalSyncs implements IWalSync {
         return;
       }
       await _ringSync.refreshWalsFromDevice();
-    } else if (protocol == DeviceStorageProtocol.multiFile) {
+    } else if (protocol == null || protocol == DeviceStorageProtocol.multiFile) {
       await _storageSync.refreshWalsFromDevice();
     }
     await _flashPageSync.refreshWalsFromDevice();
@@ -646,7 +650,7 @@ class WalSyncs implements IWalSync {
         progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
         await _ringSync.syncAll(progress: progress);
       }
-    } else if (_usesMultiFile) {
+    } else if (_canProbeMultiFile) {
       await _storageSync.refreshWalsFromDevice();
       final storageMissing = await _storageSync.getMissingWals();
       if (_isCancelled) return;
@@ -733,8 +737,9 @@ class WalSyncs implements IWalSync {
           }
         }
       }
-      if (_usesMultiFile && _storageSync.owns(wal)) {
-        return _storageSync.syncWal(wal: wal, progress: progress);
+      if (_storageSync.owns(wal)) {
+        if (_canProbeMultiFile) return _storageSync.syncWal(wal: wal, progress: progress);
+        throw StateError('Multi-file storage unavailable on this device');
       }
       if (!_usesLegacySdcard) {
         throw StateError('Device recording list changed; refresh and try again');
