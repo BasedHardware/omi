@@ -143,6 +143,8 @@ def project_sync_playback(uid: str, cid: str, *, recording: bool) -> str:
             return 'deferred'
         payload = [af.model_dump() for af in files]
         if audio_files_revision(payload) == audio_files_revision(expected):
+            if recording:
+                _wake_v3(uid, cid)  # A replay after a lost wake still owes the card its pieces.
             return 'unchanged'
         try:
             applied = jobs.apply_projection(uid, cid, {'audio_files': payload}, expected_audio_files=expected)

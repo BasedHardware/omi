@@ -62,11 +62,14 @@ def test_applies_the_full_listing_under_cas_and_wakes_v3_under_its_own_name(worl
     assert outcome_count('applied') == before + 1
 
 
-def test_unchanged_listing_neither_writes_nor_wakes(world):
+def test_unchanged_listing_never_rewrites_but_a_recording_is_still_woken(world):
+    # A replay after a lost wake finds the row already projected; the card still owes its pieces.
     calls, state = world
     state['expected'] = [{'id': 'f1', 'source_fingerprint': 'fp'}]
     assert rebuild.project_sync_playback('u', 'rec', recording=True) == 'unchanged'
-    assert calls['apply'] == [] and calls['wake'] == []
+    assert calls['apply'] == [] and len(calls['wake']) == 1
+    assert rebuild.project_sync_playback('u', 'legacy', recording=False) == 'unchanged'
+    assert len(calls['wake']) == 1
 
 
 def test_no_chunks_and_gone_rows_write_nothing(world):

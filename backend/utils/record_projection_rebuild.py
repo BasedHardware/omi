@@ -92,6 +92,10 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
                     jobs.retire_empty(uid, cid, observed_update_time=attempt.update_time, firestore_client=client)
                 ] += 1
             elif result is True or result is False:
+                if result is True:
+                    # Before retiring the debt: a repaired recording's conversation gains its player only
+                    # through a v3 pass. A failed wake keeps the marker for the next pass.
+                    _wake_v3(uid, cid)
                 doc.reference.delete(
                     option=client.write_option(last_update_time=attempt.update_time),
                     timeout=budget.timeout(),
@@ -131,3 +135,10 @@ def run_job(*, seconds=60):
         report['interrupted'] = report.get('attempted', 0) - sum(report.get('dispositions', {}).values())
         report['unattempted'] = report['selected'] - report.get('attempted', 0) if 'selected' in report else None
         return report
+
+
+def _wake_v3(uid: str, cid: str) -> None:
+    """Re-arm v3 for a repaired row; ``mark_pending`` skips anything that is not a live recording."""
+    from utils.conversations.v3 import triggers as v3_triggers
+
+    v3_triggers.changed(uid, cid)

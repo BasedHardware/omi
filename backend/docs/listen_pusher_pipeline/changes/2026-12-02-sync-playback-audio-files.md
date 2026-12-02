@@ -28,5 +28,10 @@ play twice.
 (`audio_or_deletion_custody`, see `2026-11-20-v3-sync-redirect-custody.md`), as live and legacy sync
 recordings already are.
 
+**Cold repair.** `utils/record_projection_rebuild.py` now wakes v3 after a successful rebuild and before it
+retires the marker. `mark_pending` ignores rows that are not live recordings, and a failed wake keeps the
+marker for the next pass. A replay whose listing is unchanged also wakes a recording. Either way, a wake lost
+after the `audio_files` commit is recovered.
+
 **Not covered.** Rows written before this change need a bounded owner-scoped backfill, which is a separate
-change. Cold repair (`utils/record_projection_rebuild.py`) still rebuilds `audio_files` without a v3 wake.
+change.
