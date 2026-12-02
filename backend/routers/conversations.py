@@ -414,11 +414,11 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
         # Counted here, not before the submit: a rejected submit (shut-down
         # pool during a deploy) would otherwise leave a start with no terminal.
         record_lazy_desktop_deferral(event='enrich_started')
+        persisted = []
         try:
             conv_obj = deserialize_conversation(conversation)
             conv_obj.deferred = False
             conv_obj.status = ConversationStatus.processing
-            persisted = []
             with lifecycle_service.processing_admission_guard(uid, conversation_id, rollback_on_failure=False):
                 enriched = process_conversation(
                     uid,
@@ -451,6 +451,8 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
         except Exception as e:
             logger.error(f"lazy enrich failed uid={uid} conv={conversation_id}: {e}")
             record_lazy_desktop_deferral(event='enrich_failed')
+            if idle_first and any(persisted):
+                return
             try:
                 recovered = lifecycle_service.recover_deferred_processing_failure(
                     uid, conversation_id, **({'expected_idle_open_at': admitted_at} if idle_first else {})

@@ -495,7 +495,9 @@ def recover_deferred_processing_failure_txn(
         return False
     marker = data.get('idle_backlog') or {}
     if expected_idle_open_at is not None and not (
-        marker.get('conversation_id') == conversation_ref.id and marker.get('opened_at') == expected_idle_open_at
+        data.get('status') == 'processing'
+        and marker.get('conversation_id') == conversation_ref.id
+        and marker.get('opened_at') == expected_idle_open_at
     ):
         return False
     terminal = {**data, 'status': 'completed', 'deferred': True}

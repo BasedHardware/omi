@@ -325,8 +325,8 @@ def test_idle_detail_claim_requires_an_explicit_non_poll_open(monkeypatch, heade
         claim.assert_not_called()
 
 
-@pytest.mark.parametrize('raises', [True, False])
-def test_failed_idle_worker_rearms_its_own_open_receipt(monkeypatch, raises):
+@pytest.mark.parametrize('persisted,raises', [(False, True), (False, False), (True, True)])
+def test_failed_idle_worker_rearms_only_before_persistence(monkeypatch, persisted, raises):
     from database import conversation_finalization_jobs as jobs
 
     row = dict(
@@ -342,9 +342,9 @@ def test_failed_idle_worker_rearms_its_own_open_receipt(monkeypatch, raises):
         return Future()
 
     def process(*args, **kwargs):
+        kwargs['persistence_observer'](persisted)
         if raises:
             raise RuntimeError('synthetic enrichment failure')
-        kwargs['persistence_observer'](False)
         return None
 
     monkeypatch.setattr(conv_router, 'submit_with_context', submit)
@@ -359,7 +359,10 @@ def test_failed_idle_worker_rearms_its_own_open_receipt(monkeypatch, raises):
     ):
         conv_router._enrich_deferred_conversation('u', row)
         work[0]()
-        recover.assert_called_once_with('u', 'c1', expected_idle_open_at=claim.call_args.kwargs['admitted_at'])
+        if persisted:
+            recover.assert_not_called()
+        else:
+            recover.assert_called_once_with('u', 'c1', expected_idle_open_at=claim.call_args.kwargs['admitted_at'])
 
 
 def test_successful_reprocess_schedules_durable_learning():

@@ -2690,6 +2690,9 @@ def test_failed_idle_open_rearms_receipt_and_only_next_explicit_open_can_claim()
     assert not terminal_title.recover_deferred_processing_failure_txn(
         tx, ref, expected_idle_open_at=now - timedelta(seconds=1)
     )
+    completed = _Ref('idle', {**ref.data, 'status': 'completed'})
+    assert not terminal_title.recover_deferred_processing_failure_txn(tx, completed, expected_idle_open_at=now)
+    assert not tx.updates
     assert terminal_title.recover_deferred_processing_failure_txn(tx, ref, expected_idle_open_at=now)
     updates = dict(tx.updates[-1][1])
     assert updates.pop('idle_backlog.opened_at') is None

@@ -285,3 +285,77 @@ def test_custody_census_resumes_without_disclosing_ids_or_rereading_jobs(tmp_pat
     assert calls == [None, (None, private_id + '99')]
     assert private_id not in str(first) + str(second)
     assert checkpoint.stat().st_mode & 0o077 == 0
+
+
+def test_slow_retention_leader_cannot_rewind_new_generation(monkeypatch):
+    from utils.batch_pipeline import idle_promote
+
+    store = MemoryStore()
+    fast = NOW + 1
+    entries = []
+
+    def candidates(_store, backlog, field, cutoff, after, limit):
+        if backlog or field != 'idle_clock_check_at':
+            return []
+        entries.append(after)
+        if cutoff == NOW:
+            idle_promote.promote_page(store, fast, None)
+        return [(str(cutoff), cutoff)] * limit
+
+    monkeypatch.setattr(idle_promote, 'candidates', candidates)
+    idle_promote.promote_page(store, NOW, None)
+    saved = store.rows['control', idle_promote.CHECKPOINT]
+    assert entries == [None, None]
+    assert saved == dict(generation=1, positions={'0_idle_clock_check_at': [fast, str(fast)]})
+
+
+def test_stream_failure_preserves_cursor_and_other_streams_advance(monkeypatch):
+    from utils.batch_pipeline import idle_promote
+
+    store = MemoryStore()
+    visits = []
+    tick = 0
+
+    def candidates(_store, backlog, field, cutoff, after, limit):
+        if backlog or limit == 1:
+            return []
+        visits.append((tick, field, after))
+        if tick == 1 and field == 'enqueued_at':
+            raise RuntimeError('synthetic missing index')
+        return [(str(tick), tick)] * limit
+
+    monkeypatch.setattr(idle_promote, 'candidates', candidates)
+    for tick in range(3):
+        idle_promote.promote_page(store, NOW, None)
+    assert (2, 'enqueued_at', [0, '0']) in visits
+    for field in ('audio_staged_at', 'idle_clock_check_at', '__name__'):
+        assert (2, field, [1, '1']) in visits
+
+
+def test_clockless_row_behind_blocked_page_promotes(monkeypatch):
+    from utils.batch_pipeline import idle_promote
+
+    store = MemoryStore()
+    held(store, 'waiting', NOW)
+    held(store, 'old', None)
+    held(store, 'broken', None)
+    first_page = ['broken', 'waiting', 'absent1', 'absent2', 'absent3']
+
+    def candidates(_store, backlog, field, cutoff, after, limit):
+        if backlog or field != '__name__':
+            return []
+        return [(key, key) for key in first_page] if after is None else [('old', 'old')]
+
+    original = idle_promote.promotion_reason
+
+    def reason(job, now):
+        if job['segment_id'] == 'broken':
+            raise RuntimeError('synthetic contention')
+        return original(job, now)
+
+    monkeypatch.setattr(idle_promote, 'candidates', candidates)
+    monkeypatch.setattr(idle_promote, 'promotion_reason', reason)
+    for tick in range(2):
+        idle_promote.promote_page(store, NOW + 600 * tick, None)
+    assert store.rows['jobs', 'waiting']['state'] == 'allowance_held'
+    assert store.rows['jobs', 'old']['priority'] == Priority.DEEP
