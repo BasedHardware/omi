@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ffi' as ffi;
 import 'package:path_provider/path_provider.dart';
 import 'package:disk_space_2/disk_space_2.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
@@ -39,7 +40,7 @@ import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/analytics/app_foreground_time.dart';
 import 'package:omi/utils/audio/foreground.dart';
 import 'package:omi/utils/enums.dart';
@@ -49,6 +50,9 @@ import 'package:omi/services/experiments/capture_end_marker.dart';
 import 'package:omi/services/experiments/mobile_batch_file_cap_gate.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/capture/capture_end.dart';
+import 'package:omi/services/capture/home_row_telemetry.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart' show HomeRowClockStartedSurface;
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/backend/http/api/capture_end.dart';
 
 /// I/O dependencies for device capture. The protected C1 fixtures can still
@@ -387,6 +391,28 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
       }
     });
     provider.installMobileStandardBatch(lane);
+    if (Platform.isIOS) {
+      final clock =
+          ffi.DynamicLibrary.process().lookupFunction<ffi.Uint64 Function(ffi.UnsignedInt), int Function(int)>(
+        'clock_gettime_nsec_np',
+        isLeaf: true,
+      );
+      // Darwin CLOCK_MONOTONIC_RAW includes time spent in device sleep.
+      const monotonicRaw = 4;
+      provider.homeRowTelemetry = HomeRowTelemetry(
+        elapsedMs: () => clock(monotonicRaw) ~/ 1000000,
+        appState: () => switch (WidgetsBinding.instance.lifecycleState) {
+          AppLifecycleState.resumed || AppLifecycleState.inactive => preview?.phase == LivePreviewPhase.streaming
+              ? HomeRowClockStartedSurface.foregroundPreviewOn
+              : HomeRowClockStartedSurface.foregroundPreviewOff,
+          _ => HomeRowClockStartedSurface.background,
+        },
+        holdEnabled: hold.enabled,
+        identityEpoch: () => AnalyticsManager.identityEpoch,
+        emit: const TypedEvents().emit,
+      );
+      provider.lifetime.own(() => provider.homeRowTelemetry = null);
+    }
   } catch (_) {
     // Directory/plugin availability cannot interrupt the existing live path.
   }
