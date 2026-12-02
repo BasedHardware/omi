@@ -85,7 +85,8 @@ Ships with the backend release, for allowlisted owners only. Rollback is a rever
 - `tests/unit/test_conversations_v3_settle_older.py` replays #26771's hold mechanics with the window pinned to the lock
   delay.
 - Pipeline lab: `sync_second_file_five_minutes_later` (F2 lands on F1's recording 304 s later, as in production: one
-  60-line card on Home; two 30-line cards on main), `sync_second_file_five_minutes_later_unlisted` (main's two cards),
+  60-line card on Home), `sync_second_file_five_minutes_later_unlisted` (the same timeline off the allowlist: main's
+  two cards),
   `late_sync_inside_concurrent_finished_card` (12 holders on #26927's code, 2 now), and `sync_files_after_newer_speech`
   (combined card at 6061 s). Sync fragments in a scenario may give `appends_to`, so a later file lands on an earlier
   file's recording: every file appended so far stays on it, and the target must arrive first
