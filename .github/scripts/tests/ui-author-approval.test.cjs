@@ -54,19 +54,37 @@ function fixture() {
   const statuses = [];
   const calls = [];
   const refs = new Set();
+  // Ref name -> object sha, and tag object sha -> tagger, as GitHub would store them.
+  const refShas = new Map();
+  const tagObjects = new Map();
   const github = {rest:{pulls:{get:async ({pull_number}) => ({data:prs.find(p => p.number === pull_number)}),list:'prs'},
     issues:{listComments:'comments',createComment:async ({issue_number,body}) => {
       comments[issue_number].push({id:10,user:{type:'Bot'},body});
     }},git:{
-      createRef:async ({ref}) => {
+      createTag:async ({tagger}) => {
+        const sha = require('node:crypto').randomBytes(20).toString('hex');
+        tagObjects.set(sha,{tagger});
+        return {data:{sha}};
+      },
+      getTag:async ({tag_sha}) => {
+        if (!tagObjects.has(tag_sha)) throw Object.assign(new Error('Not Found'),{status:404});
+        return {data:tagObjects.get(tag_sha)};
+      },
+      createRef:async ({ref,sha}) => {
         const key = ref.slice('refs/'.length);
         if (refs.has(key)) throw Object.assign(new Error('Reference already exists'),{status:422});
         refs.add(key);
+        refShas.set(key,sha);
       },
       getRef:async ({ref}) => {
         if (!refs.has(ref)) throw Object.assign(new Error('Reference not found'),{status:404});
+        const sha = refShas.get(ref) || 'e'.repeat(40);
+        return {data:{object:{sha,type:tagObjects.has(sha) ? 'tag' : 'commit'}}};
       },
-      deleteRef:async ({ref}) => assert.ok(refs.delete(ref)),
+      deleteRef:async ({ref}) => {
+        if (!refs.delete(ref)) throw Object.assign(new Error('Reference does not exist'),{status:404});
+        refShas.delete(ref);
+      },
     },repos:{createCommitStatus:async s => statuses.push({...s,node_id:String(statuses.length + 1)}),compareCommitsWithBasehead:async args => {
       calls.push(args);return {data:{files:ui,commits:[{sha:'d'.repeat(40)}],total_commits:1}};
     }}},paginate:async (method,args) => method === 'prs'
@@ -76,7 +94,7 @@ function fixture() {
     yield {data:statuses.filter(s => s.sha === ref).reverse()};
   };
   const context = {repo:{owner:'test',repo:'test'},sha:p.base.sha,payload:{pull_request:{...p}}};
-  return {p,prs,comments,statuses,calls,github,context,refs};
+  return {p,prs,comments,statuses,calls,github,context,refs,refShas,tagObjects};
 }
 test('over 100 same-head requests coalesce on main and keep the latest decision', async () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
@@ -199,6 +217,98 @@ test('a request times out on a leaked lock and supersedes prior success', async 
   assert.equal(statuses.at(-1).sha,f.p.head.sha);
   assert.deepEqual([...refs],[ref]);
 });
+// A lock as the fixed script creates it: an annotated tag stamped `ageMs` before `now`.
+function plantLock(f, sha, ageMs, now = Date.now()) {
+  const tag = require('node:crypto').randomBytes(20).toString('hex');
+  const ref = `tags/ui-author-approval-lock/${sha}`;
+  f.tagObjects.set(tag,{tagger:{name:'x',email:'x@example.invalid',date:new Date(now - ageMs).toISOString()}});
+  f.refs.add(ref);
+  f.refShas.set(ref,tag);
+  return tag;
+}
+test('a lock older than 10 minutes is broken, logged, and replaced by the request', async t => {
+  const f = fixture();
+  const ref = `tags/ui-author-approval-lock/${f.p.head.sha}`;
+  const stale = plantLock(f, f.p.head.sha, 11 * 60_000);
+  const warn = t.mock.method(console,'warn',() => {});
+  let dispatched = 0;
+  f.github.rest.actions = {createWorkflowDispatch:async () => {dispatched++;}};
+  f.comments[1].push(approve);
+  assert.equal(await run.requestEvaluation(f),1);
+  assert.equal(dispatched,1);
+  assert.equal(warn.mock.callCount(),1);
+  const [message] = warn.mock.calls[0].arguments;
+  assert.match(message,new RegExp(`stale UI approval status lock for ${f.p.head.sha}: age \\d+ s`));
+  assert.ok(f.refs.has(`tags/ui-author-approval-break/${stale}`),'the break is claimed on the stale tag');
+  assert.equal(f.refs.has(ref),false,'the lock is released after the request');
+});
+test('a lock younger than 10 minutes is waited on for 45 s and never broken', async t => {
+  const f = fixture();
+  const ref = `tags/ui-author-approval-lock/${f.p.head.sha}`;
+  const live = plantLock(f, f.p.head.sha, 60_000);
+  const warn = t.mock.method(console,'warn',() => {});
+  const base = Date.now();
+  let now = base;
+  t.mock.method(Date,'now',() => (now += 45_000));
+  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('blocked request was dispatched')};
+  f.comments[1].push(approve);
+  await assert.rejects(run.requestEvaluation(f),/Could not acquire UI approval status lock/);
+  assert.equal(warn.mock.callCount(),0);
+  assert.equal(f.refShas.get(ref),live,'the live holder keeps its lock');
+  assert.equal(f.refs.has(`tags/ui-author-approval-break/${live}`),false);
+  assert.equal(f.statuses.at(-1).state,'failure');
+});
+test('two waiters breaking one stale lock: exactly one holds it at a time', async t => {
+  const f = fixture();
+  const sha = f.p.head.sha;
+  plantLock(f, sha, 11 * 60_000);
+  t.mock.method(console,'warn',() => {});
+  // Hold both waiters after they have read the same stale tag, so each
+  // could delete the lock the other just created if breaking were not claimed.
+  const bothRead = Promise.withResolvers();
+  let reads = 0;
+  const getTag = f.github.rest.git.getTag;
+  f.github.rest.git.getTag = async args => {
+    const result = await getTag(args);
+    if (++reads === 2) bothRead.resolve();
+    await bothRead.promise;
+    return result;
+  };
+  // Slow the first lock delete so the other waiter can delete and re-create
+  // in between, which is the interleaving that would give two holders.
+  const deleteRef = f.github.rest.git.deleteRef;
+  let deletes = 0;
+  f.github.rest.git.deleteRef = async args => {
+    if (++deletes === 1) await new Promise(resolve => setTimeout(resolve,100));
+    return deleteRef(args);
+  };
+  let inside = 0, maxInside = 0;
+  const ran = [];
+  const hold = name => run.withStatusLock(f.github,f.context,sha,async () => {
+    inside++;
+    maxInside = Math.max(maxInside,inside);
+    ran.push(name);
+    await new Promise(resolve => setTimeout(resolve,300));
+    inside--;
+    return name;
+  });
+  const results = await Promise.all([hold('a'),hold('b')]);
+  assert.equal(maxInside,1,'no two operations ran under the lock at once');
+  assert.deepEqual(results.sort(),['a','b']);
+  assert.deepEqual(ran.sort(),['a','b']);
+  assert.equal(f.refs.has(`tags/ui-author-approval-lock/${sha}`),false);
+});
+test('releasing a lock that is already gone does not fail the request', async () => {
+  const f = fixture();
+  f.comments[1].push(approve);
+  f.github.rest.actions = {createWorkflowDispatch:async () => {}};
+  f.github.rest.git.deleteRef = async ({ref}) => {
+    f.refs.delete(ref);
+    throw Object.assign(new Error('Reference does not exist'),{status:404});
+  };
+  assert.equal(await run.requestEvaluation(f),1);
+  assert.equal(f.statuses.at(-1).state,'pending');
+});
 test('request admission waits for a success write already in flight', async () => {
   const f = fixture();
   const {github,context,statuses} = f;
@@ -219,8 +329,9 @@ test('request admission waits for a success write already in flight', async () =
   };
   const getRef = github.rest.git.getRef;
   github.rest.git.getRef = async args => {
-    await getRef(args);
+    const result = await getRef(args);
     requested.resolve();
+    return result;
   };
   const running = run.evaluateDispatch({github,context:{...context,payload:{inputs}}});
   await writing.promise;
