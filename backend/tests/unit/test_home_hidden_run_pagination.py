@@ -9,6 +9,7 @@ offset and stop below the page size) page past a hidden run.
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 
 import pytest
@@ -485,9 +486,9 @@ def test_hybrid_walk_serves_exactly_the_legacy_rows_in_order(monkeypatch, routes
     assert {response.headers['X-Omi-Home-Page-Mode'] for response in legacy_responses} == {'legacy'}
 
 
-@pytest.mark.parametrize('compact', [False, True])
+@pytest.mark.parametrize('compact,certified', [(False, True), (True, False), (True, True)])
 def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row_once(
-    monkeypatch, routes, hybrid, compact
+    monkeypatch, routes, hybrid, compact, certified
 ):
     data, cutoff, legacy = recent_owner(recent_visible=20, recent_hidden=5, tail_visible=100, tail_hidden=0)
     # Rows tied with the cutoff key stay entirely in the tail, whatever their document IDs.
@@ -501,6 +502,8 @@ def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row
         if db.is_visible_conversation(row, hide_home=True)
     ]
     monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'true')
+    owner = b'u' if certified else b'another-owner'
+    monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(owner).hexdigest())
     evidence = list_transcript.stamp(
         'u', [{'text': 'Owner spoke.', 'is_user': True, 'start': 0, 'end': 4}], preview_needed=False
     )
@@ -525,7 +528,7 @@ def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row
     # 20 indexed reads (the hidden recent rows are never read), then 30 tail rows.
     assert query.counts['reads'] == 20 + 30
     for row in first:
-        if compact:
+        if compact and certified:
             assert 'transcript_segments' not in row
             assert row['home_list_transcript_evidence']['has_owner_speech'] is True
         else:

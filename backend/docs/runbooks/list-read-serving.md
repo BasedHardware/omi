@@ -109,18 +109,21 @@ when needed. The list formatter continues to apply the existing 160-character
 preview rule. Home requires explicit negative owner-speech evidence before moving
 a background row to Daily Recap. Missing segments or evidence leave it visible.
 
-With the switch on, only a Home request carrying
-`X-Omi-Home-List-Transcript: 1` can use the Firestore projection. A compact row
-omits `transcript_segments` and includes `home_list_transcript_evidence`.
-Missing or stale receipts, older rows, corrected text, and sources whose
-presentation or retention requires the transcript use the full reader.
-A mixed page hydrates its legacy rows by document ID and requires the same
-Firestore revision before returning them. A revision mismatch or a page with
-no compatible rows uses the existing full page query. Storage advances and
-opaque cursor scope remain based on the existing list scan, including the
-full-page fallback. Detail fetches still hydrate the full transcript. Receipt
-construction is limited to inline private transcripts, and locked rows keep
-the existing redaction.
+Projection requires the serving switch, the client header
+`X-Omi-Home-List-Transcript: 1`, and Release certification for that account in
+`OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS`. This setting takes a comma-separated
+list of full lowercase SHA-256 hex digests of authenticated UIDs (UTF-8). Empty,
+unset, and unmatched entries serve the full reader without a projection probe
+or compact hydration. Account certification is independent of the Home
+visibility-index cutoff.
+
+A compact row omits `transcript_segments` and includes `home_list_transcript_evidence`.
+For a certified account, missing, stale, or ineligible rows use full-document
+hydration by ID. The hydration must match the same Firestore revision and pass
+visibility again. A missing or changed snapshot can fall back to the full page
+query. Storage advances and cursor scope use the existing list scan. Detail
+fetches still hydrate the transcript. Receipt construction is limited to inline
+private transcripts, and locked rows keep the existing redaction.
 
 Published builds without this capability send the legacy wire:
 
@@ -140,16 +143,26 @@ and Play Console receipts before graduating the rollout.
 
 1. Apply the generated index manifest through the repository's schema workflow;
    require both new composites READY before enabling the switch.
-2. Ship the backend with the switch unset. Verify the flag-off full response and
-   use only a confirmed capability build for the 5% serving canary.
-3. Compare list latency, 504/500 counts, truncation rate, and documents read for
-   first pages, legacy offsets, and cursor pages on large accounts. Use
-   `compact_rows` on the existing list meter to verify that the canary exercised
-   projected reads. Record the deployed SHA and check legacy, owner-spoken,
-   discarded, deferred and older rows on the serving revision.
+2. Ship with the switch unset. Before certifying accounts, verify the serving SHA
+   on the list reader and confirm that writers for the cohort produce current
+   receipts. Start with consenting test accounts whose Home history was generated
+   by those writers. Use a confirmed capability build and audit the stored rows
+   against `list_transcript.evidence`, which checks the source version and the
+   row's presentation and retention fields. Check first pages, older cursor and
+   offset pages, and filtered views used by those builds. Include discarded and
+   deferred receipts and verify an owner-spoken background row remains visible.
+   Keep accounts with unaudited legacy history out of the cohort until their
+   rows have been verified or backfilled and re-audited.
+3. Record the serving and writer SHAs, candidate build IDs, the pages audited,
+   and compact coverage. Configure only the audited account digests on the
+   serving canary revision. Keep the live setting in Release-managed runtime
+   configuration. Verify an uncertified account with a capable build still reads
+   full rows. During the 5% canary, compare list latency, 504/500 counts,
+   truncation, `docs`, `storage_rows`, and `compact_rows` for first pages, legacy
+   offsets, and cursor pages. Remove accounts whose receipt coverage regresses.
 4. Keep the global 100% gate and legacy-path retirement tied to supported-client
-   coverage. Turning on the backend switch does not upgrade installed callers.
-   Roll back by unsetting the switch.
+   and receipt coverage. Clear the certified accounts to roll back conversation
+   projection alone, or unset the serving switch to restore the full list path.
 
 This implementation provides hermetic query/route evidence, not production
 latency or deployment acceptance. No production reads, writes, index creation,

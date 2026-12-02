@@ -3,6 +3,7 @@
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
@@ -427,6 +428,7 @@ def test_archive_filter_precedes_pagination_and_matches_count(conversations_db, 
     model.Conversation = SimpleNamespace(model_fields={})
     monkeypatch.setitem(sys.modules, 'models.conversation', model)
     monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'true')
+    monkeypatch.setenv('OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS', sha256(b'user-1').hexdigest())
     module.get_conversations_without_photos('user-1', list_fields_only=True)
     assert {
         'record_transcription_empty',
@@ -616,6 +618,7 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
     ]
     request = dict(uid='user-1', include_discarded=True, limit=2)
 
+    monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(b'user-1').hexdigest())
     monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'false')
     off = module.get_conversations_without_photos(list_fields_only=True, **request)
     assert all(r['transcript_segments'] == segments for r in off)
@@ -681,10 +684,12 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
         existing.pop(list_transcript.FIELD, None)
     firestore.queries.clear()
     firestore.bulk_reads.clear()
+    monkeypatch.delenv(list_transcript.CERTIFIED_OWNERS_ENV)
     older_page = module.get_conversations_without_photos(list_fields_only=True, offset=2, cursor_page=page, **request)
     assert [r['id'] for r in older_page] == ['deferred', 'older']
     assert all(r['transcript_segments'] == segments for r in older_page)
     assert len(firestore.queries) == 1
-    assert firestore.bulk_reads == [['deferred', 'older']]
+    assert firestore.queries[0].selected_fields is None
+    assert not firestore.bulk_reads
     assert page['storage_rows'] == 2
     fallback.assert_not_called()

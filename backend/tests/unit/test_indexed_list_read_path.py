@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from itertools import product
 from types import SimpleNamespace
 from typing import Any
@@ -234,7 +235,7 @@ def test_canonical_scan_preserves_verified_prefix_after_provider_deadline(monkey
 
 
 @pytest.mark.parametrize('has_compact_evidence', [False, True])
-def test_conversation_list_omits_transcript_before_decode_or_overlay_io(monkeypatch, has_compact_evidence):
+def test_conversation_list_uses_receipt_or_keeps_unreadable_transcript_unknown(monkeypatch, has_compact_evidence):
     from database import conversations
     from utils.home_feed import list_transcript
 
@@ -269,6 +270,9 @@ def test_conversation_list_omits_transcript_before_decode_or_overlay_io(monkeypa
             'list-user', [{'text': 'Owner spoke.', 'start': 3, 'end': 7, 'is_user': True}], preview_needed=False
         )
         assert row[list_transcript.FIELD] is not None
+        monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(b'list-user').hexdigest())
+    else:
+        monkeypatch.delenv(list_transcript.CERTIFIED_OWNERS_ENV, raising=False)
     db = Db([row])
     monkeypatch.setattr(conversations, 'db', db)
     monkeypatch.setattr(conversations, 'indexed_list_reads_enabled', lambda: True)
@@ -283,7 +287,7 @@ def test_conversation_list_omits_transcript_before_decode_or_overlay_io(monkeypa
         # The fallback attempted to read the blob. Bad bytes must not crash
         # the overlay or turn into affirmative evidence that nobody spoke.
         assert 'home_list_transcript_evidence' not in result[0]
-        assert db.reads == 2
+        assert db.reads == 1
     assert Conversation.model_validate(result[0]).id == 'conversation'
 
 

@@ -2,7 +2,9 @@
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from hashlib import sha256
 from math import isfinite
+import os
 from typing import Any
 
 from database.home_feed_fields import LIST_TRANSCRIPT as FIELD, LIST_TRANSCRIPT_SOURCE_VERSION as SOURCE_VERSION
@@ -13,6 +15,13 @@ from utils.conversations.summary_delivery import present
 
 HEADER = 'X-Omi-Home-List-Transcript'
 VERSION = '1'
+CERTIFIED_OWNERS_ENV = 'OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS'
+
+
+def owner_certified(uid: str) -> bool:
+    """Check Release's version-specific receipt certification without a database read."""
+    owners = os.getenv(CERTIFIED_OWNERS_ENV, '')
+    return bool(owners) and sha256(uid.encode()).hexdigest() in {owner.strip() for owner in owners.split(',')}
 
 
 def stamp(uid: str, segments: Sequence[Any], *, preview_needed: bool) -> str | None:

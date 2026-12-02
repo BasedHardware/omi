@@ -2863,7 +2863,7 @@ def get_conversations_without_photos(
     collection = db.collection('users').document(uid).collection(conversations_collection)
     conversations_ref = collection
     hydrate_fields: Optional[List[str]] = None
-    if list_fields_only and indexed_list_reads_enabled():
+    if list_fields_only and indexed_list_reads_enabled() and list_transcript.owner_certified(uid):
         # The archive list contract permits omitted transcript detail. Exclude
         # the large blob before download/decompression and correction-overlay
         # point reads, rather than fetching it and discarding it at the router.
@@ -3007,8 +3007,8 @@ def get_conversations_without_photos(
     compact = [None if is_completed_rule_discard(row) else list_transcript.evidence(uid, row) for row in rows]
     missing = [row for row, value in zip(rows, compact) if value is None]
     if missing:
-        # Hydrate only the selected rows without compact evidence, even when
-        # every row needs hydration. Require the revision we paged over.
+        # A certified account can still have stale or ineligible rows. Hydrate
+        # only those rows and require the revision we paged over.
         try:
             snapshots = budgeted_get_all(
                 db, [collection.document(row['_home_list_snapshot_id']) for row in missing], budget
