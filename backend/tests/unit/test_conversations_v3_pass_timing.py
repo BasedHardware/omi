@@ -111,8 +111,9 @@ def test_the_builder_pass_marks_every_stage_in_order():
     assert tuple(re.findall(r"pass_timing\.mark\('(\w+)'\)", source)) == pass_timing.STAGES[:-1]
 
 
-def test_the_histogram_survives_the_sync_scrape_allow_list():
-    config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'])
+def test_the_histogram_survives_the_sync_scrape_allow_list(profile):
+    config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
     for suffix in ('bucket', 'count', 'sum'):
         assert any(re.fullmatch(rule, f'{METRIC}_{suffix}') for rule in rules)

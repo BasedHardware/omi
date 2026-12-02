@@ -19,7 +19,8 @@ wrapper observes, once per pass chain (follow-up passes add to the same chain, a
 - `omi_conversations_v3_pass_stage_seconds{caller,stage}`: `stage` is `lease`, `load`, `stretch`, `outline`,
   `plan`, `commit`, `after`, `summaries`, `tail` or `total`; `caller` is `builder` (background wake), `user`
   (a wake on the user queue lane), `on_open` or `backfill`. A stage the pass never reached is not observed.
-  Exported from `backend-sync` (`deploy/cloud_run_gmp_sync.yaml`).
+  Exported from `backend-sync` (`deploy/cloud_run_gmp_backend_sync.yaml`) and from the workers on the shared
+  sync profile (`deploy/cloud_run_gmp_sync.yaml`).
 - One log line for a chain of 10 s or more: `event=v3_pass_timing caller=… outcome=… owner=<hashed tag>
   passes=… total_ms=… <stage>_ms=…`. Shorter chains log nothing.
 
