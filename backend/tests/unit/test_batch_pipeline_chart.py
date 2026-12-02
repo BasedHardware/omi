@@ -12,6 +12,8 @@ import yaml
 CHART = Path(__file__).resolve().parents[2] / 'charts' / 'batch-pipeline-worker'
 # Rolls replace pods in place: no surge GPU, and no GPU node left empty mid-roll (SCA-3274).
 NO_SURGE_ROLL = {'type': 'RollingUpdate', 'rollingUpdate': {'maxSurge': 0, 'maxUnavailable': '50%'}}
+# Production stops one worker, then starts its replacement on the freed GPU (David, 2026-12-02).
+PROD_ONE_AT_A_TIME_ROLL = {'type': 'RollingUpdate', 'rollingUpdate': {'maxSurge': 0, 'maxUnavailable': 1}}
 
 
 def render(*arguments, namespace='synthetic'):
@@ -540,7 +542,7 @@ def test_prod_borrower_runs_only_on_parakeet_nodes_and_yields_fast():
 
     borrow = by_name(docs, 'Deployment')['synthetic-worker-borrow']
     pod = borrow['spec']['template']['spec']
-    assert borrow['spec']['strategy'] == NO_SURGE_ROLL and borrow['spec']['replicas'] == 1
+    assert borrow['spec']['strategy'] == PROD_ONE_AT_A_TIME_ROLL and borrow['spec']['replicas'] == 1
     assert pod['priorityClassName'] == priority_class['metadata']['name'] == 'synthetic-worker-borrower'
     assert pod['terminationGracePeriodSeconds'] == 120
     [term] = pod['affinity']['nodeAffinity']['requiredDuringSchedulingIgnoredDuringExecution']['nodeSelectorTerms']
@@ -595,7 +597,7 @@ def test_borrowing_rejects_unsafe_shapes(overrides, message):
     assert result.returncode != 0 and message in result.stderr
 
 
-@pytest.mark.parametrize('service,timeout', [('batch-pipeline-worker', '2400s'), ('diarizer', '600s')])
+@pytest.mark.parametrize('service,timeout', [('batch-pipeline-worker', '5400s'), ('diarizer', '600s')])
 @pytest.mark.parametrize('rollout_exit', [0, 1])
 def test_rollout_wait_covers_worker_startup_and_still_fails_on_timeout(tmp_path, service, timeout, rollout_exit):
     workflow = yaml.safe_load((CHART.parents[2] / '.github/workflows/gcp_diarizer.yml').read_text())
@@ -639,7 +641,7 @@ def test_rollout_verify_requires_the_built_digest(tmp_path, deployed_digest, exp
     deploy = workflow['jobs']['deploy']
     step = next(step for step in deploy['steps'] if step.get('name') == 'Verify rollout')
     # 2026-10-20: the job ran 47 min with no verdict; every layer must now be bounded.
-    assert deploy['timeout-minutes'] >= step['timeout-minutes'] > 2400 / 60
+    assert deploy['timeout-minutes'] >= step['timeout-minutes'] > 5400 / 60
     kubectl = tmp_path / 'kubectl'
     kubectl.write_text(
         '#!/bin/sh\ncase "$3" in rollout) exit 0;; get) printf "gcr.io/p/w@sha256:%s" "$DEPLOYED";; esac\n'
@@ -1111,15 +1113,26 @@ def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
     assert 'inheritance' not in worker
 
 
-def test_worker_rolls_never_surge_and_reject_non_percent_unavailability():
-    """SCA-3274: maxSurge is fixed at 0 (never a surge GPU); maxUnavailable is a bounded percentage."""
+def test_worker_rolls_never_surge_and_reject_unbounded_unavailability():
+    """SCA-3274: maxSurge is fixed at 0 (never a surge GPU); maxUnavailable is a bounded pod count or
+    percentage. Production rolls one pod at a time; the chart default stays two 50% waves."""
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     workers = {name: d for name, d in by_name(docs, 'Deployment').items() if name.startswith('synthetic-worker')}
     assert sorted(workers) == ['synthetic-worker', 'synthetic-worker-borrow', 'synthetic-worker-t4']
     for d in workers.values():
-        assert d['spec']['strategy'] == NO_SURGE_ROLL
+        assert d['spec']['strategy'] == PROD_ONE_AT_A_TIME_ROLL
+    # An integer pod count renders as an integer: Kubernetes rejects a quoted '1' as an invalid percent.
+    assert type(workers['synthetic-worker']['spec']['strategy']['rollingUpdate']['maxUnavailable']) is int
+    default = render(*enabled_arguments())
+    assert default.returncode == 0, default.stderr
+    [chart_default] = [
+        d
+        for d in yaml.safe_load_all(default.stdout)
+        if d and d['kind'] == 'Deployment' and d['metadata']['name'] == 'synthetic-worker'
+    ]
+    assert chart_default['spec']['strategy'] == NO_SURGE_ROLL
     whole = render_prod('--set-string', 'rollout.maxUnavailable=100%')
     assert whole.returncode == 0, whole.stderr
     [primary] = [
@@ -1128,15 +1141,15 @@ def test_worker_rolls_never_surge_and_reject_non_percent_unavailability():
         if d and d['kind'] == 'Deployment' and d['metadata']['name'] == 'synthetic-worker'
     ]
     assert primary['spec']['strategy']['rollingUpdate'] == {'maxSurge': 0, 'maxUnavailable': '100%'}
-    for bad in ('0%', '1', '150%', '25', 'all'):
+    for bad in ('0%', '0', '150%', '100', '-1', '1.5', 'all'):
         rendered = render_prod('--set-string', 'rollout.maxUnavailable=' + bad)
         assert rendered.returncode != 0, bad
-        assert 'rollout.maxUnavailable must be a percentage' in rendered.stderr, bad
+        assert 'rollout.maxUnavailable must be a pod count' in rendered.stderr, bad
     # A null or missing rollout map reaches the same message, not a nil-pointer render error.
     for missing in (('--set', 'rollout=null'), ('--set', 'rollout.maxUnavailable=null')):
         rendered = render_prod(*missing)
         assert rendered.returncode != 0, missing
-        assert 'rollout.maxUnavailable must be a percentage' in rendered.stderr, missing
+        assert 'rollout.maxUnavailable must be a pod count' in rendered.stderr, missing
 
 
 @pytest.mark.parametrize(
