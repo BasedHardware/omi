@@ -61,6 +61,37 @@ def sample(client):
     return _counts(ref.get().to_dict())
 
 
+def read_ledgers(client, tx, uid):
+    """Read phase of a settlement release: both ledger refs and their counts."""
+    refs = _refs(client, uid)
+    return refs, [_counts(ref.get(transaction=tx).to_dict()) for ref in refs]
+
+
+def write_release(tx, refs, counts, charges):
+    """Write phase: release settled reservations (``charges`` are per-file quota bytes).
+
+    Settlement keeps the original object (it stays retained under the archive
+    bucket's policy), but it is no longer *pending*, so it stops counting
+    against the pending budget. Erasure later finds no ``quota_bytes`` on the
+    settled row and releases nothing twice.
+    """
+    if not charges:
+        return
+    if any(type(charge) is not int or charge <= 0 for charge in charges):
+        raise ValueError('invalid WAL reservation charge')
+    released = {'bytes': sum(charges), 'files': len(charges)}
+    if any(count['bytes'] < released['bytes'] or count['files'] < released['files'] for count in counts):
+        raise ValueError('WAL capacity ledger underflow')
+    for ref, count in zip(refs, counts):
+        remaining = {k: count[k] - released[k] for k in released}
+        if remaining['files']:
+            tx.set(ref, {'schema': SCHEMA, **remaining})
+        elif remaining['bytes']:
+            raise ValueError('WAL capacity ledger imbalance')
+        else:
+            tx.delete(ref)
+
+
 def erase_file(client, reference, uid, *, fence=None):
     """Release once, atomically with metadata deletion, after media erasure.
 

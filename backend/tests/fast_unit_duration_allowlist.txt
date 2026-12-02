@@ -122,11 +122,6 @@ tests/unit/test_byok_security_credentials.py::TestCacheKeyHashing::test_hash_key
 tests/unit/test_byok_security_quota.py::TestChatQuotaBYOKBypass::test_enforce_chat_quota_bypasses_for_byok_with_openai_key
 tests/unit/test_byok_security_context.py::TestContextVarSafety::test_default_is_none
 tests/unit/test_byok_llm_logging.py::test_classify_byok_llm_error_authentication
-tests/unit/test_canonical_short_term_maintenance_cron.py::test_cohort_runner_noops_when_cron_disabled
-tests/unit/test_canonical_short_term_maintenance_cron.py::test_cohort_runner_uses_real_maintenance_with_fake_firestore
-tests/unit/test_canonical_short_term_maintenance_cron.py::test_daily_cadence_after_first_promotion_run
-tests/unit/test_canonical_short_term_maintenance_cron.py::test_first_cron_tick_does_not_mass_promote_below_batch_threshold
-tests/unit/test_canonical_short_term_maintenance_cron.py::test_first_cron_tick_promotes_at_batch_threshold
 tests/unit/test_chat_generate_reply_stateless.py::test_generate_reply_does_not_write_any_turn_to_chat_history
 tests/unit/test_chat_quota_counting_router.py::test_v2_messages_quota_exceeded_reply_does_not_record_quota_question
 tests/unit/test_chat_quota_counting_router.py::test_v2_messages_records_failure_when_the_production_stream_errors
@@ -230,7 +225,6 @@ tests/unit/test_people_conversations_500s.py::TestGetPeopleDocIdInjection::test_
 tests/unit/test_product_capability_synthetics.py::test_output_uses_required_status_vocabulary_and_json_formatting
 tests/unit/test_prompt_cache_integration.py::test_core_tools_has_26_tools
 tests/unit/test_prompt_cache_integration.py::test_llm_agent_model_kwargs_via_real_instantiation
-tests/unit/test_pusher_docker_context.py::test_pusher_image_layout_includes_backend_config_imports
 tests/unit/test_pusher_ghost_connections.py::TestTranscribeSupervisor::test_transcribe_supervisor_session_in_try_finally
 tests/unit/test_rate_limit_json_failopen.py::test_partial_cache_entry_fails_open
 tests/unit/test_rate_limiting.py::TestRouterWiring::test_developer_rate_limit_failures_log_without_request
@@ -274,8 +268,6 @@ tests/unit/test_upstream_boundary.py::TestExtractionSeamFanOut::test_fan_out_inv
 tests/unit/test_user_speaker_embedding.py::TestSetUserSpeakerEmbedding::test_stores_embedding_on_user_document
 tests/unit/test_user_speaker_embedding.py::TestSpeechProfileEmbeddingExtraction::test_extraction_called_after_upload
 tests/unit/test_user_speaker_embedding.py::TestSpeechProfileEmbeddingExtraction::test_extraction_failure_fails_the_request
-tests/unit/test_v3_real_router_default_off_f4.py::test_production_default_dependency_is_disabled_and_preserves_legacy_get_behavior
-tests/unit/test_v3_real_router_default_off_f4.py::test_router_logs_are_sanitized_and_mutating_route_dependencies_unchanged
 tests/unit/test_workstream_router_contract.py::test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_create
 tests/unit/test_vad_gate.py::TestVADStreamingGate::test_silence_produces_empty_output
 tests/unit/test_vertex_ai_system_role.py::test_apps_router_uses_langchain_messages_not_raw_dicts
@@ -316,7 +308,6 @@ tests/unit/test_replay_llm_gateway_fake_upstream_oracle.py::test_loopback_oracle
 tests/unit/test_merge_audio_chunk_copy_failure.py::test_merge_propagates_custom_stt_marker_from_any_source
 tests/unit/test_merge_photo_read_failure.py::test_photo_read_failure_keeps_the_sources
 tests/unit/test_historical_tier_merge_and_persistence.py::test_merging_a_historical_source_keeps_the_merged_row_historical
-tests/unit/test_agent_proxy_async_boundaries.py::test_persistent_lease_heartbeat_failure_fails_closed_before_ttl_expires
 # First test amortizes the file-isolated utils.llm.clients import into its call phase.
 tests/unit/test_prompt_cache_wire_payload.py::test_get_llm_forwards_explicit_cache_options_and_production_cache_key
 # Suppressed-prefix expansion round walks 500 historical stubs with status batches;
@@ -445,7 +436,6 @@ tests/unit/test_dream_replay.py::test_hunt_finds_90_summary_typos_resubmits_and_
 tests/unit/test_frame_request_bucket_contract.py::test_runtime_manifest_alone_cannot_claim_live_bucket_validation
 # Full synthetic evaluator contract: two arms, two independent judges, and a durable cache-resume pass.
 # It exercises the Pydantic report/schema path plus eight cache records; measured 0.41-0.56s CPU in isolated local runs (2026-10-18).
-tests/unit/test_episode_writer.py::test_two_judges_reuse_candidates_and_reference
 # The first import of the destructive-operation fence happens inside this test under file isolation.
 tests/unit/test_executors.py::test_submit_with_context_defers_destructive_operation_fence_without_traceback
 # 2026-10-18: the enabled non-BYOK admission call pays the funded-processing import
@@ -518,12 +508,6 @@ tests/unit/test_task_sync_cloud_export_dedup.py::test_batch_cloud_sync_isolates_
 # drop/install machinery in the call phase. Assertions passed; same boundary shape as
 # the entries above.
 tests/unit/test_memory_import_isolation_order_independence.py::test_drop_then_install_stubs_a_module_that_was_imported_first
-# Feeds 50k unplaced segments through the real record_moment/receipts path (25 moments
-# plus a whole-transcript finalization tail): the volume is the contract under test
-# (receipt documents must shard; no document may approach the 1 MiB Firestore limit).
-# Hermetic; the CPU sits in the id volume itself (~0.6-0.7s), close enough to the 1.00s
-# fail limit that a saturated runner would flake without this entry.
-tests/unit/test_episodes_service.py::test_fifty_thousand_unplaced_segments_keep_every_document_small_and_never_reprocess
 # PR #23504 shard 6 (run 40118527240, 10-24, f4165e1b): 1.64/1.44/1.29s CPU and
 # the prior run's shard 6 (40115474313, 444a17bc): 1.95/1.77/1.62s CPU vs the
 # 1.00s fail limit. The file landed on main by direct train push (612b01861b,
@@ -544,6 +528,10 @@ tests/unit/test_batch_pipeline_projection_release.py::test_redriven_reassignment
 # scheduler and ordered merge, with no sleeps or network. Measured up to 2.44s CPU per drill on a
 # loaded local shard (2026-11-01); the outage windows, not the code paths, set the size.
 tests/unit/test_batch_vendor_outage_drills.py
+# Served-values overflow drills: the same drill world with a 400-unit English backlog and no GPU
+# worker, run under the code defaults and under the production overlay values. Measured up to 4.1s per
+# drill locally (2026-12-01); the backlog size, not the code path, sets the cost.
+tests/unit/test_batch_vendor_overflow_served_values_drills.py
 # Pull write budget: 512 queues is the scenario (128 visits reach only 4 short heads), so the walk can't shrink
 # without losing the bound it proves. Measured 1.01-1.07s CPU on CI (2026-11-01).
 tests/unit/test_batch_pipeline_pull_multi_lease.py::test_long_heads_never_push_one_transaction_past_the_write_budget[None]
@@ -588,3 +576,5 @@ tests/unit/test_pipeline_lab_ingest_lanes.py::test_sync_lane_records_exact_segme
 # The first outline-stream case pays the event loop, httpx mock transport and SSE parsing in its call;
 # CI measured 1.13-1.56s CPU on PR #26115 (0.3s locally).
 tests/unit/test_conversations_v3_stream.py::test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream[False]
+# Simulates 10,000 same-rate windows per stage across five stages; 3.01 s CPU in CI at 9da2d74665, 1.97 s isolated.
+tests/unit/test_listen_canary_guard.py::TestListenCanaryGuard::test_at_most_one_and_a_half_percent_of_routed_same_rate_windows_trip

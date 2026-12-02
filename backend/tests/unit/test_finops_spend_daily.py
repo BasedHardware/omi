@@ -72,6 +72,7 @@ def test_memo_lines_are_exactly_the_ruled_ones(modules):
         'gcp_vertex_provisioned_throughput',  # (a)
         'gcp_dev',
         'saas_anthropic_seats',  # (b)
+        'saas_coding_plans',  # SCA-5477
         'xai',  # (c)
         'replicate',  # (c)
         'stripe_fees_other',  # (g)
@@ -120,6 +121,7 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
             'gcp_dev': 0.31,
             'stripe_fees_other': 81.84,
             'saas_anthropic_seats': 0,
+            'saas_coding_plans': 0,
             'xai': 0,
             'replicate': 0,
             'saas_company_overhead': saas['saas_company_overhead'],
@@ -546,6 +548,7 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
 def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypatch, tmp_path):
     loader = modules.loader
     queries = []
+    monkeypatch.setattr(loader, '_view_query', lambda ref: None)
     monkeypatch.setattr(loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
     loader.ensure_table('margin_daily')
     sql = queries[0]
@@ -559,6 +562,39 @@ def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypat
     ensured = []
     modules.loader.load_spend_daily(FIXTURE, tmp_path, 'run', 't', ensured.append, lambda *a, **kw: 0)
     assert ensured[-1] == 'margin_daily'
+
+
+def test_margin_daily_view_is_kept_when_its_definition_is_unchanged(modules, monkeypatch):
+    loader = modules.loader
+    ddl = loader.MARGIN_DAILY_VIEW.format(
+        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+    )
+    stored = ddl.split('\nAS\n', 1)[1].strip()  # BigQuery stores the body without the DDL wrapper
+    queries = []
+    monkeypatch.setattr(loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
+    seen = []
+    monkeypatch.setattr(loader, '_view_query', lambda ref: seen.append(ref) or stored)
+    loader.ensure_table('margin_daily')
+    assert seen == ['based-hardware:omi_finops.margin_daily'] and queries == []  # grants on the view survive
+    monkeypatch.setattr(loader, '_view_query', lambda ref: stored.replace('2026-11-28.1', '2026-11-06.1'))
+    loader.ensure_table('margin_daily')
+    assert len(queries) == 1 and queries[0].lstrip().startswith('CREATE OR REPLACE VIEW')
+
+
+def test_view_query_reads_the_stored_sql_and_tolerates_absence(modules, monkeypatch):
+    loader = modules.loader
+    import subprocess
+
+    def run(cmd, **kw):
+        assert cmd[-3:] == ['show', '--format=json', 'p:d.v']
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"view": {"query": "SELECT 1"}}', stderr='')
+
+    monkeypatch.setattr(loader.subprocess, 'run', run)
+    assert loader._view_query('p:d.v') == 'SELECT 1'
+    monkeypatch.setattr(
+        loader.subprocess, 'run', lambda cmd, **kw: subprocess.CompletedProcess(cmd, 2, stdout='', stderr='Not found')
+    )
+    assert loader._view_query('p:d.v') is None
 
 
 def test_spend_backfill_window_and_cli(modules, monkeypatch):
@@ -770,11 +806,54 @@ def test_saas_split_is_unavailable_when_the_one_time_list_exceeds_the_run_rate(m
 
 def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(modules, monkeypatch):
     queries = []
+    monkeypatch.setattr(modules.loader, '_view_query', lambda ref: None)
     monkeypatch.setattr(modules.loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
     modules.loader.ensure_table('margin_daily')
     sql = queries[0]
     assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
+
+
+def test_spend_only_summary_prints_the_loaded_rows_and_keeps_crosschecks_out_of_memo(
+    modules, monkeypatch, tmp_path, capsys
+):
+    runner = load('run_unit_cost')
+    import subprocess
+    import sys
+    import types
+
+    def row(line, usd, cls, all_in, variable):
+        return dict(date='2026-11-26', line=line, usd=usd, basis_class=cls, in_all_in=all_in, in_margin_basis=variable)
+
+    first = [
+        row('saas_product_runtime', 40.0, 'fixed', True, False),
+        row('stt_modulate_modelled', 35.0, 'crosscheck', False, False),
+    ]
+    repriced = [
+        row('saas_product_runtime', 30.0, 'fixed', True, False),
+        row('saas_one_time', 5.0, 'memo', False, False),
+    ]
+    calls = []
+
+    def assemble(raw, derived, start, end, frontier, mercury_rates=None):
+        calls.append(mercury_rates)
+        rows = repriced if mercury_rates else first
+        return {'rows': rows, 'modelled_window': ['2026-11-26'], 'frontier': '2026-11-26'}
+
+    fake = types.ModuleType('assemble_spend_daily')
+    fake.assemble = assemble
+    fake.read = lambda derived, name: {'saas': 1} if name == 'mercury_run_rates.json' else None
+    monkeypatch.setitem(sys.modules, 'assemble_spend_daily', fake)
+    monkeypatch.setattr(
+        runner.subprocess,
+        'run',
+        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout='{"spend_daily": 2}', stderr=''),
+    )
+    a = SimpleNamespace(load=True)
+    runner.spend_only(a, tmp_path, tmp_path, tmp_path, 'spend-only_x', '2026-11-26', '2026-11-26', '2026-11-26', 0.0)
+    out = capsys.readouterr().out
+    assert calls == [None, {'saas': 1}]  # the summary is re-priced exactly as the loader re-prices
+    assert 'all-in $30.00' in out and 'memo $5.00' in out
 
 
 def test_spend_only_cli_refuses_a_window_its_pulls_cannot_price(modules, monkeypatch, tmp_path):
@@ -789,3 +868,75 @@ def test_spend_only_cli_refuses_a_window_its_pulls_cannot_price(modules, monkeyp
         runner.main()
     entry = load('cloudrun_entry')
     assert entry.SPEND_BACKFILL_CAP == runner.SPEND_ONLY_MAX_DAYS
+
+
+def test_settled_plan_allocation_uses_drivers_and_signed_cents():
+    allocator = load('settled_plan_costs')
+    components = set(allocator.DRIVERS.values()) - {'revenue'} | {'variable_total'}
+    rows = [
+        dict(segment=plan, component=component, users=2, usd=(5 if component == 'llm_openai_measured' else 0))
+        for plan in ('basic', 'plus')
+        for component in components
+    ]
+    pools = [
+        dict(line='llm_openai', usd='0.05', in_margin_basis=True, in_all_in=True),
+        dict(line='stripe_fees_subscription', usd='-0.03', in_margin_basis=True, in_all_in=True),
+        dict(line='stt_soniox', usd='3.00', in_margin_basis=True, in_all_in=True),
+        dict(line='saas_product_runtime', usd='2.00', in_margin_basis=False, in_all_in=True),
+    ]
+    settlement = dict(
+        day=DAY,
+        basis_version='2026-11-28.1',
+        revision='first',
+        variable_cents=302,
+        all_in_cents=502,
+        pools=pools,
+        book=[dict(plan='basic', mrr_usd='0'), dict(plan='plus', mrr_usd='1000')],
+    )
+    result = allocator.allocate(rows, settlement, 'run', 'now')
+    amounts = {(r['segment'], r['component']): r['usd'] for r in result}
+    assert amounts == {
+        ('basic', allocator.VARIABLE_COMPONENT): 0.03,
+        ('basic', allocator.ALL_IN_COMPONENT): 1.03,
+        ('plus', allocator.VARIABLE_COMPONENT): -0.01,
+        ('plus', allocator.ALL_IN_COMPONENT): 0.99,
+        ('unattributed', allocator.VARIABLE_COMPONENT): 3.00,
+        ('unattributed', allocator.ALL_IN_COMPONENT): 3.00,
+    }
+    assert {r['settlement_revision'] for r in result} == {'first'}
+    with pytest.raises(ValueError, match='incomplete settled plan driver'):
+        allocator.allocate(rows[1:], settlement, 'run', 'now')
+    revised = allocator.allocate(rows, {**settlement, 'revision': 'second'}, 'run', 'now')
+    assert {r['settlement_revision'] for r in revised} == {'second'}
+    assert {(r['segment'], r['component']): r['usd'] for r in revised} == amounts
+
+
+def test_settlement_query_rejects_out_of_bounds_dates():
+    allocator = load('settled_plan_costs')
+    with pytest.raises(ValueError, match='one to seven'):
+        allocator.settlement_query('example', 'dataset', [f'2026-11-0{day}' for day in range(1, 9)])
+
+
+def test_coding_plan_memo_debits_engineering_once_and_leaves_one_time_memo(modules, capsys):
+    split = {'saas_engineering_tooling': 25.25, 'saas_one_time': 5.0}
+    coding_one_time = {'charges': [{'posted': DAY, 'usd': modules.assemble.RUN_RATE_DAYS, 'ledger': 'monthly'}]}
+    modules.assemble.split_coding_plans(split, DAY, 11.0, coding_one_time)
+    assert split == {'saas_engineering_tooling': 15.25, 'saas_one_time': 5.0, 'saas_coding_plans': 10.0}
+    previous = dict(split)
+    modules.assemble.split_coding_plans(split, DAY, 40.0, coding_one_time)
+    assert split == previous
+    assert 'coding-plan classification unavailable' in capsys.readouterr().err
+
+
+def test_plan_settlement_fingerprint_uses_the_same_accounting_payload_as_tv():
+    query = load("settled_plan_costs").settlement_query("example", "finops", [DAY])
+    tv = (FINOPS.parents[2] / "web/admin/lib/services/finops-ledger.ts").read_text()
+
+    def revisions(sql):
+        return sql.split("), revisions AS (", 1)[1].split("  GROUP BY date", 1)[0]
+
+    assert revisions(query) == revisions(tv)
+    assert "run_id" not in revisions(query)
+    assert "computed_at" not in revisions(query)
+    assert "plan," in revisions(query)
+    assert "CAST(usd AS STRING)" in revisions(query)

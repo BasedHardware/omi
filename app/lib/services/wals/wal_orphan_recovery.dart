@@ -240,7 +240,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         // isolate. Decode the settings once for the entire bounded admission.
         final holdForUser = snapshot.hasLocalOnlyHistory ||
             buckets.any((r) => r.onDeviceOnly || r.holdForUser) ||
-            _orphanUploadNeedsHold(prefs);
+            _cloudUploadNeedsHold(prefs);
         final admitted = Set<Wal>.identity();
         void rollbackUnpublished() {
           if (_isCurrent(generation) && uid == SharedPreferencesUtil().uid) {
@@ -327,7 +327,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     }
   }
 
-  bool _orphanUploadNeedsHold(SharedPreferences prefs) {
+  bool _cloudUploadNeedsHold(SharedPreferences prefs) {
     const localKeys = [
       'onDeviceTranscription.keepEverythingOnDevice',
       'onDeviceTranscription.saveLiveHours',

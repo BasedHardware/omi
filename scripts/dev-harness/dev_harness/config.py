@@ -10,7 +10,7 @@ from typing import Mapping
 
 from dotenv import dotenv_values
 
-from . import local_stt, providers, safety
+from . import local_stt, local_voice, providers, safety
 
 FIRESTORE_PORT = 8085
 AUTH_PORT = 9099
@@ -58,7 +58,7 @@ PORT_OVERRIDE_ENVS = {
 PROVIDER_MODES = providers.PROVIDER_MODES
 CORE_PROVIDER_ENV = (
     "OPENAI_API_KEY",
-    "DEEPGRAM_API_KEY",
+    # Optional: features that stay off without them are named in providers.py.
     "GEMINI_API_KEY",
     "ANTHROPIC_API_KEY",
     # Production's speech-to-text vendors and second LLM route (prod-parity profile).
@@ -460,6 +460,7 @@ def child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         # text and is double-gated to offline stages (utils.stt.prerecorded_stub).
         env["OMI_STT_STUB"] = "1"
     local_stt.apply_to_backend_env(cfg, env)
+    local_voice.apply_to_backend_env(cfg, env)
     return env
 
 
@@ -478,4 +479,5 @@ def desktop_backend_child_env_for(cfg: HarnessConfig) -> dict[str, str]:
         env["OMI_LLM_STUB"] = "1"
         env["STT_SERVICE_MODELS"] = "parakeet"
     local_stt.apply_to_backend_env(cfg, env)
+    local_voice.apply_to_backend_env(cfg, env)
     return env

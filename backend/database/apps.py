@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, cast
 
 from google.cloud.firestore_v1.base_query import BaseCompositeFilter, FieldFilter
+from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
@@ -34,6 +35,20 @@ def _typed_doc(doc: Any) -> Dict[str, Any]:
 apps_collection = 'plugins_data'
 app_analytics_collection = 'plugins'
 testers_collection = 'testers'
+APP_SUBSCRIPTION_IDS_FIELD = 'paid_app_subscription_ids'
+
+
+def record_paid_app_subscription_id(uid: str, app_id: str, subscription_id: str) -> None:
+    """Persist each acknowledged checkout without overwriting earlier purchases or recreating a deleted user."""
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    get_firestore_client().collection('users').document(uid).update({field: ArrayUnion([subscription_id])})
+
+
+def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
+    app_ids = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}).get(app_id) or []
+    return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
 
 
 def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:

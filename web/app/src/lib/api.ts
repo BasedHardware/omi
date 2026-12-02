@@ -76,6 +76,8 @@ export class ApiHttpError extends Error {
     public readonly status: number,
     message: string,
     public readonly state?: string,
+    /** The server's own `detail` sentence, when it sent one. */
+    public readonly detail?: string,
   ) {
     super(message);
     this.name = 'ApiHttpError';
@@ -141,10 +143,12 @@ async function fetchWithAuthResponse<T>(
         throw new ApiHttpError(401, 'Unauthorized - please sign in again');
       }
       let state: string | undefined;
+      let detail: string | undefined;
       try {
         const body = JSON.parse(errorText);
         const value = body?.state ?? body?.detail?.state;
         if (typeof value === 'string') state = value;
+        if (typeof body?.detail === 'string') detail = body.detail;
       } catch {
         /* Non-JSON errors retain their HTTP status. */
       }
@@ -152,6 +156,7 @@ async function fetchWithAuthResponse<T>(
         response.status,
         `API error: ${response.status} ${response.statusText}`,
         state,
+        detail,
       );
     }
 
@@ -2083,6 +2088,14 @@ export async function upgradeSubscription(
 /**
  * Cancel subscription
  */
+const cancelSubscriptionRefusalDetails = new Set([
+  'No active Stripe subscription found.',
+  'Stripe subscription not found.',
+  "Your prepaid plan ends on its own and nothing will be charged. It can't be changed until it ends.",
+  'Your Omi Pro subscription is billed through Google Play. ' +
+    'Manage or cancel it in Google Play: https://play.google.com/store/account/subscriptions',
+]);
+
 export async function cancelSubscription(): Promise<CancelSubscriptionResponse | null> {
   try {
     const response = await fetchWithAuth<CancelSubscriptionResponse>(
@@ -2094,6 +2107,15 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse |
     return response;
   } catch (error) {
     console.error('cancelSubscription error:', error);
+    if (
+      error instanceof ApiHttpError &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.detail &&
+      cancelSubscriptionRefusalDetails.has(error.detail)
+    ) {
+      return { status: 'error', message: error.detail };
+    }
     return null;
   }
 }
@@ -2384,25 +2406,93 @@ export async function deleteMcpApiKey(keyId: string): Promise<void> {
 // Data Export & Knowledge Graph
 // ============================================================================
 
-/**
- * Export all user data as a downloadable JSON blob (streamed from backend).
- */
+const EXPORT_ROUTE = '/v1/users/export';
+// Match the backend's final bytes, including the closing brace.
+const EXPORT_COMPLETION_SUFFIX = new TextEncoder().encode(
+  ',\n  "export_complete": true\n}\n',
+);
+
+const EXPORT_ERROR_MESSAGES = {
+  timeout: 'Data export timed out. Please try again.',
+  incomplete: 'The data export was interrupted. Please try again.',
+  failed: 'Failed to export data. Please try again.',
+} as const;
+
+export class DataExportError extends Error {
+  constructor(
+    public readonly reason: keyof typeof EXPORT_ERROR_MESSAGES,
+    public readonly status?: number,
+  ) {
+    super(EXPORT_ERROR_MESSAGES[reason]);
+    this.name = 'DataExportError';
+  }
+}
+
+function hasExportCompletionSuffix(chunks: readonly Uint8Array[]): boolean {
+  let remaining = EXPORT_COMPLETION_SUFFIX.length;
+  for (let i = chunks.length - 1; i >= 0 && remaining > 0; i--) {
+    const chunk = chunks[i];
+    for (let j = chunk.length - 1; j >= 0 && remaining > 0; j--) {
+      if (chunk[j] !== EXPORT_COMPLETION_SUFFIX[--remaining]) return false;
+    }
+  }
+  return remaining === 0;
+}
+
+/** Read the streamed export and build the download only after a complete response. */
 export async function exportAllData(): Promise<Blob> {
-  const token = await getIdToken();
-  if (!token) {
-    throw new Error('Not authenticated');
+  let status: number | undefined;
+  try {
+    const token = await getIdToken();
+    if (!token) throw new DataExportError('failed');
+
+    const response = await fetch(`${API_BASE_URL}${EXPORT_ROUTE}?stream=true`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    status = response.status;
+    if (status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      throw new DataExportError(
+        status === 504 || status === 408 ? 'timeout' : 'failed',
+        status,
+      );
+    }
+    if (!response.body) throw new DataExportError('incomplete', status);
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length > 0) chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!hasExportCompletionSuffix(chunks))
+      throw new DataExportError('incomplete', status);
+    return new Blob(chunks, {
+      type: response.headers.get('content-type') || 'application/json',
+    });
+  } catch (error) {
+    const failure =
+      error instanceof DataExportError
+        ? error
+        : new DataExportError(
+            error instanceof Error && error.name === 'TimeoutError'
+              ? 'timeout'
+              : status === 200
+              ? 'incomplete'
+              : 'failed',
+            status,
+          );
+    console.error(
+      `GET ${EXPORT_ROUTE} status=${status ?? 'unavailable'} export=${failure.reason}`,
+    );
+    throw failure;
   }
-  const response = await fetch(`${API_BASE_URL}/v1/users/export`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    throw new Error(`Export failed: ${response.status} ${response.statusText}`);
-  }
-  const blob = await response.blob();
-  if (blob.size === 0) {
-    throw new Error('Export failed: server returned an empty file');
-  }
-  return blob;
 }
 
 /**

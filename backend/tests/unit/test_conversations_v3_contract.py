@@ -84,26 +84,112 @@ def test_native_ready_name_survives_live_tombstone_and_retains_same_revision(mon
 
 
 @pytest.mark.asyncio
-async def test_busy_native_ready_leaves_cloud_task_retryable(monkeypatch):
+@pytest.mark.parametrize('trigger, background', [('native_manual_ready', False), ('settlement_deadline', True)])
+async def test_busy_priority_wake_leaves_cloud_task_retryable(monkeypatch, trigger, background):
     from starlette.requests import Request
 
     from routers import conversations_v3_tasks
 
     lanes = []
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')  # a settlement wake is accepted only when listed
 
-    async def busy(uid, *, background=False):
+    async def reconcile(uid, *, background=False):
         lanes.append(background)
-        return 'busy'
+        return 'busy' if len(lanes) < 3 else 'committed'
 
-    monkeypatch.setattr(service, 'reconcile', busy)
+    monkeypatch.setattr(service, 'reconcile', reconcile)
     http_request = Request({'type': 'http', 'headers': []})
     request = conversations_v3_tasks.ReconcileRequest(uid='owner')
     assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'busy'}
-    request = conversations_v3_tasks.ReconcileRequest(uid='owner', trigger='native_manual_ready')
+    request = conversations_v3_tasks.ReconcileRequest(uid='owner', trigger=trigger)
     with pytest.raises(HTTPException) as error:
         await conversations_v3_tasks.reconcile(request, http_request)
     assert error.value.status_code == 503
-    assert lanes == [True, False]
+    assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'committed'}
+    assert lanes == [True, background, background]
+
+
+def test_settlement_deadline_and_arrival_wakes_do_not_share_same_minute_name(monkeypatch):
+    tasks = {}
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')
+
+    def enqueue(queue, url, name, payload, *, schedule_at):
+        tasks.setdefault(name, (payload, schedule_at))
+
+    monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue)
+    start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    for seconds in (15.1, 15.1, 29):
+        triggers.enqueue('owner', at=start + timedelta(seconds=seconds), settlement=True)
+    triggers.enqueue('owner', at=start + timedelta(seconds=10))
+
+    epoch = int(start.timestamp())
+    assert list(tasks.values()) == [
+        ({'uid': 'owner', 'trigger': 'settlement_deadline'}, epoch + 16),
+        ({'uid': 'owner', 'trigger': 'settlement_deadline'}, epoch + 29),
+        ({'uid': 'owner'}, epoch + 10),
+    ]
+
+
+def test_no_settlement_wake_is_dispatched_for_an_owner_off_the_allowlist(monkeypatch):
+    sent = []
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **kwargs: sent.append(args) or True)
+    at = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    for owners, landing in (('', 'on'), ('*', 'off')):
+        monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
+        monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', landing)
+        triggers.enqueue('owner', at=at, settlement=True)
+    assert sent == []
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    triggers.enqueue('owner', at=at, settlement=True)  # listed, landing on: dispatched
+    assert [args[3] for args in sent] == [{'uid': 'owner', 'trigger': 'settlement_deadline'}]
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        {'uid': 'owner', 'trigger': 'settlement_deadline'},
+        {'uid': 'owner', 'trigger': 'bogus'},
+        {'uid': '', 'trigger': 'settlement_deadline'},
+        {'uid': 'owner', 'trigger': 'native_manual_ready'},
+        {'uid': 'owner'},
+    ],
+)
+def test_the_task_route_answers_every_payload_as_main_while_the_owner_is_off_the_allowlist(monkeypatch, payload):
+    from typing import Literal
+    from unittest.mock import AsyncMock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel, Field
+
+    from routers import conversations_v3_tasks
+
+    class MainRequest(BaseModel):  # main's model, verbatim
+        uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+        trigger: Literal['native_manual_ready'] | None = None
+        stage: Literal['summary'] | None = None
+        cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
+        lane: Literal['user'] | None = None
+
+    main = FastAPI()
+
+    @main.post('/v1/conversations-v3/reconcile')
+    def main_route(body: MainRequest):
+        return {'outcome': 'committed'}
+
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '')
+    reconcile = AsyncMock(return_value='committed')
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    head = FastAPI()
+    head.include_router(conversations_v3_tasks.router)
+    head.dependency_overrides[conversations_v3_tasks.verify_cloud_tasks_oidc] = lambda: 0
+    expected = TestClient(main).post('/v1/conversations-v3/reconcile', json=payload)
+    answered = TestClient(head).post('/v1/conversations-v3/reconcile', json=payload)
+    assert (answered.status_code, answered.json()) == (expected.status_code, expected.json())
+    if answered.status_code == 422:
+        reconcile.assert_not_awaited()  # refused before the builder runs
 
 
 def test_scheduled_wake_rounds_up_and_coalesces_in_delivery_minute(monkeypatch):
@@ -150,7 +236,7 @@ def test_scheduled_wake_rounds_up_and_coalesces_in_delivery_minute(monkeypatch):
 def test_switch_is_per_owner_not_device(monkeypatch, stage, seen, capable, cohort, expected):
     monkeypatch.setenv('CONVERSATIONS_V3_STAGE', stage)
     monkeypatch.delenv('CONVERSATIONS_V3', raising=False)
-    monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: seen)
+    monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: seen)
     monkeypatch.setattr(switch.client_capability, 'capable_cached', lambda uid: capable)
     monkeypatch.setattr(switch, 'in_rollout_cohort', lambda uid, key: cohort and key == 'conversations-v3')
     assert switch.conversations_v3_enabled('synthetic') is expected
@@ -166,7 +252,7 @@ class _Holdout:
         monkeypatch.setenv('CONVERSATIONS_V3_STAGE', 'all')
         monkeypatch.delenv('CONVERSATIONS_V3', raising=False)
         monkeypatch.delenv('CONVERSATIONS_V3_HOLDOUT', raising=False)
-        monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: False)
+        monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: False)
         monkeypatch.setattr(switch.client_capability, 'capable_cached', lambda uid: True)
         monkeypatch.setattr(switch, 'in_rollout_cohort', self._membership)
         monkeypatch.setattr(switch, 'record_fallback', lambda **kw: self.fallbacks.append(kw))
@@ -189,7 +275,7 @@ class _Holdout:
 
 
 def _serve_live(monkeypatch, window):
-    monkeypatch.setattr(routes.client_gate, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
     monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes.reliability_experiments, 'any_enabled', lambda *a: False)
     monkeypatch.setattr(
@@ -204,7 +290,7 @@ def test_holdout_keeps_stage_admission_for_existing_v3_work(monkeypatch):
     holdout.member = True
     for stage in ('all', 'beta', 'cohort'):
         monkeypatch.setenv('CONVERSATIONS_V3_STAGE', stage)
-        monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: True)
+        monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: True)
         monkeypatch.setattr(switch, 'in_rollout_cohort', lambda uid, key: True)
         # Finish, episodes and builders keep reaching the owner's stored v3 work.
         assert switch.conversations_v3_enabled('synthetic') is True
@@ -529,7 +615,7 @@ def test_rollout_cohort_script_accepts_holdout_cohort(tmp_path, capsys):
 @pytest.mark.parametrize('channel,expected', [('beta', ['seen', 'capable', 'check']), ('store', ['capable', 'check'])])
 def test_live_call_marks_capability_before_v3_check(monkeypatch, channel, expected):
     calls = []
-    monkeypatch.setattr(routes.client_gate, 'note_client_seen', lambda uid: calls.append('seen'))
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: calls.append('seen'))
     monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: calls.append('capable'))
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: calls.append('check') or False)
     assert routes.get_live_conversation('synthetic', channel) == {'v3': False, 'conversation': None}
@@ -654,7 +740,7 @@ def test_kill_switch_does_not_suppress_existing_recordings(monkeypatch):
 
 def test_released_episode_and_home_kind_fallback(monkeypatch):
     monkeypatch.setattr(episodes, 'conversations_v3_enabled', lambda uid: True)
-    monkeypatch.setattr(episodes.client_gate, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(episodes.beta_client_marker, 'note_client_seen', lambda uid: None)
     assert episodes.get_live_episode('synthetic', 'beta') == {'enabled': False, 'episode': None}
     # The released decoder's closed vocabulary remains unchanged.
     from models.home_feed import HomeFeedCard
@@ -1079,19 +1165,15 @@ def test_joan_rejects_recording_before_prompt(monkeypatch):
     assert error.value.status_code == 404
 
 
-def test_lapsed_beta_marker_restores_legacy_capture_and_episode_admission(monkeypatch):
+def test_lapsed_beta_marker_restores_legacy_capture(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_STAGE', 'beta')
     monkeypatch.delenv('CONVERSATIONS_V3', raising=False)
     monkeypatch.setattr(switch, 'in_rollout_cohort', lambda *a: False)
-    monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: False)
+    monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: False)
     monkeypatch.setattr(triggers, 'conversations_v3_enabled', switch.conversations_v3_enabled)
     row = {'source': 'omi', 'data_protection_level': 'standard'}
     triggers.mark_new('u', row)
     assert 'recording' not in row and 'v3_pending' not in row
-    monkeypatch.setattr(episodes, 'conversations_v3_enabled', switch.conversations_v3_enabled)
-    monkeypatch.setattr(episodes, 'episodes_enabled_for', lambda *a: True)
-    monkeypatch.setattr(episodes, 'client_channel_admitted', lambda *a: True)
-    assert episodes._admitted('u', 'store') is True
 
 
 def test_episode_admission_is_cached_once_per_request(monkeypatch):
@@ -1100,7 +1182,7 @@ def test_episode_admission_is_cached_once_per_request(monkeypatch):
 
     calls = []
     monkeypatch.setattr(episodes, 'conversations_v3_enabled', lambda uid: calls.append(uid) or True)
-    monkeypatch.setattr(episodes.client_gate, 'note_client_seen', lambda *a: None)
+    monkeypatch.setattr(episodes.beta_client_marker, 'note_client_seen', lambda *a: None)
     app = FastAPI()
     app.include_router(episodes.router)
     app.dependency_overrides[episodes.auth.get_current_user_uid] = lambda: 'u'
@@ -1171,6 +1253,28 @@ def test_projection_reads_hydrated_segments_with_speaker_corrections(monkeypatch
     )
     snapshot = SimpleNamespace(exists=True, id='r', update_time=1, to_dict=lambda: {'transcript_segments': []})
     assert store.decode_row('u', snapshot)['transcript_segments'] == corrected
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_inline_reconcile_hydrates_the_original_sidecar(level):
+    import json
+    import zlib
+    from types import SimpleNamespace
+
+    from database import conversations_v3 as store
+    from utils.conversations import speaker_grouping_storage as grouping
+    from utils.encryption import encrypt
+
+    uid = 'synthetic'
+    sidecar = encrypt(json.dumps({'id': 's', 'values': {'provider_speaker': {'id': '1'}}}), uid)
+    compressed = zlib.compress(json.dumps([{'id': 's', 'text': 'test', grouping.FIELD: sidecar}]).encode())
+    stored = encrypt(compressed.hex(), uid) if level == 'enhanced' else compressed
+    row = {'data_protection_level': level, 'transcript_segments_compressed': True, 'transcript_segments': stored}
+    snapshot = SimpleNamespace(exists=True, id='r', update_time=1, to_dict=lambda: dict(row))
+    expected = db.prepare_conversation_for_read(dict(row, id='r'), uid)
+    decoded = store.decode_row(uid, snapshot)
+    assert decoded['transcript_segments'] == expected['transcript_segments']
+    assert decoded['transcript_segments'][0]['provider_speaker'] == {'id': '1'}
 
 
 # The classification gate discovers new raw readers, including imported aliases.

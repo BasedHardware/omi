@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-trial-paywall-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator, largest text (AX5), first screen with no scroll. Left: main at a4c0f74194 (round 5, before main's per-month copy), iPhone 17 Pro light: price at full size, headline clipped. Then this change (built at e61a5b5289, same tree as the trailer-free 20166e8cad), with iOS set to dark (this paywall renders light under dark appearance on main and here alike): iPhone 17 Pro and iPhone SE, whole price line directly above a whole Try for US$0.00 button, Terms and Privacy below.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-trial-paywall-default-text.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator, iPhone 17 Pro, default text: main at a4c0f74194 (round 5) and this change. Default layout is main's, now with main's per-month yearly price line.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-trial-paywall-largest-text-locales.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator, largest text, German, Arabic and Japanese on iPhone 17 Pro and iPhone SE with system glyphs: price line and button whole on the first screen.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-trial-paywall-plan-switch.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator, largest text: scrolled to the plan cards and tapped Monthly then Yearly (German SE), Monthly (Arabic 17 Pro, Japanese SE). The pinned price line follows the selected plan; card prices stay on one line.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

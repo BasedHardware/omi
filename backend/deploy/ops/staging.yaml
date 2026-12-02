@@ -98,6 +98,41 @@ cloud_tasks:
     min_backoff: 30s
     max_backoff: 300s
     log_sampling_ratio: 0.1
+  staging-conversations-v3-summary:
+    # Stage queues for the builder (utils/conversations/v3/handoff.py, rollout switch stage_queues).
+    # Enabled with prod (SCA-6050, 2026-12-01). If they are missing every hand-off to them fails and the
+    # stage runs in the task that tried, as before the split.
+    # One conversation's summary and its derived effects per task; sized like the builder queue it relieves.
+    enabled: true
+    max_concurrent_dispatches: 64
+    max_dispatches_per_second: 20
+    max_attempts: 10
+    min_backoff: 30s
+    max_backoff: 300s
+    log_sampling_ratio: 0.1
+  staging-conversations-v3-memory:
+    # The lowest priority: work nobody waits for. One conversation's memory extraction per task, and the
+    # rewrite of an automatic conversation's summary (late speech joined a conversation that already
+    # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
+    # conversation, or the conversation is held) is retried by the queue.
+    enabled: true
+    max_concurrent_dispatches: 24
+    max_dispatches_per_second: 10
+    max_attempts: 10
+    min_backoff: 30s
+    max_backoff: 300s
+    log_sampling_ratio: 0.1
+  staging-conversations-v3-user:
+    # Builder wakes that carry a user's End: grouping and that conversation's summary in one task, kept
+    # off the queue automatic work waits in. The short first backoff matters: a 503 here means another
+    # pass holds the owner for a moment, and the user is waiting.
+    enabled: true
+    max_concurrent_dispatches: 32
+    max_dispatches_per_second: 20
+    max_attempts: 10
+    min_backoff: 2s
+    max_backoff: 60s
+    log_sampling_ratio: 1.0
   staging-conversations-v3-backfill:
     # Operator-planned per-owner v3 backfill/repair steps (utils/conversations/v3/backfill.py). One
     # dispatch at a time keeps historical outline/notes work off the live conversations-v3 queue

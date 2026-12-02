@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_tail.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
@@ -16,6 +17,9 @@ abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
 
+  /// Whether capture permits the foreground phone recogniser, vendor stream and their display.
+  bool get allowsLiveWordsOverlay;
+
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
   void sealOpenPhoneFile();
 
@@ -24,9 +28,26 @@ abstract interface class LiveWordsCapture implements Listenable {
   void showLiveWordsInFront(bool value);
 }
 
+extension LiveWordsCapturing on LiveWordsCapture {
+  /// Capture is running for live words: recording from the phone, an Omi or system audio, or
+  /// interrupted mid-recording, and not paused. The one rule for every reason the phone's
+  /// recogniser runs with capture (capture in front, onboarding's screen).
+  bool get capturingForLiveWords {
+    if (isPaused) return false;
+    return switch (recordingState) {
+      RecordingState.deviceRecord ||
+      RecordingState.record ||
+      RecordingState.interrupted ||
+      RecordingState.systemAudioRecord =>
+        true,
+      _ => false,
+    };
+  }
+}
+
 /// Reliability experiment `vendor_recognizer_on_opened_app`: decides when the live-words layer runs.
 ///
-/// While capture is active (not paused, not stopped) and the app is exactly in front
+/// While capture permits the overlay and is active (not paused, not stopped), and the app is in front
 /// (`AppLifecycleState.resumed`), the phone's own recogniser runs whether or not the server granted
 /// the on-phone preview, and the vendor stream is open. When the app leaves the front, or capture is
 /// paused or stopped, the vendor stream closes; the phone's recogniser keeps running only where the
@@ -105,17 +126,7 @@ class LiveWordsCoordinator {
     sync();
   }
 
-  bool get _capturing {
-    if (capture.isPaused) return false;
-    return switch (capture.recordingState) {
-      RecordingState.deviceRecord ||
-      RecordingState.record ||
-      RecordingState.interrupted ||
-      RecordingState.systemAudioRecord =>
-        true,
-      _ => false,
-    };
-  }
+  bool get _capturing => capture.capturingForLiveWords && capture.allowsLiveWordsOverlay;
 
   /// Called on every capture change and lifecycle change. Cheap when nothing changed.
   void sync() {
@@ -153,12 +164,18 @@ class LiveWordsCoordinator {
   /// as that request sends them (`live_tail`), then cuts the live words there, so every screen of the
   /// next conversation shows only words spoken after it, and tells the display connection, so the
   /// vendor's line in progress breaks at the same place. Off (or without the base experiment): null,
-  /// and nothing is cut or sent.
+  /// and nothing is cut or sent. When capture disallows the overlay, End still marks the boundary
+  /// and omits the live tail.
   Map<String, Object?>? onEnd(DateTime endedAt) {
     if (!_started || !_enabled() || !_cascade()) return null;
     try {
-      final tail = LiveTail.payload(preview.wordsUntil(endedAt), endedAt: endedAt);
-      preview.cutAtEnd(endedAt);
+      // Only the streaming recogniser's words leave the phone with the End: the server writes the ended
+      // conversation and its first summary from them, so the phone's own draft is not part of it.
+      final tail =
+          capture.allowsLiveWordsOverlay ? LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt) : null;
+      // Experimental design: the words stay on screen until the server has accepted this End
+      // ([onEndAccepted]); an End that fails or never answers hides nothing.
+      if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);
       vendor.markEnd(endedAt);
       // Counts only: never a word.
       _log('end_cut', {
@@ -172,6 +189,14 @@ class LiveWordsCoordinator {
       _log('end_cut_failed', {'type': error.runtimeType.toString()});
       return null;
     }
+  }
+
+  /// Experimental design: the server accepted the End pressed at [endedAt]; the live words are cut
+  /// there now (a page still closing keeps them until it is gone, [LivePreviewController.holdEndCut]).
+  void onEndAccepted(DateTime endedAt) {
+    if (!_started || !_enabled() || !_cascade() || !ExperimentalDesign.enabled) return;
+    preview.cutAtEnd(endedAt);
+    _log('end_cut_applied', const {});
   }
 
   void _reportCounters() {

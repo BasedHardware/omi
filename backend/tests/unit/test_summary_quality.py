@@ -1,14 +1,10 @@
 """Synthetic contracts for generated notes; no packet data or provider access."""
 
-import json
-from datetime import datetime, timezone
-
 import pytest
 
 from utils.summary_quality import (
     NOTE_QUALITY_RULES,
     clean_structured,
-    episode_quality,
     safe_body,
     stable_title,
     title_or_fallback,
@@ -18,7 +14,6 @@ from utils.summary_quality import (
 @pytest.fixture(scope='module', autouse=True)
 def load_contract_dependencies():
     # Model/client module loading belongs to setup, outside the fast-unit call budget.
-    from utils.episodes import composer, incremental  # noqa: F401
     from utils.llm import notes_output  # noqa: F401
 
 
@@ -108,69 +103,11 @@ def test_stability_is_independent_of_word_growth_repetition_and_proposed_rewordi
     assert stable_title('Discussion notes', 'Pilot budget') == ('Pilot budget', 'invalid_title_repaired')
 
 
-def test_episode_moment_identity_preserves_title_and_filters_nested_points():
-    old = {'title': 'Pilot budget', 'moments': [{'conversation_id': 'a', 'start_offset': 0, 'heading': 'Approval'}]}
-    new = {
-        'title': 'Renamed budget',
-        'bullets': ['Transcript is missing.', 'Approval is due Friday.'],
-        'moments': [
-            {
-                'conversation_id': 'a',
-                'start_offset': 0,
-                'heading': 'New approval wording',
-                'points': [
-                    {
-                        'text': 'Approval is due Friday.',
-                        'details': ['Audio gaps prevent a recap.', 'Riley will review.'],
-                    },
-                    {'text': 'Transcript is missing.'},
-                ],
-            },
-            {'conversation_id': 'b', 'start_offset': 0, 'heading': ''},
-        ],
-    }
-    result = episode_quality(old, new)
-    assert result['title'] == 'Pilot budget'
-    assert result['bullets'] == ['Approval is due Friday.']
-    assert result['moments'][0]['heading'] == 'Approval'
-    assert result['moments'][0]['points'] == [{'text': 'Approval is due Friday.', 'details': ['Riley will review.']}]
-    assert result['moments'][1]['heading'] == 'Discussion 2'
-    assert new['moments'][0]['heading'] == 'New approval wording'  # caller snapshot stays intact
-
-
-def test_incremental_parser_and_apply_share_contract():
-    from utils.episodes.state import apply_update, parse_update
-
-    parsed = parse_update(
-        json.dumps(
-            {
-                'title': 'New moment',
-                'moment_heading': '—',
-                'bullets': [
-                    'Audio gaps prevent a recap.',
-                    'The pilot budget is $8,000.',
-                ],
-            }
-        ),
-        known_item_ids=[],
-    )
-    assert parsed.moment_heading
-    result = apply_update(
-        {'title': 'Pilot budget'}, parsed, conversation_id='a', segment_offset=10, now=datetime.now(timezone.utc)
-    )
-    assert result['title'] == 'Pilot budget'
-    assert result['bullets'] == ['The pilot budget is $8,000.']
-
-
 def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
-    from utils.episodes import composer, incremental
     from utils.llm.conversation_notes_prompts import conversation_notes_static_instructions
     from utils.llm.notes_agent_prompt import instructions_for_run
 
     prompts = [
-        composer.SYSTEM_PROMPT,
-        incremental.PROMPT_PREFIX,
-        incremental._moment_prompt('en'),
         conversation_notes_static_instructions('{}'),
         instructions_for_run(),
     ]
@@ -178,76 +115,12 @@ def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
         assert NOTE_QUALITY_RULES in prompt
         assert 'number with its referent' in prompt
         assert 'Do not invent names' in prompt
-    assert 'actions in the third person' not in incremental.PROMPT_PREFIX
-
-
-def test_composer_boundary_drift_keeps_visible_heading_and_identity_once():
-    previous = {
-        'title': 'Pilot budget',
-        'moments': [
-            {'id': 'stable', 'conversation_id': 'a', 'start_offset': 10, 'end_offset': 110, 'heading': 'Approval'},
-        ],
-    }
-    proposal = {
-        'title': 'Pilot spending',
-        'moments': [
-            {
-                'id': 'fresh',
-                'conversation_id': 'a',
-                'start_offset': 15,
-                'end_offset': 115,
-                'heading': 'Approval rephrased',
-            },
-            {
-                'id': 'fresh2',
-                'conversation_id': 'a',
-                'start_offset': 30,
-                'end_offset': 100,
-                'heading': 'A distinct chapter',
-            },
-        ],
-    }
-    moments = episode_quality(previous, proposal)['moments']
-    assert moments[0]['id'] == 'stable' and moments[0]['heading'] == 'Approval'
-    assert moments[1]['id'] == 'fresh2' and moments[1]['heading'] == 'A distinct chapter'
-
-
-def test_episode_storage_discard_clears_titles_instead_of_restoring_seen_content():
-    from database.episodes import _merge_state
-
-    old = {
-        'title': 'Pilot budget',
-        'started_at': datetime.now(timezone.utc),
-        'conversation_ids': ['a'],
-        'moments': [{'conversation_id': 'a', 'start_offset': 0, 'heading': 'Approval'}],
-    }
-    result = _merge_state(old, {'discarded_conversation_ids': ['a']})
-    assert result['title'] == '' and result['moments'] == []
-
-
-def test_episode_storage_records_repair_but_freezes_valid_title():
-    from database.episodes import _merge_state
-
-    old = {'title': 'Missing transcript', 'started_at': datetime.now(timezone.utc)}
-    result = _merge_state(old, {'title': 'Pilot budget'})
-    assert result['title_change_reason'] == 'invalid_title_repaired' and result['title_changed_at']
-    assert _merge_state(result, {'title': 'Reworded budget'})['title'] == 'Pilot budget'
-
-
-def test_explicit_empty_evidence_clear_keeps_no_old_title():
-    from database.episodes import _merge_state
-
-    old = {'title': 'Pilot budget', 'started_at': datetime.now(timezone.utc)}
-    result = _merge_state(old, {'title': '', 'bullets': [], 'moments': []})
-    assert result['title'] == '' and result['moments'] == []
 
 
 @pytest.mark.parametrize('trusted', [False, True])
-def test_episode_prompt_renderers_reuse_owner_authority_and_keep_unknown_speech(monkeypatch, trusted):
-    from utils.episodes import composer, incremental
+def test_owner_authority_projection_keeps_unknown_speech(monkeypatch, trusted):
     from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
     from utils.conversations.owner_attribution import speaker_role_map
-    from zoneinfo import ZoneInfo
 
     monkeypatch.setenv('SPEAKER_ROLE_PROJECTION_ENABLED', 'true')
     monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
@@ -276,16 +149,7 @@ def test_episode_prompt_renderers_reuse_owner_authority_and_keep_unknown_speech(
     assert (roles.for_segment(segments[0]).role == 'primary_user') is trusted
     safe, _ = owner_safe_transcript_segments(segments)
     assert bool(safe[0]['is_user']) is trusted and len(safe) == 2
-    lines = composer.transcript_lines(
-        {'started_at': datetime.now(timezone.utc), 'transcript_segments': segments}, 'Riley', ZoneInfo('UTC')
-    )
-    rendered = '\n'.join(text for _, text in lines)
-    assert ('Riley:' in rendered) is trusted
-    assert 'I prefer a smaller pilot.' in rendered
-    live = incremental.render_moment(segments, owner_name='Riley').text
-    assert ('Riley:' in live) is trusted
-    assert 'I prefer a smaller pilot.' in live
-    assert segments[0]['is_user'] is True  # prompt-only copy; persisted labels untouched
+    assert segments[0]['is_user'] is True  # projection is a copy; persisted labels untouched
 
 
 @pytest.mark.parametrize(
@@ -307,7 +171,6 @@ def test_subject_matter_evidence_and_audio_products_are_preserved(text):
 
 def test_japanese_availability_backstop_and_generic_same_call_signal():
     from utils.llm.notes_output import NotesOutput
-    from utils.episodes.state import parse_update
 
     japanese = '文字起こしがないため、会議の内容を要約できません。'
     assert safe_body(japanese) == ''
@@ -327,21 +190,6 @@ def test_japanese_availability_backstop_and_generic_same_call_signal():
         assert output.title and output.title != text
         assert output.overview == '予算は8万円。' and not output.sections
         assert 'quality_flags' not in output.to_structured().model_dump()
-        update = parse_update(
-            json.dumps(
-                {
-                    'title': '予算',
-                    'moment_heading': text,
-                    'bullets': [text, '予算は8万円。'],
-                    'quality_flags': [
-                        {'field': 'moment_heading', 'kind': 'capture_availability'},
-                        {'field': 'bullets.0', 'kind': 'capture_availability'},
-                    ],
-                }
-            ),
-            known_item_ids=[],
-        )
-        assert update.moment_heading and update.bullets == ['予算は8万円。']
 
 
 def test_same_call_signal_cannot_remove_tasks_or_whole_chapters():
@@ -355,52 +203,10 @@ def test_same_call_signal_cannot_remove_tasks_or_whole_chapters():
     assert filter_output({**payload, 'quality_flags': flags}) == payload
 
 
-def test_material_growth_replaces_titles_but_minor_changes_do_not():
-    assert stable_title('Budget planning', 'Launch decision', previous_units=100, current_units=120) == (
-        'Budget planning',
-        None,
-    )
-    assert stable_title('Budget planning', 'Launch decision', previous_units=100, current_units=200) == (
-        'Launch decision',
-        'material_content_growth',
-    )
-    assert stable_title('Budget planning', 'Launch decision', previous_units=0, current_units=200) == (
-        'Budget planning',
-        None,
-    )
-    old = {'title': 'Budget planning', 'content_word_units': 100, 'title_content_units': 100}
-    minor = episode_quality(old, {'title': 'New headline', 'content_word_units': 120})
-    assert minor['title'] == old['title'] and minor['title_content_units'] == 100
-    changed = episode_quality(minor, {'title': 'Launch decision', 'content_word_units': 200})
-    assert changed['title'] == 'Launch decision' and changed['title_change_reason'] == 'material_content_growth'
-    assert changed['title_content_units'] == 200
-    edited = episode_quality(
-        {**old, 'user_title': 'My headline'}, {'title': 'Launch decision', 'content_word_units': 200}
-    )
-    assert edited['title'] == 'My headline'
-
-
 def test_growth_threshold_is_forty_percent_of_current_content_and_has_a_small_edit_floor():
     assert stable_title('Old', 'New', previous_units=60, current_units=100) == ('New', 'material_content_growth')
     assert stable_title('Old', 'New', previous_units=61, current_units=100) == ('Old', None)
     assert stable_title('Old', 'New', previous_units=1, current_units=2) == ('Old', None)
-
-
-def test_matched_chapter_growth_allows_a_new_heading_with_an_audit_reason():
-    old = {
-        'title': 'Session',
-        'moments': [{'id': 'm', 'conversation_id': 'c', 'start_offset': 0, 'end_offset': 60, 'heading': 'Budget'}],
-    }
-    proposed = {
-        'title': 'Session',
-        'moments': [
-            {'id': 'm', 'conversation_id': 'c', 'start_offset': 0, 'end_offset': 100, 'heading': 'Launch decision'}
-        ],
-    }
-    result = episode_quality(old, proposed)
-    assert result['moments'][0]['heading'] == 'Launch decision'
-    assert result['moments'][0]['title_change_reason'] == 'material_content_growth'
-    assert result['moments'][0]['id'] == 'm'
 
 
 def test_generic_signal_preserves_real_facts_in_a_mixed_non_english_section():

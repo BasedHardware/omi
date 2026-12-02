@@ -15,6 +15,7 @@ Run all three (a missing backend SKIPS locally; ``OMI_REQUIRE_STORE_BACKENDS=all
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -349,8 +350,6 @@ def test_control_candidate_picks_lowest_service_then_availability(h):
 
 @pytest.mark.parametrize('fanout', [1, 16, 64])
 def test_control_candidates_limit_query_order_before_worker_affinity(h, fanout):
-    import hashlib
-
     rows = [
         (
             'control',
@@ -363,10 +362,45 @@ def test_control_candidates_limit_query_order_before_worker_affinity(h, fanout):
     # Firestore/SQL first limit by service, availability, then document key.
     # Affinity only reorders equal-service rows inside that query prefix.
     prefix = sorted(rows, key=lambda row: (row[2]['p1_service'], row[2]['p1_batch_available_at'], row[1]))[:fanout]
-    expected = sorted(
-        prefix, key=lambda row: (row[2]['p1_service'], hashlib.sha256(f'worker:{row[1]}'.encode()).digest())
-    )
+    expected = sorted(prefix, key=lambda row: (row[2]['p1_service'], sha256(f'worker:{row[1]}'.encode()).digest()))
     assert h.store.control_candidates(1, 'batch', 30, worker_id='worker', fanout=fanout) == [row[1] for row in expected]
+
+
+@pytest.mark.parametrize('case', ['first-tie', 'second-tie', 'lower-service', 'higher-priority', 'busy-shard'])
+def test_pl144_worker_affinity_preserves_service_and_priority(h, monkeypatch, case):
+    monkeypatch.setenv('BATCH_SHARD_SPREAD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_CONTROL_CANDIDATE_FANOUT', '2')
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'false')
+    owners = {}
+    for index in range(64):
+        owner = h.uid(f'affinity-{index}')
+        owners.setdefault(scheduler_control_key(scheduler_owner_key(owner)), owner)
+        if len(owners) == 2:
+            break
+    first, second = sorted(owners)
+    preferred = second if case == 'second-tie' else first
+    worker = next(
+        worker
+        for worker in (f'worker-{index}' for index in range(64))
+        if min(owners, key=lambda shard: sha256(f'{worker}:{shard}'.encode()).digest()) == preferred
+    )
+    queue = Scheduler(h.store, worker_id=worker)
+    for shard, owner in owners.items():
+        h.customer.add_user(owner)
+        priority = Priority.RECENT if case == 'higher-priority' and shard == first else Priority.FRESH
+        assert queue.enqueue(WorkItem(shard, owner, 1, 'sim://audio', 30, priority), 1000)
+
+    if case == 'lower-service':
+        control = h.store.run(lambda tx: tx.get('control', first))
+        put_all(h, [('control', first, {**control, 'p0_service': 1.0})])
+    if case == 'busy-shard':
+        assert h.store.acquire_pull_claim(first, 'busy', 1001, 30)
+
+    expected = first if case == 'first-tie' else second
+    (lease,) = queue.pull(1001)
+    assert (lease.item.segment_id, lease.item.priority) == (expected, Priority.FRESH)
+    if case == 'busy-shard':
+        assert h.store.run(lambda tx: tx.get('pull_claims', first)) == {'token': 'busy', 'expires_at': 1031}
 
 
 def test_scheduler_refills_saturated_candidates_without_stranding_the_seventeenth_shard(h, monkeypatch):
@@ -392,8 +426,17 @@ def test_scheduler_refills_saturated_candidates_without_stranding_the_seventeent
     for shard in prefix:
         assert h.store.acquire_pull_claim(shard, 'busy', 2, 30)
 
+    select_candidates = h.store.control_candidates
+    requested_widths = []
+
+    def record_selection(priority, pool, now, *, worker_id, fanout):
+        requested_widths.append(fanout)
+        return select_candidates(priority, pool, now, worker_id=worker_id, fanout=fanout)
+
+    monkeypatch.setattr(h.store, 'control_candidates', record_selection)
     leases = queue.pull(2)
 
+    assert requested_widths == [16, 64]
     assert [lease.item.segment_id for lease in leases] == list(set(owners) - set(prefix))
     assert all(h.store.run(lambda tx, shard=shard: tx.get('jobs', shard))['state'] == 'ready' for shard in prefix)
 
@@ -1417,7 +1460,6 @@ def test_head_priority_never_promotes_past_a_terminal_or_unknown_predecessor(h, 
             observations,
             now=10,
             max_seconds=60,
-            shared_gpu=False,
         )
 
     assert h.store.run(pick)['segment_id'] == 'selected'

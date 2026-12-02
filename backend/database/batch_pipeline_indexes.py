@@ -221,6 +221,24 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         )
         for stage in ('prod', 'dev')
     ),
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_live_ready_{name}',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            tuple(
+                _asc(field)
+                for field in ('state', 'merge_pending', 'compute_decision.outcome', *query_fields, '__name__')
+            ),
+        )
+        for stage in ('prod', 'dev')
+        for name, query_fields in (
+            ('due', ('available_at',)),
+            ('capture', ('capture_at', 'duration_seconds', 'available_at')),
+            ('capture_count', ('available_at', 'capture_at', 'duration_seconds')),
+            ('untrusted_count', ('capture_time_trust', 'available_at', 'capture_at', 'duration_seconds')),
+        )
+    ),
     # 2-hour timeliness alarm: committed units whose projection receipt is quarantined (job recovery_state held).
     *(
         FirestoreIndexRequirement(
@@ -316,6 +334,17 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         'batch_pipeline_prod_jobs',
         'COLLECTION',
         (_asc('recovery_state'), _asc('enqueued_at'), _asc('__name__')),
+    ),
+    # GPU-capacity overflow pump (SCA-5986): stamped, never-offered ready units, oldest first.
+    # Only stamped units carry ``overflow_due_at``, so the index holds nothing else.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_overflow_aged_ready',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('compute_decision.outcome'), _asc('overflow_due_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
     ),
     # Ready split: runnable (unattempted/allowed) ordered by acceptance, and
     # parked holds ordered by the refusal clock. Two stocks, two composites,

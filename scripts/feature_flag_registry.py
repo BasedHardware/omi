@@ -49,6 +49,7 @@ SWIFT_FLAG = re.compile(
     r'\bstatic\s+let\s+\w*(?:flagName|FlagName|FlagKey|Flag|enabledFlag|killSwitchFlag|enableFlag)\s*=\s*"([^"\n]+)"'
 )
 SWIFT_LITERAL = re.compile(r'\bisFeatureEnabled\s*\(\s*"([^"\n]+)"')
+SWIFT_RUNTIME_ENV = re.compile(r'\bProcessInfo\.processInfo\.environment\s*\[\s*"([A-Z][A-Z0-9_]*)"\s*\]')
 SWIFT_STRING_CONSTANT = re.compile(r'\bstatic\s+let\s+([A-Za-z_]\w*)\s*=\s*"([^"\n]+)"')
 SWIFT_POSTHOG_CONSTANT_READ = re.compile(r'\bgetFeatureFlag\s*\(\s*(?:Self\.)?([A-Za-z_]\w*)\s*[,)]')
 SWIFT_HEADER = re.compile(
@@ -463,8 +464,10 @@ def relevant_code(path: str) -> bool:
     )
 
 
-def python_reads(path: str, text: str, known: set[str]) -> list[tuple[str, int]]:
-    if not any(
+def python_reads(path: str, text: str, known: set[str], *, scan_all: bool = False) -> list[tuple[str, int]]:
+    # scan_all skips the cheap token gate; added_read_keys uses it for the base side of a diff so a
+    # file that gains a token does not report its unchanged reads as added.
+    if not scan_all and not any(
         token in text
         for token in ("getenv", "environ", "_FLAG_KEY", "_ENV", "_COHORT", "_HEADER", "enabled_env_var", "kill_switch")
     ):
@@ -561,52 +564,57 @@ def extract_code_reads(root: Path, known: set[str]) -> list[Read]:
         text = source_text(root, path)
         if text is None:
             continue
-        matches: list[tuple[str, int]] = []
-        if path.endswith(".py"):
-            matches = python_reads(path, text, known)
-        else:
-            patterns = (
-                (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER)
-                if path.endswith(".swift")
-                else (
-                    (DART_DEFINITION, DART_MASTER)
-                    if path.endswith(".dart")
-                    else (BUILD_DEFINE, TS_POSTHOG_FLAG, NODE_RUNTIME_ENV)
-                )
-            )
-            for pattern in patterns:
-                for match in pattern.finditer(text):
-                    if _in_client_comment(text, match.start()):
-                        continue
-                    key = (
-                        ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
-                        + match[1]
-                        if pattern is BUILD_DEFINE
-                        else match[1]
-                    )
-                    if pattern is NODE_RUNTIME_ENV and key not in known:
-                        continue
-                    if not key.startswith("--"):
-                        matches.append((key, text.count("\n", 0, match.start()) + 1))
-            if path.endswith(".swift"):
-                constants: dict[str, list[tuple[str, int]]] = {}
-                for match in SWIFT_STRING_CONSTANT.finditer(text):
-                    if not _in_client_comment(text, match.start()):
-                        constants.setdefault(match[1], []).append((match[2], match.start()))
-                for match in SWIFT_POSTHOG_CONSTANT_READ.finditer(text):
-                    definitions = constants.get(match[1], [])
-                    if not _in_client_comment(text, match.start()) and len(definitions) == 1:
-                        key, _ = definitions[0]
-                        matches.append((key, text.count("\n", 0, match.start()) + 1))
-            if path.endswith("ContextBucketsFeature.swift"):
-                for match in SWIFT_HARDCODED.finditer(text):
-                    if _in_client_comment(text, match.start()):
-                        continue
-                    key = "ContextBucketsFeature.isEnabled" if match[1] == "isEnabled" else match[1]
-                    if key in known:
-                        matches.append((key, text.count("\n", 0, match.start()) + 1))
-        reads.extend(Read(key, path, line) for key, line in matches)
+        reads.extend(extract_file_reads(path, text, known))
     return reads
+
+
+def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool = False) -> list[Read]:
+    matches: list[tuple[str, int]] = []
+    if path.endswith(".py"):
+        matches = python_reads(path, text, known, scan_all=scan_all)
+    else:
+        patterns = (
+            (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER, SWIFT_RUNTIME_ENV)
+            if path.endswith(".swift")
+            else (
+                (DART_DEFINITION, DART_MASTER)
+                if path.endswith(".dart")
+                else (BUILD_DEFINE, TS_POSTHOG_FLAG, NODE_RUNTIME_ENV)
+            )
+        )
+        for pattern in patterns:
+            for match in pattern.finditer(text):
+                if _in_client_comment(text, match.start()):
+                    continue
+                key = (
+                    ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
+                    + match[1]
+                    if pattern is BUILD_DEFINE
+                    else match[1]
+                )
+                # Only cataloged runtime environment reads are flag paths here.
+                if pattern in (NODE_RUNTIME_ENV, SWIFT_RUNTIME_ENV) and key not in known:
+                    continue
+                if not key.startswith("--"):
+                    matches.append((key, text.count("\n", 0, match.start()) + 1))
+        if path.endswith(".swift"):
+            constants: dict[str, list[tuple[str, int]]] = {}
+            for match in SWIFT_STRING_CONSTANT.finditer(text):
+                if not _in_client_comment(text, match.start()):
+                    constants.setdefault(match[1], []).append((match[2], match.start()))
+            for match in SWIFT_POSTHOG_CONSTANT_READ.finditer(text):
+                definitions = constants.get(match[1], [])
+                if not _in_client_comment(text, match.start()) and len(definitions) == 1:
+                    key, _ = definitions[0]
+                    matches.append((key, text.count("\n", 0, match.start()) + 1))
+        if path.endswith("ContextBucketsFeature.swift"):
+            for match in SWIFT_HARDCODED.finditer(text):
+                if _in_client_comment(text, match.start()):
+                    continue
+                key = "ContextBucketsFeature.isEnabled" if match[1] == "isEnabled" else match[1]
+                if key in known:
+                    matches.append((key, text.count("\n", 0, match.start()) + 1))
+    return [Read(key, path, line) for key, line in matches]
 
 
 def _manifest_workload(parents: tuple[str, ...]) -> tuple[str, str] | None:

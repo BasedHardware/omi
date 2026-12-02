@@ -18,6 +18,9 @@ import 'package:flutter/material.dart';
 ///   grows by a larger share than a large one (56 pt: 6 %, 40 pt: 9 %, 34 pt: 10 %), never more than 12 %;
 /// - a button inside a shared capsule grows on its own ([GlassPressItem]); the capsule stays still.
 abstract final class GlassStyle {
+  /// How long a control takes to go from shown-but-unusable ([FooterGlassSurface.dimmed]) to usable.
+  static const dimFade = Duration(milliseconds: 320);
+
   static const Duration pressIn = Duration(milliseconds: 160);
 
   /// The fill, the lighter fill under a finger, and the rim: the design's own surface tints.
@@ -26,6 +29,17 @@ abstract final class GlassStyle {
   static const _pressedDark = Color(0xF03A3A3C); // omi-ux-allow: color-literal -- surface tint
   static const _rimDark = Color(0x24FFFFFF); // omi-ux-allow: color-literal -- surface tint
   static Color fill(bool dark) => dark ? _fillDark : _fillLight;
+
+  /// A control that is shown but cannot be used yet: the same fill and rim at half their strength
+  /// and no shadow, so it is the working control faded and lying flat, never a different colour.
+  static const _dimmedDark = Color(0x702C2C2E); // omi-ux-allow: color-literal -- surface tint
+  static const _dimmedLight = Color(0x73FFFFFF); // omi-ux-allow: color-literal -- surface tint
+  static Color dimmedFill(bool dark) => dark ? _dimmedDark : _dimmedLight;
+
+  /// The rim is drawn over the fill, so the two add up at the edge. Lit, the edge is 100 % white on
+  /// a 90 % fill; faded, it has to end at half of that, 50 % on the 45 % fill, which takes a rim of
+  /// only 9 %. A rim at 50 % would add up to 72 % and stand out more than on the working control.
+  static Color dimmedRim(bool dark) => Color(dark ? 0x12FFFFFF : 0x17FFFFFF);
   static Color pressedFill(bool dark) => dark ? _pressedDark : Colors.white;
   static Color rim(bool dark) => dark ? _rimDark : Colors.white;
 
@@ -57,10 +71,19 @@ class FooterGlassSurface extends StatelessWidget {
     this.onTap,
     this.raised = false,
     this.swell = true,
+    this.dimmed = false,
+    this.radius,
   });
+
+  /// Corner radius; null rounds the ends fully (a capsule). A surface taller than a single control,
+  /// such as the expanded audio player, passes a card radius instead.
+  final double? radius;
 
   /// A stronger shadow, for a control over a page of text.
   final bool raised;
+
+  /// Shown but not usable yet: the fill and rim at half strength and no shadow ([GlassStyle.dimmedFill]).
+  final bool dimmed;
 
   /// Whether a touch makes it swell.
   final bool swell;
@@ -74,7 +97,15 @@ class FooterGlassSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _FooterBlurSurface(
-        height: height, circle: circle, raised: raised, swell: swell, padding: padding, onTap: onTap, child: child);
+        height: height,
+        circle: circle,
+        raised: raised,
+        swell: swell,
+        dimmed: dimmed,
+        padding: padding,
+        onTap: onTap,
+        radius: radius,
+        child: child);
   }
 }
 
@@ -100,12 +131,17 @@ class _FooterBlurSurface extends StatefulWidget {
     required this.circle,
     required this.raised,
     required this.swell,
+    required this.dimmed,
     this.padding,
     this.onTap,
+    this.radius,
   });
+
+  final double? radius;
 
   final bool raised;
   final bool swell;
+  final bool dimmed;
 
   final double height;
   final Widget child;
@@ -120,23 +156,46 @@ class _FooterBlurSurface extends StatefulWidget {
 class _FooterBlurSurfaceState extends State<_FooterBlurSurface> {
   bool _down = false;
 
+  /// The surface is on its way between shown-but-unusable and usable: the fill, rim and shadow
+  /// take [GlassStyle.dimFade], not the quick press time.
+  bool _dimFading = false;
+  bool _wasDimmed = false;
+
+  // The shadow shows through a faded fill as a dark smear, so the two never change together:
+  // becoming usable, the fill fills in first and the shadow follows; fading, the shadow goes first.
+  static const _first = Interval(0, 0.55, curve: Curves.easeOut);
+  static const _second = Interval(0.45, 1, curve: Curves.easeOut);
+
+  @override
+  void didUpdateWidget(_FooterBlurSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dimmed != widget.dimmed) {
+      _dimFading = true;
+      _wasDimmed = oldWidget.dimmed;
+    }
+  }
+
   void _set(bool down) {
+    if (down) _dimFading = false;
     if (widget.swell && _down != down && mounted) setState(() => _down = down);
   }
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(widget.height / 2);
+    final radius = BorderRadius.circular(widget.radius ?? widget.height / 2);
     // A flat fill a little lighter than the page and nearly opaque: what is behind shows as a
     // faint shape only. The edge is a highlight, lighter than the fill, never a dark line; the
     // control separates from the page by its shadow.
-    final fill = GlassStyle.fill(dark);
-    final pressed = GlassStyle.pressedFill(dark);
-    final rim = GlassStyle.rim(dark);
+    final fill = widget.dimmed ? GlassStyle.dimmedFill(dark) : GlassStyle.fill(dark);
+    final pressed = widget.dimmed ? fill : GlassStyle.pressedFill(dark);
+    final rim = widget.dimmed ? GlassStyle.dimmedRim(dark) : GlassStyle.rim(dark);
     final shadow = GlassStyle.shadow(widget.height, dark: dark, raised: widget.raised);
+    final fade = _dimFading ? GlassStyle.dimFade : const Duration(milliseconds: 120);
     final body = AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
+      duration: fade,
+      curve: !_dimFading ? Curves.linear : (_wasDimmed ? _first : _second),
+      onEnd: () => _dimFading = false,
       width: widget.circle ? widget.height : null,
       height: widget.height,
       alignment: Alignment.center,
@@ -148,8 +207,10 @@ class _FooterBlurSurfaceState extends State<_FooterBlurSurface> {
       ),
       child: widget.child,
     );
-    final surface = DecoratedBox(
-      decoration: BoxDecoration(borderRadius: radius, boxShadow: [shadow]),
+    final surface = AnimatedContainer(
+      duration: fade,
+      curve: !_dimFading ? Curves.linear : (_wasDimmed ? _second : _first),
+      decoration: BoxDecoration(borderRadius: radius, boxShadow: [if (!widget.dimmed) shadow]),
       child: ClipRRect(
         borderRadius: radius,
         // omi-perf-allow: blur-filter -- the experimental design's raised controls, behind its switch (default off); grouped so one page's controls share one backdrop read; measured on an iPhone 16 Pro at 1.2-1.8 ms raster per frame against 0.9 ms flat
@@ -212,9 +273,13 @@ class _PressSwellState extends State<PressSwell> {
 /// bubble with its own shadow that rises out of the capsule, as a glass toolbar's item does. The
 /// capsule does not move.
 class GlassPressItem extends StatefulWidget {
-  const GlassPressItem({super.key, required this.child, this.diameter = 36});
+  const GlassPressItem({super.key, required this.child, this.diameter = 36, this.enabled = true});
 
   final Widget child;
+
+  /// False for a button that is shown but cannot be used yet: no bubble. The item keeps its place
+  /// in the tree, so what it holds can fade to usable.
+  final bool enabled;
 
   /// The bubble's size at rest.
   final double diameter;
@@ -227,6 +292,7 @@ class _GlassPressItemState extends State<GlassPressItem> {
   bool _down = false;
 
   void _set(bool down) {
+    if (!widget.enabled) down = false;
     if (_down != down && mounted) setState(() => _down = down);
   }
 

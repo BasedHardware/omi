@@ -14,6 +14,8 @@ import pytest
 
 from utils.conversations.v3 import summary
 from utils.conversations import process_conversation as process
+from utils.conversations import llm_input_dedupe as dedupe
+from utils.llm import margin_attribution
 from models.structured import Structured
 from routers import conversations as routes
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
@@ -185,17 +187,25 @@ async def test_refused_custom_stt_stream_serves_stored_row_without_model_work(mo
 
 
 def test_on_open_done_uses_the_locked_row_title(monkeypatch):
-    monkeypatch.setattr(
-        process, '_get_structured', lambda *a, **kw: (Structured(title='Model replacement', emoji='🔧'), False)
-    )
     row = {
         'id': 'c',
         'created_at': AT,
         'started_at': AT,
         'finished_at': AT,
         'title_locked': True,
+        'v3_derived': True,
         'structured': {'title': 'Original', 'emoji': '🌳'},
     }
+
+    def generate(*args, **kwargs):
+        def model(*args, **kwargs):
+            assert margin_attribution.header_for('conversation_v3_summary_open') == 'first_completion/unknown'
+            return Structured(title='Model replacement', emoji='🔧')
+
+        assert 'llm_hashes' not in kwargs
+        return dedupe.notes('synthetic', args[2], {}, model, None), False
+
+    monkeypatch.setattr(process, '_get_structured', generate)
     result = summary.write('synthetic', row, lambda text: None)
     assert result['title'] == 'Original' and result['emoji'] == '🌳'
 
@@ -497,7 +507,6 @@ def real_notes_seam(monkeypatch):
         process, 'decide_relevance', lambda **k: RelevanceDecision('keep', 'policy', 'user_kept', k['trigger'])
     )
     monkeypatch.setattr(process, 'before_notes', lambda *a, **k: None)
-    monkeypatch.setattr(process.member_notes, 'before_model', lambda *a, **k: None)
     monkeypatch.setattr(process, 'rich_notes_inputs', lambda *a, **k: (None, None, False, None, 0))
     monkeypatch.setattr(process, 'build_conversation_prompt_prefix', lambda **k: 'synthetic prompt')
     monkeypatch.setattr(process, 'conversation_known_spellings', lambda *a: [])
@@ -515,6 +524,23 @@ def real_notes_seam(monkeypatch):
 
     monkeypatch.setattr(llm_input_dedupe, 'notes', notes)
     return called
+
+
+def test_silent_manual_finish_row_is_never_summarized():
+    """A validated Finish with no speech gets a terminal Home row; opening it must not start paid notes."""
+    row = {
+        'v3_derived': True,
+        'manual_end': True,
+        'kind': 'conversation',
+        'transcript_segments': [],
+        'structured': {'title': 'No speech detected'},
+        'terminal_no_derived_effects': True,
+    }
+    assert not summary.summary_eligible(row)
+    assert summary.summary_eligible({**row, 'terminal_no_derived_effects': False})
+    # Other terminal rows (budget-waiting, recovery minimum) keep their speech and their eligibility.
+    speech = [{'text': 'speech ' * 5, 'start': 0, 'end': 10, 'is_user': False}]
+    assert summary.summary_eligible({**row, 'transcript_segments': speech})
 
 
 @pytest.mark.parametrize('words', [5, 40])
@@ -611,6 +637,11 @@ def test_product_retry_uses_own_window_and_settles_tile(monkeypatch, outcome):
     if outcome == 'done':
         result = routes.reprocess_conversation('window', uid='synthetic')
         assert result.tile_state == 'done' and not result.summary_retryable
+    elif outcome == 'no_write':
+        with pytest.raises(HTTPException) as raised:
+            routes.reprocess_conversation('window', uid='synthetic')
+        assert raised.value.status_code == 503
+        assert raised.value.detail['code'] == 'conversation_processing_retryable'
     else:
         with pytest.raises(RuntimeError):
             routes.reprocess_conversation('window', uid='synthetic')

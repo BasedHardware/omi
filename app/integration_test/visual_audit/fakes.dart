@@ -3,7 +3,7 @@
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show ChangeNotifier, SynchronousFuture;
+import 'package:flutter/foundation.dart' show ChangeNotifier, SynchronousFuture, ValueListenable, ValueNotifier;
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nested/nested.dart';
@@ -19,6 +19,7 @@ import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
@@ -314,4 +315,38 @@ Future<void> primeNetworkImages(WidgetTester tester, Iterable<String> urls) asyn
       () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: tile!.clone()))),
     );
   }
+}
+
+/// The voice step's capture (first run and the voice profile page) "hearing" what a scenario
+/// says, with no audio or network.
+class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress {
+  AuditVoiceCapture({required this.device, this.startResult = ActivationStart.listening});
+
+  final bool device;
+  final ActivationStart startResult;
+  final ValueNotifier<String> _live = ValueNotifier('');
+  final ValueNotifier<double> _voice = ValueNotifier(0);
+
+  void say(String text, {required double voice}) {
+    _live.value = text;
+    _voice.value = voice;
+  }
+
+  @override
+  bool get usesDevice => device && startResult == ActivationStart.listening;
+  @override
+  ValueListenable<String> get liveText => _live;
+  @override
+  ValueListenable<String> get heardText => _live;
+  @override
+  ValueListenable<double> get level => ValueNotifier(0.4);
+  @override
+  ValueListenable<double> get voiceProgress => _voice;
+  @override
+  Future<ActivationStart> start() async => startResult;
+  @override
+  Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async =>
+      ActivationResult(transcript: _live.value);
+  @override
+  Future<void> cancel() async {}
 }

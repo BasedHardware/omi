@@ -10,6 +10,17 @@ from utils.other.from_segments_timing import from_segments_worker_timing
 
 logger = logging.getLogger(__name__)
 _current: ContextVar[Any] = ContextVar('notes_run', default=None)
+# The notes lane that ran last, kept outside the per-run receipt so a refused
+# write can name what spent the wait after the receipt was already emitted.
+_stage: ContextVar[str] = ContextVar('notes_stage', default='none')
+
+
+def mark_notes_stage(stage: str) -> None:
+    _stage.set(stage)
+
+
+def notes_stage() -> str:
+    return _stage.get()
 
 
 class NotesRun:
@@ -149,7 +160,7 @@ def notes_observation():
 
 
 def observe_notes_output(run, result):
-    from utils.conversations.episode_vacuity import is_vacuous_note
+    from utils.conversations.note_vacuity import is_vacuous_note
 
     run.vacuity = is_vacuous_note(result)
     run.claim_count = len(result.note_claims or [])
