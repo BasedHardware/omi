@@ -2843,16 +2843,16 @@
     "mobile-app-checks.yml/android-compile-smoke": {
       "budget_p50_minutes": 13,
       "display_name": "Android Compile Smoke",
-      "expected_merge_group_runs_per_day": 3.59,
+      "expected_merge_group_runs_per_day": 8.32,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 13,
-      "if": "github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
+      "if": "github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2863,16 +2863,16 @@
     "mobile-app-checks.yml/android-emulator-checks": {
       "budget_p50_minutes": 20,
       "display_name": "Android Emulator Acceptance",
-      "expected_merge_group_runs_per_day": 3.59,
+      "expected_merge_group_runs_per_day": 8.32,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "forecast-selected-pr",
       "expected_runs_per_day": 13,
-      "if": "github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
+      "if": "github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "Mobile maintainers",
-      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
+      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2883,16 +2883,16 @@
     "mobile-app-checks.yml/android-unit-tests": {
       "budget_p50_minutes": 7,
       "display_name": "Android JVM Unit Tests",
-      "expected_merge_group_runs_per_day": 3.59,
+      "expected_merge_group_runs_per_day": 8.32,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 13,
-      "if": "github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
+      "if": "github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 3.59 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (13.00/217.10) across 60 main merges/day.",
+      "rationale": "Expand PR selection from native build inputs to startup/capture/WAL and acceptance runners after #20437. Forecast four extra runs/day over the prior eight-run budget; retain duration budgets and re-seed next weekly audit.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2923,16 +2923,16 @@
     "mobile-app-checks.yml/dart-tests-kiritimati": {
       "budget_p50_minutes": 35,
       "display_name": "Dart Tests (Pacific/Kiritimati)",
-      "expected_merge_group_runs_per_day": 0,
+      "expected_merge_group_runs_per_day": 0.58,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 2.1,
-      "if": "inputs.nightly_main_sha != '' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_dart == 'true')",
+      "if": "inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_dart == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "SCA-3899 split the sequential two-zone job into one job per zone. Measured on the 2026-11-23 scheduled run (45113684750): Kiritimati step 32m04s on a 2m36s prelude, so the split job's wall is ~35 min; the old 25-minute p50 described a job that actually ran 62 min and was cancelled at its ceiling. Pago Pago is budgeted separately at 31. Both jobs run in parallel, so the critical path is unchanged. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "SCA-3899 split the sequential two-zone job into one job per zone. Measured on the 2026-11-23 scheduled run (45113684750): Kiritimati step 32m04s on a 2m36s prelude, so the split job's wall is ~35 min; the old 25-minute p50 described a job that actually ran 62 min and was cancelled at its ceiling. Pago Pago is budgeted separately at 31. Both jobs run in parallel, so the critical path is unchanged. Queue forecast (2026-12-02): 0.58 merge-group runs/day, based on 2.1 expected main/nightly runs across 217.1 sampled PR runs and 60 main commits/day. Per app-Dart queue entry these jobs add 66 Linux runner-minutes at p50 (35 + 31), in parallel.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2943,16 +2943,16 @@
     "mobile-app-checks.yml/dart-tests-pago-pago": {
       "budget_p50_minutes": 31,
       "display_name": "Dart Tests (Pacific/Pago_Pago)",
-      "expected_merge_group_runs_per_day": 0,
+      "expected_merge_group_runs_per_day": 0.58,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 2.1,
-      "if": "inputs.nightly_main_sha != '' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_dart == 'true')",
+      "if": "inputs.nightly_main_sha != '' || github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_dart == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "SCA-3899: new job carrying the Pacific/Pago_Pago pass that used to run second inside dart-tests-kiritimati. Measured step 27m47s on a 2m36s prelude in the 2026-11-23 scheduled run (45113684750), so ~31 min. Same selection and frequency as the Kiritimati job; the two run in parallel and neither is on the critical path. Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "SCA-3899: new job carrying the Pacific/Pago_Pago pass that used to run second inside dart-tests-kiritimati. Measured step 27m47s on a 2m36s prelude in the 2026-11-23 scheduled run (45113684750), so ~31 min. Same selection and frequency as the Kiritimati job; the two run in parallel and neither is on the critical path. Queue forecast (2026-12-02): 0.58 merge-group runs/day, based on 2.1 expected main/nightly runs across 217.1 sampled PR runs and 60 main commits/day. Per app-Dart queue entry these jobs add 66 Linux runner-minutes at p50 (35 + 31), in parallel.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3003,16 +3003,16 @@
     "mobile-app-checks.yml/journeys-hermetic": {
       "budget_p50_minutes": 9,
       "display_name": "Seeded Journeys (hermetic)",
-      "expected_merge_group_runs_per_day": 1.69,
+      "expected_merge_group_runs_per_day": 8.32,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 6.1,
-      "if": "github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true')",
+      "if": "github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.has_app_journeys == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_journeys_pr == 'true')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 1.69 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (6.10/217.10) across 60 main merges/day.",
+      "rationale": "Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission now uses the full has_app_journeys selector used on main pushes, including general app Dart changes. Forecast 8.32 merge-group runs/day, aligned with the app-analysis merge-group path rate.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3057,8 +3057,8 @@
       "expected_merge_group_runs_per_day": 0,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 2.1,
-      "if": "${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}",
+      "expected_runs_per_day": 1,
+      "if": "${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -3072,7 +3072,7 @@
         "dart-tests-pago-pago"
       ],
       "owner": "CI maintainers",
-      "rationale": "Reconcile regular Dart analyzer/tests alongside existing main/nightly suites, closing each matching failure issue on success. SCA-3899 tracks the two far-timezone jobs as separate suites (Pacific/Kiritimati and Pacific/Pago_Pago) so a cancelled zone opens its own issue. Existing five-minute budget and non-PR execution frequency remain sufficient; PR sentinel retained for inventory accounting. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day because this job condition selects only push, schedule or nightly events.",
+      "rationale": "The nightly schedule reconciles regular Dart analyzer/tests and main health suites, closing each matching failure issue on success. SCA-3899 tracks the two far-timezone jobs as separate suites (Pacific/Kiritimati and Pacific/Pago_Pago) so a cancelled zone opens its own issue. Main-push reconciliation is removed with the redundant post-merge Mobile App Checks run; nightly issue reconciliation remains. Existing five-minute budget and one scheduled run/day remain sufficient; PR sentinel retained for inventory accounting. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 0 merge-group runs/day; failed queue entries are not post-merge failures.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6680,7 +6680,7 @@
     "mobile-app-checks.yml": {
       "name": "Mobile App Checks",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory Add manual exact-source Android acceptance before tags when path selection skipped it; emulator only is forced, other jobs retain their path conditions. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. Merge-group forecast is recorded separately from PR events: one queue group per observed main merge/day as the conservative baseline.",
+      "rationale": "2026-12-02 merge-queue release admission: a successful first-attempt Mobile Release Eligibility check on the exact main merge-group SHA replaces the redundant main-push run; push and workflow_dispatch evidence remain supported for rollback and manual re-minting. The merge-group job conditions now match main-push app-path selection, and the nightly schedule keeps post-merge failure issue reconciliation. Merge-group forecast is 60 groups/day for the required aggregate and 8.32 app-Dart groups/day as the conservative per-job path forecast.",
       "triggers": {
         "merge_group": {
           "types": [
@@ -6688,9 +6688,6 @@
           ]
         },
         "pull_request": "",
-        "push": {
-          "branches": "main"
-        },
         "schedule": [
           {
             "cron": "41 4 * * *"

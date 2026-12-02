@@ -50,9 +50,10 @@ Android callers pass ``--platform android`` and additionally supply:
       "check_name": "Android Emulator Acceptance",
       "workflow_name": "Mobile App Checks",
       "workflow_path": ".github/workflows/mobile-app-checks.yml",
-      "event": "push or workflow_dispatch",
+      "event": "push, workflow_dispatch, or merge_group",
       "status": "completed", "conclusion": "success", "run_attempt": 1,
-      "head_branch": "main", "head_sha": "<source_sha>",
+      "head_branch": "main or gh-readonly-queue/main/...",
+      "head_sha": "<source_sha>",
       "repository": "BasedHardware/omi"
     }
 
@@ -61,6 +62,15 @@ positive ancestry evidence.  This prevents a tag-admission caller from
 silently accepting an unrelated or stale branch while allowing main to move
 after the proof runs.  The verifier never contacts GitHub and never creates
 credentials or store-side effects.
+
+A merge-group aggregate must retain GitHub's ``gh-readonly-queue/main/...``
+head branch and identify the canonical repository as its head repository.
+Push and manual re-mint evidence continue to use the ``main`` branch.
+For example, its normalized identity contains ``"event": "merge_group"``,
+``"head_branch": "gh-readonly-queue/main/pr-123-<sha>"``, and
+``"head_repository": "BasedHardware/omi"``.
+Android admission applies the same event-specific branch checks to its
+separate ``Android Emulator Acceptance`` job.
 """
 
 from __future__ import annotations
@@ -80,6 +90,7 @@ MOBILE_CHECK_NAME = "Mobile Release Eligibility"
 ANDROID_CHECK_NAME = "Android Emulator Acceptance"
 MOBILE_WORKFLOW_NAME = "Mobile App Checks"
 MOBILE_WORKFLOW_PATH = ".github/workflows/mobile-app-checks.yml"
+MAIN_MERGE_GROUP_PREFIX = "gh-readonly-queue/main/"
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 ZERO_SHA = "0" * 40
 MAX_PROOF_BYTES = 1_048_576
@@ -174,18 +185,43 @@ def _validate_release_proof(release: object, *, sha: str) -> None:
         raise MobileReleaseAdmissionError("release_eligibility.run_attempt must be the first attempt (1)")
 
 
+def _validate_mobile_run_branch(proof: Mapping[str, Any], *, event: str, label: str) -> None:
+    if event == "merge_group":
+        branch = proof.get("head_branch")
+        if (
+            not isinstance(branch, str)
+            or not branch.startswith(MAIN_MERGE_GROUP_PREFIX)
+            or not branch[len(MAIN_MERGE_GROUP_PREFIX) :]
+        ):
+            raise MobileReleaseAdmissionError(
+                f"{label}.head_branch must target main via {MAIN_MERGE_GROUP_PREFIX!r}"
+            )
+        _require_string(proof, "head_repository", EXPECTED_REPOSITORY, label=label)
+        return
+
+    _require_string(proof, "head_branch", MAIN_BRANCH, label=label)
+    # Older normalized push proofs omit this optional diagnostic. When
+    # present, it must still identify the canonical source repository.
+    if proof.get("head_repository") is not None:
+        _require_string(proof, "head_repository", EXPECTED_REPOSITORY, label=label)
+
+
 def _validate_mobile_aggregate(aggregate: object, *, sha: str) -> None:
     proof = _require_object(aggregate, label="mobile_aggregate")
     label = "mobile_aggregate"
     _require_string(proof, "check_name", MOBILE_CHECK_NAME, label=label)
     _require_string(proof, "workflow_name", MOBILE_WORKFLOW_NAME, label=label)
     _require_string(proof, "workflow_path", MOBILE_WORKFLOW_PATH, label=label)
-    _require_string(proof, "event", "push", label=label)
+    event = proof.get("event")
+    if not isinstance(event, str) or event not in {"push", "workflow_dispatch", "merge_group"}:
+        raise MobileReleaseAdmissionError(
+            "mobile_aggregate.event must be push, workflow_dispatch, or merge_group"
+        )
     _require_string(proof, "status", "completed", label=label)
     _require_string(proof, "conclusion", "success", label=label)
     if type(proof.get("run_attempt")) is not int or proof.get("run_attempt") != 1:
         raise MobileReleaseAdmissionError("mobile_aggregate.run_attempt must be the first attempt (1)")
-    _require_string(proof, "head_branch", MAIN_BRANCH, label=label)
+    _validate_mobile_run_branch(proof, event=event, label=label)
     _require_repository(proof, label=label)
     _require_sha(proof, "head_sha", sha, label=label)
     if "job_results" in proof:
@@ -201,11 +237,14 @@ def _validate_android_acceptance(acceptance: object, *, sha: str) -> None:
         ("workflow_path", MOBILE_WORKFLOW_PATH),
         ("status", "completed"),
         ("conclusion", "success"),
-        ("head_branch", MAIN_BRANCH),
     ):
         _require_string(proof, key, expected, label=label)
-    if proof.get("event") not in {"push", "workflow_dispatch"}:
-        raise MobileReleaseAdmissionError("android_acceptance must be a main push or manual run")
+    event = proof.get("event")
+    if not isinstance(event, str) or event not in {"push", "workflow_dispatch", "merge_group"}:
+        raise MobileReleaseAdmissionError(
+            "android_acceptance.event must be push, workflow_dispatch, or merge_group"
+        )
+    _validate_mobile_run_branch(proof, event=event, label=label)
     if type(proof.get("run_attempt")) is not int or proof["run_attempt"] != 1:
         raise MobileReleaseAdmissionError("android_acceptance.run_attempt must be the first attempt (1)")
     _require_repository(proof, label=label)
