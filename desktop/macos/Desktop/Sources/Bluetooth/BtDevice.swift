@@ -179,6 +179,13 @@ extension BtDevice {
     return false
   }
 
+  static func discoveredName(advertised: String?, cached: String?, type: DeviceType) -> String {
+    if type == .omi, let advertised, !advertised.isEmpty {
+      return advertised
+    }
+    return cached ?? type.displayName
+  }
+
   /// Create a BtDevice from a CoreBluetooth discovery result
   static func from(
     peripheral: CBPeripheral,
@@ -195,10 +202,9 @@ extension BtDevice {
     }
 
     let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-    let name = deviceType == .omi ? advertisedName ?? peripheral.name : peripheral.name
     return BtDevice(
       id: peripheral.identifier.uuidString,
-      name: name ?? deviceType.displayName,
+      name: discoveredName(advertised: advertisedName, cached: peripheral.name, type: deviceType),
       type: deviceType,
       rssi: rssi.intValue
     )

@@ -19,6 +19,12 @@ final class DeviceProviderTests: XCTestCase {
     XCTAssertEqual(BtDevice.detectDeviceType(peripheralName: "Bee", advertisementData: [:]), .bee)
   }
 
+  func testOmiDiscoveryUsesNonemptyAdvertisedName() {
+    XCTAssertEqual(BtDevice.discoveredName(advertised: "Omi BEEF", cached: "Omi", type: .omi), "Omi BEEF")
+    XCTAssertEqual(BtDevice.discoveredName(advertised: "", cached: "My Pendant", type: .omi), "My Pendant")
+    XCTAssertEqual(BtDevice.discoveredName(advertised: nil, cached: nil, type: .omi), DeviceType.omi.displayName)
+  }
+
   private var defaultsToRemove: [UserDefaults] = []
 
   override func tearDown() async throws {
