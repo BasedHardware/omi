@@ -19199,6 +19199,35 @@
         "title": "FrameRequestStateUpdate",
         "type": "object"
       },
+      "FreeMinutesWarning": {
+        "description": "Home may tell this free owner how much of the month's transcription allowance is used.\n\nPresent only for a mobile reader on the free plan with no billing relationship of any kind,\nfrom half of the allowance up to the limit. ``used_seconds`` and ``limit_seconds`` are the\nfigures transcription admission counts. ``period_end`` (unix seconds, start of the next UTC\nmonth) belongs to the same usage read; ``as_of`` is the server clock at that read, so a client\ncan time the reset without trusting its own clock. Built by ``utils.free_minutes_warning``.",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "integer"
+          },
+          "limit_seconds": {
+            "title": "Limit Seconds",
+            "type": "integer"
+          },
+          "period_end": {
+            "title": "Period End",
+            "type": "integer"
+          },
+          "used_seconds": {
+            "title": "Used Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_seconds",
+          "limit_seconds",
+          "period_end",
+          "as_of"
+        ],
+        "title": "FreeMinutesWarning",
+        "type": "object"
+      },
       "FullConversation": {
         "properties": {
           "apps_results": {
@@ -27275,6 +27304,16 @@
               }
             ],
             "title": "Desktop Grandfather Until"
+          },
+          "free_minutes_warning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FreeMinutesWarning"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "held_audio": {
             "anyOf": [
@@ -40892,6 +40931,16 @@
               }
             ],
             "title": "Desktop Grandfather Until"
+          },
+          "free_minutes_warning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FreeMinutesWarning"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "held_audio": {
             "anyOf": [

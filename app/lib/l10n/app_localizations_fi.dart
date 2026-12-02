@@ -11725,12 +11725,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Valitse ihmisiä';
-
-  @override
-  String get cleanUpEllipsis => 'Siivoa…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -13264,6 +13258,9 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get paywallTrialFeatureModels => 'Uusimmat tekoälymallit';
+
+  @override
+  String get paywallTrialProofLabel => 'Mitä ihmiset sanovat';
 
   @override
   String get paywallTrialFeatureAsk => 'Rajoittamaton Ask Omi';
@@ -15242,6 +15239,27 @@ class AppLocalizationsFi extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString ilmaista minuuttia',
+      one: '$limitString ilmainen minuutti',
+    );
+    return '$usedString/$_temp0 käytetty';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Nollautuu $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Olet käyttänyt tämän kuun $minutes minuuttia';
   }
@@ -15630,17 +15648,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get storageNotUploadedTitle => 'Ei vielä ladattu';
 
   @override
-  String get storageOnThisPhone => 'Tässä puhelimessa';
-
-  @override
-  String get storageOnYourOmi => 'Omi-laitteessasi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Tässä puhelimessa $phone · Omi-laitteessasi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Poistaminen tuhoaa äänen lopullisesti.';
 
   @override
@@ -15653,11 +15660,6 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Poistaa tämän puhelimen kopion jo litteroidusta äänestä. Keskustelusi säilyvät.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Poista $duration ääntä?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16171,4 +16173,324 @@ class AppLocalizationsFi extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Jos aloitat tänään, ensimmäinen veloitus noin $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Poista tästä puhelimesta';
+
+  @override
+  String get storageDeleteFromOmi => 'Poista Omi-laitteeltasi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Poista $duration tästä puhelimesta?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Poista $duration Omi-laitteeltasi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Laitteesi';
+
+  @override
+  String get pairingYourDevicesHint => 'Napauta laitetta, jonka haluat yhdistää.';
+
+  @override
+  String get pairingDeviceNearby => 'Lähellä';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ei lähellä';
+
+  @override
+  String get pairingDeviceChecking => 'Tarkistetaan…';
+
+  @override
+  String get pairingDeviceCurrent => 'Nykyinen laite';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Yhdistäminen epäonnistui';
+
+  @override
+  String get pairingDeviceOptions => 'Laitteen valinnat';
+
+  @override
+  String get pairingRemoveDevice => 'Poista Omi-sovelluksesta';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Laitteen poistaminen epäonnistui. Yritä uudelleen tai poista se kohdassa Asetukset > Omi > Lisälaitteet.';
+
+  @override
+  String get pairingPairNewDevice => 'Parita uusi laite';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Eikö laite näy luettelossa? Käynnistä se, pidä sitä lähellä puhelinta ja parita se uutena laitteena.';
+
+  @override
+  String get voiceSetupTitle => 'Opeta Omi tunnistamaan äänet';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total tehty';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Äänentunnistus on käytössä';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Äänet, jotka Omi tunnistaa: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Oma ääni';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi tunnistaa äänesi';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Näin Omi ei sekoita sinua muihin';
+
+  @override
+  String get voiceSetupCloudAudio => 'Äänen tallennus pilveen';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Tallenteet tallennetaan, jotta Omi voi oppia niistä';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi oppii jokaisen äänen tallennetuista keskusteluista';
+
+  @override
+  String get voiceSetupRemember => 'Muista nimeämäsi äänet';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi säilyttää lyhyen näytteen jokaisen nimeämäsi henkilön äänestä';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi säilyttää lyhyen näytteen, kun nimeät jonkun';
+
+  @override
+  String get voiceSetupTurnOn => 'Ota käyttöön';
+
+  @override
+  String get voiceSetupTeach => 'Opeta Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Ota tämä käyttöön, jotta Omi tunnistaa henkilön $name ensi kerralla.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Äänen tallennus pilveen ei ole käytössä';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi oppii äänet tallennetuista keskusteluista. Ota äänen tallennus pilveen käyttöön, jotta se tunnistaa henkilön $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Ääntä ei tallennettu';
+
+  @override
+  String get personVoiceSection => 'Ääni';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi tunnistaa henkilön $name äänen';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi oppii parhaillaan henkilön $name ääntä…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Ääninäytettä ei vielä ole';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Nimeä $name keskustelussa, niin Omi tallentaa lyhyen ääninäytteen.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Noin $seconds s lisää selkeää puhetta henkilöltä $name riittää.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi tarvitsee myös ääninäytteen henkilöltä $name. Viimeistele ensin äänen määritys Ihmiset-sivulla.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi tarvitsee myös ääninäytteen henkilöltä $name. Nimeä hänet keskustelussa.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Kaikkien poistaminen ei onnistunut: $deleted/$total poistettu. Yritä uudelleen muiden kohdalla.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi tallentaa parhaillaan keskustelua. Lopeta se, niin Omi tallentaa sen tavalliseen tapaan ja kuuntelee sitten ääntäsi.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Lopeta keskustelu ja opeta';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Keskustelua ei voitu lopettaa. Yritä uudelleen.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Mainitse jonkun nimi keskustelussa, niin Omi oppii tunnistamaan hänen äänensä';
+
+  @override
+  String get storageOnThisPhone => 'Tässä puhelimessa';
+
+  @override
+  String get storageOnYourOmi => 'Omi-laitteessasi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Tässä puhelimessa $phone · Omi-laitteessasi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Poista $duration ääntä?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration puhelimessasi';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Tämän kuun pilviminuutit ylittyvät. Puhelimesi litteroi sen ilmaiseksi latauksen aikana.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Litteroidaan tällä puhelimella…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Valmistellaan litterointia puhelimessa';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Yhdistä Wi-Fi-verkkoon, jotta voit ottaa puhelinlitteroinnin käyttöön';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Tämä puhelin ei voi litteroida sitä. Käytä tämän kuun minuutteja tai päivitä tilauksesi.';
+
+  @override
+  String get processOnPhoneNow => 'Litteroi nyt puhelimessa';
+
+  @override
+  String get useThisMonthsMinutes => 'Käytä tämän kuun minuutit';
+
+  @override
+  String get phoneKeptUploadStarted => 'Ladataan tämän kuun minuuteilla';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration odottaa';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Käsittely nyt käyttää tämän kuun minuutteja, uusimmat ensin.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Käsitellään';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Käsitellään $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Käsitellään $processed. $left ei mahtunut tämän kuun minuutteihin.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Tämän kuun minuutit on käytetty';
+
+  @override
+  String get heldProcessNothingWaiting => 'Mitään ei odota käsittelyä';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Odotetaan minuuttiesi uusiutumista';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Käsitellään maksutta $date jälkeen';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date. Käsittele nyt tämän kuun minuuteilla tai päivitä tilauksesi.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Käsitellään maksutta $date jälkeen tai päivitä tilauksesi käsitelläksesi nyt';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Lataa vain puhelimen ollessa latauksessa';
+
+  @override
+  String get onDeviceModelChoice => 'Malli';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Mallit kattavat eri kieliä. Vain käyttämäsi malli ladataan.';
+
+  @override
+  String get onDeviceModelAuto => 'Automaattinen';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automaattinen ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Valitsee mallin litterointikielesi mukaan. Käytössäsi on $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 eurooppalaista kieltä, mukaan lukien englanti, espanja, ranska, saksa, italia, portugali, puola, hollanti, venäjä ja ukraina.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kiina, kantoni, japani, korea ja englanti.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'Lähes 100 kieltä. Käytä tätä, jos muut mallit eivät kata kieltäsi.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Lähes 100 kieltä. Pienempi ja nopeampi, mutta epätarkempi.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Puhelimessa on alle 6 Gt muistia, joten se käyttää Whisper base -mallia suurempien mallien sijaan.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Vaihdetaanko puhemalli?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Nykyinen malli poistetaan tästä puhelimesta, ja $model ($size) ladataan tilalle.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Vaihda';
 }

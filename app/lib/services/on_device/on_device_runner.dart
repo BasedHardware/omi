@@ -16,14 +16,15 @@ import 'on_device_segment_upload.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
+import 'package:omi/services/on_device/on_device_model.dart';
+import 'package:omi/services/on_device/sherpa_batch_engine.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/on_device/on_device_projection.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/on_device_tuning.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
-import 'package:omi/services/sockets/on_device_whisper_provider.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
-import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
@@ -184,6 +185,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       await controller.deactivateForKill();
       return;
     }
+    if (controller.phoneFirstActive) await controller.refreshPhoneFirst();
     if (_busy) {
       await _runDone?.future;
       return;
@@ -223,9 +225,11 @@ class OnDeviceRunner with WidgetsBindingObserver {
       controller.setPendingSeconds(pendingSeconds);
       // Drained pendant audio carries its consent from drain time (on-device STT was selected), so
       // it keeps transcribing after a mode switch. Phone overflow audio needs the overflow setting.
+      // Audio the server kept on this phone (phone-first free tier, SCA-6157 C) has no other path to
+      // a transcript, so it needs no opt-in.
       final work = <Wal>[];
       for (final wal in pending) {
-        if (!controller.settings.enabled && !_drainedDevice(wal)) continue;
+        if (!controller.settings.enabled && !_drainedDevice(wal) && !wal.keptForAllowance) continue;
         final path = await Wal.getFilePath(wal.filePath);
         // A missing file is skipped, never a reason to stall its neighbours.
         if (path != null && await File(path).exists()) work.add(wal);
@@ -240,7 +244,13 @@ class OnDeviceRunner with WidgetsBindingObserver {
         }
         throw PreparedContinuationDisabled();
       }
-      if (!controller.model.status.isInstalled) return;
+      // Android's model follows the transcription language, which can change while the app runs:
+      // re-check which model that needs and whether it is on disk (cheap; no network).
+      final model = controller.model;
+      if (model is SherpaOnDeviceModel) await model.refresh();
+      final hasModel = controller.model.status.isInstalled;
+      if (!hasModel && work.any((w) => w.keptForAllowance)) _setUpModelForKeptAudio();
+      if (!hasModel) return;
       final decision = await controller.evaluate(
           pendingAudio: Duration(seconds: pendingSeconds),
           transcribeNow: transcribeNow,
@@ -300,6 +310,14 @@ class OnDeviceRunner with WidgetsBindingObserver {
     }
   }
 
+  /// Phone-first: kept audio needs a speech engine nobody opted into. Start the same setup the
+  /// settings page offers (Wi-Fi only unless the reader changed it); it is a no-op while one runs.
+  void _setUpModelForKeptAudio() {
+    final phase = controller.model.status.phase;
+    if (phase != OnDeviceModelPhase.notDownloaded && phase != OnDeviceModelPhase.waitingForWifi) return;
+    unawaited(controller.model.download(wifiOnly: controller.settings.wifiOnlyDownload).catchError((_) {}));
+  }
+
   /// One conversation from [group]: a single WAL, or contiguous drained chunks in capture order
   /// (see [groupOnDeviceWork]).
   Future<void> _process(List<Wal> group, int generation) async {
@@ -320,13 +338,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
             : ConversationSource.omi;
     final language = SharedPreferencesUtil().userPrimaryLanguage;
     final apple = AppleBatchEngine();
-    OnDeviceWhisperProvider? whisper;
+    // Android: one sherpa-onnx recognizer (the model chosen for this language) for the whole group.
+    SherpaBatchEngine? sherpa;
     if (!Platform.isIOS && transcribeChunk == null) {
-      final service = FreemiumTranscriptionService();
-      await service.checkReadiness();
-      final model = service.cachedModelPath;
-      if (model == null) throw StateError('Whisper model unavailable');
-      whisper = OnDeviceWhisperProvider(modelPath: model, language: language, onDeviceOverflowEnabled: true);
+      final model = controller.model;
+      if (model is! SherpaOnDeviceModel) throw StateError('Speech model unavailable');
+      sherpa = await model.openEngine(language: language);
+      // The language now needs a model that is not installed: skip the group, audio untouched and
+      // still pending. The model's status offers the download; the next run after it picks this up.
+      if (sherpa == null) return;
     }
     final transcoder = wal.codec.isOpusSupported()
         ? OpusToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel)
@@ -343,18 +363,13 @@ class OnDeviceRunner with WidgetsBindingObserver {
           if (_cancelled || generation != sync.sessionGeneration) return;
           final wav = transcoder.transcodeFrames(frames);
           final duration = frames.length / wal.codec.getFramesPerSecond();
-          List<OnDeviceWord> words;
-          if (Platform.isIOS || transcribeChunk != null) {
-            final result = transcribeChunk != null
-                ? await transcribeChunk!(wav, language)
-                : await apple.transcribe(wav, language: language.isEmpty ? 'en' : language);
-            engine = result.engine;
-            words = result.words.isNotEmpty ? result.words : [OnDeviceWord(result.text, 0, duration)];
-          } else {
-            final result = await whisper!.transcribe(wav);
-            if (result == null) throw StateError('Whisper returned no transcript');
-            words = result.segments.map((s) => OnDeviceWord(s.text, s.start, s.end)).toList();
-          }
+          final result = transcribeChunk != null
+              ? await transcribeChunk!(wav, language)
+              : sherpa != null
+                  ? await sherpa.transcribe(wav, language: language)
+                  : await apple.transcribe(wav, language: language.isEmpty ? 'en' : language);
+          engine = result.engine;
+          final words = result.words.isNotEmpty ? result.words : [OnDeviceWord(result.text, 0, duration)];
           // Phrase groups bound endpoint segment count. Every native word's times are retained
           // within the chunk and group ends always come from recognized audio, not invented speakers.
           for (var i = 0; i < words.length; i += 30) {
@@ -377,7 +392,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         }
       }
     } finally {
-      whisper?.dispose();
+      await sherpa?.close();
     }
     if (segments.isEmpty) throw const OnDeviceNoSpeech();
     if (segments.length > 500) throw StateError('Transcript exceeds ingestion limit; audio retained');

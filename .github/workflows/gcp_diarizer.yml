@@ -95,8 +95,14 @@ on:
 # prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
 # ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
 # Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Per-surface prod locks (David, 2026-12-02, release delay audit): this workflow writes only its own GKE
+# release, so prod serializes on that release's lock (deploy-gke-<service>-prod), not prod-train. Queued in
+# prod-train, a batch run replaced a pending Listen deploy (run 46829709282, 2026-12-02T07:07Z). The ramp
+# controller still holds while any of these runs (backend/scripts/prod_train_lock.py reads every prod writer).
+# Publish-only builds and pushes an image and writes no prod surface, so it takes one group per source
+# commit and never displaces a pending batch deploy. break_glass_lock no longer changes the group.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'publish-only' && format('publish-batch-pipeline-worker-prod-{0}', github.event.inputs.branch) || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:

@@ -822,6 +822,18 @@ class Wal {
     _changed();
   }
 
+  /// The server answered `kept_on_device` for this recording (phone-first free tier, SCA-6157):
+  /// it was over this month's cloud minutes, so the server kept nothing and the phone transcribes
+  /// it on device ([onDeviceOnly] is set with it). Only the user's "Use this month's minutes" (or
+  /// an upgrade) clears it and returns the recording to the cloud upload path.
+  bool _keptForAllowance;
+  bool get keptForAllowance => _keptForAllowance;
+  set keptForAllowance(bool value) {
+    if (_keptForAllowance == value) return;
+    _keptForAllowance = value;
+    _changed();
+  }
+
   /// Unix timestamp (seconds) when the server confirmed this recording synced
   /// (job resolved to [WalStatus.synced], or the live-stream ack completed it).
   /// 0 = unknown: records synced before this field existed, and WALs whose
@@ -1099,6 +1111,7 @@ class Wal {
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
     int allowanceHeldUntil = 0,
+    bool keptForAllowance = false,
     int syncedAt = 0,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
@@ -1158,6 +1171,7 @@ class Wal {
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
         _allowanceHeldUntil = allowanceHeldUntil,
+        _keptForAllowance = keptForAllowance,
         _syncedAt = syncedAt,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
@@ -1238,6 +1252,7 @@ class Wal {
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
       allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
+      keptForAllowance: json['kept_for_allowance'] == true,
       syncedAt: json['synced_at'] ?? 0,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
@@ -1312,6 +1327,7 @@ class Wal {
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
       if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
+      if (keptForAllowance) 'kept_for_allowance': true,
       'synced_at': syncedAt,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
@@ -1389,6 +1405,7 @@ class Wal {
     h = _mixFingerprint(h, jobPendingConfirmedAt);
     h = _mixFingerprint(h, syncedAt);
     h = _mixFingerprint(h, allowanceHeldUntil);
+    h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);

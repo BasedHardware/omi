@@ -14064,14 +14064,6 @@
             }
         }
     },
-    "selectPeople": "Select People",
-    "@selectPeople": {
-        "description": "Menu item that starts picking people to delete (Title Case)."
-    },
-    "cleanUpEllipsis": "Clean Up…",
-    "@cleanUpEllipsis": {
-        "description": "Menu item that reviews people Omi is unsure about for deletion (Title Case, one-character ellipsis because it opens a review)."
-    },
     "cleanUpUnsureCount": "{count, plural, =1{1 person Omi is unsure about} other{{count} people Omi is unsure about}}",
     "@cleanUpUnsureCount": {
         "description": "Banner title and menu subtitle: how many people have Unverified confidence.",
@@ -16028,6 +16020,10 @@
     "paywallTrialFeatureModels": "The latest AI models",
     "@paywallTrialFeatureModels": {
         "description": "Paywall feature row"
+    },
+    "paywallTrialProofLabel": "What people say",
+    "@paywallTrialProofLabel": {
+        "description": "Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English."
     },
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "@paywallTrialFeatureAsk": {
@@ -18660,6 +18656,29 @@
         "description": "Deletion was cancelled because recordings left the visible processing scope during confirmation. Review the current list before deleting again."
     },
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} of {limit, plural, one{{limit} free minute} other{{limit} free minutes}} used",
+    "@freeMinutesUsedTitle": {
+        "description": "Home row title for a free plan past half of this month's cloud transcription minutes: whole minutes used, of the month's whole free minutes. The noun agrees with limit.",
+        "placeholders": {
+            "used": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "limit": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "freeMinutesResets": "Resets {date}",
+    "@freeMinutesResets": {
+        "description": "Line under the free minutes Home row: the day this month's free minutes start again, as a short local date (month and day).",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
     "freeCapTitle": "You've used this month's {minutes} minutes",
     "@freeCapTitle": {
         "description": "Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes",
@@ -19179,26 +19198,6 @@
     "@storageNotUploadedTitle": {
         "description": "Manage Storage sheet: row title for audio that has not been uploaded to Omi's servers yet (on the phone or still on the Omi wearable)."
     },
-    "storageOnThisPhone": "On this phone",
-    "@storageOnThisPhone": {
-        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."
-    },
-    "storageOnYourOmi": "On your Omi",
-    "@storageOnYourOmi": {
-        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name."
-    },
-    "storageOnPhoneAndOmi": "On this phone {phone} · On your Omi {device}",
-    "@storageOnPhoneAndOmi": {
-        "description": "Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.",
-        "placeholders": {
-            "phone": {
-                "type": "String"
-            },
-            "device": {
-                "type": "String"
-            }
-        }
-    },
     "storageNotUploadedWarning": "Deleting loses this audio for good.",
     "@storageNotUploadedWarning": {
         "description": "Manage Storage sheet: warning under 'Not uploaded yet' that deleting it cannot be undone and the audio is never transcribed."
@@ -19219,15 +19218,6 @@
     "storageFreeUpMessage": "Removes this phone's copy of audio that's already transcribed. Your conversations stay.",
     "@storageFreeUpMessage": {
         "description": "Confirm dialog body for Free up space."
-    },
-    "storageDeletePendingTitle": "Delete {duration} of audio?",
-    "@storageDeletePendingTitle": {
-        "description": "Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.",
-        "placeholders": {
-            "duration": {
-                "type": "String"
-            }
-        }
     },
     "storageDeletePendingMessage": "This audio hasn't been uploaded, so it can't be recovered. Syncing pauses while it's deleted.",
     "@storageDeletePendingMessage": {
@@ -19917,5 +19907,504 @@
                 "type": "String"
             }
         }
+    },
+    "storageDeleteFromPhone": "Delete from this phone",
+    "@storageDeleteFromPhone": {
+        "description": "Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio stored on this phone (not the audio still on the Omi pendant)."
+    },
+    "storageDeleteFromOmi": "Delete from your Omi",
+    "@storageDeleteFromOmi": {
+        "description": "Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio still stored on the user's Omi pendant (wearable device), not the audio on the phone."
+    },
+    "storageDeletePhoneTitle": "Delete {duration} from this phone?",
+    "@storageDeletePhoneTitle": {
+        "description": "Confirm dialog title before deleting not-yet-uploaded audio stored on this phone. {duration} is an amount of audio like '24h' or '53m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeleteOmiTitle": "Delete {duration} from your Omi?",
+    "@storageDeleteOmiTitle": {
+        "description": "Confirm dialog title before deleting not-yet-uploaded audio still on the user's Omi pendant (wearable device). {duration} is an amount of audio like '24h' or '53m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "pairingYourDevices": "Your devices",
+    "@pairingYourDevices": {
+        "description": "Connect page: heading over the list of devices already set up for this app"
+    },
+    "pairingYourDevicesHint": "Tap the device you want to connect.",
+    "@pairingYourDevicesHint": {
+        "description": "Connect page: line under 'Your devices'"
+    },
+    "pairingDeviceNearby": "Nearby",
+    "@pairingDeviceNearby": {
+        "description": "Connect page device row: the device is close to the phone right now"
+    },
+    "pairingDeviceNotNearby": "Not nearby",
+    "@pairingDeviceNotNearby": {
+        "description": "Connect page device row: the device was not found close to the phone"
+    },
+    "pairingDeviceChecking": "Checking…",
+    "@pairingDeviceChecking": {
+        "description": "Connect page device row: still checking whether the device is nearby"
+    },
+    "pairingDeviceCurrent": "Current device",
+    "@pairingDeviceCurrent": {
+        "description": "Connect page device row: this is the device the app is set to use"
+    },
+    "pairingDeviceCouldNotConnect": "Couldn't connect",
+    "@pairingDeviceCouldNotConnect": {
+        "description": "Connect page device row: the last connection attempt to this device failed"
+    },
+    "pairingDeviceOptions": "Device options",
+    "@pairingDeviceOptions": {
+        "description": "Accessibility label for the more button on a device row"
+    },
+    "pairingRemoveDevice": "Remove From Omi",
+    "@pairingRemoveDevice": {
+        "description": "Menu action (Title Case verb): remove this device from the app's accessories"
+    },
+    "pairingRemoveDeviceFailed": "Couldn't remove this device. Try again, or remove it in Settings > Omi > Accessories.",
+    "@pairingRemoveDeviceFailed": {
+        "description": "Error toast when removing a device fails"
+    },
+    "pairingPairNewDevice": "Pair a New Device",
+    "@pairingPairNewDevice": {
+        "description": "Button: open Apple's accessory picker for a device not set up yet"
+    },
+    "pairingNewDeviceHint": "Not listed? Turn it on, hold it close to your phone, then pair it as a new device.",
+    "@pairingNewDeviceHint": {
+        "description": "Connect page: hint under the Pair a New Device button"
+    },
+    "voiceSetupTitle": "Teach Omi to recognize voices",
+    "@voiceSetupTitle": {
+        "description": "People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing"
+    },
+    "voiceSetupProgress": "{done}/{total} done",
+    "@voiceSetupProgress": {
+        "description": "People page, top card 'Teach Omi to recognize voices': subtitle under the title, e.g. '2/3 done' = two of the three setup steps are done. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{done}/{total}' exactly, done first.",
+        "placeholders": {
+            "done": {
+                "type": "int"
+            },
+            "total": {
+                "type": "int"
+            }
+        }
+    },
+    "voiceSetupReadyTitle": "Voice recognition is on",
+    "@voiceSetupReadyTitle": {
+        "description": "People page, top card 'Teach Omi to recognize voices': title once every setup step is done"
+    },
+    "voiceSetupReadyCount": "Voices Omi recognizes: {count}/{total}",
+    "@voiceSetupReadyCount": {
+        "description": "People page, top card once voice setup is done: count = people whose voice Omi knows, total = all people, e.g. 'Voices Omi recognizes: 1/3'. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{count}/{total}' exactly, count first.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            },
+            "total": {
+                "type": "int"
+            }
+        }
+    },
+    "voiceSetupOwnVoice": "Your voice",
+    "@voiceSetupOwnVoice": {
+        "description": "People page, top card 'Teach Omi to recognize voices': setup step: Omi knows the user's own voice"
+    },
+    "voiceSetupOwnVoiceDone": "Omi knows your voice",
+    "@voiceSetupOwnVoiceDone": {
+        "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when done"
+    },
+    "voiceSetupOwnVoiceTodo": "So Omi never mistakes you for someone else",
+    "@voiceSetupOwnVoiceTodo": {
+        "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when not done yet"
+    },
+    "voiceSetupCloudAudio": "Cloud audio",
+    "@voiceSetupCloudAudio": {
+        "description": "People page, top card 'Teach Omi to recognize voices': setup step: recordings are kept in the user's private cloud storage"
+    },
+    "voiceSetupCloudAudioDone": "Recordings are saved, so Omi can learn from them",
+    "@voiceSetupCloudAudioDone": {
+        "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when on"
+    },
+    "voiceSetupCloudAudioTodo": "Omi learns each voice from saved recordings",
+    "@voiceSetupCloudAudioTodo": {
+        "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when off"
+    },
+    "voiceSetupRemember": "Remember voices you name",
+    "@voiceSetupRemember": {
+        "description": "People page, top card 'Teach Omi to recognize voices': setup step: the setting that keeps a voice sample of people the user names"
+    },
+    "voiceSetupRememberDone": "Omi keeps a short sample of each person you name",
+    "@voiceSetupRememberDone": {
+        "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when on"
+    },
+    "voiceSetupRememberTodo": "Omi keeps a short sample when you name someone",
+    "@voiceSetupRememberTodo": {
+        "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when off"
+    },
+    "voiceSetupTurnOn": "Turn On",
+    "@voiceSetupTurnOn": {
+        "description": "Button (Title Case) that switches a voice setup step on"
+    },
+    "voiceSetupTeach": "Teach Omi",
+    "@voiceSetupTeach": {
+        "description": "Button (Title Case) that opens the flow where the user records their own voice"
+    },
+    "voiceBlockerRememberDetail": "Turn it on so Omi can recognize {name} next time.",
+    "@voiceBlockerRememberDetail": {
+        "description": "Shown under 'Voice saving is off' after tagging a person; name is that person",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "voiceBlockerCloudTitle": "Cloud audio is off",
+    "@voiceBlockerCloudTitle": {
+        "description": "After tagging a person: the voice was not learned because recordings are not saved to the cloud"
+    },
+    "voiceBlockerCloudDetail": "Omi learns voices from saved recordings. Turn on cloud audio so it can recognize {name}.",
+    "@voiceBlockerCloudDetail": {
+        "description": "Under 'Cloud audio is off'; name is the tagged person",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "voiceNotSaved": "Voice not saved",
+    "@voiceNotSaved": {
+        "description": "After tagging a person, briefly, while Omi checks why the voice was not learned"
+    },
+    "personVoiceSection": "Voice",
+    "@personVoiceSection": {
+        "description": "Section header on a person's page about recognizing their voice"
+    },
+    "personVoiceRecognized": "Omi recognizes {name}'s voice",
+    "@personVoiceRecognized": {
+        "description": "Person page, Voice section: the voice is learned; name is the person",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personVoiceLearning": "Learning {name}'s voice…",
+    "@personVoiceLearning": {
+        "description": "Person page, Voice section: the voice is being learned right now",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personVoiceNoSample": "No voice sample yet",
+    "@personVoiceNoSample": {
+        "description": "Person page, Voice section: Omi has never heard a usable sample of this person"
+    },
+    "personVoiceNoSampleDetail": "Label {name} in a conversation and Omi will keep a short voice sample.",
+    "@personVoiceNoSampleDetail": {
+        "description": "Under 'No voice sample yet'; name is the person",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personVoiceNeedsSeconds": "About {seconds} s more of clear speech from {name} will do it.",
+    "@personVoiceNeedsSeconds": {
+        "description": "Person page, Voice section: how much more clear speech Omi needs to learn the voice of {name} (a person's name). {seconds} is a number of seconds written with the unit symbol 's' so no noun is inflected; keep 's' (or the locale's standard seconds symbol) right after the number.",
+        "placeholders": {
+            "seconds": {
+                "type": "int"
+            },
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "confidenceNextVoiceSetup": "Omi also needs a voice sample of {name}. Finish voice setup in People first.",
+    "@confidenceNextVoiceSetup": {
+        "description": "Confidence sheet, how to reach Confirmed: voice setup (People page) is incomplete",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "confidenceNextVoiceLabel": "Omi also needs a voice sample of {name}. Label them in a conversation.",
+    "@confidenceNextVoiceLabel": {
+        "description": "Confidence sheet, how to reach Confirmed: a voice sample is missing and setup is complete",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "peopleDeletePartial": "Couldn't delete everyone: {deleted}/{total} deleted. Try again for the rest.",
+    "@peopleDeletePartial": {
+        "description": "People page: error toast when a bulk delete removed only some of the selected people; '{deleted}/{total}' is a bare count pair, deleted first, e.g. '2/3'.",
+        "placeholders": {
+            "deleted": {
+                "type": "int"
+            },
+            "total": {
+                "type": "int"
+            }
+        }
+    },
+    "voiceProfileEndToTeach": "Omi is recording a conversation right now. End it and Omi saves it as usual, then listens for your voice.",
+    "@voiceProfileEndToTeach": {
+        "description": "Teach Omi your voice page: notice shown when an Omi conversation is still being recorded; the button below ends and saves it, then starts listening"
+    },
+    "voiceProfileEndAndTeach": "End Conversation and Teach",
+    "@voiceProfileEndAndTeach": {
+        "description": "Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice"
+    },
+    "voiceProfileCouldNotEnd": "Couldn't end the conversation. Try again.",
+    "@voiceProfileCouldNotEnd": {
+        "description": "Teach Omi your voice page: error toast when ending the running conversation failed"
+    },
+    "voiceSetupReadyEmpty": "Name someone in a conversation and Omi will learn their voice",
+    "@voiceSetupReadyEmpty": {
+        "description": "People page, top card once voice setup is done but the user has no people yet. Gender-neutral 'their'."
+    },
+    "storageOnThisPhone": "On this phone",
+    "@storageOnThisPhone": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."
+    },
+    "storageOnYourOmi": "On your Omi",
+    "@storageOnYourOmi": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name."
+    },
+    "storageOnPhoneAndOmi": "On this phone {phone} · On your Omi {device}",
+    "@storageOnPhoneAndOmi": {
+        "description": "Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.",
+        "placeholders": {
+            "phone": {
+                "type": "String"
+            },
+            "device": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeletePendingTitle": "Delete {duration} of audio?",
+    "@storageDeletePendingTitle": {
+        "description": "Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneKeptAudioTitle": "{duration} on your phone",
+    "@phoneKeptAudioTitle": {
+        "description": "Title of a card on Plan & Usage and On the Way: recordings over this month's free cloud minutes that stay on the phone to be transcribed there. {duration} is a compact length like '2h 10m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneKeptAudioSubtitle": "Over this month's cloud minutes. Your phone transcribes it for free while it charges.",
+    "@phoneKeptAudioSubtitle": {
+        "description": "Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost."
+    },
+    "phoneKeptAudioTranscribing": "Transcribing on this phone…",
+    "@phoneKeptAudioTranscribing": {
+        "description": "Body of the 'on your phone' card while the phone is transcribing the recordings right now."
+    },
+    "phoneKeptAudioSettingUp": "Getting on-phone transcription ready",
+    "@phoneKeptAudioSettingUp": {
+        "description": "Body of the 'on your phone' card while the phone downloads or installs its speech model."
+    },
+    "phoneKeptAudioWaitingForWifi": "Connect to Wi-Fi to set up on-phone transcription",
+    "@phoneKeptAudioWaitingForWifi": {
+        "description": "Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi."
+    },
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Use this month's minutes or upgrade.",
+    "@phoneKeptAudioUnsupported": {
+        "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
+    },
+    "processOnPhoneNow": "Process on Phone Now",
+    "@processOnPhoneNow": {
+        "description": "Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger."
+    },
+    "useThisMonthsMinutes": "Use This Month's Minutes",
+    "@useThisMonthsMinutes": {
+        "description": "Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes."
+    },
+    "phoneKeptUploadStarted": "Uploading with this month's minutes",
+    "@phoneKeptUploadStarted": {
+        "description": "Short confirmation toast after the user chose to upload phone-kept recordings using this month's cloud minutes."
+    },
+    "cloudHeldAudioTitle": "{duration} waiting",
+    "@cloudHeldAudioTitle": {
+        "description": "Title of a card for audio already uploaded to the cloud that waits to be processed. {duration} is a compact length like '3h 5m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "cloudHeldAudioBody": "Process now uses this month's minutes, newest first.",
+    "@cloudHeldAudioBody": {
+        "description": "Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first."
+    },
+    "cloudHeldAudioProcessing": "Processing",
+    "@cloudHeldAudioProcessing": {
+        "description": "Status on the 'waiting' card, a waiting conversation, or a short toast: the server is processing the waiting audio now."
+    },
+    "heldProcessStarted": "Processing {duration}",
+    "@heldProcessStarted": {
+        "description": "Toast after Process: this much waiting audio is now being processed. {duration} is a compact length like '1h 20m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "heldProcessPartial": "Processing {processed}. {left} didn't fit this month's minutes.",
+    "@heldProcessPartial": {
+        "description": "Toast after Process when only part of the waiting audio fit the remaining monthly minutes. {processed} and {left} are compact lengths like '45m'.",
+        "placeholders": {
+            "processed": {
+                "type": "String"
+            },
+            "left": {
+                "type": "String"
+            }
+        }
+    },
+    "heldProcessNoMinutes": "No minutes left this month",
+    "@heldProcessNoMinutes": {
+        "description": "Toast after Process when there are no monthly cloud minutes left to spend."
+    },
+    "heldProcessNothingWaiting": "Nothing is waiting to process",
+    "@heldProcessNothingWaiting": {
+        "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
+    },
+    "onTheWayCloudHeldTitle": "Waiting for your minutes to renew",
+    "@onTheWayCloudHeldTitle": {
+        "description": "On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans."
+    },
+    "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
+    "@cloudHeldAudioStatus": {
+        "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "heldProcessesFreeAfter": "Processes free after {date}",
+    "@heldProcessesFreeAfter": {
+        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "heldConversationBody": "Processes free after your minutes renew on {date}. Process it now with this month's minutes, or upgrade.",
+    "@heldConversationBody": {
+        "description": "Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "onTheWayCloudHeldSubtitle": "Processes free after {date}, or upgrade to process it now",
+    "@onTheWayCloudHeldSubtitle": {
+        "description": "Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "onDeviceChargingOnly": "Download only while charging",
+    "@onDeviceChargingOnly": {
+        "description": "Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging."
+    },
+    "onDeviceModelChoice": "Model",
+    "@onDeviceModelChoice": {
+        "description": "Settings row label (Android, on-device transcription): which speech recognition model this phone uses. Tapping opens the model chooser."
+    },
+    "onDeviceModelChoiceBody": "Each model covers different languages. Only the one you use is downloaded.",
+    "@onDeviceModelChoiceBody": {
+        "description": "Intro text at the top of the on-device speech model chooser (Android)."
+    },
+    "onDeviceModelAuto": "Auto",
+    "@onDeviceModelAuto": {
+        "description": "Title of the default choice in the speech model chooser: the app picks the model from the user's transcription language."
+    },
+    "onDeviceModelAutoValue": "Auto ({model})",
+    "@onDeviceModelAutoValue": {
+        "description": "Settings row value when the speech model is chosen automatically. {model} is a product name such as 'Parakeet v3' (never translated).",
+        "placeholders": {
+            "model": {
+                "type": "String"
+            }
+        }
+    },
+    "onDeviceModelAutoBody": "Picks the model for your transcription language. Yours uses {model}.",
+    "@onDeviceModelAutoBody": {
+        "description": "Description under 'Auto' in the speech model chooser. {model} is a product name such as 'Parakeet v3' (never translated).",
+        "placeholders": {
+            "model": {
+                "type": "String"
+            }
+        }
+    },
+    "onDeviceModelParakeetBody": "25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.",
+    "@onDeviceModelParakeetBody": {
+        "description": "Languages covered by the Parakeet v3 speech model, shown on its card in the speech model chooser."
+    },
+    "onDeviceModelSenseVoiceBody": "Chinese, Cantonese, Japanese, Korean and English.",
+    "@onDeviceModelSenseVoiceBody": {
+        "description": "Languages covered by the SenseVoice speech model, shown on its card in the speech model chooser."
+    },
+    "onDeviceModelWhisperSmallBody": "Almost 100 languages. Use it when the others don't cover yours.",
+    "@onDeviceModelWhisperSmallBody": {
+        "description": "Description of the Whisper small speech model card in the speech model chooser: broad language coverage, the fallback model."
+    },
+    "onDeviceModelWhisperBaseBody": "Almost 100 languages. Smaller and faster, but less accurate.",
+    "@onDeviceModelWhisperBaseBody": {
+        "description": "Description of the Whisper base speech model card in the speech model chooser: the smallest model."
+    },
+    "onDeviceModelLowMemory": "This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.",
+    "@onDeviceModelLowMemory": {
+        "description": "Notice in the speech model chooser and setup on phones with too little memory for the large models. 'Whisper base' is a product name (never translated)."
+    },
+    "onDeviceModelSwitchTitle": "Switch speech model?",
+    "@onDeviceModelSwitchTitle": {
+        "description": "Title of the confirmation dialog shown when picking a different on-device speech model while one is installed."
+    },
+    "onDeviceModelSwitchMessage": "The current model will be deleted from this phone, and {model} ({size}) will download.",
+    "@onDeviceModelSwitchMessage": {
+        "description": "Body of the switch-model confirmation dialog. {model} is a product name such as 'Whisper small'; {size} is a size like '375 MB'.",
+        "placeholders": {
+            "model": {
+                "type": "String"
+            },
+            "size": {
+                "type": "String"
+            }
+        }
+    },
+    "onDeviceModelSwitch": "Switch",
+    "@onDeviceModelSwitch": {
+        "description": "Confirm button of the switch-model dialog."
     }
 }

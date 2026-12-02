@@ -101,7 +101,7 @@ same read; those HPAs are bound by UID and spec hash, so removing or retargeting
 ### Dry-run mode (SCA-2944, David 2026-11-19)
 
 `worker_dry_run=true` runs the preserve-live path to its server dry-run and stops:
-- It takes the same `prod-train` concurrency group; break-glass is refused.
+- It takes the same concurrency group as a real worker deploy (`deploy-gke-batch-pipeline-worker-prod` since the 2026-12-02 per-surface prod locks, `prod-train` before); break-glass is refused.
 - It promotes an existing `image_digest`, so there is no build or push. The image-tree check still runs.
 - The step sets `WORKER_IMAGE_ONLY_DRY_RUN=1`. While that variable is set to any value, the helper refuses `deploy` outright and refuses any API call other than a read or a patch with exactly one dry-run option, `--dry-run=server`. The check runs in the API wrapper and again in `kubectl()`, the helper's only process boundary.
 - The Helm, preserve-live writer, rollout and post-roll verify steps all exclude the mode in their `if:`.

@@ -75,9 +75,9 @@ capture, ring writer, pusher thread or battery work runs. NOR/SPI3 stays awake
 for the secondary slot. Do not switch the SD rail off here: on the CV1 jig that
 made every SPI3 NOR transfer time out, so phone DFU in SAFE could never stage an
 image (`Safe mode secondary slot: UNREADABLE`). The fault proofs require the
-`readable` line on the SAFE boot. The existing advertising payload/name stays unchanged,
-including its audio service UUID; do not treat that advertisement alone as
-proof of capture availability. Read diagnostics.
+`readable` line on the SAFE boot. The scan response contains the hardware-derived
+default `Omi XXXX`. The audio service UUID remains in the advertising packet.
+Read diagnostics to establish capture availability.
 
 NCS 2.9.0's pinned Zephyr `1f8f3dc291420c70cd39e77a5cdc954561d4a08f`
 (`v3.7.99-ncs2`, Zephyr 3.7 lineage) supplies `device_init()` and deferred

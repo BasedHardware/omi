@@ -242,11 +242,41 @@ timing settles from the later of recorded speech end and `v3_speech_landed_at`, 
 batch of short topics joins its sit-down instead of locking on arrival. For owners listed in
 `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (default empty: off), an older stretch
 of device-sync recordings from one device, followed by newer speech from that same device,
-whose speech is older than the lock delay but landed less than the lock delay ago, with no
-transcribed audio covering the silence gap after it, and that no conversation has placed
-yet, is left out of live passes and its recordings stay pending until its lock delay after
-landing has passed, so the next file of an offline-synced talk joins it. Every other capture
-keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
+whose speech is older than the lock delay and whose wait after its latest landing has not
+passed, with no transcribed audio covering the silence gap after it, and that no conversation
+has placed yet, is left out of live passes and its recordings stay pending until that wait has
+passed. The wait is 10 minutes (`policy.SETTLE_OLDER_SYNC_WINDOW`, never less than the lock
+delay) after the latest valid landing of its own recordings when that landing came at least the
+lock delay after its speech ended (a synced backlog), so the next file of an offline-synced
+talk joins it even when its batch transcription takes minutes. A stretch that landed while its
+speech was fresher than that, or that has no readable landing stamp, waits the lock delay as
+before (`outline.settle_older_due`, the one rule the plan and the loader share; a stored stamp
+that is no instant is counted as a `record_fallback` and logged `event=v3_settle_older
+outcome=landing_unreadable`). The window slides and has no cap: every file landing inside the
+wait restarts it, and a held stretch with a pending same-device sibling off the loaded pending
+page waits for it up to `policy.TRANSCRIPT_WAIT` (15 minutes) past its deadline, so a stretch
+can stay pending more than 20 minutes after its first landing. The decision reads one clock the
+pass takes before it reads its recordings, so a file landing while the pass runs is not
+released on the deadline it just moved. On a full pending page the loader's off-page sibling
+query (16 documents a query) is issued for a late-landed file through that same wait, so it can
+run in more passes than under the lock delay. The lookups for stored waits and fresh landings
+keep the pass's 32 documents, 10 seconds and failure flag to themselves, through every bounded
+load attempt and a batch-cap retry. The lookup for a file only the window still holds runs after
+the page's closure checks, in a scope of its own (`SiblingReads.widened`: 16 documents and 3
+seconds a pass, never more documents than the 32 have left); when it fails or runs out the file
+is planned as before, logged `event=v3_settle_siblings outcome=window_unread` and counted as a
+`record_fallback`.
+The combined sibling lookup budget of a pass is therefore: main's lookups keep 32 documents and
+10 seconds for every owner; a pass for an allowlisted owner reads at most 32 documents through an
+ordinary load ladder (32, 8, 1 rows), at most 48 when it re-enters after a commit-time batch cap,
+and spends at most 13 seconds on lookups in all. An owner off the allowlist issues no widened
+lookup, so the 32-document and 10-second ceiling is unchanged for them.
+The loader judges each file by its own capture end and the plan judges the whole stretch, so a
+sibling found only through that wider wait (no stored deadline, past the lock delay after the
+file's landing) defers a stretch only when the whole stretch waits the window; a stretch too
+fresh for it is planned as before.
+Only when the held
+stretch is planned moves, never its boundaries. Every other capture keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
 once the stretch is planned), and the builder is woken at it by a Cloud Task with payload
 `trigger: "settlement_deadline"`, which answers 503 while the builder lease is busy so the
 queue retries it; for an owner off the allowlist that payload is refused with the same 422 main
@@ -254,7 +284,8 @@ gives an unknown trigger. Set it to `off` to
 restore the recorded clock at the default timing; custom timing always uses landing. `off` also
 turns the older-stretch settlement off at any timing, custom timing included. See the
 [short-topic sit-down change note](./listen_pusher_pipeline/changes/2026-11-25-v3-short-topic-sitdown.md)
-and the [older-stretch note](./listen_pusher_pipeline/changes/2026-11-30-v3-older-stretch-settles-on-landing.md).
+and the [older-stretch note](./listen_pusher_pipeline/changes/2026-11-30-v3-older-stretch-settles-on-landing.md)
+and the [sync window note](./listen_pusher_pipeline/changes/2026-12-01-v3-older-sync-window-ten-minutes.md).
 
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags
 (`sha256(uid)[:12]`, the `owner=` tag of the blocked log) or `*`. This repository is public, so the list
@@ -10407,7 +10438,7 @@ See the [change note](./listen_pusher_pipeline/changes/2026-12-01-fresh-class-fo
 true/1/on/yes enables; unset, invalid and false/0/off/no preserve legacy
 dedicated-batch FRESH/RECENT/DEEP selection, retry discovery (no protected
 queries), and the original per-call Serving factory.
-`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–50; invalid
+`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
 uses 25). After existing FRESH service, that fraction of non-FRESH lease
 opportunities can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.
@@ -10570,12 +10601,31 @@ Details, aggregate readback query and ramp:
 
 ### Batch vendor overflow priorities
 
-Retired 2026-11-30 (SCA-5986). `BATCH_VENDOR_OVERFLOW_PRIORITIES` is no longer read. Overflow now
-follows one rule for every recording: inside the vendor-routing cohort, a GPU unit that has waited
-past `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves to a vendor, oldest first and whatever its priority,
-only into a free fleet-wide vendor in-flight slot (`max_in_flight` in
-`BATCH_VENDOR_HEALTH_THRESHOLDS`; defaults Modulate 16, Soniox 6). `BATCH_VENDOR_OVERFLOW_ENABLED`
-remains the kill switch. The legacy-sync capacity fallback remains FRESH-only.
+Since 2026-11-30 (SCA-5986) overflow follows one rule for every stamped recording: inside the
+vendor-routing cohort, a GPU unit that has waited past `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves to
+a vendor, oldest first and whatever its priority, only into a free fleet-wide vendor in-flight slot
+(`max_in_flight` in `BATCH_VENDOR_HEALTH_THRESHOLDS`). `BATCH_VENDOR_OVERFLOW_ENABLED` remains the
+kill switch. So RECENT and DEEP units that carry the stamp reach a vendor through the pump; only the
+legacy-sync capacity fallback and the upload gate below are tied to one priority class at a time (the
+fallback to FRESH).
+
+`BATCH_VENDOR_OVERFLOW_PRIORITIES` is read only by the backend-sync upload gate (SCA-5315, restored
+2026-11-30): a FRESH-lane upload admitted there is not stamped; while its priority class reads
+saturated it starts on a vendor at admission and waits in `provider_pending` for a slot. The gate and
+the capacity fallback read saturation from the same `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (on at that
+backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half of each).
+
+| Setting | Code default | Production (target until applied, 2026-12-01) |
+| --- | --- | --- |
+| `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` | 1200 | 600 |
+| `max_in_flight`, Modulate | 16 | 64 |
+| `max_in_flight`, Soniox | 6 | 20 |
+
+The production values are set on backend-sync, backend-sync-backfill and backend-integration
+(backend-projection-pump inherits) and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
+keeps it. See the
+[change note](listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
 See the [capacity runbook](./runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
 
 ### Conversation deletion owner-scan switch
