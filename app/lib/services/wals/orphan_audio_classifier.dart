@@ -29,6 +29,8 @@ class _CachedAudioFrames {
 /// Device-local data only. Export [summary], never this object or its candidates.
 class RecordingOrphanCensus {
   RecordingOrphanCensus(this.summary, this.orphans, this._directories, this._sources, this.owner, this.frameCache);
+  Map<String, Object?>? _dryRun;
+  Map<String, Object?>? get dryRun => _dryRun;
   final Map<String, Object?> summary;
   final List<OrphanAudioFile> orphans;
   final Map<String, FileStat> _directories;

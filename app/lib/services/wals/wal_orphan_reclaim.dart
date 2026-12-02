@@ -2,7 +2,7 @@
 // every retry needs a new complete census and all commit fences again.
 part of 'local_wal_sync.dart';
 
-const orphanReclaimPassCap = 200;
+const orphanReclaimPassCap = inventoryReclaimPassCap;
 const orphanReclaimBatchSize = 5;
 
 extension LocalOrphanReclaim on LocalWalSyncImpl {

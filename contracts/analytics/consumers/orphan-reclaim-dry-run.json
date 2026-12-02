@@ -1,0 +1,13 @@
+{
+  "id": "orphan-reclaim-dry-run",
+  "kind": "question",
+  "owner": "mobile-custody",
+  "events": [
+    "orphanReclaimDryRun"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How many snapshot candidates and bytes did completed count-only censuses observe?",
+  "zero_policy": "No events is unknown until build, flag resolution, consent and ingestion are verified.",
+  "query": "contracts/analytics/consumers/orphan-reclaim-dry-run.sql",
+  "posthog_query": "SELECT properties['completed'], sum(toInt(properties['candidate_files'])), sum(toInt(properties['candidate_logical_bytes'])) FROM events WHERE event = 'Orphan Reclaim Dry Run' AND properties['$app_namespace'] = '{app_namespace}' AND properties['build_number'] = '{build_number}' GROUP BY properties['completed']"
+}

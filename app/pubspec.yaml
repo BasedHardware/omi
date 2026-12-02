@@ -140,6 +140,7 @@ dependencies:
     git:
       url: https://github.com/BasedHardware/whisper_flutter_new.git
       ref: af6b457cca4cdd6c97cc2dfa8557333ee09c81f1
+  ffi: ^2.1.5
   disk_space_2: ^1.0.11
   vector_math: ^2.2.0
   marionette_flutter: ^0.3.0

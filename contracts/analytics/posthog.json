@@ -343,6 +343,7 @@
     "Mobile Render Observation",
     "Native Custody Observed",
     "Orphan Audio Reclaim",
+    "Orphan Reclaim Dry Run",
     "Orphan Audio Recovery",
     "Pendant Frames Dropped",
     "Recording Upload Completed",
@@ -2217,6 +2218,11 @@
    ]
   },
   "Orphan Audio Reclaim": {
+   "est_events_per_day": 2050,
+   "identified": true,
+   "purpose": "debug"
+  },
+  "Orphan Reclaim Dry Run": {
    "est_events_per_day": 2050,
    "identified": true,
    "purpose": "debug"
