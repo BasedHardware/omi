@@ -125,8 +125,8 @@ Cron jobs: notifications (`modal/job.py`), X sync (`modal/x_connector_sync_job.p
 
 Dream agent: `docs/runbooks/dream-agent.md`.
 
-Required intake: canonical capture normalizes inline; Dream retries and dedupes
-the backlog. Ownership, bounds and ramp: `docs/runbooks/dream-agent.md`.
+Required intake: canonical capture normalizes inline; Dream retries. Ownership
+and bounds: `docs/runbooks/dream-agent.md`.
 
 Helm charts: `backend/charts/`.
 
