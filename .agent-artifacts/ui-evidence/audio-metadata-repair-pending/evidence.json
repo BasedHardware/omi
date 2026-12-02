@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-preparing-audio.png",
+      "platform": "mobile-ios",
+      "description": "The conversation player waits for audio metadata using a synthetic recording.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-audio-ready.png",
+      "platform": "mobile-ios",
+      "description": "The conversation player shows playback controls after the audio URL arrives.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

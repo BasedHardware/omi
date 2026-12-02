@@ -79,8 +79,8 @@ class ConversationAudioUrlInfo {
   bool get isCached => status == 'cached' && signedUrl != null;
 }
 
-/// Response of the /urls endpoint. While any file is pending the backend is
-/// building its playback artifact; poll again after [pollAfterMs].
+/// Response of the /urls endpoint. When audio is being prepared, poll again
+/// after [pollAfterMs].
 class AudioUrlsResponse {
   final List<AudioFileUrlInfo> files;
   final ConversationAudioUrlInfo? conversationAudio;
@@ -102,8 +102,12 @@ class AudioUrlsResponse {
     );
   }
 
-  /// 'unavailable' is terminal (source chunks gone) — not worth polling for.
-  bool get hasPending => files.any((f) => !f.isCached && f.status != 'unavailable');
+  bool get hasPending {
+    if (files.isNotEmpty) return files.any((f) => !f.isCached && f.status != 'unavailable');
+    // An empty list can mean audio metadata is still being built.
+    final artifact = conversationAudio;
+    return artifact == null ? (pollAfterMs ?? 0) > 0 : artifact.status == 'pending';
+  }
 
   /// Playback can start as soon as EITHER the conversation artifact or the
   /// full per-part set is ready — poll loops exit on this, not [hasPending].

@@ -155,14 +155,15 @@ void main() {
 
     Future<ConversationDetailProvider> pumpBar(
       WidgetTester tester,
-      Future<ApiResult<AudioUrlsResponse>> Function(String) fetch,
-    ) async {
+      Future<ApiResult<AudioUrlsResponse>> Function(String) fetch, {
+      int? startsAfterSeconds = 0,
+    }) async {
       final conversation = ServerConversation(
         id: 'conv-audio',
         createdAt: _start,
         startedAt: _start,
         structured: Structured('A call', ''),
-        audioFiles: [_file('a', duration: 120, startsAfterSeconds: 0)],
+        audioFiles: [_file('a', duration: 120, startsAfterSeconds: startsAfterSeconds)],
       );
       final provider = ConversationDetailProvider()
         ..selectedDate = conversationLocalDayKey(conversation.createdAt)
@@ -220,6 +221,37 @@ void main() {
       await tester.pump();
       expect(find.text('Audio Unavailable'), findsOneWidget);
       expect(find.bySemanticsLabel('Play'), findsOneWidget);
+    });
+
+    testWidgets('an empty response with a poll hint stays loading until the next response', (tester) async {
+      var fetches = 0;
+      await pumpBar(
+        tester,
+        (_) async {
+          fetches++;
+          return ApiSuccess(
+            AudioUrlsResponse.fromJson(
+              fetches == 1 ? const {'audio_files': [], 'poll_after_ms': 5000} : const {'audio_files': []},
+            ),
+          );
+        },
+        startsAfterSeconds: null,
+      );
+
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Audio Unavailable'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      expect(fetches, 1);
+      expect(find.text('Preparing Audio…'), findsOneWidget);
+      expect(find.text('Audio Unavailable'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(fetches, 2);
+      expect(find.text('Preparing Audio…'), findsNothing);
+      expect(find.text('Audio Unavailable'), findsOneWidget);
     });
 
     testWidgets('waits while the audio is built, then reports a file that will not load and leaves Play', (
