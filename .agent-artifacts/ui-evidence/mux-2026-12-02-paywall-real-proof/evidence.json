@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-trial-paywall-proof-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Trial paywall, Yearly selected: main first screen, main above the plan cards, this change first screen (identical), this change with the two published quotes between the feature list and the plan cards. iPhone 17 Pro simulator.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-trial-paywall-proof-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Largest accessibility text: main first screen and plan cards, then this change: the same first screen, one quote, plan cards. The price line, the button and the legal links stay on the first screen.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-trial-paywall-proof-plans-dark.png",
+      "platform": "mobile-ios",
+      "description": "The quotes above the plan cards with Yearly and with Monthly selected, in the light and in the dark system appearance (the page keeps its light paper in both).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-trial-paywall-proof-locales.png",
+      "platform": "mobile-ios",
+      "description": "German, Japanese and Arabic (right to left): the label is translated, the quotes stay in English and read left to right. German and Arabic at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
