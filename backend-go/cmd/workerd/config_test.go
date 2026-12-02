@@ -35,6 +35,8 @@ func TestConfigRefusesInvalidSettingsWithoutEchoingInputs(t *testing.T) {
 		{"remote database URL defaults to TLS downgrade", "DATABASE_URL", "postgres://workerd:synthetic@db.example.test/queue"},
 		{"empty Firestore project", "FIRESTORE_PROJECT", ""},
 		{"malformed Firestore project", "FIRESTORE_PROJECT", "projects/demo-workerd"},
+		{"empty Firestore database ID", "FIRESTORE_DATABASE_ID", ""},
+		{"malformed Firestore database ID", "FIRESTORE_DATABASE_ID", "databases/omi-us-east"},
 		{"empty encryption secret", "ENCRYPTION_SECRET", ""},
 		{"short encryption secret", "ENCRYPTION_SECRET", "short-sensitive-secret"},
 		{"zero health port", "HEALTH_PORT", "0"},
@@ -94,6 +96,30 @@ func TestMigrationConfigUsesOnlyPostgresCredentials(t *testing.T) {
 	_, err := readConfig(envLookup(env), true)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConfigSelectsFinalizationFirestoreDatabase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, input, want string }{
+		{"unset", "", "(default)"},
+		{"explicit default", "(default)", "(default)"},
+		{"named database", "omi-us-east", "omi-us-east"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := fixtureEnv()
+			if tc.input != "" {
+				env["FIRESTORE_DATABASE_ID"] = tc.input
+			}
+			cfg, err := readConfig(envLookup(env), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.firestoreDatabase != tc.want {
+				t.Errorf("firestoreDatabase = %q, want %q", cfg.firestoreDatabase, tc.want)
+			}
+		})
 	}
 }
 

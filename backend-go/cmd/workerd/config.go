@@ -26,6 +26,7 @@ type config struct {
 	gateway                              llmgateway.Config
 	databaseURL                          string
 	firestoreProject                     string
+	firestoreDatabase                    string
 	encryptionSecret                     string
 	healthPort                           int
 	metricsPort                          int
@@ -77,6 +78,13 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	c.encryptionSecret, _ = lookup("ENCRYPTION_SECRET")
 	if !projectID.MatchString(c.firestoreProject) {
 		return errors.New("FIRESTORE_PROJECT must be a Google Cloud project ID")
+	}
+	c.firestoreDatabase = "(default)"
+	if database, set := lookup("FIRESTORE_DATABASE_ID"); set {
+		if !markerDatabaseID.MatchString(database) {
+			return errors.New("FIRESTORE_DATABASE_ID must be a Firestore database ID")
+		}
+		c.firestoreDatabase = database
 	}
 	if err := crypt.Check(c.encryptionSecret); err != nil {
 		return fmt.Errorf("ENCRYPTION_SECRET: %w", err)
