@@ -54,6 +54,10 @@ SIBLING_READS = 32
 # ... and spends at most SIBLING_SECONDS on those lookups (each query also has its own short timeout), far inside the
 # builder lease (LEASE_SECONDS, 240 s).
 SIBLING_SECONDS = 10.0
+# The lookup for a file only the sync window still holds (``outline.SIBLING_BY_WINDOW``) has an allowance of its own,
+# so it never spends the one above: at most SIBLING_WINDOW_READS documents and SIBLING_WINDOW_SECONDS per pass.
+SIBLING_WINDOW_READS = 16
+SIBLING_WINDOW_SECONDS = 3.0
 # How soon a source held past its settlement deadline is looked at again (``preview_wakes``).
 SETTLE_RETRY = timedelta(seconds=30)
 
@@ -62,11 +66,24 @@ SETTLE_RETRY = timedelta(seconds=30)
 class SiblingReads:
     """The held-sibling read allowance of one builder pass, shared by every load attempt in it: SIBLING_READS documents
     and SIBLING_SECONDS of lookup time. ``failed``: a lookup in this pass failed, so no later attempt looks again and
-    every stretch keeps main's plan."""
+    every stretch keeps main's plan.
+
+    ``window`` is the sync-window lookup's own allowance for the pass (``widened``): its reads, its failure and its
+    clock are kept there, so they never change what the lookups above have left on a later load attempt."""
 
     left: int = SIBLING_READS
     failed: bool = False
     deadline: float | None = None  # time.monotonic() by which the pass's lookups stop (set by the first one)
+    seconds: float = SIBLING_SECONDS
+    window: 'SiblingReads | None' = None
+
+    def widened(self) -> 'SiblingReads':
+        """The sync-window lookup's allowance, never above what this one has left: a pass's load ladder reads at most
+        SIBLING_READS documents in all. (After a batch-cap retry these lookups still have their whole remainder.)"""
+        if self.window is None:
+            self.window = SiblingReads(left=SIBLING_WINDOW_READS, seconds=SIBLING_WINDOW_SECONDS)
+        self.window.left = min(self.window.left, self.left)
+        return self.window
 
 
 def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, datetime]:
