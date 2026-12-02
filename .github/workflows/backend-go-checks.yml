@@ -6,6 +6,13 @@ name: Backend Go Checks
 on:
   push:
     branches: [main]
+    paths:
+      - "backend-go/**"
+      - "backend/**/*.py"
+      - "backend/testing/finalization_replay/**"
+      - ".github/scripts/go_port_tasks.py"
+      - ".github/scripts/test_go_port_tasks.py"
+      - ".github/workflows/backend-go-checks.yml"
   # Nightly calls run the same check job against one immutable main snapshot.
   workflow_call:
     inputs:

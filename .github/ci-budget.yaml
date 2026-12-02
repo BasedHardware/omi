@@ -4046,7 +4046,7 @@
     "backend-go-checks.yml": {
       "name": "Backend Go Checks",
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: validate Go changes and port-map Python behavior, run the replay oracle in PR/main CI, and use a main-only task job to open value-free drift or corpus follow-ups. Nightly stays pinned to one immutable fresh-main SHA.",
+      "rationale": "SCA-3180: validate Go changes and port-map Python behavior, run the replay oracle in PR/main CI, and use a main-only task job to open value-free drift or corpus follow-ups. The main-push publisher trigger mirrors the backend Go and mapped Python PR paths, while its Go-check job stays closed on push. Nightly stays pinned to one immutable fresh-main SHA.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -4061,6 +4061,14 @@
         "push": {
           "branches": [
             "main"
+          ],
+          "paths": [
+            "backend-go/**",
+            "backend/**/*.py",
+            "backend/testing/finalization_replay/**",
+            ".github/scripts/go_port_tasks.py",
+            ".github/scripts/test_go_port_tasks.py",
+            ".github/workflows/backend-go-checks.yml"
           ]
         },
         "workflow_call": {

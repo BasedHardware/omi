@@ -191,7 +191,13 @@ class MainPushCICollapseContractTests(unittest.TestCase):
     def test_backend_go_publisher_keeps_main_pushes_without_running_checks(self):
         workflow = load_workflow("backend-go-checks.yml")
         triggers = workflow["on"]
-        self.assertEqual({"branches": ["main"]}, triggers["push"])
+        self.assertEqual(
+            {
+                "branches": ["main"],
+                "paths": triggers["pull_request"]["paths"],
+            },
+            triggers["push"],
+        )
 
         jobs = workflow["jobs"]
         self.assertIn("github.event_name == 'push'", jobs["port-tasks"]["if"])
