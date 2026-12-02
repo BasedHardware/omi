@@ -65,6 +65,24 @@ void main() {
     analytics.expectSingle('Conversation Reprocess Requested', {'trigger': 'template_switch', 'result': 'failed'});
   });
 
+  test('direct retries classify a 200 without an Omi summary as failed', () async {
+    final result = ReprocessSuccess(summaryConversation());
+    final manager = PlatformManager.instance.analytics;
+    for (final trigger in [
+      ConversationReprocessRequestedTrigger.activityRetry,
+      ConversationReprocessRequestedTrigger.listRetry,
+      ConversationReprocessRequestedTrigger.syncedListRetry,
+    ]) {
+      manager.conversationReprocessRequested(trigger, result);
+    }
+    await AnalyticsManager.flushPending(force: true);
+
+    expect(
+      analytics.propertiesOf('Conversation Reprocess Requested').map((event) => (event['trigger'], event['result'])),
+      [('activity_retry', 'failed'), ('list_retry', 'failed'), ('synced_list_retry', 'failed')],
+    );
+  });
+
   test('server refusals keep their own result, and an unnamed caller is unknown', () async {
     await run(const ReprocessBusy());
     await run(const ReprocessRateLimited());

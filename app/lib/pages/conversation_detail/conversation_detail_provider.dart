@@ -611,7 +611,6 @@ class ConversationDetailProvider extends ChangeNotifier
       PlatformManager.instance.analytics.conversationReprocessRequested(
         ConversationReprocessRequestedTrigger.speakerAuto,
         result,
-        summaryMissing: result.conversation == null || !conversationHasRequestedSummary(result.conversation!, null),
       );
     } catch (error) {
       Logger.debug('Speaker summary refresh after detail exit failed: ${error.runtimeType}');
@@ -1180,11 +1179,7 @@ class ConversationDetailProvider extends ChangeNotifier
         forceOmi: forceOmi && appId == null,
       );
       // Before the lifecycle guards: a regeneration that finishes after the reader left still ran.
-      PlatformManager.instance.analytics.conversationReprocessRequested(
-        trigger,
-        result,
-        summaryMissing: result.conversation == null || !conversationHasRequestedSummary(result.conversation!, appId),
-      );
+      PlatformManager.instance.analytics.conversationReprocessRequested(trigger, result, appId: appId);
       if (_isDisposed) {
         _finishReprocessLoading();
         _flushEndedSpeakerLabelingSession(target.id);

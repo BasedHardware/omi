@@ -22,6 +22,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/env/physical_qualification.dart';
+import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
@@ -1623,12 +1624,12 @@ class AnalyticsManager {
   void reProcessConversation(ServerConversation conversation) =>
       track('Re-process Memory', properties: getConversationEventProperties(conversation));
 
-  /// One notes regeneration: what asked for it and what the server returned. [summaryMissing] marks a
-  /// 200 that still lacks the summary the caller asked for, which the reader sees as a failure.
+  /// Records what triggered a notes regeneration and whether it returned the requested summary.
+  /// An omitted [appId] means the request was for Omi's summary.
   void conversationReprocessRequested(
     ConversationReprocessRequestedTrigger trigger,
     ReprocessResult result, {
-    bool summaryMissing = false,
+    String? appId,
   }) =>
       const TypedEvents().emit(ConversationReprocessRequested(
         trigger: trigger,
@@ -1637,7 +1638,8 @@ class AnalyticsManager {
           ReprocessRateLimited() => ConversationReprocessRequestedResult.rateLimited,
           ReprocessTranscriptionPending() => ConversationReprocessRequestedResult.transcriptionPending,
           ReprocessFailed() || ReprocessProviderAccountFailure() => ConversationReprocessRequestedResult.failed,
-          ReprocessSuccess() when summaryMissing => ConversationReprocessRequestedResult.failed,
+          ReprocessSuccess(:final conversation) when !conversationHasRequestedSummary(conversation, appId) =>
+            ConversationReprocessRequestedResult.failed,
           ReprocessSuccess() => ConversationReprocessRequestedResult.success,
         },
       ));
