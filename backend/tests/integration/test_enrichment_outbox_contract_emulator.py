@@ -782,6 +782,64 @@ def test_verified_go_hold_settles_or_parks_without_callback(outbox, monkeypatch,
         assert latest is None
 
 
+@pytest.mark.parametrize('source_state', ['delivered', 'missing_summary', 'new_revision', 'deletion_started'])
+def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, source_state):
+    from utils.enrichment.consumer import EnrichmentConsumer
+
+    client, uid, _ = outbox
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    source = client.collection('users').document(uid).collection('conversations').document('c')
+    source.set(
+        {
+            'id': 'c',
+            'owner_uid': uid,
+            'status': 'completed',
+            'data_protection_level': 'standard',
+            'finalization_engine': 'go',
+            'sync_content_revision': 2 if source_state == 'new_revision' else 1,
+            'summary_output_present': True,
+            'structured': {} if source_state == 'missing_summary' else SUMMARY['structured'],
+            'go_finalization_custody': {
+                'status': 'completed',
+                'terminal_outcome': 'success',
+                'fanout_status': 'completed',
+                'go_fanout_sync_revision': 1,
+            },
+        }
+    )
+    reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
+    original = row(client, uid, 'c')
+    key = reprocess.key(uid, 'c')
+    callback = Mock(return_value=SUMMARY)
+    monkeypatch.setattr('utils.enrichment.callback.enrich_conversation', callback)
+    marker = client.collection('account_deletions').document(uid)
+    if source_state == 'deletion_started':
+        marker.set({'wipe_status': 'deletion_started'})
+    try:
+        result = EnrichmentConsumer(FirestoreEnrichmentOutbox(client)).run_push(
+            key, original['task_token'], now=original['due_at']
+        )
+    finally:
+        if source_state == 'deletion_started':
+            marker.delete()
+    latest = row(client, uid, 'c')
+    if source_state == 'missing_summary':
+        callback.assert_called_once()
+    else:
+        callback.assert_not_called()
+    if source_state == 'deletion_started':
+        assert result.outcome is Outcome.DISCARDED
+        assert latest is None
+    elif source_state == 'new_revision':
+        assert result.outcome is Outcome.DEFERRED
+        assert reprocess.ownership_parked(latest)
+    else:
+        assert result.outcome is Outcome.DONE
+        assert latest['summary_seen'] and latest['dormant']
+        assert latest['uid'] is None and latest['conversation_id'] is None
+        assert latest['task_token'] == original['task_token']
+
+
 @pytest.mark.parametrize('result', ['timeout', 'refusal', 'bound_during_retry'])
 def test_pending_go_retry_reuses_live_claim_source(outbox, monkeypatch, result):
     import httpx

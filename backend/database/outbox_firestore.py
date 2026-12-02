@@ -184,6 +184,27 @@ def _document_id(row: Mapping[str, Any]) -> str:
     return row.get('document_id') or _outbox().key(row['uid'], row['conversation_id'])
 
 
+def _summary_receipt(row: dict[str, Any]) -> dict[str, Any]:
+    settled = {
+        **row,
+        'summary_seen': True,
+        'dormant': True,
+        'due_at': None,
+        'lease_until': 0,
+        'uid': None,
+        'conversation_id': None,
+        'language': None,
+        'dispatch': None,
+        'summary_repair': False,
+        'summary_expected_revision': None,
+    }
+    if 'record_notes_producers' in settled:
+        settled['record_notes_producers'] = {}
+    settled.pop('summary_seen_by', None)
+    settled.pop(SUPERSEDE_STREAK_FIELD, None)
+    return settled
+
+
 class FirestoreEnrichmentOutbox:
     kind = OutboxKind.ENRICHMENT
 
@@ -494,6 +515,21 @@ class FirestoreEnrichmentOutbox:
                     and not present(source.get('structured'))
                 ):
                     return None, (Outcome.DONE, None)
+                if (
+                    pin_ready_go
+                    and not source.get('discarded')
+                    and source.get('summary_output_present') is True
+                    and source.get('status') == 'completed'
+                    and source.get('data_protection_level') == 'standard'
+                    and source[CUSTODY_FIELD].get('terminal_outcome') == 'success'
+                    and present(source.get('structured'))
+                    and not isinstance(row.get('first_week_summary'), dict)
+                    and outbox.summary_policy_for(row)
+                ):
+                    # The live, current-revision fanout and notes receipts
+                    # settle this wake in the same transaction as its claim.
+                    row['owner'] = owner
+                    return _summary_receipt(row), (Outcome.DONE, None)
             if source and row.get('sync_hold') and not row.get('effects_only') and not row.get('summary_repair'):
                 from utils.sync.go_finalization import eligible_held_source, stage_ready_hold
 
@@ -625,24 +661,7 @@ class FirestoreEnrichmentOutbox:
                     )
                     return old, (True, None)
                 if summary_seen:
-                    settled = dict(old)
-                    settled.update(
-                        summary_seen=True,
-                        dormant=True,
-                        due_at=None,
-                        lease_until=0,
-                        uid=None,
-                        conversation_id=None,
-                        language=None,
-                        dispatch=None,
-                        summary_repair=False,
-                        summary_expected_revision=None,
-                    )
-                    if 'record_notes_producers' in settled:
-                        settled['record_notes_producers'] = {}
-                    settled.pop('summary_seen_by', None)
-                    settled.pop(SUPERSEDE_STREAK_FIELD, None)  # a dormant receipt ends the episode
-                    return settled, (True, None)
+                    return _summary_receipt(old), (True, None)
                 return None, (True, None)
             pending = dict(old)
             pending.pop('summary_seen_by', None)
