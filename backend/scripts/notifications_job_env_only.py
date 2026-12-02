@@ -89,10 +89,20 @@ def change_env(request, *, mode, direction, generation, receipt=None):
             and receipt['applied'] is False,
             'Live job differs from the env-only validation receipt',
         )
+        if direction == 'forward':
+            require(receipt.get('inverse_validate_operation'), 'Forward receipt lacks the pre-apply inverse validation')
 
     target = project(baseline, direction)
     validated, validation_operation = base.patch_job(request, target, validate_only=True)
     assert_delta(validated, target, baseline, direction)
+    inverse_operation = None
+    if direction == 'forward':
+        # Prove the inverse before any forward write: the job with both keys absent is the live
+        # configuration itself, so Cloud Run must accept it unchanged against the same etag.
+        inverse = project(baseline, 'inverse')
+        validated_inverse, inverse_operation = base.patch_job(request, inverse, validate_only=True)
+        base.assert_projection(validated_inverse, baseline)
+        require_state(validated_inverse, 'forward')
 
     current = request(base.JOB)
     base.require_live_generation(current, generation)
@@ -110,6 +120,7 @@ def change_env(request, *, mode, direction, generation, receipt=None):
         'base_sha256': digest,
         'etag_sha256': hashlib.sha256(baseline['etag'].encode()).hexdigest(),
         'validate_operation': validation_operation,
+        'inverse_validate_operation': inverse_operation,
         'terminal': True,
         'applied': False,
     }

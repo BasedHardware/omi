@@ -35,7 +35,12 @@ class EnvOnlyTest(unittest.TestCase):
         self.assertEqual(self.api.job, before)
         self.assertEqual(receipt["terminal"], True)
         self.assertEqual(receipt["applied"], False)
-        self.assertEqual([p[0] for p in self.api.patches], [VALIDATE])
+        # Forward validation also server-validates the inverse (the live config, keys absent) before any write.
+        self.assertEqual([p[0] for p in self.api.patches], [VALIDATE, VALIDATE])
+        inverse_body = self.api.patches[1][1]
+        self.assertEqual(env_only.key_state(inverse_body), {name: None for name in env_only.KEYS})
+        base.assert_projection(inverse_body, before)
+        self.assertTrue(receipt["inverse_validate_operation"])
 
         applied = self.change("env-only-apply", "forward", receipt=receipt)
         self.assertEqual(applied["applied_generation"], "67")
@@ -67,6 +72,9 @@ class EnvOnlyTest(unittest.TestCase):
         receipt = self.change("env-only-validate", "forward")
         with self.assertRaisesRegex(ValueError, "validation receipt"):
             self.change("env-only-apply", "forward", receipt=dict(receipt, applied=True))
+        self.assertEqual(self.api.writes, 0)
+        with self.assertRaisesRegex(ValueError, "pre-apply inverse validation"):
+            self.change("env-only-apply", "forward", receipt=dict(receipt, inverse_validate_operation=None))
         moved = dict(receipt, generation="65")
         with self.assertRaisesRegex(ValueError, "validation receipt"):
             self.change("env-only-apply", "forward", receipt=moved)
@@ -121,7 +129,7 @@ class EnvOnlyTest(unittest.TestCase):
         self.assertIn("- name: Read the successful env-only validation receipt\n        if: inputs.mode == 'env-only-apply'", env_only)
         self.assertIn("run: python3 backend/scripts/notifications_job_env_only.py", env_only)
         for forbidden in ("docker", "build-push-action", "deploy-cloudrun", "scheduler_reconcile", "gcloud monitoring",
-                          "gcloud logging", "attach_cloud_run_gmp_sidecar", "jobs run", "notifications_job_image_only"):
+                          "gcloud logging", "attach_cloud_run_gmp_sidecar", "jobs run", "gcloud run", "notifications_job_image_only"):
             self.assertNotIn(forbidden, env_only)
 
 
