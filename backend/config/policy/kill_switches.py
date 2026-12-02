@@ -66,6 +66,8 @@ KILL_SWITCHES = {
     'BATCH_HELD_REDRIVE_COUNTER_ENABLED': True,
     'BATCH_HELD_REDRIVE_BUDGET_ENABLED': False,
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED': True,
+    # SCA-6158: racer aliases stop waiting on the canonical upload's other units.
+    'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED': True,
 }
 DISABLE_ONLY_SWITCHES = frozenset(
     {
