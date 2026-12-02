@@ -4122,6 +4122,7 @@
     "paywallTrialInDaysTitle": "Dalam {days} hari",
     "paywallTrialEndsBody": "Uji coba berakhir. Anda akan dikenakan biaya kecuali Anda membatalkan.",
     "paywallTrialFeatureModels": "Model AI terbaru",
+    "paywallTrialProofLabel": "Kata mereka",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Ditagih bulanan",
     "paywallTrialBilledYearly": "Ditagih tahunan",
@@ -5003,5 +5004,19 @@
     "cloudHeldAudioStatus": "Diproses gratis setelah menit Anda diperbarui pada {date}",
     "heldProcessesFreeAfter": "Diproses gratis setelah {date}",
     "heldConversationBody": "Diproses gratis setelah menit Anda diperbarui pada {date}. Proses sekarang dengan menit bulan ini, atau tingkatkan paket.",
-    "onTheWayCloudHeldSubtitle": "Diproses gratis setelah {date}, atau tingkatkan paket untuk memprosesnya sekarang"
+    "onTheWayCloudHeldSubtitle": "Diproses gratis setelah {date}, atau tingkatkan paket untuk memprosesnya sekarang",
+    "onDeviceChargingOnly": "Unduh hanya saat mengisi daya",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Setiap model mendukung bahasa yang berbeda. Hanya model yang digunakan yang akan diunduh.",
+    "onDeviceModelAuto": "Otomatis",
+    "onDeviceModelAutoValue": "Otomatis ({model})",
+    "onDeviceModelAutoBody": "Memilih model sesuai bahasa transkripsi Anda. Model yang digunakan adalah {model}.",
+    "onDeviceModelParakeetBody": "25 bahasa Eropa, termasuk Inggris, Spanyol, Prancis, Jerman, Italia, Portugis, Polandia, Belanda, Rusia, dan Ukraina.",
+    "onDeviceModelSenseVoiceBody": "Mandarin, Kanton, Jepang, Korea, dan Inggris.",
+    "onDeviceModelWhisperSmallBody": "Hampir 100 bahasa. Gunakan model ini jika model lain tidak mendukung bahasa Anda.",
+    "onDeviceModelWhisperBaseBody": "Hampir 100 bahasa. Lebih kecil dan cepat, tetapi kurang akurat.",
+    "onDeviceModelLowMemory": "Memori ponsel ini kurang dari 6 GB, jadi ponsel ini menggunakan Whisper base sebagai pengganti model yang lebih besar.",
+    "onDeviceModelSwitchTitle": "Ganti model suara?",
+    "onDeviceModelSwitchMessage": "Model saat ini akan dihapus dari ponsel ini, lalu {model} ({size}) akan diunduh.",
+    "onDeviceModelSwitch": "Ganti"
 }

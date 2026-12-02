@@ -13049,6 +13049,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialFeatureModels => '最新 AI 模型';
 
   @override
+  String get paywallTrialProofLabel => '用户评价';
+
+  @override
   String get paywallTrialFeatureAsk => '无限 Ask Omi';
 
   @override
@@ -16204,4 +16207,52 @@ class AppLocalizationsZh extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return '$date 后免费处理，或升级以立即处理';
   }
+
+  @override
+  String get onDeviceChargingOnly => '仅在充电时下载';
+
+  @override
+  String get onDeviceModelChoice => '模型';
+
+  @override
+  String get onDeviceModelChoiceBody => '每种模型支持的语言不同。只会下载你使用的模型。';
+
+  @override
+  String get onDeviceModelAuto => '自动';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return '自动（$model）';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return '根据你的转录语言选择模型。你使用的是 $model。';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody => '支持 25 种欧洲语言，包括英语、西班牙语、法语、德语、意大利语、葡萄牙语、波兰语、荷兰语、俄语和乌克兰语。';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => '中文、粤语、日语、韩语和英语。';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => '支持近 100 种语言。其他模型不支持你的语言时可使用此模型。';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => '支持近 100 种语言。体积更小、速度更快，但准确度较低。';
+
+  @override
+  String get onDeviceModelLowMemory => '这部手机的内存不足 6 GB，因此使用 Whisper base，而不使用更大的模型。';
+
+  @override
+  String get onDeviceModelSwitchTitle => '切换语音模型？';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return '当前模型将从这部手机中删除，并下载 $model ($size)。';
+  }
+
+  @override
+  String get onDeviceModelSwitch => '切换';
 }

@@ -13288,6 +13288,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Jaunākie AI modeļi';
 
   @override
+  String get paywallTrialProofLabel => 'Ko saka cilvēki';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16517,4 +16520,56 @@ class AppLocalizationsLv extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Bezmaksas apstrāde pēc $date, vai jauniniet plānu, lai apstrādātu tagad';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Lejupielādēt tikai uzlādes laikā';
+
+  @override
+  String get onDeviceModelChoice => 'Modelis';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Katrs modelis atbalsta citas valodas. Tiks lejupielādēts tikai jūsu izmantotais modelis.';
+
+  @override
+  String get onDeviceModelAuto => 'Automātiski';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automātiski ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Izvēlas modeli atbilstoši transkripcijas valodai. Jūs izmantojat $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 Eiropas valodas, tostarp angļu, spāņu, franču, vācu, itāļu, portugāļu, poļu, holandiešu, krievu un ukraiņu.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Ķīniešu, kantoniešu, japāņu, korejiešu un angļu valoda.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Gandrīz 100 valodas. Izmantojiet šo modeli, ja pārējie neatbalsta jūsu valodu.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Gandrīz 100 valodas. Mazāks un ātrāks, bet mazāk precīzs.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Šajā tālrunī ir mazāk nekā 6 GB atmiņas, tāpēc lielāko modeļu vietā tiek izmantots Whisper base.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Pārslēgt runas modeli?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Pašreizējais modelis tiks dzēsts no šī tālruņa, un tiks lejupielādēts $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Pārslēgt';
 }

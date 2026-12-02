@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "En {days} dies",
     "paywallTrialEndsBody": "La prova finalitza. Se't cobrarà tret que cancel·lis.",
     "paywallTrialFeatureModels": "Els últims models d'IA",
+    "paywallTrialProofLabel": "Què en diu la gent",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Facturat mensualment",
     "paywallTrialBilledYearly": "Facturat anualment",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Es processarà gratis després que es renovin els teus minuts el {date}",
     "heldProcessesFreeAfter": "Es processarà gratis després del {date}",
     "heldConversationBody": "Es processarà gratis després que es renovin els teus minuts el {date}. Processa-ho ara amb els minuts d'aquest mes o actualitza el pla.",
-    "onTheWayCloudHeldSubtitle": "Es processarà gratis després del {date}, o actualitza el pla per processar-ho ara"
+    "onTheWayCloudHeldSubtitle": "Es processarà gratis després del {date}, o actualitza el pla per processar-ho ara",
+    "onDeviceChargingOnly": "Baixa només mentre es carrega",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Cada model admet idiomes diferents. Només es baixa el que fas servir.",
+    "onDeviceModelAuto": "Automàtic",
+    "onDeviceModelAutoValue": "Automàtic ({model})",
+    "onDeviceModelAutoBody": "Tria el model per a l'idioma de transcripció. En el teu cas, fa servir {model}.",
+    "onDeviceModelParakeetBody": "25 idiomes europeus, com ara l'anglès, el castellà, el francès, l'alemany, l'italià, el portuguès, el polonès, el neerlandès, el rus i l'ucraïnès.",
+    "onDeviceModelSenseVoiceBody": "Xinès, cantonès, japonès, coreà i anglès.",
+    "onDeviceModelWhisperSmallBody": "Prop de 100 idiomes. Fes-lo servir si els altres models no admeten el teu idioma.",
+    "onDeviceModelWhisperBaseBody": "Prop de 100 idiomes. Més petit i ràpid, però menys precís.",
+    "onDeviceModelLowMemory": "Aquest telèfon té menys de 6 GB de memòria, per això fa servir Whisper base en lloc dels models més grans.",
+    "onDeviceModelSwitchTitle": "Vols canviar el model de reconeixement de veu?",
+    "onDeviceModelSwitchMessage": "S'eliminarà el model actual d'aquest telèfon i es baixarà {model} ({size}).",
+    "onDeviceModelSwitch": "Canvia"
 }

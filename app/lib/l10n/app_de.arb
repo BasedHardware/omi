@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "In {days} Tagen",
     "paywallTrialEndsBody": "Testphase endet. Ihnen wird der Betrag berechnet, wenn Sie nicht kündigen.",
     "paywallTrialFeatureModels": "Die neuesten KI-Modelle",
+    "paywallTrialProofLabel": "Das sagen andere",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Monatlich abgerechnet",
     "paywallTrialBilledYearly": "Jährlich abgerechnet",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Wird kostenlos verarbeitet, sobald deine Minuten am {date} erneuert werden",
     "heldProcessesFreeAfter": "Wird nach dem {date} kostenlos verarbeitet",
     "heldConversationBody": "Wird kostenlos verarbeitet, sobald deine Minuten am {date} erneuert werden. Verarbeite sie jetzt mit den Minuten dieses Monats oder upgrade.",
-    "onTheWayCloudHeldSubtitle": "Wird nach dem {date} kostenlos verarbeitet oder upgrade, um sie jetzt zu verarbeiten"
+    "onTheWayCloudHeldSubtitle": "Wird nach dem {date} kostenlos verarbeitet oder upgrade, um sie jetzt zu verarbeiten",
+    "onDeviceChargingOnly": "Nur während des Ladens herunterladen",
+    "onDeviceModelChoice": "Modell",
+    "onDeviceModelChoiceBody": "Jedes Modell unterstützt andere Sprachen. Nur das verwendete Modell wird heruntergeladen.",
+    "onDeviceModelAuto": "Automatisch",
+    "onDeviceModelAutoValue": "Automatisch ({model})",
+    "onDeviceModelAutoBody": "Wählt das Modell für Ihre Transkriptionssprache aus. Bei Ihnen wird {model} verwendet.",
+    "onDeviceModelParakeetBody": "25 europäische Sprachen, darunter Englisch, Spanisch, Französisch, Deutsch, Italienisch, Portugiesisch, Polnisch, Niederländisch, Russisch und Ukrainisch.",
+    "onDeviceModelSenseVoiceBody": "Chinesisch, Kantonesisch, Japanisch, Koreanisch und Englisch.",
+    "onDeviceModelWhisperSmallBody": "Fast 100 Sprachen. Verwenden Sie es, wenn die anderen Modelle Ihre Sprache nicht unterstützen.",
+    "onDeviceModelWhisperBaseBody": "Fast 100 Sprachen. Kleiner und schneller, aber weniger genau.",
+    "onDeviceModelLowMemory": "Dieses Telefon hat weniger als 6 GB Arbeitsspeicher und verwendet deshalb Whisper base statt der größeren Modelle.",
+    "onDeviceModelSwitchTitle": "Spracherkennungsmodell wechseln?",
+    "onDeviceModelSwitchMessage": "Das aktuelle Modell wird von diesem Telefon gelöscht und {model} ({size}) wird heruntergeladen.",
+    "onDeviceModelSwitch": "Wechseln"
 }

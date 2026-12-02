@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "În {days} zile",
     "paywallTrialEndsBody": "Perioada de probă se încheie. Vei fi taxat, cu excepția cazului în care anulezi.",
     "paywallTrialFeatureModels": "Cele mai recente modele AI",
+    "paywallTrialProofLabel": "Ce spun oamenii",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Facturat lunar",
     "paywallTrialBilledYearly": "Facturat anual",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Se procesează gratuit după reînnoirea minutelor pe {date}",
     "heldProcessesFreeAfter": "Procesare gratuită după {date}",
     "heldConversationBody": "Se procesează gratuit după reînnoirea minutelor pe {date}. Procesează acum folosind minutele din această lună sau fă upgrade.",
-    "onTheWayCloudHeldSubtitle": "Procesare gratuită după {date} sau fă upgrade pentru a procesa acum"
+    "onTheWayCloudHeldSubtitle": "Procesare gratuită după {date} sau fă upgrade pentru a procesa acum",
+    "onDeviceChargingOnly": "Descarcă doar în timpul încărcării",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Fiecare model acoperă limbi diferite. Se descarcă doar modelul pe care îl folosești.",
+    "onDeviceModelAuto": "Automat",
+    "onDeviceModelAutoValue": "Automat ({model})",
+    "onDeviceModelAutoBody": "Alege modelul pentru limba transcrierii tale. La tine este folosit {model}.",
+    "onDeviceModelParakeetBody": "25 de limbi europene, inclusiv engleză, spaniolă, franceză, germană, italiană, portugheză, poloneză, neerlandeză, rusă și ucraineană.",
+    "onDeviceModelSenseVoiceBody": "Chineză, cantoneză, japoneză, coreeană și engleză.",
+    "onDeviceModelWhisperSmallBody": "Aproape 100 de limbi. Folosește acest model când celelalte nu acoperă limba ta.",
+    "onDeviceModelWhisperBaseBody": "Aproape 100 de limbi. Mai mic și mai rapid, dar mai puțin precis.",
+    "onDeviceModelLowMemory": "Acest telefon are mai puțin de 6 GB de memorie, așa că folosește Whisper base în locul modelelor mai mari.",
+    "onDeviceModelSwitchTitle": "Schimbi modelul vocal?",
+    "onDeviceModelSwitchMessage": "Modelul actual va fi șters de pe acest telefon, iar {model} ({size}) va fi descărcat.",
+    "onDeviceModelSwitch": "Schimbă"
 }

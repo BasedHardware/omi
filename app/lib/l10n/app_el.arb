@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Σε {days} ημέρες",
     "paywallTrialEndsBody": "Η δοκιμή λήγει. Θα χρεωθείτε εκτός αν ακυρώσετε.",
     "paywallTrialFeatureModels": "Τα πιο πρόσφατα μοντέλα AI",
+    "paywallTrialProofLabel": "Τι λένε οι άλλοι",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Χρέωση μηνιαία",
     "paywallTrialBilledYearly": "Χρέωση ετήσια",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις {date}",
     "heldProcessesFreeAfter": "Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις {date}",
     "heldConversationBody": "Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις {date}. Επεξεργαστείτε την τώρα με τα λεπτά αυτού του μήνα ή αναβαθμίστε το πλάνο σας.",
-    "onTheWayCloudHeldSubtitle": "Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις {date}, ή αναβαθμίστε το πλάνο σας για να την επεξεργαστείτε τώρα"
+    "onTheWayCloudHeldSubtitle": "Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις {date}, ή αναβαθμίστε το πλάνο σας για να την επεξεργαστείτε τώρα",
+    "onDeviceChargingOnly": "Λήψη μόνο κατά τη φόρτιση",
+    "onDeviceModelChoice": "Μοντέλο",
+    "onDeviceModelChoiceBody": "Κάθε μοντέλο υποστηρίζει διαφορετικές γλώσσες. Λαμβάνεται μόνο το μοντέλο που χρησιμοποιείτε.",
+    "onDeviceModelAuto": "Αυτόματα",
+    "onDeviceModelAutoValue": "Αυτόματα ({model})",
+    "onDeviceModelAutoBody": "Επιλέγει μοντέλο για τη γλώσσα απομαγνητοφώνησής σας. Για εσάς χρησιμοποιείται το {model}.",
+    "onDeviceModelParakeetBody": "25 ευρωπαϊκές γλώσσες, όπως αγγλικά, ισπανικά, γαλλικά, γερμανικά, ιταλικά, πορτογαλικά, πολωνικά, ολλανδικά, ρωσικά και ουκρανικά.",
+    "onDeviceModelSenseVoiceBody": "Κινεζικά, καντονέζικα, ιαπωνικά, κορεατικά και αγγλικά.",
+    "onDeviceModelWhisperSmallBody": "Σχεδόν 100 γλώσσες. Χρησιμοποιήστε το αν τα άλλα μοντέλα δεν υποστηρίζουν τη γλώσσα σας.",
+    "onDeviceModelWhisperBaseBody": "Σχεδόν 100 γλώσσες. Μικρότερο και ταχύτερο, αλλά λιγότερο ακριβές.",
+    "onDeviceModelLowMemory": "Αυτό το τηλέφωνο έχει λιγότερα από 6 GB μνήμης, γι' αυτό χρησιμοποιεί το Whisper base αντί για τα μεγαλύτερα μοντέλα.",
+    "onDeviceModelSwitchTitle": "Αλλαγή μοντέλου αναγνώρισης ομιλίας;",
+    "onDeviceModelSwitchMessage": "Το τρέχον μοντέλο θα διαγραφεί από αυτό το τηλέφωνο και θα γίνει λήψη του {model} ({size}).",
+    "onDeviceModelSwitch": "Αλλαγή"
 }

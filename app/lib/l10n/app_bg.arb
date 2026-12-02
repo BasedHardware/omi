@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "След {days} дни",
     "paywallTrialEndsBody": "Пробният период приключва. Ще бъдете таксувани, освен ако не анулирате.",
     "paywallTrialFeatureModels": "Най-новите AI модели",
+    "paywallTrialProofLabel": "Какво казват хората",
     "paywallTrialFeatureAsk": "Неограничен Ask Omi",
     "paywallTrialBilledMonthly": "Таксуване месечно",
     "paywallTrialBilledYearly": "Таксуване годишно",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Ще бъде обработен безплатно след подновяване на минутите ви на {date}",
     "heldProcessesFreeAfter": "Ще бъде обработен безплатно след {date}",
     "heldConversationBody": "Ще бъде обработен безплатно след подновяване на минутите ви на {date}. Обработете го сега с минутите за този месец или надстройте плана.",
-    "onTheWayCloudHeldSubtitle": "Ще бъде обработен безплатно след {date} или надстройте плана, за да го обработите сега"
+    "onTheWayCloudHeldSubtitle": "Ще бъде обработен безплатно след {date} или надстройте плана, за да го обработите сега",
+    "onDeviceChargingOnly": "Изтегляй само при зареждане",
+    "onDeviceModelChoice": "Модел",
+    "onDeviceModelChoiceBody": "Всеки модел поддържа различни езици. Изтегля се само моделът, който използвате.",
+    "onDeviceModelAuto": "Автоматично",
+    "onDeviceModelAutoValue": "Автоматично ({model})",
+    "onDeviceModelAutoBody": "Избира модел според езика на транскрипцията ви. За вас се използва {model}.",
+    "onDeviceModelParakeetBody": "25 европейски езика, включително английски, испански, френски, немски, италиански, португалски, полски, нидерландски, руски и украински.",
+    "onDeviceModelSenseVoiceBody": "Китайски, кантонски, японски, корейски и английски.",
+    "onDeviceModelWhisperSmallBody": "Почти 100 езика. Използвайте го, ако другите модели не поддържат вашия език.",
+    "onDeviceModelWhisperBaseBody": "Почти 100 езика. По-малък и по-бърз, но с по-ниска точност.",
+    "onDeviceModelLowMemory": "Този телефон има по-малко от 6 GB памет, затова използва Whisper base вместо по-големите модели.",
+    "onDeviceModelSwitchTitle": "Да смените ли модела за разпознаване на реч?",
+    "onDeviceModelSwitchMessage": "Текущият модел ще бъде изтрит от този телефон и ще се изтегли {model} ({size}).",
+    "onDeviceModelSwitch": "Смяна"
 }

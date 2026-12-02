@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Pēc {days} dienām",
     "paywallTrialEndsBody": "Izmēģinājuma periods beidzas. Jums tiks iekasēta maksa, ja neatcelsiet abonementu.",
     "paywallTrialFeatureModels": "Jaunākie AI modeļi",
+    "paywallTrialProofLabel": "Ko saka cilvēki",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Rēķins katru mēnesi",
     "paywallTrialBilledYearly": "Rēķins katru gadu",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Bezmaksas apstrāde pēc minūšu atjaunošanas {date}",
     "heldProcessesFreeAfter": "Bezmaksas apstrāde pēc {date}",
     "heldConversationBody": "Bezmaksas apstrāde pēc minūšu atjaunošanas {date}. Apstrādājiet tagad, izmantojot šī mēneša minūtes, vai jauniniet plānu.",
-    "onTheWayCloudHeldSubtitle": "Bezmaksas apstrāde pēc {date}, vai jauniniet plānu, lai apstrādātu tagad"
+    "onTheWayCloudHeldSubtitle": "Bezmaksas apstrāde pēc {date}, vai jauniniet plānu, lai apstrādātu tagad",
+    "onDeviceChargingOnly": "Lejupielādēt tikai uzlādes laikā",
+    "onDeviceModelChoice": "Modelis",
+    "onDeviceModelChoiceBody": "Katrs modelis atbalsta citas valodas. Tiks lejupielādēts tikai jūsu izmantotais modelis.",
+    "onDeviceModelAuto": "Automātiski",
+    "onDeviceModelAutoValue": "Automātiski ({model})",
+    "onDeviceModelAutoBody": "Izvēlas modeli atbilstoši transkripcijas valodai. Jūs izmantojat {model}.",
+    "onDeviceModelParakeetBody": "25 Eiropas valodas, tostarp angļu, spāņu, franču, vācu, itāļu, portugāļu, poļu, holandiešu, krievu un ukraiņu.",
+    "onDeviceModelSenseVoiceBody": "Ķīniešu, kantoniešu, japāņu, korejiešu un angļu valoda.",
+    "onDeviceModelWhisperSmallBody": "Gandrīz 100 valodas. Izmantojiet šo modeli, ja pārējie neatbalsta jūsu valodu.",
+    "onDeviceModelWhisperBaseBody": "Gandrīz 100 valodas. Mazāks un ātrāks, bet mazāk precīzs.",
+    "onDeviceModelLowMemory": "Šajā tālrunī ir mazāk nekā 6 GB atmiņas, tāpēc lielāko modeļu vietā tiek izmantots Whisper base.",
+    "onDeviceModelSwitchTitle": "Pārslēgt runas modeli?",
+    "onDeviceModelSwitchMessage": "Pašreizējais modelis tiks dzēsts no šī tālruņa, un tiks lejupielādēts {model} ({size}).",
+    "onDeviceModelSwitch": "Pārslēgt"
 }

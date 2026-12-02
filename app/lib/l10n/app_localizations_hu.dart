@@ -13307,6 +13307,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialFeatureModels => 'A legújabb AI modellek';
 
   @override
+  String get paywallTrialProofLabel => 'Mit mondanak mások';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16542,4 +16545,56 @@ class AppLocalizationsHu extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return '$date után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Letöltés csak töltés közben';
+
+  @override
+  String get onDeviceModelChoice => 'Modell';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'A modellek különböző nyelveket támogatnak. Csak a használt modell töltődik le.';
+
+  @override
+  String get onDeviceModelAuto => 'Automatikus';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automatikus ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'A modellt a leiratozás nyelve alapján választja ki. Nálad a $model modell van használatban.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 európai nyelv, köztük az angol, a spanyol, a francia, a német, az olasz, a portugál, a lengyel, a holland, az orosz és az ukrán.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kínai, kantoni, japán, koreai és angol.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Közel 100 nyelv. Akkor használd, ha a többi modell nem támogatja a nyelvedet.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Közel 100 nyelv. Kisebb és gyorsabb, de kevésbé pontos.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Ezen a telefonon kevesebb mint 6 GB memória van, ezért a nagyobb modellek helyett a Whisper base modellt használja.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Beszédmodell váltása?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'A jelenlegi modell törlődik erről a telefonról, és letöltődik a(z) $model ($size) modell.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Váltás';
 }

@@ -13266,6 +13266,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Model AI terbaru';
 
   @override
+  String get paywallTrialProofLabel => 'Kata mereka';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16499,4 +16502,56 @@ class AppLocalizationsId extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Diproses gratis setelah $date, atau tingkatkan paket untuk memprosesnya sekarang';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Unduh hanya saat mengisi daya';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Setiap model mendukung bahasa yang berbeda. Hanya model yang digunakan yang akan diunduh.';
+
+  @override
+  String get onDeviceModelAuto => 'Otomatis';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Otomatis ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Memilih model sesuai bahasa transkripsi Anda. Model yang digunakan adalah $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 bahasa Eropa, termasuk Inggris, Spanyol, Prancis, Jerman, Italia, Portugis, Polandia, Belanda, Rusia, dan Ukraina.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Mandarin, Kanton, Jepang, Korea, dan Inggris.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Hampir 100 bahasa. Gunakan model ini jika model lain tidak mendukung bahasa Anda.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Hampir 100 bahasa. Lebih kecil dan cepat, tetapi kurang akurat.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Memori ponsel ini kurang dari 6 GB, jadi ponsel ini menggunakan Whisper base sebagai pengganti model yang lebih besar.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Ganti model suara?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Model saat ini akan dihapus dari ponsel ini, lalu $model ($size) akan diunduh.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Ganti';
 }

@@ -13249,6 +13249,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Uusimad AI mudelid';
 
   @override
+  String get paywallTrialProofLabel => 'Mida inimesed ütlevad';
+
+  @override
   String get paywallTrialFeatureAsk => 'Piiramatu Ask Omi';
 
   @override
@@ -16474,4 +16477,54 @@ class AppLocalizationsEt extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'Töödeldakse tasuta pärast $date või uuenda paketti, et töödelda kohe';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'Laadi alla ainult laadimise ajal';
+
+  @override
+  String get onDeviceModelChoice => 'Mudel';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Iga mudel toetab eri keeli. Alla laaditakse ainult see, mida kasutad.';
+
+  @override
+  String get onDeviceModelAuto => 'Automaatne';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Automaatne ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Valib mudeli sinu transkriptsioonikeele järgi. Sinu puhul kasutatakse mudelit $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 Euroopa keelt, sealhulgas inglise, hispaania, prantsuse, saksa, itaalia, portugali, poola, hollandi, vene ja ukraina keel.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Hiina, kantoni, jaapani, korea ja inglise keel.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'Peaaegu 100 keelt. Kasuta seda, kui teised sinu keelt ei toeta.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Peaaegu 100 keelt. Väiksem ja kiirem, kuid vähem täpne.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Selles telefonis on vähem kui 6 GB mälu, seega kasutab see suuremate mudelite asemel Whisper base’i.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Kas vahetada kõnemudelit?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Praegune mudel kustutatakse sellest telefonist ja alla laaditakse $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Vaheta';
 }

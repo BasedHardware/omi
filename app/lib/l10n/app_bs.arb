@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "Za {days} dana",
     "paywallTrialEndsBody": "Probno razdoblje ističe. Bit ćete naplaćeni osim ako ne otkažete.",
     "paywallTrialFeatureModels": "Najnoviji AI modeli",
+    "paywallTrialProofLabel": "Šta ljudi kažu",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Naplaćuje se mjesečno",
     "paywallTrialBilledYearly": "Naplaćuje se godišnje",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "Biće obrađen besplatno nakon obnove vaših minuta {date}",
     "heldProcessesFreeAfter": "Biće obrađen besplatno nakon {date}",
     "heldConversationBody": "Biće obrađen besplatno nakon obnove vaših minuta {date}. Obradite ga sada koristeći minute za ovaj mjesec ili nadogradite paket.",
-    "onTheWayCloudHeldSubtitle": "Biće obrađen besplatno nakon {date}, ili nadogradite paket da ga obradite sada"
+    "onTheWayCloudHeldSubtitle": "Biće obrađen besplatno nakon {date}, ili nadogradite paket da ga obradite sada",
+    "onDeviceChargingOnly": "Preuzimaj samo tokom punjenja",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Svaki model podržava različite jezike. Preuzima se samo model koji koristite.",
+    "onDeviceModelAuto": "Automatski",
+    "onDeviceModelAutoValue": "Automatski ({model})",
+    "onDeviceModelAutoBody": "Bira model za jezik transkripcije. Za vas se koristi {model}.",
+    "onDeviceModelParakeetBody": "25 evropskih jezika, uključujući engleski, španski, francuski, njemački, italijanski, portugalski, poljski, nizozemski, ruski i ukrajinski.",
+    "onDeviceModelSenseVoiceBody": "Kineski, kantonski, japanski, korejski i engleski.",
+    "onDeviceModelWhisperSmallBody": "Skoro 100 jezika. Koristite ga kada drugi modeli ne podržavaju vaš jezik.",
+    "onDeviceModelWhisperBaseBody": "Skoro 100 jezika. Manji i brži, ali manje precizan.",
+    "onDeviceModelLowMemory": "Ovaj telefon ima manje od 6 GB memorije, pa koristi Whisper base umjesto većih modela.",
+    "onDeviceModelSwitchTitle": "Promijeniti model za prepoznavanje govora?",
+    "onDeviceModelSwitchMessage": "Trenutni model će biti izbrisan s ovog telefona, a {model} ({size}) će se preuzeti.",
+    "onDeviceModelSwitch": "Promijeni"
 }

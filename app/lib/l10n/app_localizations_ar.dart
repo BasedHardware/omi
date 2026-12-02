@@ -13181,6 +13181,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'أحدث نماذج الذكاء الاصطناعي';
 
   @override
+  String get paywallTrialProofLabel => 'ماذا يقول الناس';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -16376,4 +16379,54 @@ class AppLocalizationsAr extends AppLocalizations {
   String onTheWayCloudHeldSubtitle(String date) {
     return 'ستتم معالجته مجانًا بعد $date، أو رقِّ خطتك لمعالجته الآن';
   }
+
+  @override
+  String get onDeviceChargingOnly => 'التنزيل أثناء الشحن فقط';
+
+  @override
+  String get onDeviceModelChoice => 'النموذج';
+
+  @override
+  String get onDeviceModelChoiceBody => 'يدعم كل نموذج لغات مختلفة. لا يُنزَّل إلا النموذج الذي تستخدمه.';
+
+  @override
+  String get onDeviceModelAuto => 'تلقائي';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'تلقائي ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'يختار النموذج المناسب للغة النسخ لديك. النموذج المستخدم لديك هو $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 لغة أوروبية، منها الإنجليزية والإسبانية والفرنسية والألمانية والإيطالية والبرتغالية والبولندية والهولندية والروسية والأوكرانية.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'الصينية والكانتونية واليابانية والكورية والإنجليزية.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => 'نحو 100 لغة. استخدمه إذا لم تدعم النماذج الأخرى لغتك.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'نحو 100 لغة. أصغر وأسرع، لكن دقته أقل.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'تقل ذاكرة هذا الهاتف عن 6 جيجابايت، لذا يستخدم Whisper base بدلًا من النماذج الأكبر.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'تبديل نموذج التعرّف على الكلام؟';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'سيُحذف النموذج الحالي من هذا الهاتف، وسيتم تنزيل $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'تبديل';
 }

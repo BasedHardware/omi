@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Через {days} днів",
     "paywallTrialEndsBody": "Пробний період закінчується. З вас буде стягнуто плату, якщо ви не скасуєте підписку.",
     "paywallTrialFeatureModels": "Найновіші моделі ШІ",
+    "paywallTrialProofLabel": "Що кажуть люди",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Оплата щомісяця",
     "paywallTrialBilledYearly": "Оплата щорічно",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Буде оброблено безкоштовно після поновлення хвилин {date}",
     "heldProcessesFreeAfter": "Буде оброблено безкоштовно після {date}",
     "heldConversationBody": "Буде оброблено безкоштовно після поновлення хвилин {date}. Обробіть зараз за хвилини цього місяця або оновіть план.",
-    "onTheWayCloudHeldSubtitle": "Безкоштовна обробка після {date} або оновіть план, щоб обробити зараз"
+    "onTheWayCloudHeldSubtitle": "Безкоштовна обробка після {date} або оновіть план, щоб обробити зараз",
+    "onDeviceChargingOnly": "Завантажувати лише під час заряджання",
+    "onDeviceModelChoice": "Модель",
+    "onDeviceModelChoiceBody": "Кожна модель підтримує різні мови. Завантажується лише та, якою ви користуєтеся.",
+    "onDeviceModelAuto": "Автоматично",
+    "onDeviceModelAutoValue": "Автоматично ({model})",
+    "onDeviceModelAutoBody": "Вибирає модель для мови транскрибування. Ви використовуєте {model}.",
+    "onDeviceModelParakeetBody": "25 європейських мов, зокрема англійська, іспанська, французька, німецька, італійська, португальська, польська, нідерландська, російська та українська.",
+    "onDeviceModelSenseVoiceBody": "Китайська, кантонська, японська, корейська та англійська.",
+    "onDeviceModelWhisperSmallBody": "Майже 100 мов. Використовуйте цю модель, якщо інші не підтримують вашу мову.",
+    "onDeviceModelWhisperBaseBody": "Майже 100 мов. Менша й швидша, але менш точна.",
+    "onDeviceModelLowMemory": "У цьому телефоні менше ніж 6 GB пам’яті, тому замість більших моделей використовується Whisper base.",
+    "onDeviceModelSwitchTitle": "Змінити мовну модель?",
+    "onDeviceModelSwitchMessage": "Поточну модель буде видалено з цього телефона, а {model} ({size}) завантажиться.",
+    "onDeviceModelSwitch": "Змінити"
 }

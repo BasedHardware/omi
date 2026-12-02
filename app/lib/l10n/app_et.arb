@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days} päeva pärast",
     "paywallTrialEndsBody": "Prooviperiood lõpeb. Sulle esitatakse arve, kui sa ei tühista.",
     "paywallTrialFeatureModels": "Uusimad AI mudelid",
+    "paywallTrialProofLabel": "Mida inimesed ütlevad",
     "paywallTrialFeatureAsk": "Piiramatu Ask Omi",
     "paywallTrialBilledMonthly": "Arveldatakse igakuiselt",
     "paywallTrialBilledYearly": "Arveldatakse iga-aastaselt",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Töödeldakse tasuta pärast sinu minutite uuenemist {date}",
     "heldProcessesFreeAfter": "Töödeldakse tasuta pärast {date}",
     "heldConversationBody": "Töödeldakse tasuta pärast sinu minutite uuenemist {date}. Töötle kohe selle kuu minutite eest või uuenda paketti.",
-    "onTheWayCloudHeldSubtitle": "Töödeldakse tasuta pärast {date} või uuenda paketti, et töödelda kohe"
+    "onTheWayCloudHeldSubtitle": "Töödeldakse tasuta pärast {date} või uuenda paketti, et töödelda kohe",
+    "onDeviceChargingOnly": "Laadi alla ainult laadimise ajal",
+    "onDeviceModelChoice": "Mudel",
+    "onDeviceModelChoiceBody": "Iga mudel toetab eri keeli. Alla laaditakse ainult see, mida kasutad.",
+    "onDeviceModelAuto": "Automaatne",
+    "onDeviceModelAutoValue": "Automaatne ({model})",
+    "onDeviceModelAutoBody": "Valib mudeli sinu transkriptsioonikeele järgi. Sinu puhul kasutatakse mudelit {model}.",
+    "onDeviceModelParakeetBody": "25 Euroopa keelt, sealhulgas inglise, hispaania, prantsuse, saksa, itaalia, portugali, poola, hollandi, vene ja ukraina keel.",
+    "onDeviceModelSenseVoiceBody": "Hiina, kantoni, jaapani, korea ja inglise keel.",
+    "onDeviceModelWhisperSmallBody": "Peaaegu 100 keelt. Kasuta seda, kui teised sinu keelt ei toeta.",
+    "onDeviceModelWhisperBaseBody": "Peaaegu 100 keelt. Väiksem ja kiirem, kuid vähem täpne.",
+    "onDeviceModelLowMemory": "Selles telefonis on vähem kui 6 GB mälu, seega kasutab see suuremate mudelite asemel Whisper base’i.",
+    "onDeviceModelSwitchTitle": "Kas vahetada kõnemudelit?",
+    "onDeviceModelSwitchMessage": "Praegune mudel kustutatakse sellest telefonist ja alla laaditakse {model} ({size}).",
+    "onDeviceModelSwitch": "Vaheta"
 }

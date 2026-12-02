@@ -11456,6 +11456,7 @@
     "paywallTrialInDaysTitle": "{days} دنوں میں",
     "paywallTrialEndsBody": "ٹرائل ختم ہو جائے گا۔ اگر آپ منسوخ نہیں کرتے تو آپ سے چارج کیا جائے گا۔",
     "paywallTrialFeatureModels": "جدید ترین AI ماڈلز",
+    "paywallTrialProofLabel": "لوگ کیا کہتے ہیں",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "ماہانہ بل کیا جائے گا",
     "paywallTrialBilledYearly": "سالانہ بل کیا جائے گا",
@@ -12474,5 +12475,19 @@
     "cloudHeldAudioStatus": "آپ کے منٹس کی {date} کو تجدید کے بعد مفت پروسیس ہوگا",
     "heldProcessesFreeAfter": "{date} کے بعد مفت پروسیس ہوگا",
     "heldConversationBody": "آپ کے منٹس کی {date} کو تجدید کے بعد مفت پروسیس ہوگا۔ ابھی پروسیس کرنے کے لیے اس ماہ کے منٹس استعمال کریں، یا اپ گریڈ کریں۔",
-    "onTheWayCloudHeldSubtitle": "{date} کے بعد مفت پروسیس ہوگا، یا ابھی پروسیس کرنے کے لیے اپ گریڈ کریں"
+    "onTheWayCloudHeldSubtitle": "{date} کے بعد مفت پروسیس ہوگا، یا ابھی پروسیس کرنے کے لیے اپ گریڈ کریں",
+    "onDeviceChargingOnly": "صرف چارجنگ کے دوران ڈاؤن لوڈ کریں",
+    "onDeviceModelChoice": "ماڈل",
+    "onDeviceModelChoiceBody": "ہر ماڈل مختلف زبانوں کو سپورٹ کرتا ہے۔ صرف وہی ماڈل ڈاؤن لوڈ ہوتا ہے جسے آپ استعمال کرتے ہیں۔",
+    "onDeviceModelAuto": "خودکار",
+    "onDeviceModelAutoValue": "خودکار ({model})",
+    "onDeviceModelAutoBody": "آپ کی ٹرانسکرپشن کی زبان کے لیے ماڈل منتخب کرتا ہے۔ آپ {model} استعمال کرتے ہیں۔",
+    "onDeviceModelParakeetBody": "25 یورپی زبانیں، جن میں انگریزی، ہسپانوی، فرانسیسی، جرمن، اطالوی، پرتگالی، پولش، ڈچ، روسی اور یوکرینی شامل ہیں۔",
+    "onDeviceModelSenseVoiceBody": "چینی، کینٹونیز، جاپانی، کوریائی اور انگریزی۔",
+    "onDeviceModelWhisperSmallBody": "تقریباً 100 زبانیں۔ جب دوسرے ماڈلز آپ کی زبان کو سپورٹ نہ کریں تو اسے استعمال کریں۔",
+    "onDeviceModelWhisperBaseBody": "تقریباً 100 زبانیں۔ سائز میں چھوٹا اور تیز، لیکن کم درست۔",
+    "onDeviceModelLowMemory": "اس فون میں 6 GB سے کم میموری ہے، اس لیے یہ بڑے ماڈلز کے بجائے Whisper base استعمال کرتا ہے۔",
+    "onDeviceModelSwitchTitle": "اسپیچ ماڈل تبدیل کریں؟",
+    "onDeviceModelSwitchMessage": "موجودہ ماڈل اس فون سے حذف ہو جائے گا، اور {model} ({size}) ڈاؤن لوڈ ہوگا۔",
+    "onDeviceModelSwitch": "تبدیل کریں"
 }

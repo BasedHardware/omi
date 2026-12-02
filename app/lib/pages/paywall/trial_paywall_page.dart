@@ -11,6 +11,7 @@ import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
+import 'package:omi/pages/paywall/trial_paywall_proof.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/play_billing.dart';
@@ -466,6 +467,13 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                                   last: true),
                             ],
                           ),
+                        ),
+                        const SizedBox(height: 16),
+                        TrialPaywallProof(
+                          oneQuote: notesScroll,
+                          labelStyle: _Paper.label(size: 13, color: _Paper.textSecondary, weight: FontWeight.w600),
+                          quoteStyle: _Paper.label(size: 16, weight: FontWeight.w600),
+                          byStyle: _Paper.body(size: 13),
                         ),
                         const SizedBox(height: 16),
                         Padding(

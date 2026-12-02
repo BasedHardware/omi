@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Dalam {days} hari",
     "paywallTrialEndsBody": "Percubaan tamat. Anda akan dicaj melainkan anda membatalkan.",
     "paywallTrialFeatureModels": "Model AI terkini",
+    "paywallTrialProofLabel": "Apa kata orang",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Dibilkan bulanan",
     "paywallTrialBilledYearly": "Dibilkan tahunan",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "Diproses secara percuma selepas minit anda diperbaharui pada {date}",
     "heldProcessesFreeAfter": "Diproses secara percuma selepas {date}",
     "heldConversationBody": "Diproses secara percuma selepas minit anda diperbaharui pada {date}. Proses sekarang menggunakan minit bulan ini atau naik taraf.",
-    "onTheWayCloudHeldSubtitle": "Diproses secara percuma selepas {date}, atau naik taraf untuk memprosesnya sekarang"
+    "onTheWayCloudHeldSubtitle": "Diproses secara percuma selepas {date}, atau naik taraf untuk memprosesnya sekarang",
+    "onDeviceChargingOnly": "Muat turun hanya semasa mengecas",
+    "onDeviceModelChoice": "Model",
+    "onDeviceModelChoiceBody": "Setiap model menyokong bahasa yang berbeza. Hanya model yang anda gunakan akan dimuat turun.",
+    "onDeviceModelAuto": "Automatik",
+    "onDeviceModelAutoValue": "Automatik ({model})",
+    "onDeviceModelAutoBody": "Memilih model mengikut bahasa transkripsi anda. Model anda ialah {model}.",
+    "onDeviceModelParakeetBody": "25 bahasa Eropah, termasuk bahasa Inggeris, Sepanyol, Perancis, Jerman, Itali, Portugis, Poland, Belanda, Rusia dan Ukraine.",
+    "onDeviceModelSenseVoiceBody": "Bahasa Cina, Kantonis, Jepun, Korea dan Inggeris.",
+    "onDeviceModelWhisperSmallBody": "Hampir 100 bahasa. Gunakannya apabila model lain tidak menyokong bahasa anda.",
+    "onDeviceModelWhisperBaseBody": "Hampir 100 bahasa. Lebih kecil dan pantas, tetapi kurang tepat.",
+    "onDeviceModelLowMemory": "Telefon ini mempunyai memori kurang daripada 6 GB, jadi Whisper base digunakan sebagai ganti model yang lebih besar.",
+    "onDeviceModelSwitchTitle": "Tukar model pertuturan?",
+    "onDeviceModelSwitchMessage": "Model semasa akan dipadamkan daripada telefon ini dan {model} ({size}) akan dimuat turun.",
+    "onDeviceModelSwitch": "Tukar"
 }

@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days} 天后",
     "paywallTrialEndsBody": "试用期结束。除非您取消，否则将开始收费。",
     "paywallTrialFeatureModels": "最新 AI 模型",
+    "paywallTrialProofLabel": "用户评价",
     "paywallTrialFeatureAsk": "无限 Ask Omi",
     "paywallTrialBilledMonthly": "按月计费",
     "paywallTrialBilledYearly": "按年计费",
@@ -4968,5 +4969,19 @@
     "cloudHeldAudioStatus": "您的分钟数将于 {date} 续订，之后录音会免费处理",
     "heldProcessesFreeAfter": "{date} 后免费处理",
     "heldConversationBody": "您的分钟数将于 {date} 续订，之后录音会免费处理。您可以使用本月分钟数立即处理，或升级。",
-    "onTheWayCloudHeldSubtitle": "{date} 后免费处理，或升级以立即处理"
+    "onTheWayCloudHeldSubtitle": "{date} 后免费处理，或升级以立即处理",
+    "onDeviceChargingOnly": "仅在充电时下载",
+    "onDeviceModelChoice": "模型",
+    "onDeviceModelChoiceBody": "每种模型支持的语言不同。只会下载你使用的模型。",
+    "onDeviceModelAuto": "自动",
+    "onDeviceModelAutoValue": "自动（{model}）",
+    "onDeviceModelAutoBody": "根据你的转录语言选择模型。你使用的是 {model}。",
+    "onDeviceModelParakeetBody": "支持 25 种欧洲语言，包括英语、西班牙语、法语、德语、意大利语、葡萄牙语、波兰语、荷兰语、俄语和乌克兰语。",
+    "onDeviceModelSenseVoiceBody": "中文、粤语、日语、韩语和英语。",
+    "onDeviceModelWhisperSmallBody": "支持近 100 种语言。其他模型不支持你的语言时可使用此模型。",
+    "onDeviceModelWhisperBaseBody": "支持近 100 种语言。体积更小、速度更快，但准确度较低。",
+    "onDeviceModelLowMemory": "这部手机的内存不足 6 GB，因此使用 Whisper base，而不使用更大的模型。",
+    "onDeviceModelSwitchTitle": "切换语音模型？",
+    "onDeviceModelSwitchMessage": "当前模型将从这部手机中删除，并下载 {model} ({size})。",
+    "onDeviceModelSwitch": "切换"
 }
