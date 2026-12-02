@@ -33,7 +33,12 @@ class WalIndexInventory {
     }
   }
 
+  /// Bumped on every field change of a tracked WAL. With a tracked list's identity and
+  /// [WalTrackedList.revision], it keys caches of pure filters over that list.
+  int changes = 0;
+
   void _changed(Wal wal) {
+    changes++;
     _dirty.add(wal);
     if (wal.status == WalStatus.uploaded) {
       _uploaded.add(wal);
