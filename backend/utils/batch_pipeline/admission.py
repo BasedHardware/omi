@@ -125,7 +125,10 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             allow_reason = 'scope_disabled'
             # The unlimited_v2 backfill day cap is enforced only at sync upload
             # admission, so a batch unit never parks on it in staging.
-            if await stage('scope', cap_dispatch_enabled, job['owner_id'], 'batch'):
+            idle = bool(job.get('idle_backlog'))
+            if idle:
+                allow_reason = 'idle_backlog'
+            elif await stage('scope', cap_dispatch_enabled, job['owner_id'], 'batch'):
                 permitted, reason = await stage(
                     'funding',
                     batch_admission,
@@ -155,7 +158,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # priority: fresh-lane catch-up leases at RECENT after fresh
             # uploads but keeps the fresh-audio fair-use checks.
             fresh_lane = intake['lane'] == 'fresh' if intake.get('lane') else int(job['priority']) == 0
-            if fresh_lane:
+            if fresh_lane and not idle:
                 # Known overshoot, intentionally unchanged: these fair-use reads
                 # are check-then-act with no reservation, and the meter advances
                 # only at projection, so in-flight audio is invisible. Each
@@ -170,7 +173,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     retries[segment] = await stage('retry_day', retry_after_next_utc_day)
                     held_reason[segment] = 'daily_audio_ceiling'
                     continue
-            else:
+            elif not idle:
                 # Speech is unknown before GPU VAD. Reserve an upper bound
                 # once per content key using the exact existing Redis guard.
                 duration = float(intake.get('total_audio_seconds', 0))
@@ -205,6 +208,8 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             if await stage('seal', store.run, seal):
                 allowed.append(segment)
                 retries.pop(segment, None)
+                if idle:
+                    continue
                 observations.append(
                     (job['owner_id'], segment, job.get('duration_seconds', 0), intake.get('usage_period'))
                 )

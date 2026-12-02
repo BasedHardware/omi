@@ -14,6 +14,19 @@ def _desc(field):
 BATCH_PIPELINE_INDEX_REQUIREMENTS = (
     *(
         FirestoreIndexRequirement(
+            f'{stage}_batch_{name}', f'batch_pipeline_{stage}_jobs', 'COLLECTION', tuple(_asc(f) for f in fields)
+        )
+        for stage in ('prod', 'dev')
+        for name, fields in (
+            ('staged_allowance_audio_age', ('state', 'audio_staged_at', '__name__')),
+            ('idle_ready_staged', ('priority', 'state', 'audio_staged_at', '__name__')),
+            ('idle_legacy_capture_count', ('state', 'capture_at', '__name__')),
+            ('idle_bad_clock', ('state', 'idle_clock_check_at', '__name__')),
+            ('idle_bad_clock_ready', ('priority', 'state', 'idle_clock_check_at', '__name__')),
+        )
+    ),
+    *(
+        FirestoreIndexRequirement(
             f'{stage}_batch_projection_outbox_due',
             f'batch_pipeline_{stage}_results',
             'COLLECTION',

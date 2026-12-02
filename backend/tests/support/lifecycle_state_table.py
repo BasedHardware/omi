@@ -372,7 +372,10 @@ STATES = (
             exit=Exit('sweeper', 'utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick'),
             metric='omi_batch_allowance_held_units',
             alert_required=False,
-            deadline_exemption='SCA-2195: allowance policy parking has no recording expiry; owner generation releases it.',
+            deadline_exemption=(
+                'SCA-2195/SCA-6157: an owner authority change (plan, grant, support credit) or the owner releases it; '
+                'idle release uses closed capture months; day-45 promotion precedes the 60-day bucket lifecycle.'
+            ),
             entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
             note='Current held/allowance_exhausted only; custody retained, outside retry and pending-work sweeps.',
         ),

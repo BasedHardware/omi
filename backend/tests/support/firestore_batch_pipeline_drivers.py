@@ -179,7 +179,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.ready_for_capacity',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
             neutrals={'now': (1.0, 'availability cutoff only')},
         ),
         CoveredByEntry(
@@ -191,7 +191,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_admissible_ready',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
             neutrals={'now': (1.0, 'admissibility cutoff applied in memory only')},
         ),
         CoveredByEntry(
@@ -275,7 +275,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.ready_predecessor',
             base={'owner_key': 'owner-hash', 'segment_id': 'segment-head'},
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
             neutrals={'transaction': (None, 'transaction binding only')},
         ),
         CoveredByEntry(
@@ -479,7 +479,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.service_frontier',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
             neutrals={'transaction': (None, 'transaction binding only'), 'timeout': (None, 'RPC deadline only')},
         ),
         CoveredByEntry(
@@ -493,7 +493,7 @@ def entries():
             'database.batch_pipeline_store.control_candidates',
             domains={
                 'namespace': namespaces,
-                'priority': [0, 1, 2],
+                'priority': [0, 1, 2, 3],
                 'pool': ['batch', 'live'],
                 'worker_id': ['', 'worker-a'],
                 'fanout': [None, 16, 64],
@@ -504,7 +504,7 @@ def entries():
             'database.batch_pipeline_store.control_candidate',
             domains={
                 'namespace': namespaces,
-                'priority': [0, 1, 2],
+                'priority': [0, 1, 2, 3],
                 'pool': ['batch', 'live'],
                 'worker_id': ['', 'worker-a'],
             },
@@ -515,7 +515,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_retry',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
         ),
         DriverEntry(
             'database.batch_pipeline_store.timeliness_sample',
@@ -674,7 +674,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2], 'ready_only': [False, True]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3], 'ready_only': [False, True]},
         ),
         DriverEntry(
             'database.batch_pipeline_projection_release.expired_page_ids',

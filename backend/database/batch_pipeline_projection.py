@@ -35,8 +35,8 @@ from database.batch_pipeline_policy import load_stage_policy
 from database.batch_pipeline_delivered_share import delivery_stamp
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from config.policy import ProjectionPolicy
-from database.fsr_read_cache import writing
 from database.monthly_usage_totals import queue_increment
+from database.fsr_read_cache import writing
 from database.batch_pipeline_store import FirestoreStore
 from database import batch_pipeline_coalescing_completion as coalescing_completion
 from database import sync_jobs
@@ -65,7 +65,7 @@ from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.processing_hold import MAX_HOLD_SECONDS
 from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
-from database.batch_pipeline_projection_usage import charge_chain, extend_chain, usage_stamp
+from database.batch_pipeline_projection_usage import charge_chain, commit_usage, extend_chain, usage_stamp
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -718,6 +718,7 @@ class ProjectionStore:
         import math
 
         seconds = 0.0
+        idle_seconds: dict[str, float] = {}
         source = 'sync_backfill'
         source_deleted = False
         sibling_jobs = []
@@ -746,6 +747,12 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
+            marker = job.get('idle_backlog')
+            if marker:
+                period = marker['period']
+                if usage_stamp(datetime.fromtimestamp(now, timezone.utc), period).timestamp() >= now:
+                    raise ProjectionBlocked('idle billing requires a closed capture month')
+                idle_seconds[period] = idle_seconds.get(period, 0.0) + value
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
@@ -789,26 +796,48 @@ class ProjectionStore:
                 ),
             }
         stamp = datetime.fromtimestamp(now, timezone.utc)
-        updates = {}
-        if int(seconds) - int(charged) > 0 and ledger.get('status') != 'completed':
-            # Lane 6 ruling B(a): bill a cap-hold unit to its funded month across a rollover.
-            stamp = usage_stamp(stamp, intake.get('usage_period'))
+        previous_idle = (
+            ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
+        )
+        ordinary = max(0.0, seconds - sum(idle_seconds.values()))
+        previous_ordinary = charged - sum(previous_idle.values())
+        # Round each capture month's cumulative seconds once. Replays and partials
+        # cannot move a fractional second between billing periods.
+        deltas: dict[str | None, int] = {
+            period: int(value) - int(previous_idle.get(period, 0)) for period, value in idle_seconds.items()
+        }
+        ordinary_period = intake.get('usage_period')
+        deltas[ordinary_period] = deltas.get(ordinary_period, 0) + int(ordinary) - int(previous_ordinary)
+        by_hour = {}
+        if ledger.get('status') != 'completed' and any(deltas.values()):
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
 
-            delta = int(seconds) - int(charged)
-            updates = prepare_hourly_usage_updates(
-                stamp,
-                {'transcription_seconds': delta, 'speech_seconds': delta},
-                resolve_usage_plan_id(binding.owner_id, firestore_client=self.client),
-                usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
-            )
+            plan = resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
+            for period, delta in deltas.items():
+                if delta < 0:
+                    raise ProjectionBlocked('projection billing period regressed')
+                if delta:
+                    hour = usage_stamp(stamp, period)
+                    key = hour.strftime('%Y-%m-%d-%H')
+                    by_hour[key] = prepare_hourly_usage_updates(
+                        hour,
+                        {'transcription_seconds': delta, 'speech_seconds': delta},
+                        plan,
+                        usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
+                    )
+        hour_key = next(iter(by_hour), stamp.strftime('%Y-%m-%d-%H'))
         return {
             'seconds': seconds,
             'source': source,
             'tail_sibling_order': tail_priority_metrics.sibling_order(sibling_jobs),
-            'updates': updates,
-            'hour': f'{stamp.year}-{stamp.month:02d}-{stamp.day:02d}-{stamp.hour:02d}',
+            'updates': by_hour.get(hour_key, {}),
+            'hour': hour_key,
+            'billing_hours': by_hour,
+            'billing_delta': sum(deltas.values()),
+            'idle_seconds': idle_seconds,
+            'previous_idle': previous_idle,
+            'fair_use_seconds': ordinary,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,
@@ -1326,6 +1355,10 @@ class ProjectionStore:
                 result,
                 result['total_segments'],
             )
+        if changed and completion_accounting.get('idle_seconds'):
+            from utils.batch_pipeline.idle_metrics import observe_billing
+
+            observe_billing(completion_accounting, now)
         # Only a first durable publication owns the upload sample. Observe it
         # before post-commit work that could fail and leave a replay to finish.
         observe_completion(
@@ -1415,50 +1448,7 @@ class ProjectionStore:
         return new, updated
 
     def _commit_usage(self, transaction, ledger_ref, ledger, binding, accounting, seconds, now) -> None:
-        """Charge projected speech once; a partial's later completion charges only the rest."""
-        partial = ledger.get('status') == BATCH_PARTIAL_STATUS
-        charged = ledger.get('usage_committed_seconds', 0.0) if partial else 0.0
-        if charged != accounting.get('charged', 0.0):
-            raise ProjectionBlocked('usage accounting changed during completion')
-        if ledger.get('usage_committed_at') is not None and not partial:
-            return
-        if accounting['updates']:
-            usage_ref = (
-                self.client.collection('users')
-                .document(binding.owner_id)
-                .collection('hourly_usage')
-                .document(accounting['hour'])
-            )
-            transaction.set(usage_ref, accounting['updates'], merge=True)
-            queue_increment(
-                transaction,
-                self.client.collection('users').document(binding.owner_id),
-                datetime.strptime(accounting['hour'], '%Y-%m-%d-%H'),
-                accounting['updates'],
-            )
-        # Every charge boundary and when it committed, so fair use can re-issue
-        # each recent step's once-key: a write lost after any earlier commit
-        # still lands on a later attempt while that key is live.
-        steps, times = extend_chain(*(charge_chain(ledger) if partial else ([0.0], [])), seconds, now)
-        # Observer provenance only: the existing hourly write above remains the
-        # billing authority. Unknown pre-rollout partials remain unobserved.
-        previous_billed = ledger.get('allowance_billed_seconds') if partial else 0
-        billed = None
-        if type(previous_billed) is int and 0 <= previous_billed <= int(charged):
-            billed = previous_billed + (int(seconds) - int(charged) if accounting['updates'] else 0)
-        transaction.update(
-            ledger_ref,
-            {
-                'usage_committed_at': datetime.fromtimestamp(now, timezone.utc),
-                'usage_committed_seconds': seconds,
-                'usage_steps': steps,
-                'usage_step_times': times,
-                'allowance_billed_seconds': billed,
-                'allowance_billing_started_at': (
-                    ledger.get('allowance_billing_started_at') if partial else datetime.fromtimestamp(now, timezone.utc)
-                ),
-            },
-        )
+        commit_usage(self.client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment)
 
     def complete_partial(
         self, binding: ProjectionBinding, now: float, accounting: dict
@@ -1578,13 +1568,18 @@ class ProjectionStore:
                 run_token=binding.run_token,
                 run_epoch=binding.run_epoch,
             )
-            return (result, ([0.0], []) if source_deleted else extend_chain(*chain, seconds, now)), True, settled_ids
+            fair_use = accounting.get('fair_use_seconds', seconds)
+            steps = ([0.0], []) if source_deleted else extend_chain(*chain, fair_use, now)
+            return (result, steps), True, settled_ids
 
         with nullcontext() if accounting.get('source_deleted') else writing('usage_month_cache', binding.owner_id):
             outcome, changed, settled_ids = self.run(commit)
         if outcome is not None and outcome[0].get('reason_code') != 'source_deleted':
             self._settle_allowance(binding, now, accounting, settled_ids)
         if changed:
+            from utils.batch_pipeline.idle_metrics import observe_billing
+
+            observe_billing(accounting, now)
             logger.info('event=batch_held_partial outcome=completed held=%d', outcome[0]['held_segments'])
         return outcome
 
