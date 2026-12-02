@@ -2055,12 +2055,30 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "gcp_notifications_job.yml/env-only": {
+      "budget_p50_minutes": 5,
+      "display_name": "env-only",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "startsWith(inputs.mode, 'env-only-')",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release",
+      "rationale": "SCA-5350: prod-approved manual env-only validate/apply of two notes/recap mode keys on notifications-job; no build, no PR triggers. 5-minute p50 covers WIF auth, validateOnly PATCH and reconcile wait.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "gcp_notifications_job.yml/image-only": {
       "budget_p50_minutes": 15,
       "display_name": "image-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 0,
-      "if": "inputs.mode != 'full'",
+      "if": "startsWith(inputs.mode, 'image-only-')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
@@ -6226,6 +6244,15 @@
               "required": "true",
               "type": "string"
             },
+            "direction": {
+              "default": "forward",
+              "description": "Env-only direction: forward sets NOTES_PACKET_V2_MODE and CALLS_RECAP_MODE to off; inverse removes them",
+              "options": [
+                "forward",
+                "inverse"
+              ],
+              "type": "choice"
+            },
             "environment": {
               "default": "development",
               "description": "Select the environment to deploy to",
@@ -6242,12 +6269,14 @@
             },
             "mode": {
               "default": "full",
-              "description": "Full deploy, or prod image-only validate/apply/rollback",
+              "description": "Full deploy, prod image-only validate/apply/rollback, or prod env-only validate/apply",
               "options": [
                 "full",
                 "image-only-validate",
                 "image-only-apply",
-                "image-only-rollback"
+                "image-only-rollback",
+                "env-only-validate",
+                "env-only-apply"
               ],
               "type": "choice"
             },
@@ -6261,7 +6290,7 @@
               "required": "false"
             },
             "validation_run": {
-              "description": "Successful image-only validation run ID (required for apply and rollback)",
+              "description": "Successful image-only or env-only validation run ID (required for apply and rollback)",
               "type": "string"
             }
           }
