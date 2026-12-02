@@ -9,14 +9,14 @@ Stages, in order: ``lease`` (experiment warm-up, back-off read, lease claim), ``
 stored conversations), ``stretch`` (owner End cuts, grouping into stretches), ``outline`` (the outline
 model calls and their stored copies), ``plan`` (rows planned, existing ids adopted), ``commit``,
 ``after`` (wakes, settlement, the live title call), ``summaries`` (owed summaries written or handed off in
-this task) and ``tail`` (everything after the last mark: the lease release, the pending check, the next
-wake). A stage a pass never reached is not observed.
+this task) and ``tail`` (the lease release, the pending check, the next wake; the pass marks it before a
+follow-up pass starts, and the wrapper adds whatever follows the last mark). A stage a pass never reached is
+not observed.
 
 A chain of ``SLOW_SECONDS`` or longer also writes one log line with every stage, so a slow pass can be
 explained from the logs; the account appears only as its hashed tag.
 """
 
-import hashlib
 import logging
 import time
 from contextvars import ContextVar
@@ -70,7 +70,7 @@ def _finish(clock, caller, outcome, uid):
             'event=v3_pass_timing caller=%s outcome=%s owner=%s passes=%d total_ms=%d %s',
             caller,
             outcome,
-            hashlib.sha256(str(uid).encode()).hexdigest()[:12],
+            metrics.owner_tag(uid),
             clock.passes,
             total * 1000,
             ' '.join(f'{stage}_ms={int(clock.stages[stage] * 1000)}' for stage in STAGES if stage in clock.stages),

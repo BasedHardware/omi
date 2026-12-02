@@ -12,7 +12,9 @@
 #     without this name the collector drops it and the memory guard is blind.
 # Sample budget: identical to the sync profile plus one unlabelled gauge (one
 # sample, one extra target label per sample) in one- and two-worker shapes, so
-# the 15000-sample ceiling still holds. Descriptions stay in the sync profile;
+# the 15000-sample ceiling still holds. The sync profile's families include the
+# builder pass stage histogram (up to 600 series per instance; backend-sync
+# peaked at 5,357 samples per scrape in the 7 days before it shipped). Descriptions stay in the sync profile;
 # keep this file a thin, reviewable variant.
 apiVersion: monitoring.googleapis.com/v1beta
 kind: RunMonitoring

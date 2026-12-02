@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -26,7 +27,8 @@ def _sum(caller, stage):
 @pytest.fixture
 def clock(monkeypatch):
     now = [100.0]
-    monkeypatch.setattr(pass_timing.time, 'monotonic', lambda: now[0])
+    # Only the module's own reference: the event loop keeps the real clock.
+    monkeypatch.setattr(pass_timing, 'time', SimpleNamespace(monotonic=lambda: now[0]))
     return now
 
 
@@ -38,6 +40,8 @@ def test_a_chain_observes_each_stage_it_reached_once_and_sums_follow_up_passes(c
         clock[0] += 2
         pass_timing.mark('outline')
         if _pass == 0:
+            clock[0] += 3  # the first pass's own tail: not the follow-up pass's lease
+            pass_timing.mark('tail')
             return await run(uid, lane=lane, _pass=1)
         clock[0] += 4
         return 'committed'
@@ -48,8 +52,8 @@ def test_a_chain_observes_each_stage_it_reached_once_and_sums_follow_up_passes(c
     moved = {stage: (after[stage][0] - before[stage][0], after[stage][1] - before[stage][1]) for stage in after}
     assert moved['lease'] == (1, 2.0)
     assert moved['outline'] == (1, 4.0)
-    assert moved['tail'] == (1, 4.0)
-    assert moved['total'] == (1, 10.0)
+    assert moved['tail'] == (1, 7.0)
+    assert moved['total'] == (1, 13.0)
     assert moved['commit'] == (0, 0.0)  # never reached: not observed as zero
     assert pass_timing._clock.get() is None
 
@@ -108,7 +112,10 @@ def test_a_raising_pass_is_still_observed_and_a_broken_meter_never_fails_the_pas
 def test_the_builder_pass_marks_every_stage_in_order():
     source = (BACKEND / 'utils/conversations/v3/service.py').read_text()
     assert '@pass_timing.measured\nasync def reconcile(' in source
-    assert tuple(re.findall(r"pass_timing\.mark\('(\w+)'\)", source)) == pass_timing.STAGES[:-1]
+    marks = tuple(re.findall(r"pass_timing\.mark\('(\w+)'\)", source))
+    # Each stage once, in order, plus ``tail`` before each of the two follow-up passes.
+    assert tuple(mark for mark in marks if mark != 'tail') == pass_timing.STAGES[:-1]
+    assert marks.count('tail') == 2 and marks[-1] == 'tail'
 
 
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'])

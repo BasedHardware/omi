@@ -91,6 +91,10 @@ spec:
         # task queue's 30 s retry.
         # End to summary (2026-11-29): conversation end to its first stored summary, split by a pressed End
         # and a silence close; 30 series per instance (2 label sets times 12 buckets, +Inf, count and sum).
+        # Builder pass stages (2026-12-01): where a pass chain spends its wall-clock time. At most 600 series per
+        # instance (4 callers times 10 stages, each 12 buckets, +Inf, count and sum); a label set appears once
+        # observed. Measured before it shipped: backend-sync peaked at 5,357 samples per scrape over 7 days,
+        # backend-integration at 4,661 and backend-sync-backfill at 2,713, against the 15000 ceiling below.
         # Keep first-summary and done clocks, experiment arms, wait outcomes and settled-group gap histograms.
         - action: keep
           sourceLabels:

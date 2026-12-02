@@ -19,7 +19,6 @@ from database import conversations_v3_rederive as rederive_store
 
 import asyncio
 from collections.abc import Collection
-import hashlib
 import logging
 import re
 import time
@@ -138,8 +137,7 @@ BLOCKED = frozenset(
 NO_DRAIN = frozenset({'account_deletion'})
 
 
-def owner_tag(uid):
-    return hashlib.sha256(str(uid).encode()).hexdigest()[:12]
+owner_tag = metrics.owner_tag
 
 
 def redacted_cause(error):
@@ -1810,6 +1808,7 @@ async def reconcile(
         raise
     finally:
         await _release_reconcile_lease(uid, key, token, primary_failed=primary_failed)
+    pass_timing.mark('tail')
     if smaller_seeds is not None:
         # Nothing was written and pending is still owed; the lease is released, so the retry can take it.
         return await reconcile(
@@ -1850,6 +1849,7 @@ async def reconcile(
     )
     # A held row whose settlement wake could not be created keeps the chain going until a pass creates it.
     pending = pending or settlement_unscheduled
+    pass_timing.mark('tail')
     if pending and _pass < 2:
         return await reconcile(uid, background=background, lane=lane, _pass=_pass + 1)
     if pending:

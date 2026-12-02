@@ -1,5 +1,6 @@
 """Static-label v3 rollout and builder meters."""
 
+import hashlib
 import logging
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -20,6 +21,11 @@ logger = logging.getLogger(__name__)
 SPEECH_LANDED_FIELD = 'v3_speech_landed_at'
 _metric_warning_lock = Lock()
 _metric_warning_logged = False
+
+
+def owner_tag(uid):
+    """The account in a log line: a short hash, never the id."""
+    return hashlib.sha256(str(uid).encode()).hexdigest()[:12]
 
 
 def safe_metric(fn: Callable[[], None]) -> None:
