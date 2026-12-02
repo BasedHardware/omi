@@ -15,12 +15,16 @@ from omi_logging import trace_context
 from utils.executors import get_executor_metrics
 
 
-def _record_sync_timeout(request: Request, timeout: float, started: float) -> None:
+# Leave headroom for Cloud Run's 600-second backend-sync request deadline.
+SYNC_DEADLINE_WARNING_SECONDS = 590
+
+
+def _record_sync_timeout(request: Request, timeout: float, started: float, message: str) -> None:
     # A single structured event preserves the existing text logs and their consumers.
     # Route templates are code-owned. Raw paths, headers and exception text can contain user data.
     event = {
         'severity': 'WARNING',
-        'message': 'backend_sync_http_timeout',
+        'message': message,
         'route': getattr(request.scope.get('route'), 'path', '(unmatched)'),
         'timeout_seconds': timeout,
         'elapsed_ms': round((time.monotonic() - started) * 1000),
@@ -137,11 +141,23 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
         started = time.monotonic()
         request.state.omi_request_started_monotonic = started
         arrival_token = started_at.set(time.time())
+        deadline_warning = None
         try:
+            if self.log_sync_timeouts and timeout > SYNC_DEADLINE_WARNING_SECONDS:
+                deadline_warning = asyncio.get_running_loop().call_later(
+                    SYNC_DEADLINE_WARNING_SECONDS,
+                    _record_sync_timeout,
+                    request,
+                    timeout,
+                    started,
+                    'backend_sync_http_approaching_cloud_run_deadline',
+                )
             return await asyncio.wait_for(call_next(request), timeout=timeout)
         except asyncio.TimeoutError:
             if self.log_sync_timeouts:
-                _record_sync_timeout(request, timeout, started)
+                _record_sync_timeout(request, timeout, started, 'backend_sync_http_timeout')
             return Response(status_code=504)
         finally:
+            if deadline_warning is not None:
+                deadline_warning.cancel()
             started_at.reset(arrival_token)

@@ -346,3 +346,35 @@ async def test_sync_timeout_records_trace_and_executor_pressure(monkeypatch, cap
     assert event['logging.googleapis.com/trace'] == f'projects/test-project/traces/{trace_id.decode()}'
     assert event['logging.googleapis.com/spanId'] == '0000000000000001'
     assert event['logging.googleapis.com/trace_sampled'] is False
+
+
+@pytest.mark.asyncio
+async def test_sync_long_request_records_pressure_before_application_timeout(monkeypatch, capsys):
+    from utils.other import timeout as timeout_module
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setattr(timeout_module, 'SYNC_DEADLINE_WARNING_SECONDS', 0)
+    snapshot_taken = asyncio.Event()
+
+    def get_metrics():
+        snapshot_taken.set()
+        return [{'name': 'db', 'active_count': 1, 'max_workers': 1, 'queue_depth': 2}]
+
+    async def handler(request):
+        await snapshot_taken.wait()
+        return PlainTextResponse('ok')
+
+    monkeypatch.setattr(timeout_module, 'get_executor_metrics', get_metrics)
+    path = '/v1/conversation-finalization-jobs/run'
+    middleware = TimeoutMiddleware(Starlette(), paths_timeout={path: 1500})
+    request = _make_request(method='POST', path=path)
+    request.scope['route'] = Route(path, handler, methods=['POST'])
+
+    response = await asyncio.wait_for(middleware.dispatch(request, handler), timeout=1)
+
+    assert response.status_code == 200
+    event = json.loads(capsys.readouterr().out)
+    assert event['message'] == 'backend_sync_http_approaching_cloud_run_deadline'
+    assert event['route'] == path
+    assert event['timeout_seconds'] == 1500
+    assert event['executors'] == {'db': {'active': 1, 'workers': 1, 'queued': 2}}
