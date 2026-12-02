@@ -22,6 +22,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 class StorageSyncImpl implements StorageSync {
   List<Wal> _wals = [];
   BtDevice? _device;
+  int _attachmentGeneration = 0;
 
   StreamSubscription? _storageStream;
   Completer<bool>? _activeTransfer;
@@ -78,6 +79,10 @@ class StorageSyncImpl implements StorageSync {
 
   @override
   void setDevice(BtDevice? device) {
+    if (_device?.id != device?.id) {
+      _attachmentGeneration++;
+      _wals = [];
+    }
     _device = device;
   }
 
@@ -186,17 +191,20 @@ class StorageSyncImpl implements StorageSync {
   /// Discover files on device via BLE. Must be called BEFORE syncAll() to populate _wals.
   /// Sends STOP command and subscribes to data characteristic — never call during an active sync.
   Future<void> refreshWalsFromDevice() async {
-    if (_device == null) return;
+    final device = _device;
+    if (device == null) return;
+    final attachment = _attachmentGeneration;
     if (_isSyncing) {
       Logger.debug('StorageSync.refreshWalsFromDevice: skipping — sync in progress');
       return;
     }
 
     try {
-      var connection = await ServiceManager.instance().device.ensureConnection(_device!.id);
-      if (connection == null) return;
+      final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(device.id);
+      if (connection == null || attachment != _attachmentGeneration) return;
 
       final status = await connection.getStorageFileStats();
+      if (attachment != _attachmentGeneration) return;
       Logger.debug('StorageSync.refreshWalsFromDevice: status=$status');
       if (status == null || status.fileCount == 0) {
         _wals = [];
@@ -210,7 +218,9 @@ class StorageSyncImpl implements StorageSync {
       // Retry up to 3 times (per PR #5905 pattern)
       List<StorageFileInfo> files = [];
       for (int attempt = 0; attempt < 3 && files.isEmpty; attempt++) {
+        if (attachment != _attachmentGeneration) return;
         files = await connection.listStorageFiles();
+        if (attachment != _attachmentGeneration) return;
         Logger.debug(
           'StorageSync.refreshWalsFromDevice: listFiles attempt ${attempt + 1} returned ${files.length} files',
         );
@@ -225,7 +235,8 @@ class StorageSyncImpl implements StorageSync {
       }
 
       BleAudioCodec codec = await connection.getAudioCodec();
-      var pd = await _device!.getDeviceInfo(connection);
+      final pd = await device.getDeviceInfo(connection);
+      if (attachment != _attachmentGeneration) return;
       String deviceModel = pd.modelNumber.isNotEmpty ? pd.modelNumber : "Omi";
 
       List<Wal> wals = [];
@@ -247,7 +258,7 @@ class StorageSyncImpl implements StorageSync {
             storageOffset: 0,
             storageTotalBytes: file.sizeBytes,
             fileNum: file.index,
-            device: _device!.id,
+            device: device.id,
             deviceModel: deviceModel,
             totalFrames: seconds * fps,
             syncedFrameOffset: 0,
@@ -578,12 +589,15 @@ class StorageSyncImpl implements StorageSync {
     Logger.debug(
       'StorageSync._syncSingleFile: fileNum=${wal.fileNum} size=${wal.storageTotalBytes} offset=${wal.storageOffset}',
     );
-    if (_device == null) return false;
+    final device = _device;
+    if (device == null || device.id != wal.device) return false;
+    final attachment = _attachmentGeneration;
 
-    var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(_device!.id);
+    final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(device.id);
     if (connection == null) throw Exception('Device not connected');
+    if (attachment != _attachmentGeneration) return false;
 
-    _activeSyncDeviceId = _device!.id;
+    _activeSyncDeviceId = device.id;
     _activeSyncConnection = connection;
     try {
       _activeSyncEpoch = connection.connectionEpoch;
