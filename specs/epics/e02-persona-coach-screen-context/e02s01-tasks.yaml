@@ -1,7 +1,7 @@
 story_id: e02s01
 title: "DevOps persona model"
 spec: e02s01-persona-model.md
-status: failing
+status: passing
 bcps: 5
 risk: P0
 tasks:
@@ -41,7 +41,7 @@ tasks:
     description: "Exercise persona-flow in the named omi-coach bundle. Record actual Settings persistence, cited pending learning, approval/dismissal, stale-edit conflict and visible local-model failure. Validate changed Swift formatting and repository preflight before implementation handoff; manual observations are not replaced by unit tests."
     verify-script: "e02s01-persona-model.md#persona-flow"
     risk: P1
-    status: failing
+    status: passing
     allure:
       severity: high
       categories: ["manual", "e2e"]
