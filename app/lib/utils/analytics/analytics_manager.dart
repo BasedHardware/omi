@@ -643,23 +643,17 @@ class AnalyticsManager {
   final Set<String> _recordedFlagExposures = {};
 
   /// PostHog Experiments exposure (`$feature_flag_called`), once per identity/flag/arm; also sets `$feature/<key>`.
-  /// [occurredAt]: when the reader was exposed, for an exposure sent after its identity settled.
   bool recordFeatureFlagExposure(String key, String variant, {DateTime? occurredAt}) {
     final identity = _settledDistinctId;
     if (identity == null || !_trackingEnabled) return false;
     if (!_recordedFlagExposures.add('$identity:$key:$variant')) return false;
     _adapter?.registerSuperProperties({'\$feature/$key': variant});
-    _track(
-      r'$feature_flag_called',
-      properties: {r'$feature_flag': key, r'$feature_flag_response': variant},
-      occurredAt: occurredAt,
-    );
+    _track(r'$feature_flag_called', {r'$feature_flag': key, r'$feature_flag_response': variant}, occurredAt);
     return true;
   }
 
-  void track(String eventName, {Map<String, dynamic>? properties}) => _track(eventName, properties: properties);
-
-  void _track(String eventName, {Map<String, dynamic>? properties, DateTime? occurredAt}) =>
+  void track(String eventName, {Map<String, dynamic>? properties}) => _track(eventName, properties);
+  void _track(String eventName, Map<String, dynamic>? properties, [DateTime? occurredAt]) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
         if (adapter == null || !_trackingEnabled) return;
