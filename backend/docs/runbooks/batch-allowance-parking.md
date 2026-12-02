@@ -303,16 +303,19 @@ the provider-STT workers.
 | GPU compute admission, `admission.batch_admission` (the per-lease dispatch re-check) | Allowed with reason `legacy_period`. The seal records `legacy_usage_period` on the job, and the shadow lease reservation uses that month |
 | Worker `Scheduler.defer(held_reason='allowance_exhausted')` | Unchanged. The worker parks only on a refusal from admission, which a legacy unit no longer gets |
 | Provider-STT route, `ProviderSttStage._prepare` (both checks) | Skipped with `legacy_period`. The intent mint records `legacy_usage_period`, and the reservation uses that month |
-| Quarantine recovery (Modulate redrive, second provider) and speech redrive (preflight, guarded take-over) | Skipped with `legacy_period` |
+| Quarantine recovery (Modulate redrive, second provider) and speech redrive (preflight, guarded take-over) | Skipped with `legacy_period`, counted once per pass. Every paid recovery intent records `legacy_usage_period` in its own transaction |
+| Allowance release, `Scheduler.release_allowance_in_transaction` (controller and the script below) | A legacy row rejoins at DEEP at most, so it never outranks new or incident-window work |
 | Fair use (`get_hard_restriction_status`, daily ceiling), the backfill speech reservation, privacy | Unchanged |
 | Intake parking, intake language probe, sync upload admission | Not legacy units (enqueued now); unchanged |
 
-**Billing:** projection bills a binding to `legacy_usage_period` when every bound
-unit carries one, else, while the switch is on, to each unit's own legacy month
-(this covers units sealed before this build). A mixed binding, or the switch
-off with no stamp, keeps the intake's `usage_period` or the current hour.
-`usage_stamp` backdates the hourly and monthly usage write to the period's last
-second, as for cap-hold units. A recorded stamp is kept after a switch flip, so
+**Billing:** projection bills each bound unit to its own month: its recorded
+`legacy_usage_period`, else, while the switch is on, its own legacy month (this
+covers units sealed before this build), else the intake's `usage_period` or the
+current hour. A binding whose units fall in several months has its charge split
+across them in proportion to each month's projected speech (largest remainder,
+so the parts sum to the charge), with one hourly doc and one monthly-total
+increment per month in the completion transaction. `usage_stamp` backdates each
+month's write to its last second, as for cap-hold units. A recorded stamp is kept after a switch flip, so
 admitted audio never moves onto the current month. Audio already projected
 between the rollover and this deploy stays billed to December. Correcting it
 would be a separate usage repair.
@@ -366,8 +369,8 @@ Planning: at about 200k held rows (`omi_batch_allowance_held_units` about 196k o
 2026-12-01, not all legacy), 50 rows/s is about 70 minutes per pass, and about
 35 minutes at the 100 rows/s ceiling. The reserve is 64 reads per released row
 plus one projected read per scanned row: under 13M reads per pass.
-Released rows go back through normal admission and the GPU lanes at their
-existing priority. Watch `omi_stt_cap_dispatch_decisions{reason="legacy_period"}`,
+Released rows go back through normal admission and the GPU lanes at DEEP at
+most; a row admitted as FRESH or RECENT keeps that as `admitted_priority`. Watch `omi_stt_cap_dispatch_decisions{reason="legacy_period"}`,
 `omi_batch_allowance_held_units`, and live-open `allowance_exhausted`.
 
 **Next rollover:** the cutoff is a fixed constant. Units enqueued in December and
