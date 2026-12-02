@@ -994,6 +994,53 @@ def test_the_owner_lock_is_exclusive_released_only_by_its_holder_and_fails_open(
 # ---- the memory stage -----------------------------------------------------------------------------
 
 
+def test_pending_memory_reads_only_memory_metadata(monkeypatch):
+    selected = []
+
+    class Snapshot:
+        id = 'c'
+
+        @staticmethod
+        def to_dict():
+            return {
+                'v3_memory_claim_until': None,
+                'v3_process_pending': False,
+                'v3_memory_hash': 'h1',
+                'v3_memory_attempts': 2,
+                'finalization_engine': 'python',
+                'finalization_owner_epoch': 1,
+            }
+
+    class Query:
+        def where(self, **_):
+            return self
+
+        def select(self, fields):
+            selected.append(tuple(fields))
+            return self
+
+        def limit(self, _page_size):
+            return self
+
+        def stream(self):
+            return [Snapshot()]
+
+    query = Query()
+    monkeypatch.setattr(writers.store, 'user_conversations', lambda *_args: query)
+
+    assert writers.pending_memory(UID, firestore_client=object()) == [('c', 'h1', 2)]
+    assert selected == [
+        (
+            'v3_memory_claim_until',
+            'v3_process_pending',
+            'v3_memory_hash',
+            'v3_memory_attempts',
+            'finalization_engine',
+            'finalization_owner_epoch',
+        )
+    ]
+
+
 @pytest.fixture
 def stage(strict, monkeypatch, inline, tasks):
     extracted, failures, locks = [], [], {}
