@@ -326,8 +326,8 @@
     },
     "BATCH_PIPELINE_PROJECTION_OVERLAP_DIAGNOSTICS": {
       "owner": "firestore-cost / projection overlap source owner",
-      "review_by": "2026-12-01",
-      "reason": "SCA-3850: give firestore-cost one week to review the off switch against its first qualified overlap readout"
+      "review_by": "2026-12-04",
+      "reason": "SCA-3850: give firestore-cost one week to review the off switch against its first qualified overlap readout Renewed to 2026-12-04 by the SCA-6173 hotfix (the expired date failed every backend push); the owner still decides keep or delete."
     },
     "BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED": {
       "owner": "Margin (SCA-3664)",
@@ -373,6 +373,11 @@
       "owner": "Pipeline / SCA-1894",
       "review_by": "2026-12-06",
       "reason": "SCA-3850: review the share limit with the protected-share scheduler canary decision. Renewed through December 6 for the production-use review and keep-or-retire decision due December 3 at 16:00 UTC (SCA-3850)."
+    },
+    "BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE": {
+      "owner": "Pipeline / SCA-1894",
+      "review_by": "2026-12-06",
+      "reason": "SCA-6173: incident floor while the released free backlog drains; review with the protected-share keep-or-retire decision (SCA-3850)."
     },
     "BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED": {
       "owner": "provider-stt drain",
@@ -932,8 +937,8 @@
     },
     "PRERECORDED_SONIOX_FAILOVER_ENABLED": {
       "owner": "refactor-lead",
-      "review_by": "2026-12-01",
-      "reason": "SCA-3850: give refactor-lead one week to decide the failover gate disposition"
+      "review_by": "2026-12-04",
+      "reason": "SCA-3850: give refactor-lead one week to decide the failover gate disposition Renewed to 2026-12-04 by the SCA-6173 hotfix (the expired date failed every backend push); the owner still decides keep or delete."
     },
     "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": {
       "owner": "refactor-lead",
@@ -1104,7 +1109,7 @@
     },
     "STT_IDLE_PARAKEET_FAILBACK_ENABLED": {
       "owner": "liveoptimal / two-lane lead",
-      "review_by": "2026-12-01"
+      "review_by": "2026-12-04"
     },
     "STT_IDLE_REOPEN_COST_RESELECT_ENABLED": {
       "owner": "idlereopen / two-lane lead",

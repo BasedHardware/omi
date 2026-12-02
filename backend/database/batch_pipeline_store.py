@@ -19,7 +19,7 @@ from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborte
 from config.firestore_read_levers import lever_enabled
 from config import batch_pipeline_packing as batch_packing
 from config.batch_pipeline_protected_share import (
-    DEADLINE_SECONDS,
+    lower_bound as protected_lower_bound,
     MAX_DURATION_SECONDS,
     READY_PAGE_SIZE,
     RETRY_PAGE_SIZE,
@@ -890,7 +890,7 @@ def protected_capture_page(
     if priority is not None:
         query = query.where('priority', '==', priority)
     query = (
-        query.where('capture_at', '>=', now - DEADLINE_SECONDS - MAX_DURATION_SECONDS)
+        query.where('capture_at', '>=', protected_lower_bound(now) - MAX_DURATION_SECONDS)
         .where('capture_at', '<=', now)
         .order_by('capture_at', direction='DESCENDING')
         .order_by('segment_id', direction='DESCENDING')

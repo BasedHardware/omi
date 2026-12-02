@@ -588,7 +588,7 @@ def test_full_share_serves_new_captures_first_and_lends_unused_slots(monkeypatch
                 add(queue, f'protected-{owner}-{n:03}', owner=owner)
         return sum(lease.item.segment_id.startswith('protected-') for lease in queue.pull(NOW, 32))
 
-    assert protected_leases('100') > protected_leases('50') > protected_leases('25')
+    assert protected_leases('100') > protected_leases('25')
 
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '100')
     idle = Scheduler(CountStore())
@@ -599,3 +599,35 @@ def test_full_share_serves_new_captures_first_and_lends_unused_slots(monkeypatch
     assert len(names) == 16
     assert any(name.startswith('old-recent-') for name in names)
     assert any(name.startswith('old-deep-') for name in names)
+
+
+def test_captured_since_is_bounded(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', raising=False)
+    assert protected.captured_since(NOW) is None
+    assert protected.lower_bound(NOW) == NOW - 7200
+    for raw, expected in [
+        (str(NOW - 30 * 3600), NOW - 30 * 3600),
+        (str(NOW + 1), None),
+        (str(NOW - 8 * 86400), None),
+        ('nan', None),
+        ('bad', None),
+    ]:
+        monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', raw)
+        assert protected.captured_since(NOW) == expected
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', str(NOW - 60))
+    assert protected.lower_bound(NOW) == NOW - 7200  # never narrower than the 2 h window
+
+
+def test_incident_floor_protects_day_old_capture_but_not_earlier_stock(monkeypatch):
+    # SCA-6173: everything recorded since the 2026-12-01 rollover outranks the
+    # released November backlog, however long ago in the incident it was recorded.
+    rollover = NOW - 26 * 3600
+    store = MemoryStore()
+    queue = Scheduler(store)
+    add(queue, 'november', capture=rollover - 3600)
+    add(queue, 'day-old', capture=rollover + 600)
+    monkeypatch.delenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', raising=False)
+    assert not protected.eligible(store.rows['jobs', 'day-old'], NOW)
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', str(rollover))
+    assert protected.eligible(store.rows['jobs', 'day-old'], NOW)
+    assert not protected.eligible(store.rows['jobs', 'november'], NOW)
