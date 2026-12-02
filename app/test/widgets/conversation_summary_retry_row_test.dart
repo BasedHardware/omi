@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -210,14 +211,17 @@ void main() {
       });
 
   testWidgets('an authoritative allowance hold is labeled in a conversation card before any retry', (tester) async {
-    await _pumpRow(tester,
-        conversation: ServerConversation.fromJson({
-          ...heldListRowJson(),
-          'transcription_admission': 'allowance_held',
-        }));
+    // Captured Nov 16: it processes free after the minutes renew on Dec 1 (contract v5).
+    await withClock(Clock.fixed(DateTime.utc(2026, 11, 20)), () async {
+      await _pumpRow(tester,
+          conversation: ServerConversation.fromJson({
+            ...heldListRowJson(),
+            'transcription_admission': 'allowance_held',
+          }));
+    });
     final l10n = _l10n(tester);
     expect(find.text(l10n.summaryTranscriptionPendingTitle), findsOneWidget);
-    expect(find.text(l10n.waitingForTranscriptionAllowance), findsOneWidget);
+    expect(find.text(l10n.heldProcessesFreeAfter('Dec 1')), findsOneWidget);
     expect(_retryButton, findsNothing);
     expect(_indicator, findsNothing);
   });

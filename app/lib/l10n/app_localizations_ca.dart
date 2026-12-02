@@ -16468,4 +16468,102 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Digues el nom d\'algú en una conversa i Omi n\'aprendrà la veu';
+
+  @override
+  String get storageOnThisPhone => 'En aquest telèfon';
+
+  @override
+  String get storageOnYourOmi => 'Al vostre Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'En aquest telèfon $phone · Al vostre Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Eliminar $duration d\'àudio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration al teu telèfon';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Aquesta gravació supera els minuts mensuals al núvol. El teu telèfon la transcriu gratis mentre es carrega.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'S\'està transcrivint en aquest telèfon…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'S\'està preparant la transcripció al telèfon';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Connecta\'t a la Wi-Fi per configurar la transcripció al telèfon';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Aquest telèfon no la pot transcriure. Fes servir els minuts d\'aquest mes o actualitza el pla.';
+
+  @override
+  String get processOnPhoneNow => 'Processa-ho ara al telèfon';
+
+  @override
+  String get useThisMonthsMinutes => 'Fes servir els minuts d\'aquest mes';
+
+  @override
+  String get phoneKeptUploadStarted => 'S\'està pujant amb els minuts d\'aquest mes';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration en espera';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Processar ara fa servir els minuts d\'aquest mes, començant per les gravacions més recents.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'S\'està processant';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'S\'està processant $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'S\'està processant $processed. Els minuts d\'aquest mes no han arribat per a $left.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'No queden minuts aquest mes';
+
+  @override
+  String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Esperant que es renovin els teus minuts';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Es processarà gratis després que es renovin els teus minuts el $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Es processarà gratis després del $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Es processarà gratis després que es renovin els teus minuts el $date. Processa-ho ara amb els minuts d\'aquest mes o actualitza el pla.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Es processarà gratis després del $date, o actualitza el pla per processar-ho ara';
+  }
 }

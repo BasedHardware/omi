@@ -16419,4 +16419,102 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi';
+
+  @override
+  String get storageOnThisPhone => 'Šajā tālrunī';
+
+  @override
+  String get storageOnYourOmi => 'Jūsu Omi ierīcē';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Šajā tālrunī $phone · Jūsu Omi ierīcē $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Dzēst $duration audio?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration tālrunī';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Pārsniegts šī mēneša mākoņa minūšu limits. Tālrunis bez maksas transkribēs ierakstu, kamēr tas lādēsies.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Transkribēšana šajā tālrunī…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Sagatavo transkribēšanu tālrunī';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Izveidojiet savienojumu ar Wi-Fi, lai iestatītu transkribēšanu tālrunī';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Šis tālrunis nevar transkribēt ierakstu. Izmantojiet šī mēneša minūtes vai jauniniet plānu.';
+
+  @override
+  String get processOnPhoneNow => 'Transkribēt tālrunī tagad';
+
+  @override
+  String get useThisMonthsMinutes => 'Izmantot šī mēneša minūtes';
+
+  @override
+  String get phoneKeptUploadStarted => 'Augšupielāde, izmantojot šī mēneša minūtes';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return 'Gaida $duration';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Apstrādājot tagad, tiek izmantotas šī mēneša minūtes, sākot ar jaunākajiem ierakstiem.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Apstrāde';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Apstrādā $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Apstrādā $processed. $left neietilpa šī mēneša minūtēs.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Šajā mēnesī minūtes ir beigušās';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nav ierakstu, kas gaidītu apstrādi';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Gaida minūšu atjaunošanu';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Bezmaksas apstrāde pēc $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date. Apstrādājiet tagad, izmantojot šī mēneša minūtes, vai jauniniet plānu.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Bezmaksas apstrāde pēc $date, vai jauniniet plānu, lai apstrādātu tagad';
+  }
 }

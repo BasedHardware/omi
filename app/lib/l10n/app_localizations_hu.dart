@@ -16445,4 +16445,101 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját';
+
+  @override
+  String get storageOnThisPhone => 'Ezen a telefonon';
+
+  @override
+  String get storageOnYourOmi => 'Az Omi eszközödön';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration hanganyag törlése?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration a telefonodon';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Túllépi az e havi felhőperceket. A telefonod töltés közben ingyen leírja a felvételt.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Átírás ezen a telefonon…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Telefonos átírás előkészítése';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Csatlakozz Wi-Fi-hez a telefonos átírás beállításához';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ez a telefon nem tudja átírni. Használd fel az e havi perceket, vagy válts magasabb csomagra.';
+
+  @override
+  String get processOnPhoneNow => 'Átírás most a telefonon';
+
+  @override
+  String get useThisMonthsMinutes => 'E havi percek felhasználása';
+
+  @override
+  String get phoneKeptUploadStarted => 'Feltöltés e havi percekkel';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration várakozik';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Feldolgozás';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration feldolgozása';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed feldolgozása. $left nem fért bele az e havi percekbe.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Nem maradt több perc erre a hónapra';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'A perceid megújulására vár';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date után ingyen dolgozzuk fel';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel. Feldolgozhatod most e havi percekkel, vagy magasabb csomagra válthatsz.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date után ingyen dolgozzuk fel, vagy válts magasabb csomagra az azonnali feldolgozáshoz';
+  }
 }

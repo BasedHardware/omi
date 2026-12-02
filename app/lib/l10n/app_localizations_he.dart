@@ -16260,4 +16260,99 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול';
+
+  @override
+  String get storageOnThisPhone => 'בטלפון הזה';
+
+  @override
+  String get storageOnYourOmi => 'ב-Omi שלך';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'בטלפון הזה $phone · ב-Omi שלך $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'מחיקת $duration של אודיו?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration בטלפון שלך';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle => 'מעבר למכסת הדקות בענן החודש. הטלפון שלך מתמלל את ההקלטה בחינם בזמן הטעינה.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'מתמלל בטלפון הזה…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'מכין תמלול בטלפון';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'התחבר ל-Wi-Fi כדי להגדיר תמלול בטלפון';
+
+  @override
+  String get phoneKeptAudioUnsupported => 'אי אפשר לתמלל את ההקלטה בטלפון הזה. השתמש בדקות של החודש או שדרג.';
+
+  @override
+  String get processOnPhoneNow => 'תמלל עכשיו בטלפון';
+
+  @override
+  String get useThisMonthsMinutes => 'השתמש בדקות של החודש';
+
+  @override
+  String get phoneKeptUploadStarted => 'מעלה באמצעות דקות החודש';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration בהמתנה';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'עיבוד עכשיו מנצל את דקות החודש, מההקלטות החדשות ביותר.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'העיבוד מתבצע';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'מעבד $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'מעבד $processed. לא ניתן לכלול $left בדקות החודש.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'לא נותרו דקות לחודש הזה';
+
+  @override
+  String get heldProcessNothingWaiting => 'אין דבר שממתין לעיבוד';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'ממתין לחידוש הדקות שלך';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'יעובד בחינם אחרי $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date. אפשר לעבד עכשיו עם דקות החודש או לשדרג.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'יעובד בחינם אחרי $date, או שדרג כדי לעבד אותו עכשיו';
+  }
 }
