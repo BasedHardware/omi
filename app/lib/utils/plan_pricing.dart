@@ -87,12 +87,20 @@ bool shouldShowPlanContinueButton({
   required bool hasScheduledUpgrade,
   required bool isCancelled,
   required bool plansLoaded,
+  required String? selectedPriceId,
   String? selectedTierId,
   String? currentTierId,
   bool currentGrantsDesktop = false,
   bool selectedPriceIsCurrent = false,
 }) {
-  if (!plansLoaded || isCancelled || hasScheduledUpgrade || selectedPriceIsCurrent) return false;
+  if (!plansLoaded ||
+      selectedPriceId == null ||
+      selectedPriceId.isEmpty ||
+      isCancelled ||
+      hasScheduledUpgrade ||
+      selectedPriceIsCurrent) {
+    return false;
+  }
   if (currentGrantsDesktop &&
       selectedTierId != null &&
       currentTierId != null &&

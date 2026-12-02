@@ -13,8 +13,9 @@ class PaymentWebViewPage extends StatefulWidget {
   final String checkoutUrl;
   final String? title;
   final VoidCallback? onLoaded;
+  final VoidCallback? onPresented;
 
-  const PaymentWebViewPage({super.key, required this.checkoutUrl, this.title, this.onLoaded});
+  const PaymentWebViewPage({super.key, required this.checkoutUrl, this.title, this.onLoaded, this.onPresented});
 
   @override
   State<PaymentWebViewPage> createState() => _PaymentWebViewPageState();
@@ -25,6 +26,7 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
   bool _isLoading = true;
   bool _hasError = false;
   bool _reportedLoaded = false;
+  bool _reportedPresented = false;
   final _failedHttpUrls = <String>{};
 
   @override
@@ -114,6 +116,19 @@ class _PaymentWebViewPageState extends State<PaymentWebViewPage> {
         if (Navigator.of(context).canPop()) Navigator.of(context).pop(false);
       });
       return const SizedBox.shrink();
+    }
+
+    if (!_reportedPresented && widget.onPresented != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            _reportedPresented ||
+            ModalRoute.of(context)?.isCurrent != true ||
+            !context.read<UsageProvider>().showSubscriptionUI) {
+          return;
+        }
+        _reportedPresented = true;
+        widget.onPresented?.call();
+      });
     }
 
     return Scaffold(

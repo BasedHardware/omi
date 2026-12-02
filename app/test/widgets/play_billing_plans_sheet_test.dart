@@ -40,7 +40,9 @@ import 'package:omi/pages/paywall/web_paywall_page.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
+import '../support/recording_analytics.dart';
 import '../support/fake_play_billing.dart';
 import '../support/surface_render.dart';
 
@@ -284,6 +286,7 @@ Future<_World> _pump(
 }
 
 void main() {
+  late RecordingAnalytics analytics;
   setUpAll(loadSurfaceRenderFonts);
 
   setUp(() async {
@@ -292,9 +295,14 @@ void main() {
     TranscriptionAllowanceCache.clear();
     Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     PlatformManager.initializeForLocalHarness();
+    AnalyticsManager.resetForTesting();
+    analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
+    await AnalyticsManager.init();
   });
 
   tearDown(() {
+    AnalyticsManager.resetForTesting();
     Env.clearApiBaseUrlOverrideForTesting();
   });
 
@@ -333,8 +341,23 @@ void main() {
     await tester.tap(find.byKey(const Key('play_subscribe')));
     await tester.pumpAndSettle();
     expect(world.platform.launched.single.offerToken, 'token-monthly');
+    analytics.expectSingle('Checkout Opened', {
+      'plan': 'unlimited_v2',
+      'billing_interval': 'month',
+      'provider': 'play',
+    });
     expect(world.server.received, isEmpty);
     expect(find.byType(PaymentWebViewPage), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('refused Play launch emits no checkout opening', (tester) async {
+    final world = await _pump(tester, [_response()]);
+    world.platform.launchResult = false;
+    await tester.tap(find.byKey(const Key('play_subscribe')));
+    await tester.pumpAndSettle();
+
+    expect(world.platform.launched, hasLength(1));
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('pending Play payment says so and grants nothing yet', (tester) async {
