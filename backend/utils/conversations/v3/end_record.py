@@ -11,16 +11,21 @@ With the experiment on, the builder pass the End wakes writes that conversation 
   under ``live_words_cascade``) and the row attributes of the listening session's recording
   (``end_recording``, kept by the End request: ``note_recording``), and
 * no conversation holds speech for that End: none carries its instant, none is still open before it,
-  none overlaps the time of its words.
+  none overlaps the time of its words. That is judged against the rows the pass loaded and planned
+  (``rows``) and then against the store (``free``): a pass woken for other work loads nothing near the
+  End, and the Ends of the last ``WINDOW`` are read by every pass.
 
 The row is an ordinary user-ended conversation: the End instant (``planner.CUT_FIELD``), the time range
 of the live words, no transcript, its summary owed. Nothing else is new: the summary stage already adds an
 End's live words to the notes prompt (``live_tail.for_conversation``), a user-ended row is kept whatever
 its transcript holds (``policy.manual_intent``), and stored speech from before an End already joins the
-row that End closed (``planner.Ownership``). Two rules complete it, both keyed on ``policy.END_RECORD``:
+row that End closed (``planner.Ownership``). Three rules complete it, all keyed on ``policy.END_RECORD``:
 
-* ``planner.Ownership`` lets such a row own unclaimed speech from its own start, not only after its last
-  stored line (it has none);
+* ``planner.Ownership`` lets such a row own unclaimed speech of its whole time before the End, not only
+  after its last stored line: stored text lands in pieces, in any order, and each one joins the row. The
+  time starts a little before the first live word (the stored text is timed by another recogniser), never
+  before the previous End or the end of an earlier conversation;
+* ``planner.build`` lets the row's start and audio claim grow to the stored speech it is given;
 * the first stored words to land owe one more summary pass that does not count as the row's one late
   rewrite (``first_stored_words``), so notes, memories and tasks rest on the stored transcript. Until
   then the row owes no conversation-created delivery (``policy.created_eligible``).
@@ -37,8 +42,10 @@ import logging
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
+from database import conversations_v3 as store
 from database import conversations_v3_manual_cuts as cuts_db
 from utils.conversations.v3 import live_tail, manual_cuts, planner, policy
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +195,33 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
         out.append(row)
         known.append(row)
     return out
+
+
+def free(uid, row, seen, *, silence_gap=timedelta(minutes=5)) -> bool:
+    """Whether the store, too, holds no conversation for the End that ``row`` (one of ``rows``) is for. Blocking.
+
+    ``rows`` judged the End against what the pass loaded, and a pass loads only what its own work is
+    near. So the store is asked for the conversations around the End (one query, no transcript; ``seen``
+    are the ids the pass already judged), and then for the id itself, which a row the user has since
+    deleted may still hold: writing over it would park the owner (target_exists, target_deleted).
+
+    Unknown is not free: on a failed or incomplete read nothing is written and the End waits for a later
+    pass or for its stored text, as it does without the record.
+    """
+    at, start = _utc(row[planner.CUT_FIELD]), _utc(row['started_at'])
+    try:
+        stored = store.overlapping(uid, start - silence_gap, at)
+        if stored is not None:
+            reason = _taken([other for other in stored if other['id'] not in seen], at, start, silence_gap)
+            if reason:
+                logger.info('event=v3_end_record outcome=skipped reason=stored_%s', reason)
+                return False
+            return store.id_free(uid, row['id'])
+        logger.warning('event=v3_end_record outcome=store_read_incomplete')
+    except Exception as error:
+        logger.warning('event=v3_end_record outcome=store_read_error exception_type=%s', type(error).__name__)
+    record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
+    return False
 
 
 def first_stored_words(prior, stored_before: int, new_words: int) -> bool:

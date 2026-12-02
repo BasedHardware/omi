@@ -185,13 +185,14 @@ def test_on_the_pass_reads_the_ends_of_the_last_minutes(on, monkeypatch):
 
 def line(at, seconds=2, *, recording='rec', sid='stored'):
     start = NOW + timedelta(seconds=at)
+    text = f'{sid} words here'  # words of its own: a retained row drops a line that repeats a stored one
     return {
         'start': start,
         'end': start + timedelta(seconds=seconds),
-        'text': 'stored words here',
+        'text': text,
         'speaker': 'ME',
         'conversation_id': recording,
-        'segment': {'id': sid, 'text': 'stored words here', 'start': 0.0, 'end': float(seconds)},
+        'segment': {'id': sid, 'text': text, 'start': 0.0, 'end': float(seconds)},
     }
 
 
@@ -213,18 +214,83 @@ def test_stored_speech_from_the_records_own_time_belongs_to_it():
     assert owners.owner_of(line(1, 0.5)) is None
 
 
-def test_once_it_holds_stored_speech_the_ordinary_reach_applies():
-    # The mark is cleared by the first landing (service: first_stored_words); from then on the row owns
-    # its published lines and, as any ended conversation, speech after its last line and before the End.
-    row = record_row(
+def landed_row(**extra):
+    """The record after its first stored speech: the mark cleared, one line published and claimed."""
+    return record_row(
         **{policy.END_RECORD: False},
         finished_at=NOW + timedelta(seconds=6),
         v3_recording_ids=['rec'],
         transcript_segments=[{'id': 's1', 'text': 'stored words here', 'start': 1.0, 'end': 3.0}],
+        **extra,
     )
-    owners = planner.Ownership({row['id']: row}, {'rec': {'claims': []}})
+
+
+def claim(cid, start, end):
+    return {'conversation_id': cid, 'start': NOW + timedelta(seconds=start), 'end': NOW + timedelta(seconds=end)}
+
+
+def test_once_it_holds_stored_speech_it_still_owns_its_whole_time_before_the_end():
+    # Stored text lands in pieces. The first landing clears the mark (service: first_stored_words); the
+    # later pieces, inside the row's time and outside its audio claim, are still its own.
+    row = landed_row()
+    owners = planner.Ownership({row['id']: row}, {'rec': {'claims': [claim(row['id'], 4, 6)]}})
+    assert owners.owner_of(line(7))['id'] == row['id'], 'after its last line, as any ended conversation'
+    assert owners.owner_of(line(6.5, 1, sid='new'))['id'] == row['id'], 'before its end, outside its claim'
+    assert owners.owner_of(line(3.2, 0.5, sid='new'))['id'] == row['id'], 'before its first stored line'
+    assert owners.owner_of(line(9)) is None, 'speech from the End on starts the next conversation'
+
+
+def test_an_ended_conversation_built_from_stored_text_keeps_the_ordinary_reach():
+    # No END_RECORD field: the row was not written from live words, and nothing changes for it.
+    row = landed_row()
+    del row[policy.END_RECORD]
+    owners = planner.Ownership({row['id']: row}, {'rec': {'claims': [claim(row['id'], 4, 6)]}}, cuts=[END])
     assert owners.owner_of(line(7))['id'] == row['id']
-    assert owners.owner_of(line(3.5, 1, sid='new')) is None, 'before its last line, the baseline reach does not apply'
+    assert owners.owner_of(line(3.2, 0.5, sid='new')) is None, 'before its last line the baseline reach does not apply'
+    assert owners.owner_of(line(2, 0.5, sid='new')) is None, 'nor before its start'
+    assert owners.owner_of(line(5.5, 1, sid='new')) is None, 'nor across the edge of its own claim'
+
+
+@pytest.mark.parametrize('mark', [True, False])
+def test_stored_speech_from_just_before_the_first_live_word_belongs_to_it(mark):
+    # The stored text is timed by another recogniser: its first line can start before the first live word.
+    row = record_row(**{policy.END_RECORD: mark})
+    owners = planner.Ownership({row['id']: row}, {'rec': {}})
+    assert owners.owner_of(line(2.4, 1))['id'] == row['id']
+    assert owners.owner_of(line(-290, 1))['id'] == row['id']
+    assert owners.owner_of(line(-310, 1)) is None, 'a silence gap before its start is another conversation'
+    near = planner.Ownership({row['id']: row}, {'rec': {}}, silence_gap=timedelta(seconds=60))
+    assert near.owner_of(line(-50, 1))['id'] == row['id'] and near.owner_of(line(-70, 1)) is None
+
+
+def test_it_never_reaches_before_the_previous_end_or_into_an_earlier_conversation():
+    row = record_row()
+    previous_end = NOW + timedelta(seconds=1)
+    owners = planner.Ownership({row['id']: row}, {'rec': {}}, cuts=[previous_end, END, END + timedelta(seconds=60)])
+    assert owners.owner_of(line(0.5, 0.2)) is None, 'speech from before the previous End is that End\'s'
+    assert owners.owner_of(line(1, 0.5))['id'] == row['id'], 'a line belongs to the side of an End it starts on'
+    # A conversation that started earlier bounds it the same way, ended by an End or not.
+    earlier = conversation('earlier', start=NOW - timedelta(seconds=30), seconds=32)
+    owners = planner.Ownership({'earlier': earlier, row['id']: row}, {'rec': {}})
+    assert owners.owner_of(line(1.5, 0.3, sid='inside'))['id'] == 'earlier', 'inside the earlier one: its own'
+    assert owners.owner_of(line(2.5, 0.3))['id'] == row['id']
+    # One that overlaps the record never pushes the reach past the record's own start.
+    over = conversation('over', start=NOW - timedelta(seconds=30), seconds=36)
+    owners = planner.Ownership({row['id']: row, 'over': over}, {'rec': {'claims': []}})
+    assert owners.owner_of(line(3.5, 0.3))['id'] == row['id']
+    assert owners.owner_of(line(2.5, 0.3)) is None
+
+
+def test_its_own_claim_never_keeps_it_from_a_line_and_another_conversations_does():
+    row = landed_row()
+    # A later piece re-timed a turn across the edge of the audio the row already claims.
+    own = planner.Ownership({row['id']: row}, {'rec': {'claims': [claim(row['id'], 4, 6)]}})
+    assert own.owner_of(line(5.5, 1, sid='retimed'))['id'] == row['id']
+    other = planner.Ownership(
+        {row['id']: row}, {'rec': {'claims': [claim(row['id'], 4, 6), claim('elsewhere', 6.2, 7)]}}
+    )
+    assert other.owner_of(line(5.5, 1, sid='retimed')) is None
+    assert other.owner_of(line(7.5, 0.5, sid='free'))['id'] == row['id']
 
 
 def planned(*lines, manual_end=False):
@@ -256,6 +322,97 @@ def test_landed_speech_joins_the_record_and_keeps_its_id():
     assert built['v3_recording_ids'] == ['rec'] and built['started_at'] == row['started_at']
     assert built['finished_at'] == NOW + timedelta(seconds=8)
     assert built['sync_content_revision'] == 2
+
+
+def test_a_line_before_its_start_moves_the_start_and_the_stored_offsets_with_it():
+    row = landed_row(recording_pieces=[], audio_files=[])
+    recordings = {'rec': {'language': 'en', 'source': 'omi', 'claims': [claim(row['id'], 4, 6)]}}
+    early = line(2.4, 1, sid='early')
+    window = {**planned(early, manual_end=True), 'existing_id': row['id']}
+    built = planner.build('u', window, recordings, row)
+    assert built['started_at'] == NOW + timedelta(seconds=2.4) and built['finished_at'] == row['finished_at']
+    assert [(s['id'], round(s['start'], 3), round(s['end'], 3)) for s in built['transcript_segments']] == [
+        ('early', 0.0, 1.0),
+        ('s1', 1.6, 3.6),
+    ]
+    # Its audio claim grows to the new speech and keeps what it held.
+    assert built['_v3_claims']['rec'] == [
+        {'start': NOW + timedelta(seconds=2.4), 'end': NOW + timedelta(seconds=3.4)},
+        {'start': NOW + timedelta(seconds=4), 'end': NOW + timedelta(seconds=6)},
+    ]
+    # Any other finished row keeps its start and its claim, as before.
+    del row[policy.END_RECORD]
+    kept = planner.build('u', window, recordings, row)
+    assert kept['started_at'] == row['started_at']
+    assert kept['_v3_claims']['rec'] == [{'start': NOW + timedelta(seconds=4), 'end': NOW + timedelta(seconds=6)}]
+
+
+def stored(monkeypatch, found, *, id_free=True):
+    """Stand in the two store reads of ``end_record.free``; returns the list of ranges asked for."""
+    asked = []
+
+    def overlapping(uid, left, right):
+        asked.append((left, right))
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(end_record.store, 'overlapping', overlapping)
+    monkeypatch.setattr(end_record.store, 'id_free', lambda uid, cid: id_free)
+    return asked
+
+
+def test_the_store_is_asked_about_the_time_the_end_could_belong_to(monkeypatch):
+    (row,) = end_record.rows('u', [end()], [], {})
+    asked = stored(monkeypatch, [])
+    assert end_record.free('u', row, set()) is True
+    assert asked == [(NOW + timedelta(seconds=3) - timedelta(minutes=5), END)]
+    asked.clear()
+    assert end_record.free('u', row, set(), silence_gap=timedelta(minutes=2)) is True
+    assert asked == [(NOW + timedelta(seconds=3) - timedelta(minutes=2), END)]
+
+
+@pytest.mark.parametrize(
+    'other, reason',
+    [
+        ({planner.CUT_FIELD: END}, 'a stored conversation carries that End'),
+        ({'status': 'in_progress'}, 'a stored conversation is still open before the End'),
+        ({'v3_unlocked': True}, 'a held preview before the End'),
+        ({}, 'a stored conversation covers the time of the words'),
+    ],
+)
+def test_a_conversation_the_pass_did_not_load_still_takes_the_end(monkeypatch, other, reason):
+    (row,) = end_record.rows('u', [end()], [], {})
+    stored(monkeypatch, [conversation(start=NOW, seconds=6, **other)])
+    assert end_record.free('u', row, set()) is False, reason
+    # A row the pass loaded or planned was judged as the pass has it now, not as the store last saw it.
+    assert end_record.free('u', row, {'other'}) is True
+
+
+def test_stored_conversations_from_another_time_or_deleted_leave_the_end_free(monkeypatch):
+    (row,) = end_record.rows('u', [end()], [], {})
+    earlier = conversation(
+        start=NOW - timedelta(minutes=2), seconds=60, **{planner.CUT_FIELD: NOW - timedelta(seconds=50)}
+    )
+    stored(monkeypatch, [earlier, conversation('gone', start=NOW, seconds=6, deleted=True)])
+    assert end_record.free('u', row, set()) is True
+
+
+def test_an_id_already_held_in_the_store_is_not_free(monkeypatch):
+    (row,) = end_record.rows('u', [end()], [], {})
+    stored(monkeypatch, [], id_free=False)
+    assert end_record.free('u', row, set()) is False
+
+
+@pytest.mark.parametrize('answer', [RuntimeError('store down'), None])
+def test_a_failed_or_incomplete_store_read_is_not_free(monkeypatch, answer):
+    (row,) = end_record.rows('u', [end()], [], {})
+    stored(monkeypatch, answer)
+    fallback = Mock()
+    monkeypatch.setattr(end_record, 'record_fallback', fallback)
+    assert end_record.free('u', row, set()) is False
+    fallback.assert_called_once()
+    assert fallback.call_args.kwargs['outcome'] == 'degraded'
 
 
 def test_the_first_stored_words_owe_a_pass_and_only_the_first():

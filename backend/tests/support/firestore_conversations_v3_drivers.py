@@ -391,6 +391,12 @@ def entries():
         DriverEntry(
             'database.conversations_v3_manual_cuts.recent_with_words', base={'uid': SHAPE_UID, 'since': FROZEN_NOW}
         ),
+        # The conversations around such an End, asked of the store before its conversation is written
+        # (end_open_conversation): the neighbour shape ``load`` asks for a recording, a few fields of each row.
+        DriverEntry(
+            'database.conversations_v3.overlapping',
+            base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
+        ),
         DriverEntry(
             'utils.conversations.v3.service.has_pending',
             base={'uid': SHAPE_UID},

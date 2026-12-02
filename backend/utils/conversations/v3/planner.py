@@ -686,10 +686,15 @@ def ending_cut(finished_at, cuts, silence_gap):
 def build(uid, window, recordings, existing=None, *, allocated=None):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
+    # Experiment end_open_conversation: a row written from its End's live words (v3/end_record.py; it alone
+    # carries ``policy.END_RECORD``) was timed by those words. Its stored speech is timed by another
+    # recogniser and lands in pieces, so the row grows to each one as a card grows to absorbed late speech:
+    # its start, its stored offsets and its audio claim. Every other row keeps the rules below unchanged.
+    grows = bool(window.get('_absorbed_late') or (existing and policy.END_RECORD in existing))
     if existing and (not is_unlocked(existing) or window.get('_held_provisional')):
         held_end, held_start = end, start
         start, end = existing['started_at'], existing['finished_at']
-        if window.get('_absorbed_late'):
+        if grows:
             # Late speech joined this published card (``absorb_late_speech_enabled``): its bounds grow to it.
             start, end = min(start, held_start), max(end, held_end)
         if isinstance(existing.get(CUT_FIELD), datetime) and existing.get('manual_end'):
@@ -719,7 +724,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         held = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid]
         if (retained or window.get('_held_provisional')) and held:
             spans = sorted(set(held))
-            if window.get('_absorbed_late'):
+            if grows:
                 # Absorbed late speech of a recording this card already claims: claim the rest of it too,
                 # never speech another conversation claims.
                 others = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] != cid]
@@ -756,7 +761,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
         old_segments = deepcopy(existing.get('transcript_segments') or [])
-        shift = (existing['started_at'] - start).total_seconds() if window.get('_absorbed_late') else 0.0
+        shift = (existing['started_at'] - start).total_seconds() if grows else 0.0
         if shift:
             # The card now starts at absorbed earlier speech: stored offsets move to the new start.
             for old in old_segments:
@@ -1060,7 +1065,7 @@ class Ownership:
     reuses a tombstone's cut (``locked_run_end``).
     """
 
-    def __init__(self, existing, recordings=None):
+    def __init__(self, existing, recordings=None, *, cuts=(), silence_gap=SILENCE):
         rows = [
             row
             for row in (existing or {}).values()
@@ -1089,9 +1094,11 @@ class Ownership:
         # holding at End. The reach stops at the next row's start. Without the field (the baseline) every
         # row's reach is its own window.
         self._reach: dict[str, Any] = {}
-        # Experiment end_open_conversation: a row written from its End's live words alone
-        # (policy.END_RECORD, v3/end_record.py) has no stored line yet, so its reach starts at its own
-        # start instead of after a last line. Every other row keeps the rule above.
+        # Experiment end_open_conversation: a row written from its End's live words (v3/end_record.py; it
+        # alone carries policy.END_RECORD, True until its first stored speech and False from then on) was
+        # timed by those words, not by stored lines. Its stored text lands in pieces and in any order, so
+        # for as long as the row lives its reach is its whole time before the End, not only what follows
+        # its last line: ``_record_floor``. Every other row keeps the rule above.
         self._reach_from: dict[str, Any] = {}
         ended = [row for row in self.rows if isinstance(row.get(CUT_FIELD), datetime)]
         starts = sorted(r['started_at'] for r in self.rows) if ended else []
@@ -1101,7 +1108,22 @@ class Ownership:
                 continue
             later = next((s for s in starts if s > row['started_at'] and s >= row['finished_at']), None)
             self._reach[row['id']] = cut if later is None else min(cut, later)
-            self._reach_from[row['id']] = row['started_at'] if row.get(policy.END_RECORD) else row['finished_at']
+            self._reach_from[row['id']] = (
+                self._record_floor(row, cuts, silence_gap) if policy.END_RECORD in row else row['finished_at']
+            )
+        # Such a row's own audio claim never keeps it from a line it reaches (a later piece can re-time a turn
+        # across the claim's edge); a claim of any other conversation does, as for every row.
+        self._records = {row['id'] for row in ended if policy.END_RECORD in row}
+
+    def _record_floor(self, row, cuts, silence_gap):
+        """Where the reach of a row written from live words starts: at most ``silence_gap`` before its start
+        (stored speech can begin before the first live word; a longer pause is another conversation), and never
+        before the previous End or the end of a conversation that started earlier. Never after its own start."""
+        cut, start = row[CUT_FIELD], row['started_at']
+        bounds = [start - silence_gap]
+        bounds.extend(other for other in cuts if other < cut)
+        bounds.extend(r['finished_at'] for r in self.rows if r is not row and r['started_at'] < start)
+        return min(start, max(bounds))
 
     def owner_of(self, line):
         cached = self._seen.get(id(line))
@@ -1123,21 +1145,21 @@ class Ownership:
             (r for r in self.rows if _contains_line(r, line, None if claims is None else claims.get(r['id'], ()))),
             None,
         )
-        if (
-            owner is None
-            and self._reach
-            # Unclaimed speech only: no stored claim of its recording overlaps the line.
-            and (
-                claims is None
-                or not any(a < line['end'] and line['start'] < b for spans in claims.values() for a, b in spans)
-            )
-        ):
+        if owner is None and self._reach:
             # Held audio: after the ended row's last line, before the End that closed it.
+            # Unclaimed speech only: no stored claim of its recording overlaps the line.
+            taken = {
+                cid
+                for cid, spans in (claims or {}).items()
+                if any(a < line['end'] and line['start'] < b for a, b in spans)
+            }
             owner = next(
                 (
                     r
                     for r in self.rows
-                    if r['id'] in self._reach and self._reach_from[r['id']] <= line['start'] < self._reach[r['id']]
+                    if r['id'] in self._reach
+                    and self._reach_from[r['id']] <= line['start'] < self._reach[r['id']]
+                    and not (taken - {r['id']} if r['id'] in self._records else taken)
                 ),
                 None,
             )
