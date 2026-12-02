@@ -1345,7 +1345,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "8882f0924ea82e37d94e3cb2b7e9f68a6bb37272f3d393b13b91b89a32f7f591"
+    DRY_RUN_CONTEXT_DIGEST = "8479e06cb01bf8b9c136a665b0798f84bc032fa6ab1516a1b7dfb5750e7e2441"
 
     def context_digest(self):
         context = {
