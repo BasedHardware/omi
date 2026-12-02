@@ -4,6 +4,15 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/device.dart';
 
 void main() {
+  test('stock Omi names accept the factory short ID without matching variants', () {
+    expect(DeviceUtils.isDefaultOmiName('Omi'), isTrue);
+    expect(DeviceUtils.isDefaultOmiName('Omi 0BEE'), isTrue);
+    expect(DeviceUtils.getDeviceImagePath(deviceName: 'Omi 0BEE'), DeviceUtils.getDeviceImagePath(deviceName: 'Omi'));
+    for (final name in [null, 'Omi DevKit 2', 'OmiGlass', 'Omi Neo', 'Omi G000', 'Omi 00000']) {
+      expect(DeviceUtils.isDefaultOmiName(name), isFalse, reason: '$name');
+    }
+  });
+
   group('DeviceUtils.analyticsHardwareFamily', () {
     BtDevice device(DeviceType type, String model, {String name = 'Omi'}) =>
         BtDevice(id: 'device-id', name: name, type: type, rssi: -50, modelNumber: model);

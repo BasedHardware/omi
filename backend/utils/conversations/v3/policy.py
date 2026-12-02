@@ -2,17 +2,23 @@
 
 from collections.abc import Mapping
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
+from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
+from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
 from utils.conversations.processing_trigger import ProcessingTrigger
 
 # Listen seals a live v3 recording at a pause this long (config/conversations_v3.py rotation_seconds).
 ROTATION_PAUSE_SECONDS = 1.5
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
+# Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
+# its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
+END_RECORD = 'v3_end_record'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.
 ROTATION_CAP_FIELD = 'v3_rotation_cap_seconds'
+SETTLE_UNTIL_FIELD = 'v3_settle_until'
 NATIVE_MANUAL_STOP = 'v3_native_manual_stop'
 NATIVE_MANUAL_INPUT_REVISION = 'v3_native_manual_input_revision'
 NATIVE_MANUAL_READY = 'v3_native_manual_ready_revision'
@@ -42,6 +48,23 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 )
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
+# How long an older device-sync stretch held while its speech settles (``outline._settle_older``, allowlisted owners)
+# waits after the latest landing of its own sources: the next file of the talk can wait minutes for batch transcription
+# (production 2026-12-01: 5 min 4 s). Only when the hold starts or ends moves; never its boundaries.
+SETTLE_OLDER_SYNC_WINDOW = timedelta(minutes=10)
+
+
+def settle_older_wait(lock_delay):
+    """The wait after a held older sync stretch's latest landing: the sync window, never shorter than ``lock_delay``."""
+    return max(lock_delay, SETTLE_OLDER_SYNC_WINDOW)
+
+
+# Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
+# after its last speech. A seal sooner after the last line cut live speech, such as a socket reconnect, and the
+# next capture from the same device opening that soon may carry the rest. 30 s of margin for the clocks.
+LIVE_SEAL_GAP = timedelta(seconds=CONTINUE_GAP_SECONDS - 30)
+# Clock slack, either way, where server capture clocks meet: a seal, the next socket's open, archived audio.
+CAPTURE_SKEW = timedelta(seconds=10)
 # How long a manual-end cut waits for the batch transcript of its own or a preceding sealed recording.
 # Equal to the default lock delay: a Finish never settles later than the same speech would without one.
 FINISH_WAIT = timedelta(minutes=5)
@@ -230,6 +253,8 @@ def created_eligible(row):
         row
         and row.get('v3_derived')
         and row.get('v3_notes_written')
+        # Notes written from live words alone (end_open_conversation, end_record) wait for the stored transcript.
+        and not row.get(END_RECORD)
         and not row.get('recording')
         and not row.get('deleted')
         and not row.get('discarded')
@@ -290,6 +315,89 @@ def awaiting_transcript(row, now, cap_seconds):
         created = field(row, 'created_at') or field(row, 'started_at')
         return created is not None and now - created < timedelta(seconds=cap_seconds + 15)
     return False
+
+
+def capture_clock(value):
+    """A server capture stamp as an aware datetime: a datetime, or epoch seconds such as record_sealed_at."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if type(value) in (int, float) and math.isfinite(value) and value > 0:
+        return datetime.fromtimestamp(value, timezone.utc)
+    return None
+
+
+def capture_closed_at(row):
+    """When the server last closed a capture: its latest record seal, else its capture completion. Never
+    finished_at, which is the last archived audio frame. A reseal moves it: right for a predecessor's cut."""
+    return capture_clock(field(row, 'record_sealed_at')) or capture_clock(field(row, 'home_transcription_pending_at'))
+
+
+def capture_first_closed_at(row):
+    """When the server first closed a capture: the earliest of its first record seal (record_admitted_at), its
+    capture completion and its latest seal. A reseal moves only the last, so a wait anchored here never restarts."""
+    keys = ('record_admitted_at', 'home_transcription_pending_at', 'record_sealed_at')
+    return min((at for at in (capture_clock(field(row, key)) for key in keys) if at is not None), default=None)
+
+
+def finish_requested_at(row):
+    """The trusted instant a Finish was requested on this capture (``v3_finish_requested.at``), or None."""
+    stamp = field(row, FINISH_STAMP_FIELD)
+    return capture_clock(stamp.get('at')) if isinstance(stamp, Mapping) else None
+
+
+def explicitly_ended(row):
+    """The user ended this capture (a requested or applied Finish): no later capture continues its predecessor."""
+    return bool(flag(row, 'v3_manual_end_requested') or flag(row, 'v3_manual_end') or finish_requested_at(row))
+
+
+def successor_hold_until(row, now, live_wait, landed):
+    """Until when a successor capture keeps the stretch it may continue open, or None.
+
+    Deadlines are absolute, on server stamps that do not move. The capture holds ``live_wait`` after it opened (a
+    rotated row past its cap has heard no speech: it would have sealed). A first close inside that window then
+    waits TRANSCRIPT_WAIT, never past both windows. A close after the window starts no wait, so an expired hold
+    stays expired through a late close, a reseal or a retry. A Finish bounds every wait to FINISH_WAIT after its
+    request. A failure receipt, a stamp in the future or a landed capture never holds; ``landed()`` is asked last,
+    only of a closed capture, as it may read.
+    """
+    if transcription_failed(row):
+        return None
+    opened = capture_clock(field(row, 'created_at')) or capture_clock(field(row, 'started_at'))
+    if opened is None or opened > now + CAPTURE_SKEW:
+        return None
+    window = opened + live_wait
+    status = field(row, 'status')
+    closed = capture_first_closed_at(row) if status in {'processing', 'completed'} else None
+    if status == 'in_progress' or (status == 'processing' and closed is None):
+        until = window  # capturing, or closing without a server close stamp yet
+    elif closed is None or not opened - CAPTURE_SKEW <= closed <= min(window, now + CAPTURE_SKEW):
+        return None
+    else:
+        until = min(closed + TRANSCRIPT_WAIT, window + TRANSCRIPT_WAIT)
+    if explicitly_ended(row):
+        requested = finish_requested_at(row) or closed or opened
+        if requested > now + CAPTURE_SKEW:
+            return None
+        until = min(until, requested + FINISH_WAIT)
+    if now >= until or (status != 'in_progress' and landed()):
+        return None
+    return until
+
+
+def memory_eligible(row):
+    """A derived row whose summary pass left memory extraction owed still takes it.
+
+    The pass decided that memories are due for the content; this re-checks only what can change between
+    that pass and the extraction (the same row states the summary pass itself refuses to process).
+    """
+    return bool(
+        row
+        and row.get('v3_derived')
+        and not row.get('deleted')
+        and not row.get('is_locked')
+        and not row.get('discarded')
+        and not row.get('v3_process_failed')
+    )
 
 
 def processing_due(row, now):

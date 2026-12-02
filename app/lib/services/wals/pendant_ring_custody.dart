@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
+import 'package:omi/services/wals/wal_ring_position.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart';
 export 'package:omi/services/wals/ring_drain_policy.dart' show ringDrainRecoveryEnabled;
@@ -423,6 +425,7 @@ Future<bool> _validateIndexedWal(CustodyWalRef ref, Wal? indexed, {Future<String
 }
 
 class LivePacketOrdinals {
+  final sourceMarks = RingSourceMarks();
   int? _lastCounter;
   int _nextOrdinal = 0;
   bool _broken = false;
@@ -475,6 +478,7 @@ class _DeviceCustody {
   String batchSessionId = const Uuid().v4();
   Object? sessionToken;
   RingCustodyCheckpoint checkpoint;
+  RingInfo? sourceInfo;
   bool liveEnabled = false;
   bool connected = false;
 
@@ -677,6 +681,7 @@ class PendantRingCustody {
     }
     state.batchSessionId = const Uuid().v4();
     state.connected = true;
+    state.sourceInfo = info;
     state.advanceCallback = onAdvanceReady ?? replayAdvance;
     state.marks.clear();
     state.liveAnchorSeq = null;
@@ -805,6 +810,21 @@ class PendantRingCustody {
     if (boundary == null) {
       state.evidenceBroken = true;
       return;
+    }
+    if (WalSourcePositions.enabled && state.marks.isNotEmpty) {
+      final prev = state.marks.last;
+      // INFO must independently cover this commit. A dropped INFO can hide
+      // an overwrite or ADVANCE that resumed previously suppressed marks.
+      final info = state.sourceInfo;
+      if (info != null &&
+          info.ringId == mark.ringId &&
+          info.capLivePersist &&
+          info.packetSize == RingProtocol.recordSize &&
+          info.writeSeq >= mark.ringSeq &&
+          info.readSeq <= prev.ringSeq &&
+          state.checkpoint.lastAdvancedSeq <= prev.ringSeq) {
+        state.ordinals.sourceMarks.bracket(prev.ringSeq, mark.ringSeq, prev.ordinalBoundary, boundary);
+      }
     }
     state.liveAnchorSeq ??= mark.ringSeq;
     state.marks.add((ringSeq: mark.ringSeq, liveIndex: mark.liveIndex, ordinalBoundary: boundary));
@@ -1180,6 +1200,21 @@ class PendantRingCustody {
 
   bool isIncarnationInvalid(String deviceId, int epoch) => _state(deviceId, epoch)?.incarnationInvalid ?? false;
 
+  RingSourceMarks? sourceMarks(String deviceId, int? epoch, int? ring) {
+    final s = _devices[deviceId];
+    if (s == null ||
+        !s.connected ||
+        !s.liveEnabled ||
+        s.evidenceBroken ||
+        s.incarnationInvalid ||
+        s.epoch != epoch ||
+        ring == null ||
+        ring != s.checkpoint.ringId) {
+      return null;
+    }
+    return s.ordinals.sourceMarks;
+  }
+
   int? latestEpoch(String deviceId) {
     final s = _devices[deviceId];
     return (s != null && s.connected) ? s.epoch : null;
@@ -1395,6 +1430,7 @@ class PendantRingCustody {
   void noteInfo(String deviceId, int epoch, RingInfo info) {
     final state = _state(deviceId, epoch);
     if (state == null) return;
+    state.sourceInfo = info;
     final cp = state.checkpoint;
     if (info.ringId != null && info.ringId != cp.ringId) {
       state.checkpoint = RingCustodyCheckpoint(deviceId: deviceId, ringId: info.ringId);

@@ -90,7 +90,7 @@ backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" --ref <
 
 The object is `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass exactly the `-f` files
 that the matching `helm upgrade --install` passes after `values-prod.yaml`. That means none for
-the baseline install below, and the Release values file for the intake activation. Each install
+the baseline install below and any Release values file. Each install
 then has its own identity. `--verify-image` refuses a digest whose `omi.workerd.backend-go-tree`
 label is not `backend_go_tree`. An image published before tree labels passes only when its revision
 label is the exact `--ref` commit. `--check-worktree` refuses unless this checkout's `backend-go/`
@@ -135,59 +135,15 @@ the pinned digest. Port-forward the Deployment on 8080 and 9090 and check `/heal
 and `/metrics`. Verify that the `PodMonitoring` targets are healthy and both
 `omi_queue_stranded_jobs` and `omi_queue_stranded_oldest_due_seconds` are scraped.
 
-### Enable and verify private intake when Release has approval
+### Firestore workload identity
 
-The chart follows the prod diarizer's regional internal Gateway and HTTPRoute pattern.
-It uses a dedicated HTTPS listener because the prod ML Gateway listens on HTTP. Reserve
-a regional internal IP for the Gateway in the GKE VPC, configure private DNS for its exact
-hostname, and provision a same-namespace Kubernetes TLS Secret with a matching certificate
-trusted by the Cloud Run producer. Verify private VPC egress and regional reachability from
-that producer. Provision a dedicated GKE workload identity with Firestore transaction access
-to `based-hardware`, and bind the named Kubernetes service account `prod-omi-workerd` to it.
-[GKE Gateway capabilities](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/gatewayclass-capabilities#httproute)
-
-Apply an additional Release values file with these settings, using the actual provisioned
-names. Keep the pinned digest and production values from the install above.
-
-| Helm value | Release input |
-| --- | --- |
-| `intake.enabled` | `true` |
-| `intake.hostname` | Exact private DNS hostname |
-| `intake.addressName` | Reserved regional private address resource name |
-| `intake.tlsSecretName` | Kubernetes TLS Secret name |
-| `intake.audience` | The exact token audience, use the private HTTPS origin |
-| `intake.caller` | Full runtime service-account email of the Cloud Run notifier |
-| `intake.firestoreServiceAccount` | Dedicated GKE workload's Google service-account email |
-
-Verify `Gateway` is Programmed, the `HTTPRoute` reports Accepted and ResolvedRefs for the
-HTTPS listener, and the Service backend is healthy on `/ready`. From the real Cloud Run
-producer, verify private DNS and TLS, then check that an unsigned POST yields 403 and a
-GET to the exact path yields 405. For each signed probe, use a token minted for the
-configured audience by the allowed runtime service account and a receipt from an
-already-bound fixture in that worker's Firestore project. Release must approve the
-fixture for that environment. It must use a dedicated test account and synthetic data,
-with both the conversation's `episode_id` and its `episode_links` binding already
-populated. Never use customer data. Expect 200 with no writes on replay. Verify that
-requests to a wrong host or path are unrouted. After Release approval, set the producer's `SYNC_EPISODE_INTAKE_ORIGIN` to the
-private HTTPS origin and `WORKER_EPISODE_INTAKE_AUDIENCE` to the value used by workerd. Run
-the eligible Python sync intake flow and verify 200, 204 or an expected stale 409.
-Record responses and metrics without logging tokens, receipts or tenant IDs.
-
-### Roll back
-
-Clear the Python notifier's origin and audience, then apply the baseline chart with
-`intake.enabled=false` to withdraw the route and remove server intake configuration.
-If the worker image also needs reverting, use the last known healthy digest with the
-baseline chart and repeat the rollout and metrics checks. Verify that digest accepts the
-current migration checksums before switching. If there is no compatible prior image,
-leave intake off and fix forward. Preserve the queue database and its rows.
+If workerd needs Firestore, set `firestoreServiceAccount` to its provisioned Google service account. Move the existing identity from `intake.firestoreServiceAccount` to this value when upgrading from the private intake chart.
 
 ### First ordinary finalization cohort
 
 Parallel full finalization can duplicate document writes, integrations and paid calls.
 Go queue guards and keyed model operations deduplicate Go retries. Python has its own
-finalization path. This release keeps Python as sole finalization owner. The intake route
-only repairs an existing binding selected by Python.
+finalization path. This release keeps Python as sole finalization owner.
 
 A future first cohort is one explicitly allowlisted owner on the eligible ordinary sync
 producer. It requires all serving ports, a shared per-conversation ownership fence across

@@ -1,0 +1,156 @@
+{
+  "name": "fewer_requests_two_talks_and_late_sync",
+  "description": "The live builder with experiments lean_builder_pass, outline_context_on_demand and tombstone_check_written_rows on (fewer database round trips, same stored conversations). Two recordings of five minutes each, forty minutes apart, close on silence and become two conversations. An hour later a device sync delivers F, continuous speech that ends just before the second recording starts, and joins its card. The expectations are those of the baseline; the budget is what the pass costs with the experiments on, so a change that brings the extra reads, lease writes or round trips back fails here.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        300
+      ],
+      "transcript_at": 360,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            295
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S2",
+      "audio": [
+        2700,
+        3000
+      ],
+      "transcript_at": 3060,
+      "speech": [
+        {
+          "fill": [
+            2700.5,
+            2995
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F",
+      "origin": "O",
+      "audio": [
+        2400,
+        2695
+      ],
+      "arrives_at": 6600,
+      "speech": [
+        {
+          "fill": [
+            2400.5,
+            2694
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "at": 2000,
+      "label": "first_talk_published",
+      "conversation_of": "A",
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "titled": true,
+      "has_notes": true,
+      "holders": 1
+    },
+    {
+      "at": 6000,
+      "label": "second_talk_published",
+      "conversation_of": "B",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "titled": true,
+      "has_notes": true,
+      "holders": 1
+    },
+    {
+      "label": "first_talk_unchanged",
+      "conversation_of": "A",
+      "recordings": [
+        "A"
+      ],
+      "visible": true,
+      "titled": true,
+      "has_notes": true,
+      "holders": 1
+    },
+    {
+      "label": "sync_joined",
+      "conversation_of": "F",
+      "recordings": [
+        "B",
+        "F"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "holders": 1
+    },
+    {
+      "no_hidden_with": "A"
+    },
+    {
+      "no_hidden_with": "B"
+    },
+    {
+      "no_hidden_with": "F"
+    }
+  ],
+  "budget": {
+    "reads": 430,
+    "writes": 117,
+    "deletes": 3,
+    "noop_writes": 0,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 16
+    },
+    "note": "Measured 2026-12-01 at the head that added it, experiments on (409 reads, 111 writes, 3 delete(s), 0 no-op, 0 STT, 16 LLM; reads and writes capped about +5%). The same story with the experiments off: 460 reads, 122 writes, 11 no-op (every one a lease renewal rewriting the lease's until at the instant it was claimed; the lean pass does not renew a lease that young). `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` shows both. A scenario has one budget for every arm and this one is the experiments-on cost, so that compare's off arm is expected to fail budget_reads, budget_writes and budget_noop_writes here: compare then reports an outcome difference for this scenario (exit 1) with no conversation differing. Read the two arms' counts as the saving; do not raise the caps to the off arm's counts, which would stop this scenario catching the extra requests coming back."
+  }
+}

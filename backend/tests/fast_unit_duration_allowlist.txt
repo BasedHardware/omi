@@ -508,12 +508,6 @@ tests/unit/test_task_sync_cloud_export_dedup.py::test_batch_cloud_sync_isolates_
 # drop/install machinery in the call phase. Assertions passed; same boundary shape as
 # the entries above.
 tests/unit/test_memory_import_isolation_order_independence.py::test_drop_then_install_stubs_a_module_that_was_imported_first
-# Feeds 50k unplaced segments through the real record_moment/receipts path (25 moments
-# plus a whole-transcript finalization tail): the volume is the contract under test
-# (receipt documents must shard; no document may approach the 1 MiB Firestore limit).
-# Hermetic; the CPU sits in the id volume itself (~0.6-0.7s), close enough to the 1.00s
-# fail limit that a saturated runner would flake without this entry.
-tests/unit/test_episodes_service.py::test_fifty_thousand_unplaced_segments_keep_every_document_small_and_never_reprocess
 # PR #23504 shard 6 (run 40118527240, 10-24, f4165e1b): 1.64/1.44/1.29s CPU and
 # the prior run's shard 6 (40115474313, 444a17bc): 1.95/1.77/1.62s CPU vs the
 # 1.00s fail limit. The file landed on main by direct train push (612b01861b,
@@ -534,6 +528,10 @@ tests/unit/test_batch_pipeline_projection_release.py::test_redriven_reassignment
 # scheduler and ordered merge, with no sleeps or network. Measured up to 2.44s CPU per drill on a
 # loaded local shard (2026-11-01); the outage windows, not the code paths, set the size.
 tests/unit/test_batch_vendor_outage_drills.py
+# Served-values overflow drills: the same drill world with a 400-unit English backlog and no GPU
+# worker, run under the code defaults and under the production overlay values. Measured up to 4.1s per
+# drill locally (2026-12-01); the backlog size, not the code path, sets the cost.
+tests/unit/test_batch_vendor_overflow_served_values_drills.py
 # Pull write budget: 512 queues is the scenario (128 visits reach only 4 short heads), so the walk can't shrink
 # without losing the bound it proves. Measured 1.01-1.07s CPU on CI (2026-11-01).
 tests/unit/test_batch_pipeline_pull_multi_lease.py::test_long_heads_never_push_one_transaction_past_the_write_budget[None]
@@ -578,3 +576,5 @@ tests/unit/test_pipeline_lab_ingest_lanes.py::test_sync_lane_records_exact_segme
 # The first outline-stream case pays the event loop, httpx mock transport and SSE parsing in its call;
 # CI measured 1.13-1.56s CPU on PR #26115 (0.3s locally).
 tests/unit/test_conversations_v3_stream.py::test_paid_outline_stream_deadline_discards_partial_reply_and_closes_stream[False]
+# Simulates 10,000 same-rate windows per stage across five stages; 3.01 s CPU in CI at 9da2d74665, 1.97 s isolated.
+tests/unit/test_listen_canary_guard.py::TestListenCanaryGuard::test_at_most_one_and_a_half_percent_of_routed_same_rate_windows_trip

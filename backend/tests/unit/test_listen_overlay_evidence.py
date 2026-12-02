@@ -356,13 +356,24 @@ def test_rendered_key_union_includes_removed_and_added_keys():
     assert ('ADDED', 'added') in {(r['key'], r['effect']) for r in result['env']}
 
 
-@pytest.mark.parametrize('references', [False, True, 'image-only', 'digest'])
+@pytest.mark.parametrize('references', [False, True, 'image-only', 'digest', 'observed'])
 @pytest.mark.parametrize(
-    'fault', [None, 'live-movement', 'wrong-source', 'wrong-image', 'wrong-attempt', 'helm-movement', 'missing-runtime']
+    'fault',
+    [
+        None,
+        'live-movement',
+        'wrong-source',
+        'wrong-image',
+        'wrong-attempt',
+        'helm-movement',
+        'missing-runtime',
+        'foreign-image-reference',
+    ],
 )
 def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(tmp_path, fault, references):
     digest_only = references == 'digest'
-    image_only = references in {'image-only', 'digest'}
+    observed = references == 'observed'
+    image_only = references in {'image-only', 'digest', 'observed'}
     private_file = tmp_path / 'private.yaml'
     private_file.write_text('privateEnv:\n  PRIVATE_TOKEN: "never-publish-this-value"\n')
     event_file = tmp_path / 'event.json'
@@ -434,6 +445,9 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
                 event_file.write_text(json.dumps({'inputs': {**inputs, 'evidence_request_id': 'a' * 32}}))
             else:
                 req['image_only_from'] = primary['image']
+                if observed:
+                    # Ordinary request from a caller that cannot read Helm release state.
+                    del req['reference_helm_revision']
         for row in primary['env']:
             key = row['name']
             row.clear()
@@ -514,8 +528,18 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
     )
     if image_only:
         req['helm_args'] = ['helm', '-n', evidence.NS, 'get', 'manifest', evidence.TARGET, '--revision', '1']
+    if observed:
+        req['helm_args'] = ['helm', '-n', evidence.NS, 'get', 'manifest', evidence.TARGET]
     if fault == 'missing-runtime':
         del req['bindings']['runtime_manifest_sha256']
+    # The digest input is not one of the bound dispatch inputs: it may only repeat the request's image.
+    event = json.loads(event_file.read_text())
+    event['inputs']['image_reference'] = (
+        'gcr.io/based-hardware/backend@sha256:' + '9' * 64
+        if fault == 'foreign-image-reference'
+        else req['image'] if digest_only else ''
+    )
+    event_file.write_text(json.dumps(event))
     values = tmp_path / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml'
     values.parent.mkdir(parents=True)
     values.write_text(
@@ -550,6 +574,12 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
                         assert any(cmd[-3:] == ['--is-ancestor', required, 'b' * 40] for cmd in reader.commands)
                 else:
                     assert result['image_diff']['before'] == req['image_only_from']
+                    # Forward to the admitted digest the apply path patches in, not the tag.
+                    assert result['image_diff']['after'] == req['image']
+                    assert result['inverse'] == [req['image'], req['image_only_from']]
+                    assert result['helm_revision'] == 1
+                    assert ('reference_helm_revision' in result) is not observed
+                    assert result['read_count'] <= 32
             elif references:
                 assert pods.call_count == 2
                 assert result['inverse'] == [
@@ -821,6 +851,231 @@ def test_protected_digest_apply_rechecks_proof_and_patches_only_the_pinned_image
             assert evidence.verify_image_only(reader, env) == {'image': expected, 'ready_pods': 40}
 
 
+@pytest.mark.parametrize(
+    'fault',
+    [
+        None,
+        'proof',
+        'peak',
+        'rollback',
+        'wrong-source',
+        'image-label',
+        'mixed-intent',
+        'stored-forward',
+        'missing-ancestor',
+        'tag-forward',
+        'revision-moved',
+    ],
+)
+def test_ordinary_image_only_apply_binds_observed_revision_and_digests(fault):
+    """SCA-4091: an ordinary image_only_from deploy, no attestation, no caller Helm read."""
+    old = 'gcr.io/based-hardware/backend@sha256:' + '1' * 64
+    image = 'gcr.io/based-hardware/backend@sha256:' + 'e' * 64
+    source, candidate, control = 'a' * 40, 'b' * 40, 'd' * 40
+    initial = deployment()
+    initial['spec']['template']['spec']['containers'][0].update(name='backend-listen', image=old)
+    stored = copy.deepcopy(initial)
+    target = next(iter(indexed(initial)))
+
+    class Fake:
+        def __init__(self):
+            self.live = copy.deepcopy(initial)
+            self.writes = []
+            self.commands = []
+
+        def run(self, args):
+            self.commands.append(args)
+            if args[0] == 'helm':
+                return yaml.safe_dump(stored).encode()
+            if args[:2] == ['kubectl', 'config']:
+                return b'gke_based-hardware_us-central1_prod-omi-gke'
+            if args[0] == 'git':
+                if 'cat-file' in args:
+                    return b'commit'
+                if fault == 'missing-ancestor' and evidence.REQUIRED_LISTEN_ANCESTORS[-1] in args:
+                    raise evidence.Refused('read_failed')
+                return b''
+            if args[0] == 'docker':
+                assert args[4] == image
+                return (('0' * 40) if fault == 'image-label' else source).encode()
+            if args[0] == 'gcloud':
+                assert args[4] == old
+                return old.split('@')[1].encode()
+            assert args[:5] == ['kubectl', '-n', evidence.NS, 'patch', 'deployment']
+            patch_ = json.loads(args[8])
+            before, after = (entry['value'] for entry in patch_[-2:])
+            assert self.live['spec']['template']['spec']['containers'][0]['image'] == before
+            updated = copy.deepcopy(self.live)
+            updated['spec']['template']['spec']['containers'][0]['image'] = after
+            if args[-1] != '--dry-run=server':
+                self.live = updated
+                self.writes.append(after)
+            return json.dumps(updated).encode()
+
+        def reference_objects(self, keys):
+            assert keys == [target]
+            return {target: self.live}
+
+        def obj(self, kind, name, namespace):
+            return self.live
+
+    reader = Fake()
+    revisions = iter([936] * 3 + [937 if fault == 'revision-moved' else 936] * 8)
+    with patch.object(evidence, 'release_revision', side_effect=lambda _reader: next(revisions)), patch.object(
+        evidence, 'serving_pods', return_value={f'listen-{n}': {} for n in range(40)}
+    ), patch.object(evidence.time, 'gmtime') as clock:
+        clock.return_value.tm_hour = 14 if fault == 'peak' else 22
+        # The evidence receipt's proof, produced by the same plan.
+        _, _, _, _, proof = evidence.image_only_plan(reader, 936, old, image)
+        assert set(proof) == evidence.ORDINARY_PROOF and (proof['before'], proof['after']) == (old, image)
+        if fault == 'proof':
+            proof['after_manifest_sha256'] = '0' * 64
+        if fault == 'stored-forward':
+            stored['spec']['template']['spec']['containers'][0]['image'] = image
+        intent = {
+            'revision': 936,
+            'image_diff': proof,
+            'image': image,
+            'source_sha': source,
+            'candidate_sha': candidate,
+            'control_sha': control,
+            'operation': 'rollback' if fault == 'rollback' else 'deploy',
+        }
+        if fault == 'mixed-intent':
+            intent['image_only'] = mixed_baseline()
+        if fault == 'tag-forward':
+            intent['image'] = proof['after'] = 'gcr.io/based-hardware/backend:' + source[:7]
+        env = {
+            'IMAGE_ONLY_PROOF': json.dumps(intent),
+            'GITHUB_REPOSITORY': 'BasedHardware/omi',
+            'GITHUB_EVENT_NAME': 'workflow_dispatch',
+            'GITHUB_REF': 'refs/heads/main',
+            'GITHUB_RUN_ATTEMPT': '1',
+            'GITHUB_SHA': control,
+            'EXPECTED_SHA': 'c' * 40 if fault == 'wrong-source' else source,
+            'BACKEND_LISTEN_SOURCE_SHA': source,
+        }
+        if fault:
+            with pytest.raises(evidence.Refused):
+                evidence.apply_image_only(reader, env)
+            assert not reader.writes
+            return
+        assert evidence.apply_image_only(reader, env) == {'image_diff': proof, 'operation': 'deploy', 'revision': 936}
+        assert reader.writes == [image]
+        assert evidence.verify_image_only(reader, env) == {'image': image, 'ready_pods': 40}
+    git = [args[3:] for args in reader.commands if args[0] == 'git']
+    assert ['merge-base', '--is-ancestor', source, candidate] in git
+    assert ['merge-base', '--is-ancestor', candidate, control] in git
+    for required in evidence.REQUIRED_LISTEN_ANCESTORS:
+        assert ['merge-base', '--is-ancestor', required, source] in git
+
+
+def test_ordinary_image_only_request_needs_no_pinned_revision():
+    request = {
+        'schema': 1,
+        'request_id': 'a' * 32,
+        'created': 100,
+        'expires': 1000,
+        'state': 'requested',
+        'consumer_sha256': 'f' * 64,
+        'candidate_sha': 'b' * 40,
+        'control_sha': 'c' * 40,
+        'target': evidence.TARGET,
+        'namespace': evidence.NS,
+        'bindings': {
+            k: (
+                'b' * 40
+                if k == 'chart_tree'
+                else (
+                    'gke_based-hardware_us-central1_prod-omi-gke'
+                    if k == 'cluster_context'
+                    else '3.1.0' if k.endswith('version') else 'd' * 64
+                )
+            )
+            for k in evidence.BINDING_FIELDS
+        },
+        'dispatch_inputs': dict(evidence.DISPATCH_DEFAULTS, expected_sha='b' * 40, image_tag='b' * 7),
+        'image': 'gcr.io/based-hardware/backend@sha256:' + 'e' * 64,
+        'image_tag': 'b' * 7,
+        'helm_args': list(evidence.OBSERVED_HELM_ARGS),
+        'overlay_updated_at': '',
+        'overlay_state': 'references',
+        'release_actor': 'release-owner',
+        'approvers': ['release-owner'],
+        'image_only_from': 'gcr.io/based-hardware/backend@sha256:' + '1' * 64,
+    }
+    evidence.validate_request(request, 200)
+    assert evidence.observed_revision(request) and not evidence.chart_baseline(request)
+    for change in (
+        {'overlay_state': 'empty', 'overlay_updated_at': '2026-11-15T15:00:00Z'},
+        {'image_only_from': request['image']},
+        {'image_only_from': 'gcr.io/other/backend:abcdef1'},
+    ):
+        with pytest.raises(evidence.Refused):
+            evidence.validate_request({**request, **change}, 200)
+
+
+@pytest.mark.parametrize(
+    'reference,pin',
+    [
+        ('gcr.io/based-hardware/backend:abcdef1', 'abcdef1'),
+        ('gcr.io/based-hardware/backend@sha256:' + 'a' * 64, 'sha256:' + 'a' * 64),
+    ],
+)
+def test_image_reference_argv_equals_the_pin_argv(tmp_path, reference, pin):
+    def argv(*image):
+        out = tmp_path / f'{len(list(tmp_path.iterdir()))}.argv'
+        subprocess.run(
+            [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out), *image],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+        return out.read_text()
+
+    assert argv('--image-reference', reference) == argv('--image-tag', pin)
+    assert evidence.image_pin(reference, 'based-hardware') == pin
+
+
+@pytest.mark.parametrize(
+    'reference',
+    [
+        '',
+        'abcdef1',
+        'sha256:' + 'a' * 64,
+        'gcr.io/other-project/backend@sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/pusher@sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/backend:latest',
+        'gcr.io/based-hardware/backend:sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/backend@abcdef1',
+        'gcr.io/based-hardware/backend@sha256:' + 'a' * 63,
+        'gcr.io/based-hardware/backend@sha256:' + 'a' * 64 + '\n',
+    ],
+)
+def test_image_reference_refuses_anything_but_one_listen_reference(tmp_path, reference):
+    with pytest.raises(evidence.Refused, match='image_invalid'):
+        evidence.image_pin(reference, 'based-hardware')
+    out = tmp_path / 'listen.argv'
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
+        + ['--image-reference', reference],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not out.exists()
+
+
+def test_image_reference_and_image_tag_are_never_combined(tmp_path):
+    out = tmp_path / 'listen.argv'
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
+        + ['--image-tag', 'abcdef1', '--image-reference', 'gcr.io/based-hardware/backend:abcdef1'],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not out.exists()
+
+
 def test_chart_only_argv_keeps_backend_digest():
     digest = 'sha256:' + 'a' * 64
     argv = evidence.helm_args('chart', 'values', digest, 'based-hardware', 'based-hardware', [])
@@ -864,28 +1119,56 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
     git('init', '-q')
     scripts = tmp_path / '.github/scripts'
     scripts.mkdir(parents=True)
-    (scripts / 'listen_runtime.py').write_text('# reviewed fixture\n')
+    listen_scripts = re.search(r"^listen_scripts='([^']+)'$", guard['run'], re.M).group(1).split()
+    for name in listen_scripts:
+        (tmp_path / name).write_text(f'# reviewed fixture {name}\n')
     git('add', '.')
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'reviewed')
-    reviewed = git('rev-parse', 'HEAD:.github/scripts')
-    command = re.sub(r'(?<=reviewed_scripts_tree=)[0-9a-f]{40}', reviewed, guard['run'])
+    tree = subprocess.check_output(['git', '-C', str(tmp_path), 'ls-tree', 'HEAD', '--', *listen_scripts], text=True)
+    reviewed = subprocess.check_output(['git', 'hash-object', '--stdin'], input=tree, text=True).strip()
+    command = re.sub(r'(?<=reviewed_listen_scripts=)[0-9a-f]{40}', reviewed, guard['run'])
     assert command != guard['run']
 
-    def run_guard():
+    def commit(message):
+        git('add', '.')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message)
+
+    def run_guard(cwd=tmp_path):
         import os
 
         return subprocess.run(
             ['bash', '-c', command],
-            cwd=tmp_path,
+            cwd=cwd,
             check=False,
             env={**os.environ, 'GITHUB_WORKFLOW_SHA': git('rev-parse', 'HEAD')},
         ).returncode
 
+    control = next(step for step in steps if step.get('name') == 'Checkout trusted overlay evidence controls')
+
+    def control_checkout():
+        # What actions/checkout materialises: a no-cone sparse checkout of the listed files only.
+        clone = tmp_path.parent / (tmp_path.name + '-control')
+        subprocess.run(['rm', '-rf', str(clone)], check=True)
+        subprocess.check_output(['git', 'clone', '-q', '--no-checkout', str(tmp_path), str(clone)])
+        patterns = control['with']['sparse-checkout'].split()
+        subprocess.check_output(['git', '-C', str(clone), 'sparse-checkout', 'set', '--no-cone', *patterns])
+        subprocess.check_output(['git', '-C', str(clone), 'checkout', '-q', 'HEAD'])
+        return clone
+
     assert run_guard() == 0
+    # Another CI script beside the pinned ones neither moves the pin nor reaches the control checkout.
+    (scripts / 'ui-author-approval.cjs').write_text('// unrelated\n')
+    commit('unrelated CI script')
+    assert run_guard(control_checkout()) == 0
+    (scripts / 'ui-author-approval.cjs').unlink()
+    commit('drop unrelated CI script')
     (scripts / 'yaml.py').write_text('# inert importable fixture\n')
     assert run_guard() != 0
-    git('add', '.')
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'added module')
+    commit('added module')
+    assert run_guard() != 0
+    (scripts / 'yaml.py').unlink()
+    (scripts / 'listen_runtime.py').write_text('# changed after review\n')
+    commit('changed a pinned script')
     assert run_guard() != 0
 
 

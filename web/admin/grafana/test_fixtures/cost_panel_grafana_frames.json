@@ -43,13 +43,15 @@
      "STT est.": 24,
      "SaaS measured (Mercury)": 25,
      "SaaS est.": 26,
-     "Revenue": 27,
-     "Memo (not in totals)": 28,
-     "Vertex PT (memo)": 29,
-     "Dev GCP (memo)": 30,
-     "Modulate model (cross-check)": 31,
-     "One-time excluded": 32,
-     "All-in total": 33
+     "Engineering tooling": 27,
+     "Revenue": 28,
+     "Memo (not in totals)": 29,
+     "Vertex PT (memo)": 30,
+     "Dev GCP (memo)": 31,
+     "Coding plans (memo)": 32,
+     "Modulate model (cross-check)": 33,
+     "One-time excluded": 34,
+     "All-in total": 35
     },
     "excludeByName": {},
     "renameByName": {}
@@ -322,7 +324,9 @@
     "pinecone": 80,
     "ptMemo": 380,
     "devMemo": 40,
-    "modulateModelled": 55
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
    },
    {
     "date": "2026-11-21T00:00:00Z",
@@ -352,7 +356,9 @@
     "pinecone": 80,
     "ptMemo": 380,
     "devMemo": 40,
-    "modulateModelled": 55
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
    },
    {
     "date": "2026-11-22T00:00:00Z",
@@ -378,6 +384,8 @@
     "ptMemo": null,
     "devMemo": null,
     "modulateModelled": null,
+    "codingPlansMemo": null,
+    "engineeringTooling": null,
     "variableTotal": null,
     "allInTotal": null,
     "total": null,
@@ -412,7 +420,9 @@
     "pinecone": 80,
     "ptMemo": 380,
     "devMemo": 40,
-    "modulateModelled": 55
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
    },
    {
     "date": "2026-11-24T00:00:00Z",
@@ -442,7 +452,9 @@
     "pinecone": 80,
     "ptMemo": 380,
     "devMemo": 40,
-    "modulateModelled": 55
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
    },
    {
     "date": "2026-11-25T00:00:00Z",
@@ -472,7 +484,9 @@
     "pinecone": 80,
     "ptMemo": 380,
     "devMemo": 40,
-    "modulateModelled": 55
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
    },
    {
     "date": "2026-11-26T00:00:00Z",
@@ -502,7 +516,9 @@
     "pinecone": 80,
     "ptMemo": 380,
     "devMemo": 40,
-    "modulateModelled": 55
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
    }
   ],
   "empty": []
@@ -935,6 +951,15 @@
        40,
        40
       ],
+      "Coding plans (memo)": [
+       15,
+       15,
+       null,
+       15,
+       15,
+       15,
+       15
+      ],
       "Dev GCP (memo)": [
        40,
        40,
@@ -943,6 +968,15 @@
        40,
        40,
        40
+      ],
+      "Engineering tooling": [
+       185,
+       185,
+       null,
+       185,
+       185,
+       185,
+       185
       ],
       "Fees & Pinecone": [
        120,

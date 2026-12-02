@@ -1,4 +1,4 @@
-"""Flag budget: the transcription pipeline's env surface may not grow unowned (ADR 0006).
+"""Flag budget: the transcription pipeline's env surface may not grow unowned (ADR 0009, which supersedes 0006).
 
 The pipeline-architecture review (2026-10-25, section 07) found 308 pipeline env
 names and 52 default-off gates, accumulated without owners or expiry. This test
@@ -12,7 +12,13 @@ Each allowlist entry is one of:
 - ``{"replaces": "OLD_NAME"}``: takes the slot of a name removed from the
   surface in the same change (the budget holds);
 - ``{"owner": ..., "review_by": "YYYY-MM-DD"}``: an explicit exception above the
-  budget. It fails once ``review_by`` has passed: renew it or delete the flag.
+  budget, due for review on that date: renew it with a reason or delete the flag.
+
+A passed ``review_by`` does not fail this suite: the date lapses at midnight UTC on
+every branch at once, whatever the change under test. ``problems`` judges it only
+for an explicit ``today``, and the daily Feature Flag Deadlines workflow
+(``scripts/check_feature_flag_registry.py``) puts lapsed and soon-due rows on the
+deadline tracking issue for their owners.
 
 A name that leaves the surface moves to the append-only ``retired`` ledger (including ``retired_history``) as
 ``{"on": "YYYY-MM-DD", "replaced_by": "NEW" | null}``. A replacement is valid
@@ -54,10 +60,6 @@ HELPER_KILL_SWITCHES = {
     'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED',
     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED',
     'HOME_SETTLED_EMPTY_WIRE_ENABLED',
-    'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
-    'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-    'EPISODE_LIVE_MEMBER_CLOSE_ENABLED',
-    'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S',
@@ -78,16 +80,11 @@ HELPER_KILL_SWITCHES = {
     'PROJECTION_PRIVACY_REFUSAL_RESUME',
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
+    'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
-    'EPISODE_RECORDED_TIME_ENABLED',
-    'EPISODE_LIVE_TIMER_START_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
-    'EPISODE_CARRY_ON_SESSION_END',
-    'EPISODE_HARD_CAP_ACROSS_CONVERSATIONS',
-    'EPISODE_MOMENT_OUTPUT_VALIDATOR',
     'HOME_HIDE_BELOW_FLOOR_ROWS',
-    'EPISODE_COMPOSER_THRIFT',
     'SUMMARY_PROJECTION_DEBT_ENABLED',
     'EPISODE_COMPOSER_REUSE',
     'HOME_EMPTY_OUTPUT_NOISE',
@@ -141,7 +138,8 @@ def unlisted(read: dict[str, list[str]], names: dict[str, dict]) -> list[str]:
     ]
 
 
-def problems(read: dict[str, list[str]], data: dict, today: datetime.date) -> list[str]:
+def problems(read: dict[str, list[str]], data: dict, today: datetime.date | None = None) -> list[str]:
+    """Budget violations. A passed ``review_by`` is one only when ``today`` is given (see the module docstring)."""
     names: dict[str, dict] = data['names']
     retired: dict[str, dict] = data.get('retired', {})
     out = unlisted(read, names)
@@ -178,7 +176,7 @@ def problems(read: dict[str, list[str]], data: dict, today: datetime.date) -> li
                 review_by = None
             if not owner or review_by is None:
                 out.append(f'{name} is above the budget and needs an "owner" and a "review_by" date')
-            elif review_by < today:
+            elif today is not None and review_by < today:
                 out.append(f'{name} passed review_by {review_by} ({owner}): renew it with a reason or delete the flag')
     budget = data['budget']
     if budget > SEED_BUDGET:
@@ -196,20 +194,17 @@ def _load() -> dict:
     return data
 
 
-def _today() -> datetime.date:
-    return datetime.datetime.now(datetime.timezone.utc).date()
-
-
 @pytest.mark.parametrize('pattern', SCOPE)
 def test_scoped_env_reads_are_in_the_budget(pattern):
     found = unlisted(scan(patterns=(pattern,)), _load()['names'])
-    assert not found, 'Flag budget (backend/docs/adr/0006-pipeline-flag-budget.md):\n' + '\n'.join(found)
+    assert not found, 'Flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md):\n' + '\n'.join(found)
 
 
 def test_pipeline_env_surface_holds_its_budget():
-    # Runs after the per-pattern tests, so scan() reuses their cached parses.
-    found = problems(scan(), _load(), _today())
-    assert not found, 'Flag budget (backend/docs/adr/0006-pipeline-flag-budget.md):\n' + '\n'.join(found)
+    # Runs after the per-pattern tests, so scan() reuses their cached parses. No clock: a ``review_by`` that
+    # lapsed overnight is reported by the daily deadline workflow, not by every branch's unit suite.
+    found = problems(scan(), _load())
+    assert not found, 'Flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md):\n' + '\n'.join(found)
 
 
 def test_budget_file_declares_scope_and_retired_ledger():
@@ -226,7 +221,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     # outside the pipeline scanner's scope. Keep helper kill switches separate.
     rollout_name = 'SERVER_BATCH_ONLY_WEB_PERCENT'
     assert helper_names == HELPER_KILL_SWITCHES | {
-        'HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED',
         'STT_FREE_ALLOWANCE_WATCH_ENABLED',
         'PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
@@ -284,14 +278,15 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     assert flags[sweep_name]['fail'] == 'open'
     unsupported = names['SERVER_BATCH_UNSUPPORTED_LANGUAGES']
     assert unsupported['owner'] == 'planscost'
-    assert unsupported['review_by'] == '2026-11-30'
+    assert unsupported['review_by'] == '2026-12-06'
     assert flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']['lifecycle'] == 'config_switch'
     assert flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']['decision'] == 'keep'
     assert 'review_by' not in flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']
     assert 'SERVER_BATCH_UNSUPPORTED_LANGUAGES' in set(env_reads((BACKEND_DIR / 'config/server_batch.py').read_text()))
     rollout = flags[rollout_name]
     assert names[rollout_name]['owner'] == rollout['owner'] == 'planscost'
-    assert names[rollout_name]['review_by'] == rollout['review_by'] == '2026-11-30'
+    assert rollout['review_by'] == '2026-11-30'
+    assert names[rollout_name]['review_by'] == rollout['extension']['until'] == '2026-12-06'
     assert rollout['kind'] == 'env'
     assert rollout['lifecycle'] == 'rollout'
     assert rollout_name in env_reads((BACKEND_DIR / 'config/server_batch.py').read_text(encoding='utf-8'))
@@ -305,7 +300,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         assert entry['registry'] == 'config/feature-flags.yaml'
         if name == 'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Pipeline / SCA-1894'
-            assert entry['review_by'] == '2026-11-30'
+            assert entry['review_by'] == '2026-12-06'
         elif name == 'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'batch-custody / lead2'
             assert entry['review_by'] == '2026-12-16'
@@ -314,7 +309,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['review_by'] == '2026-12-13'
         elif name == 'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED':
             assert entry['owner'] == flag['owner'] == 'q12-speaker-evidence'
-            assert entry['review_by'] == '2026-11-30'
+            assert entry['review_by'] == '2026-12-06'
         elif name == 'PROJECTION_PRIVACY_REFUSAL_RESUME':
             assert entry['owner'] == 'omi-pipeline / refusal-resume'
             assert entry['review_by'] == '2026-12-06'
@@ -345,8 +340,10 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
+        elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-01-15'
         elif name in {
-            'EPISODE_COMPOSER_THRIFT',
             'SUMMARY_PROJECTION_DEBT_ENABLED',
             'HOME_EMPTY_OUTPUT_NOISE',
             'EPISODE_COMPOSER_REUSE',
@@ -355,16 +352,10 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['owner'] == 'refactor-lead'
             assert entry['review_by'] == '2026-12-10'
         elif name in {
-            'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
-            'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-            'EPISODE_LIVE_MEMBER_CLOSE_ENABLED',
-            'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
             'HOME_SETTLED_EMPTY_WIRE_ENABLED',
         }:
             assert entry['owner'] == flag['owner'] == 'quality-lead'
-            assert entry['review_by'] == (
-                '2026-11-30' if name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else '2026-12-15'
-            )
+            assert entry['review_by'] == '2026-12-15'
         elif name == 'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS':
             assert entry['owner'] == flag['owner'] == 'quality-lead / q12-mcp-paging'
             assert entry['review_by'] == '2026-12-15'
@@ -381,7 +372,8 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'rollout'
             assert flag['fail'] == 'closed'
             assert flag['summary'].startswith('Default off')
-            assert flag['extension']['until'] == entry['review_by']
+            # The budget-only renewal does not extend the protected-share rollout.
+            assert flag['extension']['until'] == '2026-11-30'
             assert 'separate lead' in flag['ramp']['expander']
             assert 'READY indexes' in flag['ramp']['cohorts'][1]
             assert 'FRESH' in flag['ramp']['clean_metric']
@@ -394,12 +386,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'config_switch'
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
-        elif name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED':
-            assert flag['lifecycle'] == 'config_switch'
-            assert flag['fail'] == 'closed'
-            assert flag['summary'].startswith('Default off')
-            assert 'read tolerance' in flag['notes']
-            assert '48 hours' in flag['notes']
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
             default = (
                 'Default 100'
@@ -479,6 +465,16 @@ def test_exception_needs_owner_and_unexpired_review_by():
     assert expired and 'passed review_by' in expired[0]
 
 
+def test_a_lapsed_review_by_does_not_fail_the_suite_without_a_date():
+    # The committed-file test passes no date: a row that lapsed overnight must not turn every branch red.
+    read = {'A': ['x.py'], 'B': ['y.py']}
+    data = _data(A=SEEDED, B={'owner': 'sync lane', 'review_by': '2000-01-01'})
+    assert problems(read, data) == []
+    # Owner and a real date are still required without a clock.
+    assert problems(read, _data(A=SEEDED, B={'owner': 'sync lane', 'review_by': 'soon'}))
+    assert problems(read, _data(A=SEEDED, B={'review_by': '2000-01-01'}))
+
+
 def test_replacement_must_name_a_removed_name():
     read = {'A': ['x.py'], 'B': ['y.py']}
     found = problems(read, {'budget': 2, 'names': {'A': SEEDED, 'B': {'replaces': 'A'}}}, TODAY)
@@ -541,7 +537,7 @@ def test_reconnect_dark_rollout_has_a_dated_release_ramp():
     assert flag['fail'] == 'closed'
     assert flag['review_by'] == '2026-11-20'
     assert flag['extension']['until'] == '2026-11-23'
-    # Release targets gate removal by November 30 following the November 27 decision.
-    assert budget['names'][flag['key']]['review_by'] == '2026-11-30'
+    # SCA-3850 extends the budget through the December 3 production-use review.
+    assert budget['names'][flag['key']]['review_by'] == '2026-12-06'
     assert flag['ramp']['done_by'] == '2026-11-20'
     assert 'Release' in flag['ramp']['expander'] and 'Quality' in flag['ramp']['expander']

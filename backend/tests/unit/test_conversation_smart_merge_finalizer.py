@@ -57,7 +57,6 @@ def harness(monkeypatch):
     row = {'id': 'n', 'status': 'completed', 'source': 'omi', 'discarded': False, **_BOUND}
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
     # The live-episode hook runs after fanout completion; its own tests cover it.
-    monkeypatch.setenv('EPISODES_ENABLED', 'off')
     monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
     # This row has no live episode; retain the enabled notes-scheduling prelude.
 

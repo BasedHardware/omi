@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-trial-offer-ax5-small-phones.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator, largest text (AX5), first screen with no scroll. Left to right: iPhone SE main, iPhone SE this change, iPhone 17 Pro main, iPhone 17 Pro this change. Main shows only the heading and part of the body; this change shows the card note, renewal terms, price, Claim and No thanks with the heading's first line whole.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-trial-offer-ax5-ar-ja.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator, largest text, Arabic then Japanese on iPhone 17 Pro and iPhone SE with real system glyphs: card note, renewal terms, price, Claim and No thanks on the first screen.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-trial-offer-checkout-back.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator: Claim opens checkout and Back returns to the same offer with Claim available again. iPhone 17 Pro at default text (first three), iPhone SE at the largest text (last two).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-trial-offer-no-thanks.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator: No thanks closes the offer and onboarding continues (iPhone 17 Pro default text, iPhone SE largest text).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-trial-offer-default-light-dark.png",
+      "platform": "mobile-ios",
+      "description": "iOS simulator, default text, light and dark, iPhone 17 Pro and iPhone SE: whole offer on the first screen.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

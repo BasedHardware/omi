@@ -1,0 +1,559 @@
+{
+  "name": "home_uncertain_wearer_real_conversation",
+  "description": "True-positive guard: a real conversation the outline calls background (about 300 words of its own, no wearer recognition) stands alone in its stretch, and a plain conversation with no wearer recognition (about 400 words) follows ten minutes later. Both stay on Home under CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=150: the floor judges the piece's own words, which clear it.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "A",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        130
+      ],
+      "transcript_at": 190,
+      "speech": [
+        {
+          "at": 1,
+          "end": 4,
+          "text": "tundra tundra beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 5,
+          "end": 8,
+          "text": "lantern harbor maple pebble orchard canvas meadow copper willow saffron",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 9,
+          "end": 12,
+          "text": "copper willow saffron beacon thistle juniper quarry marble hazel tundra",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 13,
+          "end": 16,
+          "text": "marble hazel tundra velvet cobalt fennel lantern harbor maple pebble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 17,
+          "end": 20,
+          "text": "harbor maple pebble orchard canvas meadow copper willow saffron beacon",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 21,
+          "end": 24,
+          "text": "willow saffron beacon thistle juniper quarry marble hazel tundra velvet",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 25,
+          "end": 28,
+          "text": "hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 29,
+          "end": 32,
+          "text": "maple pebble orchard canvas meadow copper willow saffron beacon thistle",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 33,
+          "end": 36,
+          "text": "saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 37,
+          "end": 40,
+          "text": "tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 41,
+          "end": 44,
+          "text": "pebble orchard canvas meadow copper willow saffron beacon thistle juniper",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 45,
+          "end": 48,
+          "text": "beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 49,
+          "end": 52,
+          "text": "velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 53,
+          "end": 56,
+          "text": "orchard canvas meadow copper willow saffron beacon thistle juniper quarry",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 57,
+          "end": 60,
+          "text": "thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 61,
+          "end": 64,
+          "text": "cobalt fennel lantern harbor maple pebble orchard canvas meadow copper",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 65,
+          "end": 68,
+          "text": "canvas meadow copper willow saffron beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 69,
+          "end": 72,
+          "text": "juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 73,
+          "end": 76,
+          "text": "fennel lantern harbor maple pebble orchard canvas meadow copper willow",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 77,
+          "end": 80,
+          "text": "meadow copper willow saffron beacon thistle juniper quarry marble hazel",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 81,
+          "end": 84,
+          "text": "quarry marble hazel tundra velvet cobalt fennel lantern harbor maple",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 85,
+          "end": 88,
+          "text": "lantern harbor maple pebble orchard canvas meadow copper willow saffron",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 89,
+          "end": 92,
+          "text": "copper willow saffron beacon thistle juniper quarry marble hazel tundra",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 93,
+          "end": 96,
+          "text": "marble hazel tundra velvet cobalt fennel lantern harbor maple pebble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 97,
+          "end": 100,
+          "text": "harbor maple pebble orchard canvas meadow copper willow saffron beacon",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 101,
+          "end": 104,
+          "text": "willow saffron beacon thistle juniper quarry marble hazel tundra velvet",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 105,
+          "end": 108,
+          "text": "hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 109,
+          "end": 112,
+          "text": "maple pebble orchard canvas meadow copper willow saffron beacon thistle",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 113,
+          "end": 116,
+          "text": "saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 117,
+          "end": 120,
+          "text": "tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 121,
+          "end": 124,
+          "text": "pebble orchard canvas meadow copper willow saffron beacon thistle juniper",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S2",
+      "audio": [
+        800,
+        965
+      ],
+      "transcript_at": 1020,
+      "speech": [
+        {
+          "at": 801,
+          "end": 804,
+          "text": "beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 805,
+          "end": 808,
+          "text": "velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 809,
+          "end": 812,
+          "text": "orchard canvas meadow copper willow saffron beacon thistle juniper quarry",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 813,
+          "end": 816,
+          "text": "thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 817,
+          "end": 820,
+          "text": "cobalt fennel lantern harbor maple pebble orchard canvas meadow copper",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 821,
+          "end": 824,
+          "text": "canvas meadow copper willow saffron beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 825,
+          "end": 828,
+          "text": "juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 829,
+          "end": 832,
+          "text": "fennel lantern harbor maple pebble orchard canvas meadow copper willow",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 833,
+          "end": 836,
+          "text": "meadow copper willow saffron beacon thistle juniper quarry marble hazel",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 837,
+          "end": 840,
+          "text": "quarry marble hazel tundra velvet cobalt fennel lantern harbor maple",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 841,
+          "end": 844,
+          "text": "lantern harbor maple pebble orchard canvas meadow copper willow saffron",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 845,
+          "end": 848,
+          "text": "copper willow saffron beacon thistle juniper quarry marble hazel tundra",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 849,
+          "end": 852,
+          "text": "marble hazel tundra velvet cobalt fennel lantern harbor maple pebble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 853,
+          "end": 856,
+          "text": "harbor maple pebble orchard canvas meadow copper willow saffron beacon",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 857,
+          "end": 860,
+          "text": "willow saffron beacon thistle juniper quarry marble hazel tundra velvet",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 861,
+          "end": 864,
+          "text": "hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 865,
+          "end": 868,
+          "text": "maple pebble orchard canvas meadow copper willow saffron beacon thistle",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 869,
+          "end": 872,
+          "text": "saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 873,
+          "end": 876,
+          "text": "tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 877,
+          "end": 880,
+          "text": "pebble orchard canvas meadow copper willow saffron beacon thistle juniper",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 881,
+          "end": 884,
+          "text": "beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 885,
+          "end": 888,
+          "text": "velvet cobalt fennel lantern harbor maple pebble orchard canvas meadow",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 889,
+          "end": 892,
+          "text": "orchard canvas meadow copper willow saffron beacon thistle juniper quarry",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 893,
+          "end": 896,
+          "text": "thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 897,
+          "end": 900,
+          "text": "cobalt fennel lantern harbor maple pebble orchard canvas meadow copper",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 901,
+          "end": 904,
+          "text": "canvas meadow copper willow saffron beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 905,
+          "end": 908,
+          "text": "juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 909,
+          "end": 912,
+          "text": "fennel lantern harbor maple pebble orchard canvas meadow copper willow",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 913,
+          "end": 916,
+          "text": "meadow copper willow saffron beacon thistle juniper quarry marble hazel",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 917,
+          "end": 920,
+          "text": "quarry marble hazel tundra velvet cobalt fennel lantern harbor maple",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 921,
+          "end": 924,
+          "text": "lantern harbor maple pebble orchard canvas meadow copper willow saffron",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 925,
+          "end": 928,
+          "text": "copper willow saffron beacon thistle juniper quarry marble hazel tundra",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 929,
+          "end": 932,
+          "text": "marble hazel tundra velvet cobalt fennel lantern harbor maple pebble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 933,
+          "end": 936,
+          "text": "harbor maple pebble orchard canvas meadow copper willow saffron beacon",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 937,
+          "end": 940,
+          "text": "willow saffron beacon thistle juniper quarry marble hazel tundra velvet",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 941,
+          "end": 944,
+          "text": "hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 945,
+          "end": 948,
+          "text": "maple pebble orchard canvas meadow copper willow saffron beacon thistle",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 949,
+          "end": 952,
+          "text": "saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        },
+        {
+          "at": 953,
+          "end": 956,
+          "text": "tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 957,
+          "end": 960,
+          "text": "pebble orchard canvas meadow copper willow saffron beacon thistle juniper",
+          "speaker": "SPEAKER_02",
+          "is_user": false
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "label": "background_talk_on_home",
+      "conversation_of": "A",
+      "visible": true,
+      "on_home": true,
+      "hidden_reason": "wearer_recognition_uncertain"
+    },
+    {
+      "label": "conversation_on_home",
+      "conversation_of": "B",
+      "visible": true,
+      "on_home": true
+    }
+  ],
+  "budget": {
+    "reads": 373,
+    "writes": 101,
+    "deletes": 2,
+    "noop_writes": 10,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 15
+    },
+    "note": "Measured 2026-11-28 on lane/home-visibility-lab (339 reads, 91 writes, 2 delete(s), 10 no-op, 0 STT, 13 LLM; caps about +10%). noop_writes=10 is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease until at the instant it was claimed (the lab clock does not move inside one event)."
+  }
+}

@@ -16,6 +16,7 @@ EXPECTED_FIELD_KEYS = (
     ('screen_activity', 'windowTitle'),
     ('sync_backfill_pending', 'payload'),
     ('sync_backfill_sequencer', 'active_payload'),
+    ('transcript_parts', 'parts'),
 )
 
 
