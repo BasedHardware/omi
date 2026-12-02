@@ -1,6 +1,8 @@
 part of 'local_wal_sync.dart';
 
 extension PreparedSegmentCustody on LocalWalSyncImpl {
+  /// Only a build with the retired continuation upload wrote a prepared snapshot. The runner
+  /// rejects such a WAL once: the snapshot is dropped, the audio file stays.
   Future<bool> rejectDisabledPreparedUpload(Wal wal, int generation) async {
     if (!_isCurrent(generation) || !_wals.contains(wal) || wal.onDevicePreparedUpload == null) return false;
     final prepared = wal.onDevicePreparedUpload;
@@ -19,20 +21,5 @@ extension PreparedSegmentCustody on LocalWalSyncImpl {
     }
     _notifyUpdated(generation);
     return true;
-  }
-
-  /// The ledger owns the outbox, just as it owns the source audio. Freeze the
-  /// exact transcript before any chunk can be acknowledged by the server.
-  Future<bool> persistPreparedSegmentUpload(Wal wal, Map<String, dynamic> snapshot, int generation) async {
-    if (!_isCurrent(generation) || !_wals.contains(wal) || !wal.onDeviceOnly) return false;
-    final previous = wal.onDevicePreparedUpload;
-    wal.onDevicePreparedUpload = snapshot;
-    try {
-      await _saveWalsToFile(generation);
-    } catch (_) {
-      wal.onDevicePreparedUpload = previous;
-      rethrow;
-    }
-    return _isCurrent(generation);
   }
 }

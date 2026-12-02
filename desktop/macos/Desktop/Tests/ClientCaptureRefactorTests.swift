@@ -38,53 +38,6 @@ final class ClientCaptureRefactorTests: XCTestCase {
     XCTAssertEqual(ServerSegmentLabelMerge.merge(incoming, existing: local).personId, "resolved")
   }
 
-  func testContinuationPreservesEveryAlternatingSpeakerAndWireSessionIdentity() throws {
-    let segments = (0..<1201).map { index in
-      APIClient.UploadSegment(
-        text: "synthetic", speaker: "SPEAKER_\(index % 2)", speaker_id: index % 2,
-        is_user: index.isMultiple(of: 2), person_id: index.isMultiple(of: 2) ? nil : "person",
-        start: Double(index), end: Double(index) + 0.5)
-    }
-    let request = APIClient.CreateConversationFromSegmentsRequest(
-      transcript_segments: segments, source: "desktop",
-      started_at: "2026-01-01T00:00:00Z", finished_at: "2026-01-01T01:00:00Z", language: "en",
-      client_conversation_id: "session", conversation_role: "meeting", conversation_finalization_reason: nil,
-      client_processing: nil, captureEvidence: nil)
-    let chunks = SegmentContinuationUpload.chunks(segments)
-    XCTAssertEqual(chunks.map(\.count), [500, 500, 201])
-    var restored: [[String: Any]] = []
-    for (index, chunk) in chunks.enumerated() {
-      let data = try JSONEncoder().encode(
-        SegmentContinuationUpload.Payload(
-          request: request, segments: chunk,
-          index: index, count: chunks.count))
-      let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-      XCTAssertEqual(json["client_session_id"] as? String, "session")
-      XCTAssertEqual(json["chunk_index"] as? Int, index)
-      XCTAssertEqual(json["chunk_count"] as? Int, 3)
-      restored += try XCTUnwrap(json["transcript_segments"] as? [[String: Any]])
-    }
-    XCTAssertEqual(restored.count, segments.count)
-    for (index, segment) in restored.enumerated() {
-      XCTAssertEqual(segment["speaker_id"] as? Int, index % 2)
-      XCTAssertEqual(segment["start"] as? Double, Double(index))
-      XCTAssertEqual(segment["is_user"] as? Bool, index.isMultiple(of: 2))
-    }
-  }
-
-  func testContinuationMissingFinishUsesLastSegmentEndAndPreservesExplicitFinish() {
-    let start = Date(timeIntervalSince1970: 100)
-    XCTAssertEqual(
-      SegmentContinuationUpload.finishedAt(
-        startedAt: start, finishedAt: nil,
-        segmentEnds: [0.5, 3, 2, .nan]), start.addingTimeInterval(3))
-    XCTAssertEqual(
-      SegmentContinuationUpload.finishedAt(
-        startedAt: start, finishedAt: start.addingTimeInterval(5),
-        segmentEnds: [3]), start.addingTimeInterval(5))
-    XCTAssertNil(SegmentContinuationUpload.finishedAt(startedAt: start, finishedAt: nil, segmentEnds: []))
-  }
-
   private func record(id: String, isUser: Bool = false, person: String? = nil) -> TranscriptionSegmentRecord {
     TranscriptionSegmentRecord(
       sessionId: 1, speaker: 0, text: "synthetic", startTime: 0, endTime: 1,
