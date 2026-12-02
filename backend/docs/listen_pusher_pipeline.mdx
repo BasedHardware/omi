@@ -266,6 +266,11 @@ the page's closure checks, in a scope of its own (`SiblingReads.widened`: 16 doc
 seconds a pass, never more documents than the 32 have left); when it fails or runs out the file
 is planned as before, logged `event=v3_settle_siblings outcome=window_unread` and counted as a
 `record_fallback`.
+The combined sibling lookup budget of a pass is therefore: main's lookups keep 32 documents and
+10 seconds for every owner; a pass for an allowlisted owner reads at most 32 documents through an
+ordinary load ladder (32, 8, 1 rows), at most 48 when it re-enters after a commit-time batch cap,
+and spends at most 13 seconds on lookups in all. An owner off the allowlist issues no widened
+lookup, so the 32-document and 10-second ceiling is unchanged for them.
 The loader judges each file by its own capture end and the plan judges the whole stretch, so a
 sibling found only through that wider wait (no stored deadline, past the lock delay after the
 file's landing) defers a stretch only when the whole stretch waits the window; a stretch too
