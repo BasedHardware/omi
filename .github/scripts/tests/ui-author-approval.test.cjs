@@ -908,3 +908,85 @@ test('a later hand edit to generated l10n output drops a carried approval', asyn
     headFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "Changed by hand";')]});
   await run(edited); assert.equal(edited.statuses.at(-1).state,'failure');
 });
+
+// David 2026-12-02: ask only when a PR changes what a user sees. Measured on 105
+// flagged PRs (omi-workspace data/run-2026-12-02-ui-approval-gate).
+const gatedFiles = files => decision({...pr,user:actor},files,[],[]).required;
+const dart = (patch, extra = {}) => ({filename:'app/lib/pages/home/page.dart', status:'modified', patch, ...extra});
+test('comment-only Dart and Swift edits in UI files need no approval', () => {
+  assert.equal(gatedFiles([dart('@@ -1,3 +1,9 @@\n+// The home page: capture start/stop.\n+//\n+/// Doc.\n ctx')]),false);
+  assert.equal(gatedFiles([{filename:'desktop/macos/Desktop/Sources/MainWindow/DesktopHomeView.swift', status:'modified',
+    patch:'@@ -1 +1 @@\n-  // The badge says "Saved"\n+  // The badge says "Waiting"'}]),false);
+  // Swift found by content is released the same way.
+  assert.equal(gatedFiles([{filename:'desktop/macos/Desktop/Sources/AppState.swift', ui:true, status:'modified',
+    patch:'@@ -1 +1,3 @@\n+// Root observable app state.\n+\n ctx'}]),false);
+  assert.equal(gatedFiles([dart('@@ -1,2 +1,3 @@\n-// old\n+// new')]),false);
+});
+test('a code line, a multi-line string, a rename, JSX or a missing patch keeps the gate', () => {
+  for (const [label, file] of [
+    ['code', dart('@@ -1 +1,2 @@\n+// note\n+  Text(\'Hi\'),')],
+    ['commented-out code removed with its line', dart('@@ -1,2 +1,2 @@\n-  Text(a),\n+  // Text(a),')],
+    ['dart multi-line string', dart("@@ -1,3 +1,3 @@\n   final s = '''\n+// shown on screen\n   ''';")],
+    ['swift multi-line string', {filename:'desktop/macos/Desktop/Sources/Views/A.swift', status:'modified',
+      patch:'@@ -1,3 +1,3 @@\n   let s = """\n+// shown on screen\n   """'}],
+    ['rename', dart('@@ -1 +1 @@\n+// moved', {status:'renamed', previous_filename:'app/lib/pages/old.dart'})],
+    ['jsx text', {filename:'web/app/src/components/Banner.tsx', status:'modified', patch:'@@ -1 +1 @@\n+      // not a comment in JSX'}],
+    ['no patch', dart(undefined)],
+    ['empty patch', dart('')],
+  ]) assert.equal(gatedFiles([file]),true,label);
+});
+test('the hidden build canary env list needs no approval; anything else in it does', () => {
+  const canary = patch => ({filename:'web/personas-open-source/src/components/public-build-canary.tsx', status:'modified', patch});
+  assert.equal(gatedFiles([canary('@@ -7,6 +7,7 @@ const inputs = [\n+  process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID,')]),false);
+  assert.equal(gatedFiles([canary('@@ -30 +30 @@\n-    <span aria-hidden="true" hidden />\n+    <span>{status}</span>')]),true);
+  assert.equal(gatedFiles([canary('@@ -7 +7,2 @@\n+  process.env.NEXT_PUBLIC_X,\n+  <p>visible</p>')]),true);
+  assert.equal(gatedFiles([{filename:'web/app/src/components/Banner.tsx', status:'modified',
+    patch:'@@ -7 +7 @@\n+  process.env.NEXT_PUBLIC_X,'}]),true,'only the canary files are exempt');
+});
+
+const arb = (patch, filename = 'app/lib/l10n/app_en.arb') => ({filename, status:'modified', patch});
+test('a merge from main that appends strings keeps the approval of unchanged PR strings', async () => {
+  // Main appended "z" after the PR's last key: the PR now rewrites "z" with a comma, at new context.
+  const f = contentFixture({
+    approvedFiles:[home('@@ -1 +1 @@\n ctx\n+Text(a)'),
+      arb('@@ -10,3 +10,4 @@\n   "x": "X",\n-  "y": "Y"\n+  "y": "Y",\n+  "mine": "Mine"'),
+      arb('@@ -10,2 +10,3 @@\n   String get y => \'Y\';\n+  String get mine => \'Mine\';', 'app/lib/l10n/app_localizations_en.dart')],
+    headFiles:[home('@@ -1 +1 @@\n ctx\n+Text(a)'),
+      arb('@@ -12,3 +12,4 @@\n   "y": "Y",\n-  "z": "Z"\n+  "z": "Z",\n+  "mine": "Mine"'),
+      arb('@@ -14,2 +14,3 @@\n   String get z => \'Z\';\n+  String get mine => \'Mine\';', 'app/lib/l10n/app_localizations_en.dart')],
+  });
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+});
+test('strings that reached main leave the PR without a new approval; new or edited strings need one', async () => {
+  const approved = [arb('@@ -1 +1,3 @@\n-  "y": "Y"\n+  "y": "Y",\n+  "stacked": "From another PR",\n+  "mine": "Mine"')];
+  const landed = contentFixture({approvedFiles:approved, headFiles:[arb('@@ -1 +1,2 @@\n-  "stacked": "From another PR"\n+  "stacked": "From another PR",\n+  "mine": "Mine"')]});
+  await run(landed);
+  assert.equal(landed.statuses.at(-1).state,'success');
+  // A whole table leaving the diff is fine; a code UI file leaving it still refuses (pinned above).
+  const gone = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)'), ...approved], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  await run(gone);
+  assert.equal(gone.statuses.at(-1).state,'success');
+  for (const [label, headFiles] of [
+    ['edited', [arb('@@ -1 +1,2 @@\n-  "y": "Y"\n+  "y": "Y",\n+  "mine": "Mine!"')]],
+    ['added', [arb('@@ -1 +1,3 @@\n-  "y": "Y"\n+  "y": "Y",\n+  "mine": "Mine",\n+  "new": "New"')]],
+    ['main string edited by the PR', [arb('@@ -1 +1,2 @@\n-  "y": "Y"\n+  "y": "Why",\n+  "mine": "Mine"')]],
+    ['new table', [...approved, arb('@@ -1 +1 @@\n+  "mine": "Mío"', 'app/lib/l10n/app_es.arb')]],
+    ['patchless', [arb(undefined)]],
+  ]) {
+    const f = contentFixture({approvedFiles:approved, headFiles});
+    await run(f).catch(() => {});
+    assert.equal(f.statuses.at(-1).state,'failure',label);
+  }
+});
+test('code UI hunks still carry only at the same place: identical lines under new context refuse', async () => {
+  const f = contentFixture({approvedFiles:[home('@@ -1,2 +1,3 @@\n header()\n+Text(a)')],
+    headFiles:[home('@@ -1,2 +1,3 @@\n footer()\n+Text(a)')]});
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+});
+test('a comment-only edit between approved heads keeps the approval', async () => {
+  const f = carryFixture({rangeFiles:[dart('@@ -1 +1,2 @@\n+// clarified')]});
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+});

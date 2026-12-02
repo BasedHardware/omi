@@ -44,8 +44,25 @@ const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) &
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
 
+// The hidden build canaries render one hidden span; their env input list cannot be seen.
+const BUILD_CANARIES = new Set([
+  'web/admin/components/public-build-canary.tsx',
+  'web/app/src/components/public-build-canary.tsx',
+  'web/frontend/src/components/public-build-canary.tsx',
+  'web/personas-open-source/src/components/public-build-canary.tsx',
+]);
+// A readable patch that only edits blank lines and line comments in Dart or Swift
+// (or the canary env list) changes nothing a user sees. JSX text, multi-line
+// strings, renames and patchless files stay UI: there `//` can be rendered text.
+function inertChange(f) {
+  if (typeof f.patch !== 'string' || !['modified','added','removed'].includes(f.status)) return false;
+  const code = /\.(dart|swift)$/.test(f.filename) && !/'''|"""/.test(f.patch);
+  const lines = f.patch.split('\n').filter(line => /^[+-]/.test(line)).map(line => line.slice(1));
+  return lines.length > 0 && lines.every(line => !line.trim() || (code && /^\s*\/\//.test(line))
+    || (BUILD_CANARIES.has(f.filename) && /^\s*process\.env\.NEXT_PUBLIC_[A-Z0-9_]+,\s*$/.test(line)));
+}
 const uiFiles = files => files
-  .filter(f => f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)));
+  .filter(f => (f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename))) && !inertChange(f));
 const touchesUI = files => uiFiles(files).length > 0;
 const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{40})\s*$/;
 const approverCommands = comments => comments
@@ -166,19 +183,46 @@ async function unchangedUI(github, repo, approvedSha, headSha) {
 // patch against the merge base, with hunk line numbers removed (main moving the
 // file shifts them). A UI file without a readable patch keys as null.
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
-const uiChange = files => new Map(uiFiles(files)
-  .map(f => [f.filename, typeof f.patch === 'string'
-    ? JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]) : null]));
+// String tables (.arb and their generated Dart) are unordered, so they key as the
+// multiset of changed entries with JSON trailing commas dropped. A merge from main
+// that appends a key rewrites the PR's last entry with a comma and moves context;
+// neither changes a string. An entry removed and re-added unchanged nets out.
+const L10N_TABLE = /^app\/lib\/l10n\/[^/]+\.(arb|dart)$/;
+function l10nEntries(patch) {
+  const counts = new Map();
+  for (const line of patch.split('\n')) {
+    if (!/^[+-]/.test(line)) continue;
+    const entry = line[0] + line.slice(1).trim().replace(/,$/, '');
+    counts.set(entry, (counts.get(entry) || 0) + 1);
+  }
+  for (const [entry, n] of counts) {
+    const removed = `-${entry.slice(1)}`;
+    if (entry[0] !== '+' || !counts.has(removed)) continue;
+    const same = Math.min(n, counts.get(removed));
+    counts.set(entry, n - same);
+    counts.set(removed, counts.get(removed) - same);
+  }
+  return counts;
+}
+const uiChange = files => new Map(uiFiles(files).map(f => [f.filename, typeof f.patch !== 'string' ? null
+  : L10N_TABLE.test(f.filename) && !f.previous_filename ? l10nEntries(f.patch)
+    : JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')])]));
+// Code must match exactly, context included: it pins where a hunk sits. A string
+// table is covered when every entry it changes now was changed at the approved
+// head; entries that left the PR's diff because main took them need nothing new.
+const covers = (approved, current) => current instanceof Map
+  ? approved instanceof Map && [...current].every(([entry, n]) => (approved.get(entry) || 0) >= n)
+  : approved === current;
 
 // David 2026-11-28: the approved head's UI change equals the current head's,
 // each compared with the base branch from its merge base. Any unreadable
-// evidence, a missing patch, or a UI file on one side only refuses the carry.
+// evidence, a missing patch, or a code UI file on one side only refuses the carry.
 async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
   try {
     const before = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:approvedSha}})).files);
     const after = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:headSha}})).files);
-    if (before.size !== after.size) return false;
-    for (const [path, key] of after) if (key === null || before.get(path) !== key) return false;
+    for (const [path, key] of after) if (key === null || !covers(before.get(path), key)) return false;
+    for (const [path, key] of before) if (!after.has(path) && !(key instanceof Map)) return false;
     return true;
   } catch (error) {
     return false;
