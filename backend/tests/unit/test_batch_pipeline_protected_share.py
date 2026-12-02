@@ -93,9 +93,18 @@ def test_opt_in_and_share_setting_are_read_at_call_time(monkeypatch, value):
     else:
         monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', value)
     assert protected.enabled() is (value is not None and value.strip().lower() in {'true', '1', 'on', 'yes'})
-    for raw, expected in [('1', 1), ('50', 50), ('0', 25), ('51', 25), ('bad', 25)]:
+    for raw, expected, retry in [
+        ('1', 1, 1),
+        ('50', 50, 50),
+        ('51', 51, 50),
+        ('100', 100, 50),
+        ('0', 25, 25),
+        ('101', 25, 25),
+        ('bad', 25, 25),
+    ]:
         monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', raw)
         assert protected.share_percent() == expected
+        assert protected.retry_reserve_percent() == retry
 
 
 @pytest.mark.parametrize("multi", [False, True])
@@ -563,3 +572,30 @@ def test_serving_factory_preserves_small_pull_share_cadence_and_pool_isolation(m
     assert any(name.startswith('old-deep-') for name in names)
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'off')
     assert service.queue() is not service.queue()
+
+
+def test_full_share_serves_new_captures_first_and_lends_unused_slots(monkeypatch):
+    # SCA-6157/SCA-6173: at 100% every non-FRESH slot prefers the protected cohort
+    # (still subject to owner DRR), and slots it cannot use are lent to RECENT/DEEP.
+    def protected_leases(percent):
+        monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', percent)
+        queue = Scheduler(CountStore())
+        for n in range(40):
+            add(queue, f'old-recent-{n:03}', capture=NOW - 18000)
+            add(queue, f'old-deep-{n:03}', owner='deep', capture=NOW - 86400, priority=Priority.DEEP)
+        for n in range(40):
+            for owner in ('new-a', 'new-b'):
+                add(queue, f'protected-{owner}-{n:03}', owner=owner)
+        return sum(lease.item.segment_id.startswith('protected-') for lease in queue.pull(NOW, 32))
+
+    assert protected_leases('100') > protected_leases('50') > protected_leases('25')
+
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '100')
+    idle = Scheduler(CountStore())
+    for n in range(20):
+        add(idle, f'old-recent-{n:03}', capture=NOW - 18000)
+        add(idle, f'old-deep-{n:03}', owner='deep', capture=NOW - 86400, priority=Priority.DEEP)
+    names = [lease.item.segment_id for lease in idle.pull(NOW, 16)]
+    assert len(names) == 16
+    assert any(name.startswith('old-recent-') for name in names)
+    assert any(name.startswith('old-deep-') for name in names)

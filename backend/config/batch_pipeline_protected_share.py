@@ -21,7 +21,12 @@ def share_percent() -> int:
         value = int(os.getenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '25'))
     except ValueError:
         return 25
-    return value if 1 <= value <= 50 else 25
+    return value if 1 <= value <= 100 else 25
+
+
+def retry_reserve_percent() -> int:
+    """Retry discovery keeps at least half of each page for oldest-due rows."""
+    return min(share_percent(), 50)
 
 
 def capture_end(job: dict) -> float | None:
