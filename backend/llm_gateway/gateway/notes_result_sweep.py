@@ -8,7 +8,7 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
-from llm_gateway.gateway.idempotency_store import _customer_firestore_client
+from llm_gateway.gateway.idempotency_store import idempotency_firestore_client
 from llm_gateway.gateway.notes_operation_store import CLEANUP_AT_FIELD, SEALED_RESULT_FIELD
 
 ACTIVATION_ENV = 'LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED'
@@ -20,7 +20,7 @@ def sweep_expired_notes_results(*, client: Any = None, now: datetime | None = No
     """Remove due ciphertext while retaining the create-first attempt fence."""
     if os.getenv(ACTIVATION_ENV, '').strip().lower() != 'on':
         return 0
-    client = client if client is not None else _customer_firestore_client()
+    client = client if client is not None else idempotency_firestore_client()
     cutoff = now if now is not None else datetime.now(timezone.utc)
     due = (
         client.collection(ATTEMPTS_COLLECTION)
