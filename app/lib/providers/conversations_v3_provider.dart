@@ -12,6 +12,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:omi/providers/stored_end_summary_seek.dart';
 import 'package:omi/providers/summary_wait_after_end.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -367,6 +368,29 @@ class ConversationsV3Provider extends ChangeNotifier {
     return _summaryWait.start(conversationId);
   }
 
+  // --- Reliability experiment summary_as_written: the conversation of an End that named none ---
+
+  late final StoredEndSummarySeek _storedEndSeek = StoredEndSummarySeek(found: awaitSummaryAfterEnd);
+
+  /// An End the server stored before its conversation existed ([endStoredAt], no id): looks for the
+  /// conversation that carries that End time in [rows], re-reading the recent ones with [readRecent] at
+  /// most twice, and starts the waiting requests for it. Returns whether a seek started: false when the
+  /// experiment is off, or the waiting requests are (there would be nothing to start).
+  bool seekConversationOfStoredEnd(DateTime endStoredAt,
+      {required Iterable<ServerConversation> Function() rows,
+      required Future<void> Function() readRecent,
+      Future<void> Function()? refreshRows,
+      void Function(ServerConversation row)? showRow}) {
+    if (!v3 || !ReliabilityExperiments.enabled('summary_as_written') || !_summaryWait.enabled) return false;
+    if (refreshRows != null) _summaryRowsFallback = refreshRows;
+    if (showRow != null) _summaryShowRow = showRow;
+    _storedEndSeek.start(endStoredAt, rows: rows, readRecent: readRecent);
+    return true;
+  }
+
+  @visibleForTesting
+  StoredEndSummarySeek get storedEndSeek => _storedEndSeek;
+
   Future<void> _applySummaryAnswer(String conversationId, ConversationByIdResult result,
       {required bool settled}) async {
     if (_disposed) return;
@@ -408,6 +432,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     final uid = _uid();
     if (uid == _owner) return;
     _clearManualFinish();
+    _storedEndSeek.cancel();
     _owner = uid;
     _endTitles.clear();
     _live = null;
@@ -485,7 +510,10 @@ class ConversationsV3Provider extends ChangeNotifier {
     unawaited(refresh());
     final refreshRows = _refreshRows;
     if (v3 && refreshRows != null && (_rowsPending?.call() ?? false)) {
-      unawaited(refreshRows().catchError((Object _) {}));
+      // Experiment summary_as_written: a row re-read may bring the conversation of a stored End.
+      unawaited(refreshRows().then<void>((_) {
+        if (_storedEndSeek.seeking) _storedEndSeek.check();
+      }).catchError((Object _) {}));
     }
   }
 
@@ -533,6 +561,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     _disposed = true;
     _endTitles.clear();
     _clearManualFinish();
+    _storedEndSeek.cancel();
     _poll?.cancel();
     unawaited(_summaryAnswers.close());
     super.dispose();

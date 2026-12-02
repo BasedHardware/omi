@@ -142,6 +142,18 @@ class ReliabilityExperiments {
         'the journal does not take is sent on the connection as well. Does nothing unless end_open_conversation '
         'is also on for the account: without it End does not close a conversation whose audio arrived only as '
         'files.',
+    'summary_as_written': 'The summary reaches the screen as soon as the server has it. (1) An End the server '
+        'stored before its conversation existed (the answer names none) looks for that conversation in the '
+        'recent rows 1.5 s and 4 s after the answer, and on each later Home row re-read, and starts the '
+        'fast_end_feedback waiting requests for the row that carries the same End time; without '
+        'fast_end_feedback it does nothing. (2) While a summary is being written over one already stored '
+        '(a rewrite after late speech, or text stored before the row reads done), the conversation page keeps '
+        'the stored summary under the "writing" line until streamed sections or the new summary arrive, and '
+        'shows it instead of "Something went wrong" when the stream fails. (3) A detail read that was requested '
+        'before the app learned the summary is done cannot put the open conversation back to writing; it is '
+        'dropped and the page reads once more. Off: an '
+        'End without a named conversation starts no waiting request, a conversation being written shows the '
+        'skeleton, and the last detail read to arrive wins.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

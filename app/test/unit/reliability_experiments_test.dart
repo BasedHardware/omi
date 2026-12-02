@@ -25,7 +25,7 @@ void main() {
   Future<void> writeSelection(String text) =>
       File('${dir.path}/${ReliabilityExperiments.fileName}').writeAsString(text);
 
-  test('the sixteen app experiments are registered with a description', () {
+  test('the app experiments are registered with a description', () {
     expect(ReliabilityExperiments.registered.keys, {
       'receipt_long_poll',
       'receipt_finished_note',
@@ -44,6 +44,7 @@ void main() {
       'title_at_end',
       'live_words_cascade',
       'one_capture_transport',
+      'summary_as_written',
     });
     expect(ReliabilityExperiments.registered.values.every((text) => text.trim().isNotEmpty), isTrue);
   });
@@ -102,6 +103,7 @@ void main() {
       'title_at_end',
       'live_words_cascade',
       'one_capture_transport',
+      'summary_as_written',
     });
     expect(ReliabilityFlags.keys.values.toSet().length, ReliabilityFlags.keys.length);
     expect(ReliabilityFlags.enabled('phone_recogniser_mute', readFlag: (_) => true), isFalse);

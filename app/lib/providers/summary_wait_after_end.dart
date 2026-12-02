@@ -57,6 +57,9 @@ class SummaryWaitAfterEnd {
 
   final Set<String> _waiting = {};
 
+  /// Whether a [start] would send requests at all (the experiment is on for this account).
+  bool get enabled => _enabled();
+
   bool isWaiting(String conversationId) => _waiting.contains(conversationId);
 
   /// Waits that ended in an error since start-up. The conversation's own polls covered each of them.

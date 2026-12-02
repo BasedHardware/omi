@@ -34,6 +34,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
+import 'package:omi/pages/conversation_detail/summary_order_guard.dart';
 
 export 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
 import 'package:omi/utils/logger.dart';
@@ -1366,6 +1367,7 @@ class ConversationDetailProvider extends ChangeNotifier
     }
     final generation = ++_refreshGeneration;
     final speakerGeneration = _speakerEditGeneration;
+    final askedWhileDone = read == null && SummaryOrderGuard.done(conversationOrNull);
     if (trackLoad) {
       detailLoad = ConversationDetailLoad.loading;
       notifyListeners();
@@ -1391,8 +1393,9 @@ class ConversationDetailProvider extends ChangeNotifier
         conversationOrNull?.id != openedId) {
       return false;
     }
+    final stale = SummaryOrderGuard.stale(conversationOrNull, updatedConversation, askedWhileDone: askedWhileDone);
     if (updatedConversation != null || inaccessible) _detailAccessUnavailable = inaccessible;
-    if (updatedConversation != null) {
+    if (updatedConversation != null && !stale) {
       if (updatedConversation.id != openedId) {
         if (!_syncConversationId.hasMatch(openedId)) return false;
         _adoptBridgedConversation(openedId, updatedConversation);
@@ -1421,9 +1424,11 @@ class ConversationDetailProvider extends ChangeNotifier
       detailLoad = ConversationDetailLoad.idle;
     }
     notifyListeners();
+    // Experiment summary_as_written: an answer older than the done the page holds was dropped; ask again.
+    if (stale) unawaited(refreshConversation());
     // True only when a fresh read actually landed, so callers (the busy failure card's
     // "Check Again") can keep their retry action instead of dismissing on a failed read.
-    return updatedConversation != null;
+    return updatedConversation != null && !stale;
   }
 
   /// The open sync donor was bridged into [survivor]: it becomes the open conversation, and every
