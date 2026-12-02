@@ -39430,7 +39430,7 @@
       "impact": "product",
       "severity": "warning",
       "instatus_component": "speech-processing",
-      "tier": "ticket",
+      "tier": "agent",
       "audience": "agent",
       "owner": "omi-lifecycle"
     },
@@ -39443,7 +39443,9 @@
       "group_wait": "5m",
       "group_interval": "1h",
       "repeat_interval": "24h",
-      "mute_time_intervals": []
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null,
     "missingSeriesEvalsToResolve": 2
@@ -39469,7 +39471,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(omi_batch_held_oldest_age_seconds{leg=\"idle_backlog\"})",
+          "expr": "max(omi_batch_held_oldest_age_seconds{leg=\"idle_backlog\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
           "instant": true,
           "intervalMs": 60000,
           "maxDataPoints": 43200,
@@ -39546,9 +39548,9 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "5m",
-      "group_interval": "1h",
-      "repeat_interval": "24h",
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
       "mute_time_intervals": []
     },
     "record": null,
