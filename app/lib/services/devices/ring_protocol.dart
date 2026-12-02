@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
 
+enum DeviceStorageProtocol { legacySdcard, multiFile, ringBuffer }
+
 /// Pure-data helpers for the ring-buffer storage protocol (firmware 3.0.20+,
 /// omi PR #7216). Kept free of BLE/connection state so they can be unit-tested.
 ///
@@ -54,16 +56,25 @@ class RingProtocol {
   static const int capMaskV1 = 0x0F;
   static const int custodyContractVersion = 1;
 
-  static bool isRingBufferFirmware(String? version) {
-    if (version == null || version.isEmpty || version == 'Unknown') return false;
-    final parts = version.split('.').map((p) => int.tryParse(p) ?? 0).toList();
-    if (parts.length < 3) return false;
-    if (parts[0] > 3) return true;
-    if (parts[0] < 3) return false;
-    if (parts[1] > 0) return true;
-    if (parts[1] < 0) return false;
-    return parts[2] >= 20;
+  static final _firmwarePattern = RegExp(r'^([0-9]+)\.([0-9]+)\.([0-9]+)$');
+
+  /// Choose a storage protocol only after the device reports a valid revision.
+  static DeviceStorageProtocol? storageProtocolForFirmware(String? version) {
+    final match = _firmwarePattern.firstMatch(version ?? '');
+    if (match == null) return null;
+    final major = int.tryParse(match[1]!);
+    final minor = int.tryParse(match[2]!);
+    final patch = int.tryParse(match[3]!);
+    if (major == null || minor == null || patch == null) return null;
+    if (major > 3 || (major == 3 && (minor > 0 || patch >= 20))) {
+      return DeviceStorageProtocol.ringBuffer;
+    }
+    if (major == 3 && patch >= 17) return DeviceStorageProtocol.multiFile;
+    return DeviceStorageProtocol.legacySdcard;
   }
+
+  static bool isRingBufferFirmware(String? version) =>
+      storageProtocolForFirmware(version) == DeviceStorageProtocol.ringBuffer;
 
   /// Parse the 16-byte status read into a RingStatus. Returns null if the
   /// payload is too short.
