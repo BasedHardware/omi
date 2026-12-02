@@ -82,11 +82,11 @@ func TestPrivateCorpusRequiresRedactedReportAndExternalKey(t *testing.T) {
 		key           string
 		includeValues bool
 	}{{key: ""}, {key: key, includeValues: true}} {
-		if err := validateCorpusPath(t.TempDir(), corpus, option.key, option.includeValues, "m5-mbp", false); err == nil {
+		if err := validateCorpusPath(t.TempDir(), corpus, option.key, option.includeValues, "m5-mbp", func() string { return "" }, false); err == nil {
 			t.Fatal("private corpus was allowed without a key or with values")
 		}
 	}
-	if err := validateCorpusPath(t.TempDir(), corpus, key, false, "m5-mbp", false); err != nil {
+	if err := validateCorpusPath(t.TempDir(), corpus, key, false, "m5-mbp", func() string { return "" }, false); err != nil {
 		t.Fatalf("private corpus outside Git was rejected: %v", err)
 	}
 }
@@ -99,7 +99,7 @@ func TestGenericCorpusRejectsOwnerManifestOffM5(t *testing.T) {
 	if err := os.WriteFile(key, []byte("synthetic-placeholder"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := validateCorpusPath(t.TempDir(), corpus, key, false, "david-mbp", false)
+	err := validateCorpusPath(t.TempDir(), corpus, key, false, "david-mbp", func() string { return "dev.tailnet.ts.net." }, false)
 	if err == nil || err.Error() != "owner corpora may only be opened on m5-mbp" {
 		t.Fatalf("generic private corpus path policy = %v, want off-m5 refusal", err)
 	}
@@ -133,17 +133,21 @@ func TestOwnerCorpusIsM5OnlyAndNeverCI(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		hostname string
+		selfName string
 		ci       bool
 		wantErr  bool
 	}{
 		{name: "m5 local", hostname: "m5-mbp", wantErr: false},
-		{name: "m5 fqdn", hostname: "m5-mbp.local", wantErr: false},
+		{name: "m5 local suffix", hostname: "m5-mbp-2.local"},
+		{name: "m5 tailscale", hostname: "dev-mbp", selfName: "m5-mbp-2.tailnet.ts.net."},
+		{name: "only first tailscale label", hostname: "dev-mbp", selfName: "dev.m5-mbp.ts.net.", wantErr: true},
 		{name: "other host", hostname: "dev-mbp", wantErr: true},
+		{name: "ci with m5 tailscale", hostname: "dev-mbp", selfName: "m5-mbp.tailnet.ts.net.", ci: true, wantErr: true},
 		{name: "ci on m5", hostname: "m5-mbp", ci: true, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := ownerCorpusHostAllowed(tc.hostname, tc.ci)
+			err := ownerCorpusHostAllowed(tc.hostname, func() string { return tc.selfName }, tc.ci)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("ownerCorpusHostAllowed(%q, %v) = %v", tc.hostname, tc.ci, err)
 			}
