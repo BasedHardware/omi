@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "retry.png",
+      "platform": "mobile-ios",
+      "description": "Flutter widget-test render at 390 logical pixels wide. An empty playback response leaves the retry button on its own filled surface above the player.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

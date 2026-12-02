@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +14,7 @@ import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart'
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/ui/components/omi_button.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 
 final _start = DateTime.utc(2026, 9, 24, 9, 39);
@@ -170,18 +173,23 @@ void main() {
       addTearDown(provider.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          theme: ThemeData.dark().copyWith(textTheme: ThemeData.dark().textTheme.apply(fontFamily: 'Roboto')),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: ChangeNotifierProvider<ConversationDetailProvider>.value(
             value: provider,
             child: Scaffold(
-              body: ConversationBottomBar(
-                mode: ConversationBottomBarMode.detail,
-                selectedTab: ConversationTab.transcript,
-                onTabSelected: (_) {},
-                onStopPressed: () {},
-                conversation: conversation,
-                fetchAudioUrls: fetch,
+              backgroundColor: Colors.black,
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: ConversationBottomBar(
+                  mode: ConversationBottomBarMode.detail,
+                  selectedTab: ConversationTab.transcript,
+                  onTabSelected: (_) {},
+                  onStopPressed: () {},
+                  conversation: conversation,
+                  fetchAudioUrls: fetch,
+                ),
               ),
             ),
           ),
@@ -210,6 +218,39 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Play'));
       await tester.pump();
       expect(fetches, 2);
+    });
+
+    testWidgets('retry has its own filled surface and retries unavailable audio', (tester) async {
+      if (const bool.fromEnvironment('RENDER_UI_EVIDENCE')) {
+        const fontPath = String.fromEnvironment('EVIDENCE_FONT');
+        final bytes = File(fontPath).readAsBytesSync();
+        final loader = FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(bytes)));
+        await loader.load();
+        final icons = await rootBundle.load('fonts/MaterialIcons-Regular.otf');
+        await (FontLoader('MaterialIcons')..addFont(Future.value(icons))).load();
+        await tester.binding.setSurfaceSize(const Size(390, 180));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+      }
+      var requests = 0;
+      await pumpBar(tester, (_) async {
+        requests++;
+        return ApiSuccess(AudioUrlsResponse(files: []));
+      });
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await tester.pumpAndSettle();
+      final retry = find.byKey(const Key('detail_audio_retry'));
+      expect(tester.widget<OmiButton>(retry).variant, OmiButtonVariant.secondary);
+      expect(tester.getRect(retry).bottom, lessThan(tester.getRect(find.text('Audio Unavailable')).top));
+      if (const bool.fromEnvironment('RENDER_UI_EVIDENCE')) {
+        await expectLater(
+            find.byType(Scaffold),
+            matchesGoldenFile(
+              '../../../.agent-artifacts/ui-evidence/convo-detail/retry.png',
+            ));
+      }
+      await tester.tap(retry);
+      await tester.pump();
+      expect(requests, 2);
     });
 
     testWidgets('audio that is gone reads as unavailable', (tester) async {
