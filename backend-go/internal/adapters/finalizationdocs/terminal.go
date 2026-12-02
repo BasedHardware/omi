@@ -34,11 +34,13 @@ type terminalRequest struct {
 
 func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.Claim, request terminalRequest) (finalization.TerminalState, error) {
 	var state finalization.TerminalState
-	var noiseRevision int64
+	var ledgerRevision int64
 	err := s.withJob(ctx, g, claim, "terminal", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
-		noiseRevision = 0
-		if s.SyncOnly && request.state == finalization.TerminalPending && terminal(job) == finalization.TerminalComplete {
-			noiseRevision = discardLedgerRevision(job, bound().row)
+		ledgerRevision = 0
+		jobState := terminal(job)
+		if s.SyncOnly && request.state == finalization.TerminalPending &&
+			(jobState == finalization.TerminalComplete || jobState == finalization.TerminalDeliveryDropped) {
+			ledgerRevision = summaryLedgerRevision(job, bound().row)
 		}
 		var finishErr error
 		state, finishErr = finish(tx, ref, job, claim, request, now, bound)
@@ -50,7 +52,7 @@ func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.C
 	if err != nil {
 		return finalization.TerminalPending, err
 	}
-	s.observeDiscardLedger(ctx, g, claim, noiseRevision)
+	s.observeSummaryLedger(ctx, g, claim, ledgerRevision)
 	return state, nil
 }
 

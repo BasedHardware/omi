@@ -91,7 +91,7 @@ func TestOrdinarySyncReplay(t *testing.T) {
 	attempts := map[string][]int{}
 	wireFinalizationDocuments(runtime.family, finalizationdocs.Store{
 		Docs: docs, Codec: crypt.New(input.Key), Clock: clk, SyncOnly: true,
-		NoiseLedgerTTL: pipelineLedgerTTL(os.LookupEnv),
+		SummaryLedgerTTL: pipelineLedgerTTL(os.LookupEnv),
 		ObserveFoldedAttempts: func(phase string, count int) {
 			attemptsMu.Lock()
 			defer attemptsMu.Unlock()

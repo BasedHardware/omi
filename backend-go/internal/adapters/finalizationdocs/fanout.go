@@ -100,7 +100,7 @@ func (s Store) SettleEmptyDiscard(ctx context.Context, g queue.Guarded, claim fi
 	if err != nil {
 		return finalization.Fanout{}, err
 	}
-	s.observeDiscardLedger(ctx, g, claim, revision)
+	s.observeSummaryLedger(ctx, g, claim, revision)
 	return finalization.Fanout{State: finalization.FanoutSettled}, nil
 }
 
@@ -154,10 +154,10 @@ func fanoutSnapshot(row document) finalization.Conversation {
 // the conversation remains bound, completed and undiscarded.
 func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped bool) (finalization.TerminalState, error) {
 	state := finalization.TerminalPending
-	var noiseRevision int64
+	var ledgerRevision int64
 	err := s.withJob(ctx, g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		state = finalization.TerminalPending
-		noiseRevision = 0
+		ledgerRevision = 0
 		if !owns(job, claim) {
 			return queue.ErrLease
 		}
@@ -185,11 +185,11 @@ func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finali
 		// Commit fanout and job closure together under this same live binding.
 		var settleErr error
 		state, settleErr = settleSyncFanout(tx, ref, job, claim, field[int64](row, "sync_content_revision"), dropped, now)
-		noiseRevision = discardLedgerRevision(job, row)
+		ledgerRevision = summaryLedgerRevision(job, row)
 		return settleErr
 	})
 	if err == nil {
-		s.observeDiscardLedger(ctx, g, claim, noiseRevision)
+		s.observeSummaryLedger(ctx, g, claim, ledgerRevision)
 	}
 	return state, err
 }

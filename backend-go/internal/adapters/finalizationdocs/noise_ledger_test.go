@@ -13,7 +13,7 @@ import (
 func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.NoiseLedgerTTL = 26 * time.Hour
+	store.SummaryLedgerTTL = 26 * time.Hour
 	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
 		return tx.UpdateAtVersion(ref, fields, version)
 	}
@@ -64,9 +64,18 @@ func TestFoldedEmptyDiscardSettlesJobWithConversation(t *testing.T) {
 }
 
 func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *testing.T) {
+	testFoldedLedgerReconciliation(t, true)
+}
+
+func TestFoldedRichSummaryLedgerReconcilesWithoutResurrectingErasedRows(t *testing.T) {
+	testFoldedLedgerReconciliation(t, false)
+}
+
+func testFoldedLedgerReconciliation(t *testing.T, discard bool) {
+	t.Helper()
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.NoiseLedgerTTL = 26 * time.Hour
+	store.SummaryLedgerTTL = 26 * time.Hour
 	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
 		return tx.UpdateAtVersion(ref, fields, version)
 	}
@@ -90,12 +99,23 @@ func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *test
 	}
 	row := read(t, bench, conversationPath)
 	row["status"] = completed
-	row["discarded"] = true
-	row["summary_discard_receipted"] = true
-	row["relevance_decision"] = document{"reason": "empty_transcript"}
-	row[finalization.SyncMinimumDiscardedField] = true
-	row[finalization.SyncMinimumRevisionField] = int64(1)
-	row[finalization.EmptyDiscardFanoutEpochField] = claim.Epoch
+	wantStage, wantHops := noiseStage, 2
+	if discard {
+		row["discarded"] = true
+		row["summary_discard_receipted"] = true
+		row["relevance_decision"] = document{"reason": "empty_transcript"}
+		row[finalization.SyncMinimumDiscardedField] = true
+		row[finalization.SyncMinimumRevisionField] = int64(1)
+		row[finalization.EmptyDiscardFanoutEpochField] = claim.Epoch
+	} else {
+		notesAt := store.Clock.Now().UTC()
+		row["notes_written_at"] = notesAt
+		row["summary_completed_at"] = float64(notesAt.UnixMicro()) / 1e6
+		row["summary_output_present"] = true
+		row["go_sync_inline_fanout_epoch"] = claim.Epoch
+		row["go_sync_inline_fanout_revision"] = int64(1)
+		wantStage, wantHops = "done", 3
+	}
 	put(t, bench, conversationPath, row)
 
 	ledgerPath := "users/" + req.Ref.Owner + "/pipeline_ledger/" + req.Ref.ID
@@ -105,7 +125,7 @@ func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *test
 	})
 	// Simulate a worker exiting after the real commit and before accounting.
 	withoutObserver := store
-	withoutObserver.NoiseLedgerTTL = 0
+	withoutObserver.SummaryLedgerTTL = 0
 	if state, err := withoutObserver.CompleteFanout(t.Context(), guard, claim, false); err != nil || state != finalization.TerminalComplete {
 		t.Fatalf("fanout: %v %v", state, err)
 	}
@@ -120,9 +140,20 @@ func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *test
 	}
 	written := snapshot.Data()
 	history := field[[]any](written, "transitions")
-	if written["stage"] != noiseStage || written["terminal"] != true || written["admitted_at"] != float64(1) ||
-		written["attempt"] != int64(2) || len(history) != 2 || written["deadline_at"] != nil {
-		t.Fatalf("noise ledger transition: %+v", written)
+	if written["stage"] != wantStage || written["terminal"] != true || written["admitted_at"] != float64(1) ||
+		written["attempt"] != int64(wantHops) || len(history) != wantHops || written["deadline_at"] != nil {
+		t.Fatalf("summary ledger transition: %+v", written)
+	}
+	if !discard && (field[map[string]any](document{"hop": history[1]}, "hop")["stage"] != "noted" ||
+		written["home_ready_at"] == nil || written["episode_done_at"] == nil) {
+		t.Fatalf("summary ledger skipped the Home-ready transition: %+v", written)
+	}
+	if !discard {
+		// A metadata write changes the source document version, but leaves
+		// the first-summary receipt and ledger revision intact.
+		source := read(t, bench, conversationPath)
+		source["user_title"] = "Updated title"
+		put(t, bench, conversationPath, source)
 	}
 	if _, err := store.ReconcileCompletion(t.Context(), guard, claim); err != nil {
 		t.Fatal(err)
@@ -148,6 +179,26 @@ func TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows(t *test
 	}
 	if bench.Exists(t, ledgerPath) {
 		t.Fatal("reconciliation recreated an erased ledger row")
+	}
+}
+
+func TestSummaryLedgerIgnoresRefreshedNotesAndStaleFanout(t *testing.T) {
+	stamp := time.Unix(100, 0).UTC()
+	job := document{"fanout_status": completed, "go_fanout_sync_revision": int64(1)}
+	row := document{
+		"status": completed, "sync_content_revision": int64(1), "summary_output_present": true,
+		"summary_completed_at": float64(100), "notes_written_at": stamp,
+	}
+	if revision := summaryLedgerRevision(job, row); revision != 1 {
+		t.Fatalf("first summary receipt revision = %d, want 1", revision)
+	}
+	row["notes_written_at"] = stamp.Add(time.Second)
+	if revision := summaryLedgerRevision(job, row); revision != 0 {
+		t.Fatalf("notes refresh created a ledger revision %d", revision)
+	}
+	row["notes_written_at"], row["sync_content_revision"] = stamp, int64(2)
+	if revision := summaryLedgerRevision(job, row); revision != 0 {
+		t.Fatalf("stale fanout created a ledger revision %d", revision)
 	}
 }
 

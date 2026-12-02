@@ -36,11 +36,11 @@ type Store struct {
 	Archive         ClosedArchive
 	MergeRetraction MergeRetraction
 	SyncOnly        bool
-	// NoiseLedgerTTL is the retention for terminal ordinary-sync discard rows.
+	// SummaryLedgerTTL is the retention for terminal ordinary-sync summary rows.
 	// A zero value disables these observations.
-	NoiseLedgerTTL time.Duration
-	// ObserveNoiseLedgerFailure reports failed best-effort accounting.
-	ObserveNoiseLedgerFailure func()
+	SummaryLedgerTTL time.Duration
+	// ObserveSummaryLedgerFailure reports failed best-effort accounting.
+	ObserveSummaryLedgerFailure func()
 	// ObserveFoldedAttempts receives attempt counts per transaction phase.
 	ObserveFoldedAttempts func(phase string, attempts int)
 	// StageSyncBind stages the owner bind and existing Home receipt writes.

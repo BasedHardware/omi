@@ -34,7 +34,7 @@ type config struct {
 	quietRecovery                        bool
 	summaryRepair                        bool
 	notesDedupe                          bool
-	noiseLedgerTTL                       time.Duration
+	summaryLedgerTTL                     time.Duration
 	summaryMaxAge                        time.Duration
 	privateArchive, derivedArchive       string
 	objectBucket, objectKMSKey           string
@@ -111,7 +111,7 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
-	c.noiseLedgerTTL = pipelineLedgerTTL(lookup)
+	c.summaryLedgerTTL = pipelineLedgerTTL(lookup)
 	if raw, set := lookup("WORKER_QUIET_RECOVERY_ENABLED"); set {
 		enabled, err := strconv.ParseBool(raw)
 		if err != nil {

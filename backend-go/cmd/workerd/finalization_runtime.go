@@ -70,8 +70,8 @@ func openFinalizationRuntime(ctx, startup context.Context, cfg config, q *queue.
 	clk := clock.System{}
 	store := finalizationdocs.Store{
 		Docs: docs, Clock: clk, Codec: crypt.New(cfg.encryptionSecret), SyncOnly: cfg.referenceOrigin != "",
-		NoiseLedgerTTL:            cfg.noiseLedgerTTL,
-		ObserveNoiseLedgerFailure: func() { logger.Warn("could not observe finalization noise ledger") },
+		SummaryLedgerTTL:            cfg.summaryLedgerTTL,
+		ObserveSummaryLedgerFailure: func() { logger.Warn("could not observe finalization summary ledger") },
 	}
 	runtime := finalizationRuntime{docs: docs, family: &finalization.Service{Queue: q}}
 	if bindErr := runtime.bindMaintenanceAdapters(ctx, startup, cfg, &store); bindErr != nil {
