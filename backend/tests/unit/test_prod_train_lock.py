@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -42,6 +41,7 @@ class FakeApi:
         counts=None,
         unlisted=(),
         records=None,
+        raw_records=None,
         unfiltered_total=None,
     ):
         self.runs = runs
@@ -51,6 +51,7 @@ class FakeApi:
         self.counts = counts or {}
         self.unlisted = set(unlisted)
         self.records = records or {}
+        self.raw_records = raw_records or {}  # id -> the record as GitHub returned it, unpatched
         self.unfiltered_total = unfiltered_total or {}
         self.calls = []
 
@@ -86,8 +87,11 @@ class FakeApi:
         if path.endswith('/pending_deployments'):
             return [{'environment': {'name': env}} for env in self.pending.get(int(path.split('/')[-2]), [])]
         if path.startswith('/repos/BasedHardware/omi/actions/runs/'):
-            run = next(r for r in self.runs if r['id'] == int(path.rsplit('/', 1)[-1]))
-            return {**run, **self.records.get(run['id'], {})}
+            run_id = int(path.rsplit('/', 1)[-1])
+            if run_id in self.raw_records:
+                return self.raw_records[run_id]
+            run = next(r for r in self.runs if r['id'] == run_id)
+            return {**run, **self.records.get(run_id, {})}
         if path == '/repos/BasedHardware/omi/deployments':
             return [{'id': d, 'created_at': c} for d, c, _ in self.deployments.get(params['environment'], [])]
         if path.endswith('/statuses'):
@@ -243,7 +247,6 @@ def test_other_backend_runs_still_hold_the_lock(title, branch):
 
 # 2026-12-02 Actions outage: the status-filtered listing is a search index and disagreed with the run
 # records both ways, so the reader crosses it with the unfiltered listing and each run's own record.
-NOW = datetime(2026, 12, 2, 17, 47, 51, tzinfo=timezone.utc)
 TODAY = '2026-12-02T15:56:35Z'
 BUILD_ONLY_TITLE = (
     f'Deploy Backend (prod build-only service=all source={SOURCE} lock=build images=default '
@@ -256,7 +259,7 @@ def test_a_count_with_no_record_is_accounted_by_the_unfiltered_listing():
     """The index counted one in_progress backend run; the unfiltered listing had it, as `queued`."""
     run = _run(46920749574, 'gcp_backend.yml', status='queued', created=TODAY)
     api = FakeApi([run], counts=PHANTOM_COUNT, unlisted={46920749574})
-    status = lock.read_status(api, now=NOW)
+    status = lock.read_status(api)
     assert [(h.run_id, h.status, h.environment) for h in status.holders] == [(46920749574, 'queued', 'unknown')]
 
 
@@ -265,14 +268,14 @@ def test_a_build_only_run_behind_a_phantom_count_reads_free():
     run = _titled(46920749574, BUILD_ONLY_TITLE)
     run.update(status='queued', created_at=TODAY)
     api = FakeApi([run], counts=PHANTOM_COUNT, unlisted={46920749574}, pending={46920749574: ['prod']})
-    assert lock.read_status(api, now=NOW).held is False
+    assert lock.read_status(api).held is False
 
 
 def test_a_waiting_run_the_index_omits_does_not_read_free():
     """The index listed no diarizer run while one's record said `waiting` at the prod gate."""
     run = _run(46932639985, 'gcp_diarizer.yml', status='waiting', created='2026-12-02T17:16:22Z')
     api = FakeApi([run], unlisted={46932639985}, pending={46932639985: ['prod']})
-    status = lock.read_status(api, now=NOW)
+    status = lock.read_status(api)
     assert [(h.run_id, h.status, h.environment) for h in status.holders] == [(46932639985, 'waiting', 'prod')]
 
 
@@ -282,24 +285,65 @@ def test_a_count_neither_listing_accounts_for_is_unknown(capsys):
     assert 'gcp_backend.yml in_progress: read 0 of 1 runs' in capsys.readouterr().err
 
 
-def test_an_unfiltered_listing_that_stops_inside_the_window_is_unknown():
+def test_an_unfiltered_listing_that_stops_short_of_its_count_is_unknown():
     runs = [_run(20 + i, 'gcp_backend.yml', created=TODAY) for i in range(3)]
     api = FakeApi(runs, unfiltered_total={'gcp_backend.yml': 500})
     with pytest.raises(lock.LockReadError, match='gcp_backend.yml unfiltered: read 3 of 500 runs'):
-        lock.read_status(api, now=NOW)
+        lock.read_status(api)
 
 
 def test_the_run_record_decides_whether_a_listed_run_is_still_active():
     """A listing can still show a run the record has already completed; the record decides."""
     run = _run(7, 'gcp_backend.yml')
     api = FakeApi([run], records={7: {**run, 'status': 'completed', 'conclusion': 'success'}})
-    assert lock.read_status(api, now=NOW).held is False
+    assert lock.read_status(api).held is False
 
 
-def test_a_run_older_than_the_unfiltered_window_still_holds_it():
-    """Only the status-filtered listing reaches it; the window bounds the second read, not the first."""
+def test_an_old_active_run_the_index_still_lists_holds_it():
+    """Older than any recent window, and listed by the index: both reads reach it."""
     old = _run(7, 'gcp_backend.yml', status='waiting', created='2026-11-28T06:00:00Z')
     newer = [_run(100 + i, 'gcp_backend.yml', event='push', status='completed') for i in range(3)]
     api = FakeApi(newer + [old], pending={7: ['prod']})
-    status = lock.read_status(api, now=NOW)
+    status = lock.read_status(api)
     assert [(h.run_id, h.environment) for h in status.holders] == [(7, 'prod')]
+
+
+# Review SCA-6331, at head 09ff9a1e: two ways the reader read FREE with a prod writer at the gate.
+def test_an_old_active_run_the_index_omits_beyond_the_first_page_still_holds_it():
+    """P1. The index dropped the run and its count. The unfiltered listing has it, but only after a page
+    that ends older than the old 48 h window, so the windowed scan stopped before it."""
+    recent = [_run(1000 + i, 'gcp_backend_listen_helm.yml', event='push', status='completed') for i in range(100)]
+    older = [
+        _run(2000 + i, 'gcp_backend_listen_helm.yml', event='push', status='completed', created='2026-11-20T06:00:00Z')
+        for i in range(100)
+    ]
+    old = _run(7, 'gcp_backend_listen_helm.yml', status='waiting', created='2026-11-19T06:00:00Z')
+    api = FakeApi(recent + older + [old], unlisted={7}, pending={7: ['prod']})
+    status = lock.read_status(api)
+    assert [(h.run_id, h.environment) for h in status.holders] == [(7, 'prod')]
+
+
+@pytest.mark.parametrize(
+    'record',
+    [
+        {},
+        [],
+        {'id': 7, 'status': 'action_required'},
+        {'id': 7},
+        {'id': 8, 'status': 'completed'},
+    ],
+    ids=['empty', 'list', 'unknown-status', 'no-status', 'another-run'],
+)
+def test_a_run_record_that_is_not_a_known_state_is_unknown(record):
+    """P2. Only a completed record of the same run may drop a listed run from the holders."""
+    run = _run(7, 'gcp_backend.yml')
+    api = FakeApi([run], raw_records={7: record})
+    with pytest.raises(lock.LockReadError, match='run 7'):
+        lock.read_status(api)
+
+
+def test_a_history_longer_than_the_page_cap_is_unknown():
+    runs = [_run(i, 'gcp_backend.yml', event='push', status='completed') for i in range(3)]
+    api = FakeApi(runs, unfiltered_total={'gcp_backend.yml': lock.RUN_PAGE_SIZE * (lock.MAX_HISTORY_PAGES + 1)})
+    with pytest.raises(lock.LockReadError, match='gcp_backend.yml history'):
+        lock.read_status(api)
