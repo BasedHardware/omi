@@ -53,7 +53,8 @@ const _amounts = StorageAmounts(
   uploadedCount: 26589,
   phonePendingSeconds: 71 * 3600,
   devicePendingSeconds: 11 * 3600,
-  pendingCount: 4937,
+  phonePendingCount: 4936,
+  devicePendingCount: 1,
   allCount: 31526,
   allSeconds: 522 * 3600,
 );
@@ -129,7 +130,8 @@ void main() {
           builder: (context) => OfflineSyncStorageSheet(
             amounts: _amounts,
             onFreeUpSpace: () {},
-            onDeletePending: () {},
+            onDeletePendingOnPhone: () {},
+            onDeletePendingOnOmi: () {},
             onDeleteAll: () {},
             // As on the Auto Sync page.
             footer: OmiSettingsRow.toggle(
@@ -148,20 +150,23 @@ void main() {
         brightness: brightness,
       );
       expect(find.text('440h'), findsOneWidget);
-      expect(find.text('On this phone 71h · On your Omi 11h'), findsOneWidget);
+      expect(find.text('Delete from this phone'), findsOneWidget);
+      expect(find.text('71h'), findsOneWidget);
+      expect(find.text('Delete from your Omi'), findsOneWidget);
+      expect(find.text('11h'), findsOneWidget);
       await writeFrame(tester, slug);
       debugDefaultTargetPlatformOverride = null;
     });
   }
 
-  testWidgets('deleting not-uploaded audio confirms the hours and that sync pauses', (tester) async {
+  testWidgets('deleting not-uploaded phone audio confirms its hours and that sync pauses', (tester) async {
     await pumpSheet(tester, const SizedBox(height: 200));
     final context = tester.element(find.byType(SizedBox).last);
     final l = AppLocalizations.of(context);
     showDialog<void>(
       context: context,
       builder: (_) => OmiAlertDialog(
-        title: l.storageDeletePendingTitle(OmiDuration.compact(_amounts.pendingSeconds, l)),
+        title: l.storageDeletePhoneTitle(OmiDuration.compact(_amounts.phonePendingSeconds, l)),
         message: l.storageDeletePendingMessage,
         actions: [
           OmiDialogAction(label: l.cancel, onPressed: () {}, isDefault: true),
@@ -170,7 +175,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Delete 82h of audio?'), findsOneWidget);
+    expect(find.text('Delete 71h from this phone?'), findsOneWidget);
     await writeFrame(tester, '002-mobile-ios-delete-pending-confirm');
     debugDefaultTargetPlatformOverride = null;
   });

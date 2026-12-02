@@ -14276,6 +14276,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get processingProgress => 'A várakozó felvételeid feldolgozása…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Várakozás az elérhető átírási keretre';
+
+  @override
   String get processingDeferred => 'Feldolgozásra vár';
 
   @override
@@ -15710,6 +15713,19 @@ class AppLocalizationsHu extends AppLocalizations {
   String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';
 
   @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Feldolgozás: $date, amikor megújulnak a perceid';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Vagy dolgozd fel őket azonnal csomagfrissítéssel';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Feldolgozás: $date';
+  }
+
+  @override
   String get transcriptHoldLineHint => 'Tartsd lenyomva a sort, hogy elnevezd a beszélőt.';
 
   @override
@@ -15734,17 +15750,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get storageNotUploadedTitle => 'Még nincs feltöltve';
 
   @override
-  String get storageOnThisPhone => 'Ezen a telefonon';
-
-  @override
-  String get storageOnYourOmi => 'Az Omi eszközödön';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'A törlés véglegesen eltávolítja ezt a hanganyagot.';
 
   @override
@@ -15758,11 +15763,6 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Törli a már átírt hanganyag ezen a telefonon tárolt másolatát. A beszélgetéseid megmaradnak.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration hanganyag törlése?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16186,11 +16186,167 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Másik eszközt használsz? Nézd meg az összes támogatott eszközt';
 
   @override
+  String get connectAgentChatApps => 'Chatalkalmazások';
+
+  @override
+  String get connectClaudeTitle => 'Claude csatlakoztatása';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Körülbelül egy percet vesz igénybe. Add hozzá egyszer az Omit a Claude-hoz, és működni fog a telefonodon és a számítógépeden.';
+
+  @override
+  String get connectClaudeStepCopy => 'Lemásoljuk az Omi szerverhivatkozását';
+
+  @override
+  String get connectClaudeStepCopyBody => 'A Claude megnyitásakor a vágólapon lesz.';
+
+  @override
+  String get connectClaudeStepAdd => 'Illeszd be egy egyéni csatlakozóba';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'A Claude megnyitja az „Egyéni csatlakozó hozzáadása” űrlapot. Nevezd el Ominak, majd illeszd be a hivatkozást.';
+
+  @override
+  String get connectClaudeStepApprove => 'Koppints a Hozzáadás, majd a Csatlakozás gombra, és jelentkezz be az Omiba';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Használd ugyanazt a fiókot, mint itt az Omiban, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.';
+
+  @override
+  String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';
+
+  @override
+  String get disconnectClaude => 'Claude leválasztása';
+
+  @override
+  String get disconnectClaudeQuestion => 'Leválasztod a Claude-ot?';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'A Claude ezután nem fér hozzá az Omi-emlékeidhez, beszélgetéseidhez és feladataidhoz.';
+
+  @override
+  String get connectAiPromptTitle => 'Vidd be az Omit a már használt MI-be';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Csatlakozz egyszer, aztán kérdezz a beszélgetéseidről, emlékeidről és feladataidról.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Egy koppintás';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Kb. egy perc';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Nem használok MI-eszközöket';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ha a Claude OAuth Client ID-t kér, add meg ezt: $clientId, a Client Secret mezőt pedig hagyd üresen.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Bármikor csatlakozhatsz a Beállítások › $destination menüpontban.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor és még sok más';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'Bármikor csatlakoztasd a ChatGPT-t, a Claude-ot vagy az ügynökeidet a Beállításokban.';
+
+  @override
+  String get recapNotifyTitle => 'Elkészült a napi összefoglalód';
+
+  @override
+  String get recapNotifyBody =>
+      'Az Omi összefoglalja a napodat: a legfontosabb eseményeket, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy minden összefoglalót azonnal megkapj, amint elkészült.';
+
+  @override
+  String get recapNotifyAllow => 'Értesítések bekapcsolása';
+
+  @override
   String get livePreviewLiveTextReason => 'Nézd, ahogy a szavaid megjelennek beszéd közben.';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Ha ma kezded, az első terhelés kb. $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Törlés erről a telefonról';
+
+  @override
+  String get storageDeleteFromOmi => 'Törlés az Omi eszközödről';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '$duration törlése erről a telefonról?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '$duration törlése az Omi eszközödről?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Eszközeid';
+
+  @override
+  String get pairingYourDevicesHint => 'Koppints arra az eszközre, amelyet csatlakoztatni szeretnél.';
+
+  @override
+  String get pairingDeviceNearby => 'Közelben';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nincs a közelben';
+
+  @override
+  String get pairingDeviceChecking => 'Ellenőrzés…';
+
+  @override
+  String get pairingDeviceCurrent => 'Jelenlegi eszköz';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nem sikerült csatlakozni';
+
+  @override
+  String get pairingDeviceOptions => 'További eszközlehetőségek';
+
+  @override
+  String get pairingRemoveDevice => 'Eltávolítás az Omiból';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Nem sikerült eltávolítani ezt az eszközt. Próbáld újra, vagy távolítsd el itt: Beállítások > Omi > Kiegészítők.';
+
+  @override
+  String get pairingPairNewDevice => 'Új eszköz párosítása';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
+
+  @override
+  String get storageOnThisPhone => 'Ezen a telefonon';
+
+  @override
+  String get storageOnYourOmi => 'Az Omi eszközödön';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration hanganyag törlése?';
   }
 
   @override

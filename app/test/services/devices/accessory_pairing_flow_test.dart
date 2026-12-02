@@ -234,4 +234,253 @@ void main() {
     await pumpEventQueue();
     expect(disposed.phase, AccessoryPairingPhase.picking);
   });
+
+  group('set-up devices are listed, never handed back unseen', () {
+    test('several set-up devices: start lists them, nearby first, and opens no picker', () async {
+      var picks = 0;
+      final flow = AccessoryPairingFlow(
+        skipKnown: ['saved'],
+        pick: (_) async {
+          picks++;
+          return _picked('X');
+        },
+        pickNew: () async {
+          picks++;
+          return _picked('NEW');
+        },
+        connect: (_) async => true,
+        devices: () async => [_device('FAR'), _device('SAVED'), _device('NEAR'), _device('LINKED')],
+        nearby: (ids) async => {'NEAR': -60, 'LINKED': 0},
+      );
+      await flow.start();
+      expect(picks, 0);
+      expect(flow.phase, AccessoryPairingPhase.idle);
+      expect(flow.checkingNearby, isFalse);
+      expect(flow.choices.map((c) => c.device.id), ['LINKED', 'NEAR', 'SAVED', 'FAR']);
+      expect(flow.choices.firstWhere((c) => c.device.id == 'SAVED').saved, isTrue);
+      expect(flow.choices.firstWhere((c) => c.device.id == 'FAR').nearby, isFalse);
+    });
+
+    test('only the device in use is marked current, not every device used before', () async {
+      final flow = AccessoryPairingFlow(
+        skipKnown: ['OLD', 'NOW'],
+        current: 'now',
+        pick: (_) async => _picked('X'),
+        pickNew: () async => _picked('NEW'),
+        connect: (_) async => true,
+        devices: () async => [_device('OLD'), _device('NOW'), _device('OTHER')],
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      expect(flow.choices.where((c) => c.saved).map((c) => c.device.id), ['NOW']);
+    });
+
+    test('without pickNew, pairing a new device opens the picker instead of looping', () async {
+      var picks = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async {
+          picks++;
+          return _picked('NEW');
+        },
+        connect: (_) async => true,
+        devices: () async => const [],
+        nearby: (_) async => const {},
+      );
+      await flow.start().timeout(const Duration(seconds: 1));
+      expect(picks, 1);
+      expect(flow.phase, AccessoryPairingPhase.connected);
+    });
+
+    test('a row tapped while the list loads keeps its connect', () async {
+      final nearbyDone = Completer<Map<String, int>>();
+      final connect = Completer<bool>();
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => _picked('NEW'),
+        connect: (_) => connect.future,
+        devices: () async => [_device('ONE'), _device('TWO')],
+        nearby: (_) => nearbyDone.future,
+      );
+      final started = flow.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(flow.choices, hasLength(2));
+      unawaited(flow.connectChoice(flow.choices.first.device));
+      expect(flow.phase, AccessoryPairingPhase.connecting);
+      nearbyDone.complete(const {});
+      await started;
+      expect(flow.phase, AccessoryPairingPhase.connecting);
+      connect.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(flow.phase, AccessoryPairingPhase.connected);
+    });
+
+    test('choosing another device mid-connect stops a listed one, keeps it set up, and shows the list', () async {
+      final stopped = <String>[];
+      final released = <String>[];
+      final connect = Completer<bool>();
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => _picked('NEW'),
+        connect: (_) => connect.future,
+        release: (device) async => released.add(device.id),
+        stop: (device) async => stopped.add(device.id),
+        devices: () async => [_device('ONE'), _device('TWO')],
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      unawaited(flow.connectChoice(_device('ONE')));
+      expect(flow.phase, AccessoryPairingPhase.connecting);
+      await flow.chooseDifferent();
+      expect(stopped, ['ONE']);
+      expect(released, isEmpty);
+      expect(flow.phase, AccessoryPairingPhase.idle);
+      expect(flow.choices, hasLength(2));
+      // The stopped attempt reporting success later changes nothing.
+      connect.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(flow.phase, AccessoryPairingPhase.idle);
+    });
+
+    test('a stopped attempt finishing late does not cancel the next connect\'s slow notice', () async {
+      final first = Completer<bool>();
+      final second = Completer<bool>();
+      var calls = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => _picked('NEW'),
+        connect: (_) => calls++ == 0 ? first.future : second.future,
+        stop: (_) async {},
+        devices: () async => [_device('ONE'), _device('TWO')],
+        nearby: (_) async => const {},
+        slowAfter: const Duration(milliseconds: 20),
+      );
+      await flow.start();
+      unawaited(flow.connectChoice(_device('ONE')));
+      await flow.chooseDifferent();
+      unawaited(flow.connectChoice(_device('TWO')));
+      first.complete(false);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(flow.phase, AccessoryPairingPhase.connecting);
+      expect(flow.slow, isTrue);
+      second.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(flow.phase, AccessoryPairingPhase.connected);
+    });
+
+    test('pairing a new device first gives back a fresh pick that failed', () async {
+      final released = <String>[];
+      var picks = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => picks++ == 0 ? _picked('FRESH') : const AccessoryPick(AccessoryPickOutcome.cancelled),
+        connect: (_) async => false,
+        release: (device) async => released.add(device.id),
+        devices: () async => const [],
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      expect(flow.phase, AccessoryPairingPhase.failed);
+      await flow.pairNew();
+      expect(released, ['FRESH']);
+    });
+
+    test('one set-up device is listed too, and connects only when chosen', () async {
+      final connected = <String>[];
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X', known: true),
+        pickNew: () async => _picked('NEW'),
+        connect: (device) async {
+          connected.add(device.id);
+          return true;
+        },
+        devices: () async => [_device('ONLY')],
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      expect(connected, isEmpty);
+      expect(flow.choices.single.device.id, 'ONLY');
+      await flow.connectChoice(flow.choices.single.device);
+      expect(connected, ['ONLY']);
+      expect(flow.phase, AccessoryPairingPhase.connected);
+    });
+
+    test('nothing set up: start opens the picker for a new device', () async {
+      var newPicks = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => throw StateError('the hand-back path must not run'),
+        pickNew: () async {
+          newPicks++;
+          return _picked('NEW');
+        },
+        connect: (_) async => true,
+        devices: () async => const [],
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      expect(newPicks, 1);
+      expect(flow.phase, AccessoryPairingPhase.connected);
+      expect(flow.device?.id, 'NEW');
+    });
+
+    test('a listed device that does not connect stays listed and can be tried again', () async {
+      var attempts = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        connect: (_) async => ++attempts > 1,
+        devices: () async => [_device('A'), _device('B')],
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      await flow.connectChoice(_device('A'));
+      expect(flow.phase, AccessoryPairingPhase.failed);
+      expect(flow.failure, AccessoryPairingFailure.connectFailed);
+      expect(flow.device?.id, 'A');
+      await flow.loadChoices();
+      expect(flow.choices.map((c) => c.device.id), containsAll(['A', 'B']));
+      await flow.connectChoice(_device('A'));
+      expect(flow.phase, AccessoryPairingPhase.connected);
+    });
+
+    test('removing a device drops it from the list; a failed removal keeps it', () async {
+      var listed = [_device('OLD'), _device('MINE')];
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        connect: (_) async => true,
+        devices: () async => listed,
+        nearby: (_) async => const {},
+        remove: (device) async {
+          if (device.id == 'STUCK') return false;
+          listed = listed.where((d) => d.id != device.id).toList();
+          return true;
+        },
+      );
+      await flow.loadChoices();
+      expect(await flow.removeChoice(_device('OLD')), isTrue);
+      await pumpEventQueue();
+      expect(flow.choices.map((c) => c.device.id), ['MINE']);
+      listed = [...listed, _device('STUCK')];
+      await flow.loadChoices();
+      expect(await flow.removeChoice(_device('STUCK')), isFalse);
+      await pumpEventQueue();
+      expect(flow.choices.map((c) => c.device.id), containsAll(['MINE', 'STUCK']));
+    });
+
+    test('the list shows before the nearby check ends', () async {
+      final seen = Completer<Map<String, int>>();
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        connect: (_) async => true,
+        devices: () async => [_device('A')],
+        nearby: (_) => seen.future,
+      );
+      final loading = flow.loadChoices();
+      await pumpEventQueue();
+      expect(flow.choices.single.nearby, isFalse);
+      expect(flow.checkingNearby, isTrue);
+      seen.complete({'A': -50});
+      await loading;
+      expect(flow.checkingNearby, isFalse);
+      expect(flow.choices.single.rssi, -50);
+    });
+  });
 }

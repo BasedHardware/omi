@@ -344,6 +344,14 @@ from_segments_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="from-segments",
 )
+# Isolate read-only enrichment calls which can outlive their stage waiter.
+from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
+    name="from_segments_enrichment",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="from-segments-enrichment",
+)
 # Keyed iOS work can outlive the HTTP wait. Keep its longer provider calls
 # from filling the pool used by the other from-segments clients.
 ios_from_segments_executor = MonitoredThreadPoolExecutor(
@@ -430,6 +438,7 @@ _ALL_EXECUTORS = [
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,
+    from_segments_enrichment_executor,
     ios_from_segments_executor,
     record_language_executor,
     postprocess_executor,

@@ -42,6 +42,9 @@ import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
 import 'package:omi/pages/phone_calls/active_call_banner.dart';
+import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
+import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
+import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
 import 'package:omi/pages/search/global_search.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
@@ -59,6 +62,8 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
+import 'package:omi/services/agent_connect/connect_ai_prompt.dart';
+import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/device.dart';
@@ -146,6 +151,9 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (!usage.showSubscriptionUI) return;
     if (usage.subscription?.subscription.plan.isPaid == true) return;
     if (usage.subscription?.trialEligible != true) return;
+    // This open belongs to the trial sheet; the Connect AI page waits for a later one. Only when the
+    // sheet really shows: an ineligible reader's open stays free for it.
+    ConnectAiPrompt.instance.holdForThisOpen();
     PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
     await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
@@ -231,6 +239,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   CaptureProvider? _captureProviderForQuickActions;
   late final VoidCallback _releaseFeedbackClearance;
   Timer? _announcementTimer;
+
+  /// The Settings gear, so a one-time callout can point at it.
+  final GlobalKey _settingsButtonKey = GlobalKey();
+
+  /// A second Connect AI check on a cold open, after the trial sheet has had time to decide.
+  Timer? _connectAiRecheckTimer;
   Timer? _homeWidgetFreshnessTimer;
 
   void _ensurePageInitialized(int pageIndex) {
@@ -405,6 +419,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       }
     } else if (state == AppLifecycleState.resumed) {
       event = 'App is resumed';
+      ConnectAiPrompt.instance.releaseHold();
+      _homePromptShownThisOpen = false;
+      unawaited(_maybeOfferHomePrompts());
+      unawaited(_syncNotificationsTurnedOnElsewhere());
 
       // Reload convos
       if (mounted) {
@@ -481,9 +499,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       ),
     );
     SharedPreferencesUtil().onboardingCompleted = true;
-    if (!SharedPreferencesUtil().permissionsCompleted) {
-      SharedPreferencesUtil().permissionsCompleted = true;
-    }
     unawaited(OnboardingSyncRuntime.enqueue(completed: true));
 
     // A link the shell was opened with: select its tab now (parent), open its page after start-up.
@@ -605,6 +620,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       _announcementTimer = Timer(const Duration(seconds: 2), () {
         if (!mounted) return;
 
+        unawaited(_maybeOfferHomePrompts());
+        // The trial sheet may still be waiting on the subscription (up to 6 s); look again once it
+        // has decided, so an open it did not use is not lost.
+        _connectAiRecheckTimer?.cancel();
+        _connectAiRecheckTimer = Timer(const Duration(seconds: 8), () {
+          if (mounted) unawaited(_maybeOfferHomePrompts());
+        });
+
         final announcementProvider = Provider.of<AnnouncementProvider>(context, listen: false);
         final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
         PromptQueue.instance.enqueue(
@@ -632,6 +655,92 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         }
       });
     });
+  }
+
+  /// Notifications turned on in iOS Settings (the recap ask's Open Settings, or on their own) are
+  /// registered when the reader comes back, not only at the next cold start.
+  Future<void> _syncNotificationsTurnedOnElsewhere() async {
+    if (SharedPreferencesUtil().notificationsEnabled) return;
+    if (!await Permission.notification.isGranted) return;
+    SharedPreferencesUtil().notificationsEnabled = true;
+    NotificationService.instance.register();
+    NotificationService.instance.saveNotificationToken();
+  }
+
+  /// One of Home's own one-time prompts (the daily-recap notification ask, Connect AI) already
+  /// showed on this open; the other waits for a later one instead of following straight after.
+  bool _homePromptShownThisOpen = false;
+
+  bool _homeIsVisible() => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
+  /// Home's route animation that runs while another page covers it. When it settles back to
+  /// dismissed, Home is on top again: a prompt that waited for Home ([_homeIsVisible]) can show now.
+  Animation<double>? _coveredBy;
+
+  void _onCoverChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) PromptQueue.instance.pump();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final covered = ModalRoute.of(context)?.secondaryAnimation;
+    if (!identical(covered, _coveredBy)) {
+      _coveredBy?.removeStatusListener(_onCoverChanged);
+      _coveredBy = covered?..addStatusListener(_onCoverChanged);
+    }
+  }
+
+  Future<void> _maybeOfferHomePrompts() async {
+    await Future.wait([_maybeAskRecapNotifications(), _maybeOfferConnectAi()]);
+    // Already queued from an earlier open that Home was covered for: try them again now.
+    PromptQueue.instance.pump();
+  }
+
+  /// The in-context notification ask: the first open after a daily recap exists while
+  /// notifications are off ([RecapNotificationAsk]). Ahead of Connect AI: notifications carry the
+  /// recap itself.
+  Future<void> _maybeAskRecapNotifications() async {
+    final ask = RecapNotificationAsk.instance;
+    final uid = SharedPreferencesUtil().uid;
+    final check = await ask.check();
+    if (check == null || !mounted) return;
+    PromptQueue.instance.enqueue(
+      'recap-notifications',
+      PromptPriority.low + 1,
+      canShowNow: _homeIsVisible,
+      show: (_) async {
+        if (!mounted || SharedPreferencesUtil().uid != uid || ask.isDone || _homePromptShownThisOpen) return;
+        _homePromptShownThisOpen = true;
+        final outcome = await showRecapNotificationSheet(context, check: check);
+        if (!mounted || SharedPreferencesUtil().uid != uid || outcome == RecapNotificationOutcome.dismissed) return;
+        ask.markDone();
+        if (outcome == RecapNotificationOutcome.viewRecap) {
+          await routeToPage(context, DailySummaryDetailPage(summaryId: check.recap.id, summary: check.recap));
+        }
+      },
+    );
+  }
+
+  /// The one-time "Bring Omi into the AI you already use" page. [ConnectAiPrompt] decides when
+  /// (first open 12 h after onboarding, with a conversation, nothing connected yet); it waits in
+  /// [PromptQueue] until Home itself is the visible route, so it never covers something opened.
+  Future<void> _maybeOfferConnectAi() async {
+    final prompt = ConnectAiPrompt.instance;
+    if (!await prompt.shouldShow(onboardingLaunch: FirstRunLaunch.deferred)) return;
+    if (!mounted) return;
+    PromptQueue.instance.enqueue(
+      'connect-ai',
+      PromptPriority.low,
+      canShowNow: _homeIsVisible,
+      show: (_) async {
+        // Held, not spent: it stays armed and is queued again on the next open.
+        if (!mounted || prompt.isDone || _homePromptShownThisOpen) return;
+        _homePromptShownThisOpen = true;
+        prompt.markDone();
+        await ConnectAiPromptPage.present(context, settingsAnchor: _settingsButtonKey);
+      },
+    );
   }
 
   bool _deviceOnboardingShown = false;
@@ -1109,6 +1218,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
             if (onHome) ActivityBellButton(fillColor: fill),
             // Settings button - always visible
             HeaderCircleButton(
+              key: _settingsButtonKey,
               color: fill,
               semanticLabel: context.l10n.settings,
               icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
@@ -1128,16 +1238,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   @override
   void dispose() {
+    _coveredBy?.removeStatusListener(_onCoverChanged);
     if (_homeForNewest?.onShowNewest == _showNewest) _homeForNewest?.onShowNewest = null;
     HomeNavigation.unregister(_openRoute);
     _promptGate.detach();
     // These prompts close over this Home; a later Home (after sign-out and sign-in) enqueues its own.
-    for (final id in const ['home-announcements', 'device-tutorial', 'firmware-announcements']) {
+    for (final id in const [
+      'home-announcements',
+      'device-tutorial',
+      'firmware-announcements',
+      'connect-ai',
+      'recap-notifications',
+    ]) {
       PromptQueue.instance.remove(id);
     }
     _releaseFeedbackClearance();
     _announcementTimer?.cancel();
     _announcementTimer = null;
+    _connectAiRecheckTimer?.cancel();
+    _connectAiRecheckTimer = null;
     _homeWidgetFreshnessTimer?.cancel();
     _homeWidgetFreshnessTimer = null;
     WidgetsBinding.instance.removeObserver(this);

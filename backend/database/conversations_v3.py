@@ -91,7 +91,6 @@ from utils.conversations.v3.outline import (
     capture_span_without_transcript,
     device_sync_landing,
     instant,
-    settle_older_deadline,
     shifted,
 )
 from utils.conversations import terminal_settled
@@ -367,6 +366,19 @@ def speech_end(row):
         except (TypeError, ValueError):
             continue
     return end
+
+
+def id_free(uid, cid, *, firestore_client=None) -> bool:
+    """Whether no conversation holds the id ``cid``: none stored, deleted ones included, and no tombstone.
+
+    Two reads at most. For a row planned under an id of its own (utils/conversations/v3/end_record.py),
+    which the loaded closure does not name.
+    """
+    client = firestore_client or get_firestore_client()
+    if user_conversations(client, uid).document(cid).get().exists:
+        return False
+    tombstones = client.collection('users').document(uid).collection('deleted_conversations')
+    return not tombstones.document(cid).get().exists
 
 
 def adoptable(uid, ids, *, batched=False, firestore_client=None):
@@ -955,10 +967,8 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         start, end = capture_span_without_transcript(row, lock_delay)
         if start is None or end is None:
             continue
-        # Freshly landed old speech is held until the same deadline the plan uses (``settle_older_deadline``).
-        due = settle_older_deadline([row], end) if landed is not None else None
         if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
-            due is not None and now < due and landed - end >= lock_delay
+            landed is not None and now - landed < lock_delay and landed - end >= lock_delay
         ):
             seeds.append((device, start, end, row))
     clusters = []

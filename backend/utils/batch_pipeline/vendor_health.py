@@ -276,8 +276,15 @@ class HealthStore(Protocol):
     ) -> int: ...
     def usage(self, service: str, now: float) -> Usage: ...
     def anchor(self, service: str, as_of: float) -> float: ...
-    def take_slot(self, service: str, member: str, now: float, limit: int, fresh: bool = False) -> bool: ...
-    def release_slot(self, service: str, member: str) -> None: ...
+    def take_slot(
+        self,
+        service: str,
+        member: str,
+        now: float,
+        limit: int,
+        fresh: bool = False,
+        expected_lease: float | None = None,
+    ) -> float | None: ...
     def release_slot_if(self, service: str, member: str, lease: float) -> None: ...
     def slots_in_use(self, service: str, now: float) -> int: ...
 
@@ -369,21 +376,32 @@ class MemoryStore:
         with self._lock:
             return self._anchors.setdefault((service, as_of), self._usage.get((service, 'total'), 0.0))
 
-    def take_slot(self, service: str, member: str, now: float, limit: int, fresh: bool = False) -> bool:
+    def take_slot(
+        self,
+        service: str,
+        member: str,
+        now: float,
+        limit: int,
+        fresh: bool = False,
+        expected_lease: float | None = None,
+    ) -> float | None:
         with self._lock:
             slots = self._slots.setdefault(service, {})
             for held in [held for held, expires in slots.items() if expires <= now]:
                 del slots[held]
-            if member in slots and fresh:
-                return False
-            if member not in slots and len(slots) >= limit:
-                return False
-            slots[member] = now + SLOT_LEASE_SECONDS
-            return True
-
-    def release_slot(self, service: str, member: str) -> None:
-        with self._lock:
-            self._slots.get(service, {}).pop(member, None)
+            held = slots.get(member)
+            if expected_lease is not None and held != expected_lease:
+                return None
+            if held is not None and fresh:
+                return None
+            if held is None and len(slots) >= limit:
+                return None
+            lease = now + SLOT_LEASE_SECONDS
+            if held is not None:
+                # Adoption/renewal must invalidate the previous fence even at the same clock tick.
+                lease = max(lease, held + 0.000001)
+            slots[member] = lease
+            return lease
 
     def release_slot_if(self, service: str, member: str, lease: float) -> None:
         with self._lock:
@@ -420,15 +438,23 @@ return 1
 _TAKE_SLOT_LUA = """
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
 local held = redis.call('ZSCORE', KEYS[1], ARGV[4])
+if ARGV[7] ~= '' and (not held or tonumber(held) ~= tonumber(ARGV[7])) then
+  return false
+end
 if held and ARGV[6] == '1' then
-  return 0
+  return false
 end
 if not held and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
-  return 0
+  return false
 end
-redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
+local lease = tonumber(ARGV[2])
+if held then
+  lease = math.max(lease, tonumber(held) + 0.000001)
+end
+local token = string.format('%.17g', lease)
+redis.call('ZADD', KEYS[1], token, ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[5])
-return 1
+return token
 """
 
 
@@ -532,16 +558,27 @@ class RedisStore:
         value = self.client.get(key)
         return float(_text(value)) if value is not None else 0.0
 
-    def take_slot(self, service: str, member: str, now: float, limit: int, fresh: bool = False) -> bool:
+    def take_slot(
+        self,
+        service: str,
+        member: str,
+        now: float,
+        limit: int,
+        fresh: bool = False,
+        expected_lease: float | None = None,
+    ) -> float | None:
         key = self._key(service, 'inflight')
-        args = [now, now + SLOT_LEASE_SECONDS, limit, member, int(2 * SLOT_LEASE_SECONDS), '1' if fresh else '0']
-        result = int(self.client.eval(_TAKE_SLOT_LUA, 1, key, *args))
-        if result not in (0, 1):
-            raise ValueError('invalid slot response')
-        return result == 1
-
-    def release_slot(self, service: str, member: str) -> None:
-        self.client.zrem(self._key(service, 'inflight'), member)
+        args = [
+            now,
+            now + SLOT_LEASE_SECONDS,
+            limit,
+            member,
+            int(2 * SLOT_LEASE_SECONDS),
+            '1' if fresh else '0',
+            '' if expected_lease is None else repr(expected_lease),
+        ]
+        result = self.client.eval(_TAKE_SLOT_LUA, 1, key, *args)
+        return None if result is None else float(result)
 
     def release_slot_if(self, service: str, member: str, lease: float) -> None:
         self.client.eval(_RELEASE_SLOT_IF_LUA, 1, self._key(service, 'inflight'), member, repr(float(lease)))
@@ -746,31 +783,6 @@ class VendorHealthService:
 
     # -- in-flight slots -------------------------------------------------------------------------
 
-    def take_slot(self, service: str, member: str) -> bool:
-        """Hold one of the vendor's fleet-wide in-flight slots for unit ``member`` (renewed if held).
-
-        False when the vendor is full, or when the shared set cannot be read: one pod cannot enforce
-        a fleet bound, so the unit waits for a slot rather than risk overloading the vendor (as the
-        caps do). With the kill switch off, or a service without a bound, every take succeeds.
-        Never raises.
-        """
-        if service == contracts.GPU:
-            return True
-        try:
-            if not self.enabled():
-                return True
-            limit = config.in_flight_limit(service, self.settings().for_vendor(service))
-            if limit <= 0:
-                return True
-            if self.shared is None and self.fleet_slots:
-                return False
-            now = self.clock()
-            store = self.shared if self.shared is not None else self.local
-            return store.take_slot(service, member, now, limit)
-        except Exception as error:
-            logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
-            return False
-
     def reserve_slot(self, service: str, member: str) -> float | None:
         """The overflow pump's reservation: a slot ``member`` does not hold yet, as its lease token.
 
@@ -780,6 +792,12 @@ class VendorHealthService:
         None when not reserved (full, or the shared set cannot be read); ``NO_LEASE`` when the vendor
         is unbounded or the kill switch is off (nothing to hold). Never raises.
         """
+        return self.acquire_slot(service, member)
+
+    def acquire_slot(
+        self, service: str, member: str, *, adopt: bool = False, expected_lease: float | None = None
+    ) -> float | None:
+        """Return the written generation. Adoption is for a claimed overflow delivery only."""
         if service == contracts.GPU:
             return NO_LEASE
         try:
@@ -792,28 +810,20 @@ class VendorHealthService:
                 return None
             now = self.clock()
             store = self.shared if self.shared is not None else self.local
-            return now + SLOT_LEASE_SECONDS if store.take_slot(service, member, now, limit, fresh=True) else None
+            return store.take_slot(
+                service, member, now, limit, fresh=not adopt and expected_lease is None, expected_lease=expected_lease
+            )
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
             return None
 
     def release_reservation(self, service: str, member: str, lease: float) -> None:
-        """Undo ``reserve_slot``: compare-and-delete on its lease token. Never raises."""
+        """Compare-and-delete on the owned lease token. Never raises."""
         if lease == NO_LEASE or service not in contracts.VENDOR_SERVICES:
             return
         try:
             store = self.shared if self.shared is not None else self.local
             store.release_slot_if(service, member, lease)
-        except Exception as error:
-            logger.warning('event=batch_vendor_slot outcome=release_failed exception_type=%s', type(error).__name__)
-
-    def release_slot(self, service: str, member: str) -> None:
-        """Give the slot back; a lost release only lapses at the lease. Never raises."""
-        if service not in contracts.VENDOR_SERVICES:
-            return
-        try:
-            store = self.shared if self.shared is not None else self.local
-            store.release_slot(service, member)
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=release_failed exception_type=%s', type(error).__name__)
 

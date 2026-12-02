@@ -25365,6 +25365,12 @@ abstract class AppLocalizations {
   /// **'Processing your waiting recordings…'**
   String get processingProgress;
 
+  /// Status for a recording whose transcription job is held awaiting allowance. The current monthly plan limit may be unknown or may have reset while the recording still waits.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for transcription allowance'**
+  String get waitingForTranscriptionAllowance;
+
   /// No description provided for @processingDeferred.
   ///
   /// In en, this message translates to:
@@ -27615,6 +27621,24 @@ abstract class AppLocalizations {
   /// **'Restart Omi to refresh'**
   String get batteryRestartToRefresh;
 
+  /// On the Way row title: uploaded recordings are waiting for the monthly transcription minutes to renew on the given short date (for example 'Dec 1'). Says when, never what the user cannot do.
+  ///
+  /// In en, this message translates to:
+  /// **'Will process on {date} when your minutes renew'**
+  String onTheWayAllowanceHeldTitle(String date);
+
+  /// Subtitle under the waiting-for-minutes row on On the Way; tapping the row opens the plans page.
+  ///
+  /// In en, this message translates to:
+  /// **'Or process them right away with a plan upgrade'**
+  String get onTheWayAllowanceHeldUpgrade;
+
+  /// Short status at the right of one day's row on On the Way: that day's uploaded recordings will process on the given short date when monthly minutes renew.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes {date}'**
+  String onTheWayDayProcessesOn(String date);
+
   /// Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android.
   ///
   /// In en, this message translates to:
@@ -27663,24 +27687,6 @@ abstract class AppLocalizations {
   /// **'Not uploaded yet'**
   String get storageNotUploadedTitle;
 
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone'**
-  String get storageOnThisPhone;
-
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On your Omi'**
-  String get storageOnYourOmi;
-
-  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone {phone} · On your Omi {device}'**
-  String storageOnPhoneAndOmi(String phone, String device);
-
   /// Manage Storage sheet: warning under 'Not uploaded yet' that deleting it cannot be undone and the audio is never transcribed.
   ///
   /// In en, this message translates to:
@@ -27704,12 +27710,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Removes this phone\'s copy of audio that\'s already transcribed. Your conversations stay.'**
   String get storageFreeUpMessage;
-
-  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete {duration} of audio?'**
-  String storageDeletePendingTitle(String duration);
 
   /// Confirm dialog body before deleting not-yet-uploaded audio.
   ///
@@ -28413,6 +28413,156 @@ abstract class AppLocalizations {
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
 
+  /// Settings › Connect an Agent: section header over the ChatGPT and Claude rows.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat Apps'**
+  String get connectAgentChatApps;
+
+  /// Title of the sheet that walks the user through adding Omi to Claude (the AI assistant).
+  ///
+  /// In en, this message translates to:
+  /// **'Connect Claude'**
+  String get connectClaudeTitle;
+
+  /// Subtitle under 'Connect Claude' in the setup sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.'**
+  String get connectClaudeSubtitle;
+
+  /// Claude setup sheet, step 1 title: the app copies Omi's MCP server URL to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'We copy Omi\'s server link'**
+  String get connectClaudeStepCopy;
+
+  /// Claude setup sheet, step 1 body.
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s on your clipboard when Claude opens.'**
+  String get connectClaudeStepCopyBody;
+
+  /// Claude setup sheet, step 2 title: in Claude, the user adds a custom connector and pastes the link.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste it into a custom connector'**
+  String get connectClaudeStepAdd;
+
+  /// Claude setup sheet, step 2 body. 'Add custom connector' is the name of Claude's own form.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude opens to Add custom connector. Name it Omi and paste the link.'**
+  String get connectClaudeStepAddBody;
+
+  /// Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Add, then Connect, and sign in to Omi'**
+  String get connectClaudeStepApprove;
+
+  /// Claude setup sheet, step 3 body.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the same account you use here, then come back. We check the connection automatically.'**
+  String get connectClaudeStepApproveBody;
+
+  /// Primary button in the Claude setup sheet: copies the server link and opens Claude.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Link and Open Claude'**
+  String get connectClaudeOpen;
+
+  /// Destructive button in the Claude sheet when Claude is already connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect Claude'**
+  String get disconnectClaude;
+
+  /// Title of the confirmation before disconnecting Claude.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect Claude?'**
+  String get disconnectClaudeQuestion;
+
+  /// Body of the confirmation before disconnecting Claude.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude will no longer be able to read your Omi memories, conversations, or tasks.'**
+  String get disconnectClaudeMessage;
+
+  /// Title of a one-time full-screen page shown on Home after the first day, inviting the user to connect Omi to ChatGPT, Claude or another AI agent.
+  ///
+  /// In en, this message translates to:
+  /// **'Bring Omi into the AI you already use'**
+  String get connectAiPromptTitle;
+
+  /// Subtitle under 'Bring Omi into the AI you already use'.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect once, then ask about your conversations, memories, and tasks.'**
+  String get connectAiPromptSubtitle;
+
+  /// Detail line under the ChatGPT row on the connect page: how long connecting takes.
+  ///
+  /// In en, this message translates to:
+  /// **'One tap'**
+  String get connectAiPromptChatGptDetail;
+
+  /// Detail line under the Claude row on the connect page: how long connecting takes.
+  ///
+  /// In en, this message translates to:
+  /// **'About a minute'**
+  String get connectAiPromptClaudeDetail;
+
+  /// Button at the bottom of the connect page for users who do not use AI tools; closes the page.
+  ///
+  /// In en, this message translates to:
+  /// **'I Don\'t Use AI Tools'**
+  String get connectAiPromptNoAiTools;
+
+  /// Small note in the Claude setup sheet. {clientId} is a technical identifier like 'omi-claude-prod'.
+  ///
+  /// In en, this message translates to:
+  /// **'If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.'**
+  String connectClaudeClientIdHint(String clientId);
+
+  /// Toast after the user closes the connect page with the X. {destination} is the Settings row name 'Connect an Agent'.
+  ///
+  /// In en, this message translates to:
+  /// **'You can connect anytime in Settings › {destination}.'**
+  String connectAiPromptSettingsHint(String destination);
+
+  /// Subtitle under the 'Other Agent' row in the list of AI agents: examples of agents it covers (product names, keep as is).
+  ///
+  /// In en, this message translates to:
+  /// **'Claude Code, Codex, Cursor, and more'**
+  String get connectAgentOtherAgentDetail;
+
+  /// Callout pointing at the Settings gear on Home, shown after the user closes the 'connect your AI' page. Product names, keep as is.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect ChatGPT, Claude, or your agents anytime in Settings.'**
+  String get connectAiPromptGearHint;
+
+  /// Title of a sheet on Home that shows the user's latest daily recap (an evening summary of their day) and asks to turn on notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Your daily recap is ready'**
+  String get recapNotifyTitle;
+
+  /// Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications. The recap time is user-configurable, so no time of day is named. Use the same informal second person as the app's other strings.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get each recap the moment it\'s ready.'**
+  String get recapNotifyBody;
+
+  /// Primary button on the daily recap sheet; shows the system notification permission prompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn On Notifications'**
+  String get recapNotifyAllow;
+
   /// Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi.
   ///
   /// In en, this message translates to:
@@ -28424,6 +28574,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'If you start today, first charge around {date}'**
   String paywallTrialFirstChargeOn(String date);
+
+  /// Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio stored on this phone (not the audio still on the Omi pendant).
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from this phone'**
+  String get storageDeleteFromPhone;
+
+  /// Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio still stored on the user's Omi pendant (wearable device), not the audio on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from your Omi'**
+  String get storageDeleteFromOmi;
+
+  /// Confirm dialog title before deleting not-yet-uploaded audio stored on this phone. {duration} is an amount of audio like '24h' or '53m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} from this phone?'**
+  String storageDeletePhoneTitle(String duration);
+
+  /// Confirm dialog title before deleting not-yet-uploaded audio still on the user's Omi pendant (wearable device). {duration} is an amount of audio like '24h' or '53m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} from your Omi?'**
+  String storageDeleteOmiTitle(String duration);
+
+  /// Connect page: heading over the list of devices already set up for this app
+  ///
+  /// In en, this message translates to:
+  /// **'Your devices'**
+  String get pairingYourDevices;
+
+  /// Connect page: line under 'Your devices'
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the device you want to connect.'**
+  String get pairingYourDevicesHint;
+
+  /// Connect page device row: the device is close to the phone right now
+  ///
+  /// In en, this message translates to:
+  /// **'Nearby'**
+  String get pairingDeviceNearby;
+
+  /// Connect page device row: the device was not found close to the phone
+  ///
+  /// In en, this message translates to:
+  /// **'Not nearby'**
+  String get pairingDeviceNotNearby;
+
+  /// Connect page device row: still checking whether the device is nearby
+  ///
+  /// In en, this message translates to:
+  /// **'Checking…'**
+  String get pairingDeviceChecking;
+
+  /// Connect page device row: this is the device the app is set to use
+  ///
+  /// In en, this message translates to:
+  /// **'Current device'**
+  String get pairingDeviceCurrent;
+
+  /// Connect page device row: the last connection attempt to this device failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect'**
+  String get pairingDeviceCouldNotConnect;
+
+  /// Accessibility label for the more button on a device row
+  ///
+  /// In en, this message translates to:
+  /// **'Device options'**
+  String get pairingDeviceOptions;
+
+  /// Menu action (Title Case verb): remove this device from the app's accessories
+  ///
+  /// In en, this message translates to:
+  /// **'Remove From Omi'**
+  String get pairingRemoveDevice;
+
+  /// Error toast when removing a device fails
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t remove this device. Try again, or remove it in Settings > Omi > Accessories.'**
+  String get pairingRemoveDeviceFailed;
+
+  /// Button: open Apple's accessory picker for a device not set up yet
+  ///
+  /// In en, this message translates to:
+  /// **'Pair a New Device'**
+  String get pairingPairNewDevice;
+
+  /// Connect page: hint under the Pair a New Device button
+  ///
+  /// In en, this message translates to:
+  /// **'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.'**
+  String get pairingNewDeviceHint;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone'**
+  String get storageOnThisPhone;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On your Omi'**
+  String get storageOnYourOmi;
+
+  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone {phone} · On your Omi {device}'**
+  String storageOnPhoneAndOmi(String phone, String device);
+
+  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} of audio?'**
+  String storageDeletePendingTitle(String duration);
 
   /// Title of a card on Plan & Usage and On the Way: recordings over this month's free cloud minutes that stay on the phone to be transcribed there. {duration} is a compact length like '2h 10m'.
   ///

@@ -14208,6 +14208,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get processingProgress => 'Behandler dine ventende optagelser…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Venter på ledig transskriptionskvote';
+
+  @override
   String get processingDeferred => 'Venter på behandling';
 
   @override
@@ -15644,6 +15647,19 @@ class AppLocalizationsDa extends AppLocalizations {
   String get batteryRestartToRefresh => 'Genstart Omi for at opdatere værdien';
 
   @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Behandles $date, når dine minutter fornyes';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Eller behandl dem med det samme med en opgradering af din plan';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Behandles $date';
+  }
+
+  @override
   String get transcriptHoldLineHint => 'Tryk og hold på en linje for at navngive den, der taler.';
 
   @override
@@ -15668,17 +15684,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get storageNotUploadedTitle => 'Endnu ikke uploadet';
 
   @override
-  String get storageOnThisPhone => 'På denne telefon';
-
-  @override
-  String get storageOnYourOmi => 'På din Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'På denne telefon $phone · På din Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Hvis du sletter, mister du denne lyd for altid.';
 
   @override
@@ -15692,11 +15697,6 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Fjerner telefonens kopi af lyd, der allerede er transskriberet. Dine samtaler forbliver.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Slet $duration lyd?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16117,11 +16117,164 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Bruger du en anden enhed? Se alle understøttede enheder';
 
   @override
+  String get connectAgentChatApps => 'Chatapps';
+
+  @override
+  String get connectClaudeTitle => 'Tilslut Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Det tager cirka et minut. Tilføj Omi i Claude én gang, så fungerer det på din telefon og computer.';
+
+  @override
+  String get connectClaudeStepCopy => 'Vi kopierer Omis serverlink';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Linket ligger i udklipsholderen, når Claude åbner.';
+
+  @override
+  String get connectClaudeStepAdd => 'Indsæt det i en brugerdefineret connector';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude åbner formularen „Tilføj brugerdefineret connector“. Giv den navnet Omi, og indsæt linket.';
+
+  @override
+  String get connectClaudeStepApprove => 'Tryk på „Tilføj“ og derefter „Tilslut“, og log ind på Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Brug den samme konto som her, og vend så tilbage. Vi tjekker automatisk forbindelsen.';
+
+  @override
+  String get connectClaudeOpen => 'Kopiér link, og åbn Claude';
+
+  @override
+  String get disconnectClaude => 'Afbryd forbindelsen til Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Afbryd forbindelsen til Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude kan ikke længere læse dine Omi-minder, samtaler eller opgaver.';
+
+  @override
+  String get connectAiPromptTitle => 'Få Omi ind i den AI, du allerede bruger';
+
+  @override
+  String get connectAiPromptSubtitle => 'Tilslut én gang, og spørg derefter om dine samtaler, minder og opgaver.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Ét tryk';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Cirka et minut';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Jeg bruger ikke AI-værktøjer';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Hvis Claude beder om et OAuth Client ID, skal du indtaste $clientId og lade klienthemmeligheden stå tom.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Du kan tilslutte når som helst under Indstillinger › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor og flere';
+
+  @override
+  String get connectAiPromptGearHint => 'Tilslut ChatGPT, Claude eller dine agenter når som helst under Indstillinger.';
+
+  @override
+  String get recapNotifyTitle => 'Din daglige opsummering er klar';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi opsummerer din dag: højdepunkterne, beslutningerne og opgaverne. Slå notifikationer til, så du får hver opsummering, så snart den er klar.';
+
+  @override
+  String get recapNotifyAllow => 'Slå notifikationer til';
+
+  @override
   String get livePreviewLiveTextReason => 'Se dine ord dukke op, mens du taler.';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Starter du i dag, første betaling omkring $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Slet fra denne telefon';
+
+  @override
+  String get storageDeleteFromOmi => 'Slet fra din Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Slet $duration fra denne telefon?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Slet $duration fra din Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Dine enheder';
+
+  @override
+  String get pairingYourDevicesHint => 'Tryk på den enhed, du vil tilslutte.';
+
+  @override
+  String get pairingDeviceNearby => 'I nærheden';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ikke i nærheden';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrollerer…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuel enhed';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Kunne ikke tilslutte';
+
+  @override
+  String get pairingDeviceOptions => 'Enhedsindstillinger';
+
+  @override
+  String get pairingRemoveDevice => 'Fjern fra Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Denne enhed kunne ikke fjernes. Prøv igen, eller fjern den under Indstillinger > Omi > Tilbehør.';
+
+  @override
+  String get pairingPairNewDevice => 'Par en ny enhed';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Ikke på listen? Tænd den, hold den tæt på din telefon, og par den derefter som en ny enhed.';
+
+  @override
+  String get storageOnThisPhone => 'På denne telefon';
+
+  @override
+  String get storageOnYourOmi => 'På din Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'På denne telefon $phone · På din Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Slet $duration lyd?';
   }
 
   @override

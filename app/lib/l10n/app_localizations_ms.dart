@@ -14254,6 +14254,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get processingProgress => 'Memproses rakaman anda yang menunggu…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Menunggu kuota transkripsi tersedia';
+
+  @override
   String get processingDeferred => 'Menunggu pemprosesan';
 
   @override
@@ -15692,6 +15695,19 @@ class AppLocalizationsMs extends AppLocalizations {
   String get batteryRestartToRefresh => 'Mulakan semula Omi untuk memuat semula';
 
   @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Akan diproses pada $date apabila minit anda diperbaharui';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Atau proses terus dengan naik taraf pelan';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Diproses pada $date';
+  }
+
+  @override
   String get transcriptHoldLineHint => 'Tekan dan tahan satu baris untuk menamakan siapa yang bercakap.';
 
   @override
@@ -15716,17 +15732,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get storageNotUploadedTitle => 'Belum dimuat naik';
 
   @override
-  String get storageOnThisPhone => 'Pada telefon ini';
-
-  @override
-  String get storageOnYourOmi => 'Pada Omi anda';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Pada telefon ini $phone · Pada Omi anda $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Jika dipadam, audio ini hilang buat selamanya.';
 
   @override
@@ -15740,11 +15745,6 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Membuang salinan telefon bagi audio yang telah ditranskrip. Perbualan anda kekal.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Padam audio $duration?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16168,11 +16168,164 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Menggunakan peranti lain? Lihat semua peranti yang disokong';
 
   @override
+  String get connectAgentChatApps => 'Aplikasi sembang';
+
+  @override
+  String get connectClaudeTitle => 'Sambungkan Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Mengambil masa kira-kira seminit. Tambahkan Omi sekali sahaja dalam Claude, kemudian ia berfungsi pada telefon dan komputer anda.';
+
+  @override
+  String get connectClaudeStepCopy => 'Kami menyalin pautan pelayan Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Pautan itu sudah ada dalam papan klip apabila Claude dibuka.';
+
+  @override
+  String get connectClaudeStepAdd => 'Tampalkannya dalam penyambung tersuai';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude akan membuka borang Tambah penyambung tersuai. Namakannya Omi dan tampal pautan.';
+
+  @override
+  String get connectClaudeStepApprove => 'Ketik Tambah, kemudian Sambungkan dan log masuk ke Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Gunakan akaun yang sama seperti di sini, kemudian kembali. Kami akan menyemak sambungan secara automatik.';
+
+  @override
+  String get connectClaudeOpen => 'Salin Pautan dan Buka Claude';
+
+  @override
+  String get disconnectClaude => 'Putuskan sambungan Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Putuskan sambungan Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude tidak lagi dapat membaca memori, perbualan atau tugas Omi anda.';
+
+  @override
+  String get connectAiPromptTitle => 'Gunakan Omi dalam AI yang anda gunakan sekarang';
+
+  @override
+  String get connectAiPromptSubtitle => 'Sambungkan sekali, kemudian tanya tentang perbualan, memori dan tugas anda.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Satu ketikan';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Kira-kira seminit';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Saya Tidak Menggunakan Alat AI';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Jika Claude meminta ID Klien OAuth, masukkan $clientId dan biarkan rahsia klien kosong.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Anda boleh menyambung pada bila-bila masa di Tetapan › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor dan banyak lagi';
+
+  @override
+  String get connectAiPromptGearHint => 'Sambungkan ChatGPT, Claude atau ejen anda pada bila-bila masa di Tetapan.';
+
+  @override
+  String get recapNotifyTitle => 'Ringkasan harian anda sedia';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi merumuskan hari anda: sorotan, keputusan dan tugasan. Hidupkan pemberitahuan untuk menerima setiap ringkasan sebaik sahaja ia sedia.';
+
+  @override
+  String get recapNotifyAllow => 'Hidupkan Pemberitahuan';
+
+  @override
   String get livePreviewLiveTextReason => 'Lihat perkataan anda muncul semasa anda bercakap.';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Jika mula hari ini, caj pertama sekitar $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Padam dari telefon ini';
+
+  @override
+  String get storageDeleteFromOmi => 'Padam dari Omi anda';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Padam $duration dari telefon ini?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Padam $duration dari Omi anda?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Peranti anda';
+
+  @override
+  String get pairingYourDevicesHint => 'Ketik peranti yang ingin anda sambungkan.';
+
+  @override
+  String get pairingDeviceNearby => 'Berdekatan';
+
+  @override
+  String get pairingDeviceNotNearby => 'Tidak berdekatan';
+
+  @override
+  String get pairingDeviceChecking => 'Menyemak…';
+
+  @override
+  String get pairingDeviceCurrent => 'Peranti semasa';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Tidak dapat disambungkan';
+
+  @override
+  String get pairingDeviceOptions => 'Pilihan peranti';
+
+  @override
+  String get pairingRemoveDevice => 'Alih Keluar daripada Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Tidak dapat mengalih keluar peranti ini. Cuba lagi atau alih keluarnya melalui Tetapan > Omi > Aksesori.';
+
+  @override
+  String get pairingPairNewDevice => 'Padankan Peranti Baharu';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Tiada dalam senarai? Hidupkan peranti, dekatkannya dengan telefon anda, kemudian padankan sebagai peranti baharu.';
+
+  @override
+  String get storageOnThisPhone => 'Pada telefon ini';
+
+  @override
+  String get storageOnYourOmi => 'Pada Omi anda';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Pada telefon ini $phone · Pada Omi anda $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Padam audio $duration?';
   }
 
   @override

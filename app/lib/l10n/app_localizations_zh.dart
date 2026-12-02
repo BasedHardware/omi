@@ -13994,6 +13994,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get processingProgress => '正在处理等待中的录音…';
 
   @override
+  String get waitingForTranscriptionAllowance => '正在等待可用的转写额度';
+
+  @override
   String get processingDeferred => '等待处理';
 
   @override
@@ -15399,6 +15402,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get batteryRestartToRefresh => '重启 Omi 以刷新';
 
   @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return '将在您的分钟数于 $date 刷新时处理';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => '或升级套餐以立即处理';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return '将于 $date 处理';
+  }
+
+  @override
   String get transcriptHoldLineHint => '长按某一行，可为说话人命名。';
 
   @override
@@ -15423,17 +15439,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get storageNotUploadedTitle => '尚未上传';
 
   @override
-  String get storageOnThisPhone => '在此手机上';
-
-  @override
-  String get storageOnYourOmi => '在你的 Omi 上';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return '在此手机上 $phone · 在你的 Omi 上 $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => '删除后将无法找回这些音频。';
 
   @override
@@ -15446,11 +15451,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => '将删除手机上已生成文字记录的音频副本。你的对话会保留。';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '删除 $duration 的音频？';
-  }
 
   @override
   String get storageDeletePendingMessage => '这些音频尚未上传，无法恢复。删除期间同步会暂停。';
@@ -15860,11 +15860,158 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
 
   @override
+  String get connectAgentChatApps => '聊天应用';
+
+  @override
+  String get connectClaudeTitle => '连接 Claude';
+
+  @override
+  String get connectClaudeSubtitle => '大约需要一分钟。只需在 Claude 中添加一次 Omi，就能在手机和电脑上使用。';
+
+  @override
+  String get connectClaudeStepCopy => '我们会复制 Omi 的服务器链接';
+
+  @override
+  String get connectClaudeStepCopyBody => '打开 Claude 时，链接已在剪贴板中。';
+
+  @override
+  String get connectClaudeStepAdd => '将链接粘贴到自定义连接器中';
+
+  @override
+  String get connectClaudeStepAddBody => 'Claude 会打开“Add custom connector”表单。将其命名为 Omi，然后粘贴链接。';
+
+  @override
+  String get connectClaudeStepApprove => '点击 Add，再点击 Connect，然后登录 Omi';
+
+  @override
+  String get connectClaudeStepApproveBody => '使用你在此处使用的同一账号，然后返回。我们会自动检查连接。';
+
+  @override
+  String get connectClaudeOpen => '复制链接并打开 Claude';
+
+  @override
+  String get disconnectClaude => '断开 Claude';
+
+  @override
+  String get disconnectClaudeQuestion => '要断开 Claude 吗？';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude 将无法再读取你的 Omi 记忆、对话或任务。';
+
+  @override
+  String get connectAiPromptTitle => '将 Omi 接入你正在使用的 AI';
+
+  @override
+  String get connectAiPromptSubtitle => '连接一次，即可询问有关对话、记忆和任务的内容。';
+
+  @override
+  String get connectAiPromptChatGptDetail => '一键即可';
+
+  @override
+  String get connectAiPromptClaudeDetail => '大约一分钟';
+
+  @override
+  String get connectAiPromptNoAiTools => '我不使用 AI 工具';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return '如果 Claude 要求填写 OAuth Client ID，请输入 $clientId，并将 client secret 留空。';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return '你可以随时在“设置”›“$destination”中连接。';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code、Codex、Cursor 等';
+
+  @override
+  String get connectAiPromptGearHint => '你可以随时在“设置”中连接 ChatGPT、Claude 或你的智能体。';
+
+  @override
+  String get recapNotifyTitle => '每日回顾已准备好';
+
+  @override
+  String get recapNotifyBody => 'Omi 为你回顾一天：精彩时刻、决定和任务。开启通知，在每份回顾准备好时立即收到。';
+
+  @override
+  String get recapNotifyAllow => '开启通知';
+
+  @override
   String get livePreviewLiveTextReason => '说话时即可看到您的文字实时显示。';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return '如果今天开始，首次扣款约在$date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => '从此手机删除';
+
+  @override
+  String get storageDeleteFromOmi => '从您的 Omi 删除';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return '从此手机删除 $duration？';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return '从您的 Omi 删除 $duration？';
+  }
+
+  @override
+  String get pairingYourDevices => '您的设备';
+
+  @override
+  String get pairingYourDevicesHint => '点按要连接的设备。';
+
+  @override
+  String get pairingDeviceNearby => '附近';
+
+  @override
+  String get pairingDeviceNotNearby => '不在附近';
+
+  @override
+  String get pairingDeviceChecking => '正在检查…';
+
+  @override
+  String get pairingDeviceCurrent => '当前设备';
+
+  @override
+  String get pairingDeviceCouldNotConnect => '无法连接';
+
+  @override
+  String get pairingDeviceOptions => '设备选项';
+
+  @override
+  String get pairingRemoveDevice => '从 Omi 中移除';
+
+  @override
+  String get pairingRemoveDeviceFailed => '无法移除此设备。请重试，或前往设置 > Omi > 配件中移除。';
+
+  @override
+  String get pairingPairNewDevice => '配对新设备';
+
+  @override
+  String get pairingNewDeviceHint => '列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。';
+
+  @override
+  String get storageOnThisPhone => '在此手机上';
+
+  @override
+  String get storageOnYourOmi => '在你的 Omi 上';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return '在此手机上 $phone · 在你的 Omi 上 $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '删除 $duration 的音频？';
   }
 
   @override

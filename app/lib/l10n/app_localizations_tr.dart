@@ -14233,6 +14233,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get processingProgress => 'Bekleyen kayıtlarınız işleniyor…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Kullanılabilir deşifre kotası bekleniyor';
+
+  @override
   String get processingDeferred => 'İşlenmeyi bekliyor';
 
   @override
@@ -15666,6 +15669,19 @@ class AppLocalizationsTr extends AppLocalizations {
   String get batteryRestartToRefresh => 'Yenilemek için Omi\'yi yeniden başlatın';
 
   @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Dakikalarınız yenilendiğinde $date tarihinde işlenecek';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Ya da plan yükseltmesiyle bunları hemen işleme alın';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return '$date tarihinde işlenecek';
+  }
+
+  @override
   String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
 
   @override
@@ -15690,17 +15706,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get storageNotUploadedTitle => 'Henüz yüklenmedi';
 
   @override
-  String get storageOnThisPhone => 'Bu telefonda';
-
-  @override
-  String get storageOnYourOmi => 'Omi\'nizde';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Bu telefonda $phone · Omi\'nizde $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Silerseniz bu ses kalıcı olarak kaybolur.';
 
   @override
@@ -15714,11 +15719,6 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Transkripti çıkarılmış sesin bu telefondaki kopyasını kaldırır. Konuşmalarınız kalır.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ses kaydı silinsin mi?';
-  }
 
   @override
   String get storageDeletePendingMessage => 'Bu ses yüklenmediği için kurtarılamaz. Silinirken eşitleme duraklatılır.';
@@ -16137,11 +16137,166 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Başka bir cihaz mı kullanıyorsunuz? Desteklenen tüm cihazları görün';
 
   @override
+  String get connectAgentChatApps => 'Sohbet uygulamaları';
+
+  @override
+  String get connectClaudeTitle => 'Claude\'u bağla';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Yaklaşık bir dakika sürer. Omi\'yi Claude\'a bir kez eklersiniz; telefonunuzda ve bilgisayarınızda çalışır.';
+
+  @override
+  String get connectClaudeStepCopy => 'Omi sunucu bağlantısını kopyalıyoruz';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Claude açıldığında bağlantı panonuzda olur.';
+
+  @override
+  String get connectClaudeStepAdd => 'Bağlantıyı özel bir bağlayıcıya yapıştırın';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude\'da “Add custom connector” formu açılır. Adını Omi koyup bağlantıyı yapıştırın.';
+
+  @override
+  String get connectClaudeStepApprove => 'Add\'e, ardından Connect\'e dokunun ve Omi\'de oturum açın';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Burada kullandığınız hesabın aynısını kullanıp geri dönün. Bağlantıyı otomatik olarak kontrol ederiz.';
+
+  @override
+  String get connectClaudeOpen => 'Bağlantıyı Kopyala ve Claude\'u Aç';
+
+  @override
+  String get disconnectClaude => 'Claude bağlantısını kes';
+
+  @override
+  String get disconnectClaudeQuestion => 'Claude bağlantısı kesilsin mi?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude artık Omi anılarınızı, konuşmalarınızı veya görevlerinizi okuyamaz.';
+
+  @override
+  String get connectAiPromptTitle => 'Omi\'yi zaten kullandığınız yapay zekaya ekleyin';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Bir kez bağlayın, ardından konuşmalarınız, anılarınız ve görevleriniz hakkında soru sorun.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Tek dokunuş';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Yaklaşık bir dakika';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Yapay Zeka Araçları Kullanmıyorum';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Claude bir OAuth Client ID isterse $clientId değerini girin ve İstemci Gizli Anahtarı alanını boş bırakın.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'İstediğiniz zaman Ayarlar › $destination bölümünden bağlanabilirsiniz.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ve daha fazlası';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'ChatGPT\'yi, Claude\'u veya ajanlarınızı istediğiniz zaman Ayarlar\'dan bağlayın.';
+
+  @override
+  String get recapNotifyTitle => 'Günlük özetiniz hazır';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.';
+
+  @override
+  String get recapNotifyAllow => 'Bildirimleri Aç';
+
+  @override
   String get livePreviewLiveTextReason => 'Konuşurken kelimelerinizin görünmesini izleyin.';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Bugün başlarsan ilk ödeme $date civarı';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Bu telefondan sil';
+
+  @override
+  String get storageDeleteFromOmi => 'Omi\'nizden sil';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Bu telefondan $duration silinsin mi?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Omi\'nizden $duration silinsin mi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Cihazlarınız';
+
+  @override
+  String get pairingYourDevicesHint => 'Bağlamak istediğiniz cihaza dokunun.';
+
+  @override
+  String get pairingDeviceNearby => 'Yakında';
+
+  @override
+  String get pairingDeviceNotNearby => 'Yakında değil';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrol ediliyor…';
+
+  @override
+  String get pairingDeviceCurrent => 'Mevcut cihaz';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Bağlanamadı';
+
+  @override
+  String get pairingDeviceOptions => 'Cihaz seçenekleri';
+
+  @override
+  String get pairingRemoveDevice => 'Omi\'den Kaldır';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Bu cihaz kaldırılamadı. Tekrar deneyin veya Ayarlar > Omi > Aksesuarlar bölümünden kaldırın.';
+
+  @override
+  String get pairingPairNewDevice => 'Yeni Cihaz Eşleştir';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin.';
+
+  @override
+  String get storageOnThisPhone => 'Bu telefonda';
+
+  @override
+  String get storageOnYourOmi => 'Omi\'nizde';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Bu telefonda $phone · Omi\'nizde $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ses kaydı silinsin mi?';
   }
 
   @override

@@ -14337,6 +14337,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get processingProgress => 'Traitement de vos enregistrements en attente…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'En attente d’un quota de transcription disponible';
+
+  @override
   String get processingDeferred => 'En attente de traitement';
 
   @override
@@ -15787,6 +15790,19 @@ class AppLocalizationsFr extends AppLocalizations {
   String get batteryRestartToRefresh => 'Redémarrez Omi pour actualiser';
 
   @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Seront traités le $date au renouvellement de vos minutes';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Ou traitez-les tout de suite en passant à un forfait supérieur';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Traitement le $date';
+  }
+
+  @override
   String get transcriptHoldLineHint => 'Maintenez une ligne appuyée pour nommer la personne qui parle.';
 
   @override
@@ -15811,17 +15827,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get storageNotUploadedTitle => 'Pas encore envoyé';
 
   @override
-  String get storageOnThisPhone => 'Sur ce téléphone';
-
-  @override
-  String get storageOnYourOmi => 'Sur votre Omi';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Sur ce téléphone $phone · Sur votre Omi $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'La suppression de cet audio est définitive.';
 
   @override
@@ -15835,11 +15840,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Supprime la copie sur ce téléphone de l\'audio déjà transcrit. Vos conversations sont conservées.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Supprimer $duration d\'audio ?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16268,11 +16268,165 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Vous utilisez un autre appareil ? Voir tous les appareils compatibles';
 
   @override
+  String get connectAgentChatApps => 'Applications de chat';
+
+  @override
+  String get connectClaudeTitle => 'Connecter Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Cela prend environ une minute. Ajoutez Omi une seule fois dans Claude, et il fonctionnera sur votre téléphone et votre ordinateur.';
+
+  @override
+  String get connectClaudeStepCopy => 'Nous copions le lien du serveur Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Il sera dans votre presse-papiers quand Claude s\'ouvrira.';
+
+  @override
+  String get connectClaudeStepAdd => 'Collez-le dans un connecteur personnalisé';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude s\'ouvre sur « Ajouter un connecteur personnalisé ». Nommez-le Omi et collez le lien.';
+
+  @override
+  String get connectClaudeStepApprove => 'Appuyez sur Ajouter, puis sur Connecter, et connectez-vous à Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Utilisez le même compte qu\'ici, puis revenez. Nous vérifions la connexion automatiquement.';
+
+  @override
+  String get connectClaudeOpen => 'Copier le lien et ouvrir Claude';
+
+  @override
+  String get disconnectClaude => 'Déconnecter Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Déconnecter Claude ?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude ne pourra plus consulter vos souvenirs, conversations ou tâches Omi.';
+
+  @override
+  String get connectAiPromptTitle => 'Intégrez Omi à l’IA que vous utilisez déjà';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Connectez Omi une seule fois, puis posez des questions sur vos conversations, vos souvenirs et vos tâches.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'En un geste';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Environ une minute';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Je n\'utilise pas d\'outils d\'IA';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Si Claude vous demande un identifiant client OAuth, saisissez $clientId et laissez le secret client vide.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Vous pouvez vous connecter à tout moment dans Paramètres › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor et plus';
+
+  @override
+  String get connectAiPromptGearHint => 'Connectez ChatGPT, Claude ou vos agents à tout moment dans Paramètres.';
+
+  @override
+  String get recapNotifyTitle => 'Votre récapitulatif quotidien est prêt';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi résume votre journée : les moments forts, les décisions et les tâches. Activez les notifications pour recevoir chaque récap dès qu\'il est prêt.';
+
+  @override
+  String get recapNotifyAllow => 'Activer les notifications';
+
+  @override
   String get livePreviewLiveTextReason => 'Voyez vos mots apparaître pendant que vous parlez.';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Si vous commencez aujourd\'hui, premier prélèvement vers le $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Supprimer de ce téléphone';
+
+  @override
+  String get storageDeleteFromOmi => 'Supprimer de votre Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Supprimer $duration de ce téléphone ?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Supprimer $duration de votre Omi ?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Vos appareils';
+
+  @override
+  String get pairingYourDevicesHint => 'Touchez l\'appareil que vous souhaitez connecter.';
+
+  @override
+  String get pairingDeviceNearby => 'À proximité';
+
+  @override
+  String get pairingDeviceNotNearby => 'Pas à proximité';
+
+  @override
+  String get pairingDeviceChecking => 'Vérification…';
+
+  @override
+  String get pairingDeviceCurrent => 'Appareil actuel';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Connexion impossible';
+
+  @override
+  String get pairingDeviceOptions => 'Options de l\'appareil';
+
+  @override
+  String get pairingRemoveDevice => 'Supprimer d\'Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Impossible de supprimer cet appareil. Réessayez ou supprimez-le dans Réglages > Omi > Accessoires.';
+
+  @override
+  String get pairingPairNewDevice => 'Associer un nouvel appareil';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Il n\'apparaît pas dans la liste ? Allumez-le, gardez-le près de votre téléphone, puis associez-le comme nouvel appareil.';
+
+  @override
+  String get storageOnThisPhone => 'Sur ce téléphone';
+
+  @override
+  String get storageOnYourOmi => 'Sur votre Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Sur ce téléphone $phone · Sur votre Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Supprimer $duration d\'audio ?';
   }
 
   @override

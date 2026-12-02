@@ -18,25 +18,36 @@ secretName: prod-omi-backend-secrets
 # needs 12.5-14.7 workers and GCE hands out L4 nodes at about one an hour or
 # slower while the fleet is short (16-30 Nov, every day), so capacity has to be
 # standing before 12:00Z. With floor 6 the fleet started that ramp at 7-10
-# workers on 23, 24, 25 and 30 Nov. 12 is the most the on-demand pool holds today
-# (total maximum 12, operator-managed). The HPA ceiling is 12 to match it, so
-# nothing asks for a 13th worker and the fleet is a fixed 12. Apply it while 12 nodes are standing; a floor raised
-# overnight has to be bought from GCE.
+# workers on 23, 24, 25 and 30 Nov. 12 was the most the on-demand pool held when
+# the floor was set (total maximum 12, operator-managed). Apply it while 12
+# nodes are standing; a floor raised overnight has to be bought from GCE.
 # The batch-pipeline-pool node minimum must match it (operator-managed,
 # docs/runbooks/batch-vendor-routing-capacity.md).
-# Ceiling 12 (David, 2026-12-01): it matches the batch-pipeline-pool total
-# maximum of 12. The ceiling of 16 (David, 2026-11-16, when the pool maximum was
-# 18) left four workers Pending for good once the pool maximum became 12, and a
-# rollout that waits for every desired replica could never finish. Raise this
-# together with the pool maximum, never ahead of it. Rollback: 16. replicaCount and autoscaling.minReplicas
-# are one floor setting; change both with the matching node pool minimum (see
-# the capacity runbook). Rollback: floor 6 (values-only; the HPA then sheds one
-# worker per 10 minutes). OD-first placement stays unchanged.
+# Ceiling 24 (2026-12-01; a target until applied): the floor stays 12 and the
+# HPA may add up to 12 more workers while a backlog lasts. DO NOT APPLY this
+# value until the batch-pipeline-pool total maximum is 24 (read 2026-12-01:
+# total minimum 6, total maximum 12). A ceiling above the pool maximum leaves
+# the extra workers Pending for good, and a rollout that waits for every
+# desired replica can never finish: that is why David lowered the ceiling of 16
+# (2026-11-16, when the pool maximum was 18) to 12 on 2026-12-01, once the pool
+# maximum was 12. Raise this together with the pool maximum, never ahead of it.
+# What it is for: on 2026-12-01 all 12 workers were saturated all day while a
+# backlog waited for hours. GCE delivers L4 nodes at about one an hour or slower
+# while the fleet is short, so the ceiling drains a backlog that lasts hours; it
+# does not help the first hour of a peak. A worker above the standing node count
+# is Pending until its node arrives, so roll the worker only when none is Pending.
+# Ceiling rollback: 12 (a tuning rollback; it keeps the floor of 12). An HPA
+# maximum lowered below the live count removes the extra workers at once, not
+# one per 10 minutes; they drain and their leases retry.
+# replicaCount and autoscaling.minReplicas are one floor setting; change both
+# with the matching node pool minimum (see the capacity runbook). Floor
+# rollback: 6 (values-only; the HPA then sheds one worker per 10 minutes).
+# OD-first placement stays unchanged.
 replicaCount: 12
 autoscaling:
   enabled: true
   minReplicas: 12
-  maxReplicas: 12
+  maxReplicas: 24
   balancedPools:
     enabled: false
 # OD-first placement: the worker pins to the on-demand pool so the guaranteed
@@ -85,8 +96,11 @@ worker:
   # The depth-only roll preserves each GPU Deployment's existing bindings,
   # including keys absent from its pod template.
   preserveLiveEnv:
+    - BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE
     - BATCH_PIPELINE_UID_ALLOWLIST
     - RECORD_SEAL_REPAIR_FRESH_ENABLED
+    - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
+    - BATCH_PIPELINE_PROTECTED_SHARE_PERCENT
     - ROLLOUT_POD_TEMPLATE_HASH
   # Without live state, require a private binding before the pod can start.
   uidAllowlist:

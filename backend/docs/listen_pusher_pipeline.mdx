@@ -62,6 +62,18 @@ Privacy/binding/erasure checks and retention remain the
 existing authority. See the [change note](listen_pusher_pipeline/changes/2026-11-17-tiered-upload-coalescing.md)
 and [rollout/capability schema](runbooks/batch-upload-coalescing.md).
 
+## End checkpoint
+
+An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
+The ordered live frame flushes the current provider utterance and waits for the transcript
+write before returning `end_checkpoint_ack`. The next audio frame opens the successor
+recording. HTTP waits up to five seconds for live audio or thirty seconds for a sealed
+batch. Lane `pending` proceeds without waiting when the app has no receipt to expect. That lane and
+a missing receipt both leave `end_tail_pending` on the recording.
+A request with no checkpoint or lane `none` takes the existing Finish path. Set
+`END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
+See the [wire contract](listen_pusher_pipeline/changes/2026-11-30-end-checkpoint.md).
+
 ## Recording-derived conversations v3
 
 `CONVERSATIONS_V3_STAGE` defaults to `beta` (`cohort`, `beta`, `all`);
@@ -116,6 +128,12 @@ even once it is discarded. A rotation seal (`v3_rotation_cap_seconds`) is never 
 wait under either setting, and a processing successor holds until 15 minutes after `finished_at`.
 Set it to `off` on the v3 builder
 to restore the previous cut and silence rules; rows already written keep their boundaries.
+
+Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
+held cut can get one immediate wake when its last awaited batch transcript projects. The
+authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
+speech commit); it uses the existing builder queue or the user queue when stage queues are enabled.
+Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./listen_pusher_pipeline/changes/2026-11-30-v3-manual-end-landing-wake.md).
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
 recording lookup misses, an authenticated v3 owner's Finish can acknowledge the
@@ -224,13 +242,10 @@ timing settles from the later of recorded speech end and `v3_speech_landed_at`, 
 batch of short topics joins its sit-down instead of locking on arrival. For owners listed in
 `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (default empty: off), an older stretch
 of device-sync recordings from one device, followed by newer speech from that same device,
-whose speech is older than the lock delay but landed less than `SETTLE_OLDER_SYNC_WINDOW`
-(10 minutes) ago, with no transcribed audio covering the silence gap after it, and that no
-conversation has placed yet, is left out of live passes. Its recordings stay pending until
-that window has passed after the latest landing of its own sources, so the next file of an
-offline-synced talk joins it even when its batch transcription takes minutes. A landing inside
-the window restarts it, and it never runs past `SETTLE_OLDER_SYNC_CAP` (20 minutes) after the
-stretch's first arrival (`arrival_at`). Every other capture
+whose speech is older than the lock delay but landed less than the lock delay ago, with no
+transcribed audio covering the silence gap after it, and that no conversation has placed
+yet, is left out of live passes and its recordings stay pending until its lock delay after
+landing has passed, so the next file of an offline-synced talk joins it. Every other capture
 keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
 once the stretch is planned), and the builder is woken at it by a Cloud Task with payload
 `trigger: "settlement_deadline"`, which answers 503 while the builder lease is busy so the
@@ -238,9 +253,8 @@ queue retries it; for an owner off the allowlist that payload is refused with th
 gives an unknown trigger. Set it to `off` to
 restore the recorded clock at the default timing; custom timing always uses landing. `off` also
 turns the older-stretch settlement off at any timing, custom timing included. See the
-[short-topic sit-down change note](./listen_pusher_pipeline/changes/2026-11-25-v3-short-topic-sitdown.md),
-the [older-stretch note](./listen_pusher_pipeline/changes/2026-11-30-v3-older-stretch-settles-on-landing.md)
-and the [sync-window note](./listen_pusher_pipeline/changes/2026-12-01-v3-older-sync-stretch-window.md).
+[short-topic sit-down change note](./listen_pusher_pipeline/changes/2026-11-25-v3-short-topic-sitdown.md)
+and the [older-stretch note](./listen_pusher_pipeline/changes/2026-11-30-v3-older-stretch-settles-on-landing.md).
 
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags
 (`sha256(uid)[:12]`, the `owner=` tag of the blocked log) or `*`. This repository is public, so the list
@@ -6639,19 +6653,20 @@ keeps transcript-only conversations in the account-owned local WAL index.
 `/reprocess` processes the existing transcript and does not re-transcribe audio;
 mobile therefore hides the cloud re-transcription action for these recordings.
 
-### Continued iOS from-segments processing
+### Continued iOS and macOS from-segments processing
 
 `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off` and controls the
 async notes path. Release can use `shadow` with
 `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
 or `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` (default empty)
-to enable the behavior for a cohort. `serve` enables it for keyed iOS uploads.
+to enable the behavior for a cohort. `serve` enables it for keyed iOS and macOS uploads.
 The Backend revision needs CPU available between HTTP requests for the worker
 to continue after a response.
 
 The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
-An admitted keyed iOS worker keeps its existing processing claim while enrichment
-runs under a separate budget, including with the continuation rollout off. An HTTP budget cut uses
+An admitted continuation worker keeps its existing processing claim while enrichment
+runs under a separate budget. Keyed iOS workers also use a separate budget with the
+continuation rollout off. An HTTP budget cut uses
 `request_budget_exhausted`. A keyed replay that finds a live claim uses
 `from_segments_processing_in_flight` with the same retryable 503 body and
 headers in every rollout mode. A replay of a completed row returns the existing
@@ -9331,6 +9346,11 @@ The [retention contract](batch-voice-evidence-retention.md) defines the 24h
 capture deadline, completion +1h shortening, privacy fences and physical erasure.
 Expired evidence stays anonymous; manual speaker receipts keep their authority.
 
+The default-on `BATCH_FINAL_PASS_V3_SOURCES_ENABLED` also allows sync-off v3 rows
+to use source recording receipts when the recording's current claim covers the
+whole unit and the privacy and retention fences pass. Setting it to false
+restores direct-receipt eligibility for sync-off centroids.
+
 Vendor-route units (provider STT, `recovery_version: 1`) carry the vendor's own
 unit-local speaker turns in `diarization.turns`; the vendor's labelled utterances
 already name the words. With turns present, projection gives the unit the same
@@ -10312,6 +10332,51 @@ the ordinary wait, with no early hold or fallback. A skip is logged as
 Writers without this code keep the wait.
 [Change note](listen_pusher_pipeline/changes/2026-11-18-merge-stale-head-skip.md).
 
+### Head wait: retry timer and gone-head skip (per-account rules)
+
+Both are parts of Omi flag store rule `commit_wake`, read per owner on every
+ordered-merge commit (`config/reliability_experiments.py`,
+`merge_wait.timer_on` and `merge_wait.skip_on`); no rule or an inactive rule
+is off, and the head wait itself is unchanged. The serving scans' pace has a
+rule of its own, `batch_scan_pace`, which is one switch for every account.
+
+Retry timer: a commit attempt refused only because a ready row is still
+inside the head wait leaves the instant that wait ends
+(`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner
+(at most 4,096) and drains the owner again one to three seconds after that
+instant (timers are spread, and at most two timer drains run at once in a
+process). A timer drain that fails is tried again after 2 s and after 5 s more,
+and a drain that failed after publication gets the same timer two seconds
+later. An owner held at the projection depth gets no timer: maintenance
+re-offers it every pass, and the pass that finds it no longer held sets one.
+The commit rule is the same, so the log is what it would have been. A lost
+timer leaves the owner to ready discovery.
+
+Gone-head skip: a ready row commits without the head wait when every
+pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`
+with `available_at` later than now plus the head wait; or admitted at least
+86,400 s ago (`MERGE_GONE_HEAD_SECONDS`), still without a result, and also that
+long on its own clock: a `ready` or `retry` row due that long ago
+(`available_at`), a `leased` row whose lease expired that long ago. Old
+admission alone never makes such a row gone. A row `leased` with a live lease,
+`provider_running` or `privacy_blocked` is never gone, and neither is a
+`vendor_held` row whose `vendor_hold.redrive_at` falls within the wait or is
+missing, or a `provider_pending` row made eligible within the last day. The
+stale-head canary (`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) takes
+precedence for its listed owners, who commit through it and carry no
+`gone_head_skip`. The rows ahead are
+read once outside the commit transaction (the owner's
+33 earliest pending rows on the strict path, the 32-row fresh probe page on the
+fresh-first path; a longer backlog keeps the wait) and each passed row is read
+again inside it, so the commit locks only those rows and never the owner's
+units still in flight. The committed result row carries
+`gone_head_skip: true` and never `head_wait_bypass`; the passed rows append
+later as `late_capture`, as after an expired wait. Units of one sealed native
+recording still commit in order, and head wait off keeps strict order. A skip
+is logged as `event=batch_merge outcome=gone_head_skip` with `head_state` and
+`reason` (`dead`, `not_due`, `aged`).
+[Change note](listen_pusher_pipeline/changes/2026-12-01-merge-wait-timer-and-gone-head-skip.md).
+
 ### Staged source-frame close protocol
 
 `PUSHER_RECORD_CLOSE_NOTIFY_ENABLED` remains default off. The experimental wire
@@ -10360,7 +10425,7 @@ See the [change note](./listen_pusher_pipeline/changes/2026-12-01-fresh-class-fo
 true/1/on/yes enables; unset, invalid and false/0/off/no preserve legacy
 dedicated-batch FRESH/RECENT/DEEP selection, retry discovery (no protected
 queries), and the original per-call Serving factory.
-`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–50; invalid
+`BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
 uses 25). After existing FRESH service, that fraction of non-FRESH lease
 opportunities can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.
@@ -10523,12 +10588,31 @@ Details, aggregate readback query and ramp:
 
 ### Batch vendor overflow priorities
 
-Retired 2026-11-30 (SCA-5986). `BATCH_VENDOR_OVERFLOW_PRIORITIES` is no longer read. Overflow now
-follows one rule for every recording: inside the vendor-routing cohort, a GPU unit that has waited
-past `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves to a vendor, oldest first and whatever its priority,
-only into a free fleet-wide vendor in-flight slot (`max_in_flight` in
-`BATCH_VENDOR_HEALTH_THRESHOLDS`; defaults Modulate 16, Soniox 6). `BATCH_VENDOR_OVERFLOW_ENABLED`
-remains the kill switch. The legacy-sync capacity fallback remains FRESH-only.
+Since 2026-11-30 (SCA-5986) overflow follows one rule for every stamped recording: inside the
+vendor-routing cohort, a GPU unit that has waited past `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` moves to
+a vendor, oldest first and whatever its priority, only into a free fleet-wide vendor in-flight slot
+(`max_in_flight` in `BATCH_VENDOR_HEALTH_THRESHOLDS`). `BATCH_VENDOR_OVERFLOW_ENABLED` remains the
+kill switch. So RECENT and DEEP units that carry the stamp reach a vendor through the pump; only the
+legacy-sync capacity fallback and the upload gate below are tied to one priority class at a time (the
+fallback to FRESH).
+
+`BATCH_VENDOR_OVERFLOW_PRIORITIES` is read only by the backend-sync upload gate (SCA-5315, restored
+2026-11-30): a FRESH-lane upload admitted there is not stamped; while its priority class reads
+saturated it starts on a vendor at admission and waits in `provider_pending` for a slot. The gate and
+the capacity fallback read saturation from the same `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (on at that
+backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half of each).
+
+| Setting | Code default | Production (target until applied, 2026-12-01) |
+| --- | --- | --- |
+| `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` | 1200 | 600 |
+| `max_in_flight`, Modulate | 16 | 64 |
+| `max_in_flight`, Soniox | 6 | 20 |
+
+The production values are set on backend-sync, backend-sync-backfill and backend-integration
+(backend-projection-pump inherits) and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
+keeps it. See the
+[change note](listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
 See the [capacity runbook](./runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
 
 ### Conversation deletion owner-scan switch

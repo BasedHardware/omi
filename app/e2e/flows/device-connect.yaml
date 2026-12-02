@@ -123,20 +123,20 @@ steps:
 
   - id: S9
     name: Tap Disconnect Device
-    do: "Scroll to find the 'Disconnect Device' button (red text with disconnect icon). Tap it to disconnect and forget the paired Omi device. The app clears the saved device from preferences and disconnects the BLE connection."
+    do: "Scroll to the 'Disconnect Device' row (above Forget Device) and tap it. It asks nothing: the BLE link drops and reconnect stops, but the device stays set up and saved, and the row becomes 'Connect Device'."
     verify: true
     expect:
       - kind: text_visible
-        values: ["Conversations"]
+        values: ["Connect Device"]
       - kind: interactive_count
         min: 5
     evidence:
       - screenshot: step-S9.webp
-    note: "Disconnect Device calls: (1) SharedPreferencesUtil().btDeviceSet(BtDevice.empty()) to clear saved device, (2) connection.disconnect() to close BLE connection, (3) DeviceProvider.setIsConnected(false) and setConnectedDevice(null), (4) navigates back to home. After disconnect, Home shows the device connection prompt."
+    note: "Disconnect Device calls DeviceService.disconnectDevice(userInitiated: true), which disarms saved reconnect, then DeviceProvider.setIsConnected(false). The saved device is kept (no btDeviceForget); Forget Device is the action that removes it. Connect Device opens the Connect page's device list."
 
   - id: S10
-    name: Verify Home explains how to record
-    do: "Verify Home has no active capture row. The Connect Device action explains that a device records conversations and opens device pairing."
+    name: Verify Home offers the Connect pill
+    do: "Go back to Home. Verify Home has no active capture row and no pairing banner; the header shows a Connect pill that opens the Connect page with the device list."
     verify: true
     expect:
       - kind: text_visible
@@ -145,4 +145,4 @@ steps:
         min: 5
     evidence:
       - screenshot: step-S10.webp
-    note: "The former phone microphone control is absent and the device connection action remains available."
+    note: "The former phone microphone control and the Home pairing banner are absent; the header Connect pill remains."

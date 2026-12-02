@@ -17,6 +17,7 @@ import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as action_items_wire;
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as apps_wire;
@@ -90,6 +91,21 @@ const endedAtHeader = 'X-Omi-Ended-At';
 Map<String, String> endedAtHeaders(DateTime? endedAt) =>
     endedAt == null ? const {} : {endedAtHeader: (endedAt.toUtc().millisecondsSinceEpoch / 1000).toStringAsFixed(3)};
 
+/// Reliability experiment `end_checkpoint`: the End's id and the lane that carried its last audio.
+/// The server waits (bounded) until that audio is transcribed before finalizing.
+const endIdHeader = 'X-Omi-End-Id';
+const endLaneHeader = 'X-Omi-End-Lane';
+const endBarrierHeader = 'X-Omi-End-Barrier';
+
+Map<String, String> endCheckpointHeaders(
+        {DateTime? endedAt, String? endId, EndLane? endLane, EndBarrier? endBarrier}) =>
+    {
+      ...endedAtHeaders(endedAt),
+      if (endId != null) endIdHeader: endId,
+      if (endId != null) endLaneHeader: (endLane ?? EndLane.none).wire,
+      if (endId != null && endBarrier != null) endBarrierHeader: endBarrier.wire,
+    };
+
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   String? liveConversationId,
   DateTime? endedAt,
@@ -97,13 +113,16 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
   // conversation's first summary only. Null (the experiment is off, or no words): the field is not sent.
   Map<String, Object?>? liveTail,
+  String? endId,
+  EndLane? endLane,
+  EndBarrier? endBarrier,
   InProgressConversationRequestSender? sendRequest,
   @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
   @visibleForTesting void Function(http.Response)? reportUnexpectedResponse,
 }) async {
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
-    headers: endedAtHeaders(endedAt),
+    headers: endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
     method: 'POST',
     body: jsonEncode({
       if (liveConversationId != null) 'live_conversation_id': liveConversationId,
@@ -431,22 +450,22 @@ ReprocessResult reprocessResultFromResponse(
       // 409 is busy only with the structured `conversation_processing_in_progress` detail. The same
       // route answers 409 with a string detail when the selected app is disabled or not enabled:
       // that is the template failing, not the conversation being busy.
-      return switch (_errorDetail(response.body)?['code']) {
+      return switch (_errorDetail(response.body)?.code) {
         'conversation_processing_in_progress' => const ReprocessBusy(),
         'transcription_pending' => const ReprocessTranscriptionPending(),
         _ => const ReprocessFailed(statusCode: 409),
       };
     case 429:
       final detail = _errorDetail(response.body);
-      final code = switch (detail?['code']) {
+      final code = switch (detail?.code) {
         'byok_quota' => ReprocessProviderAccountCode.quota,
         'byok_rate_limit' => ReprocessProviderAccountCode.rateLimit,
         'byok_invalid_key' => ReprocessProviderAccountCode.invalidKey,
         _ => null,
       };
       if (code != null) return ReprocessProviderAccountFailure(code: code);
-      final message = detail?['message'];
-      if (message is String && message.trim().isNotEmpty) {
+      final message = detail?.message;
+      if (message != null && message.trim().isNotEmpty) {
         return ReprocessProviderAccountFailure(gatewayMessage: message);
       }
       return ReprocessRateLimited(retryAfter: parseApiRetryAfter(response, now));
@@ -456,12 +475,14 @@ ReprocessResult reprocessResultFromResponse(
 }
 
 /// The typed detail object of an error response, if present.
-Map<String, dynamic>? _errorDetail(String body) {
+({String? code, String? message})? _errorDetail(String body) {
   try {
     // omi-perf-allow: history-json-on-ui -- a small error body, never a conversation list
-    final decoded = jsonDecode(body);
-    final detail = decoded is Map ? decoded['detail'] : null;
-    return detail is Map<String, dynamic> ? detail : null;
+    final detail = misc_wire.GeneratedErrorResponse.fromJson(jsonDecode(body) as Map<String, dynamic>).detail;
+    if (detail is! Map<String, dynamic>) return null;
+    final code = detail['code'];
+    final message = detail['message'];
+    return (code: code is String ? code : null, message: message is String ? message : null);
   } catch (_) {
     return null;
   }
@@ -1479,7 +1500,11 @@ Future<UploadFilesResult> uploadLocalFilesV2(
   try {
     assertWalSyncFilesAreFramedBins(files.map((file) => file.path));
     var url = '${Env.apiBaseUrl}v2/sync-local-files';
+    // A batch file sealed at an End names it, so the server finalizes that conversation once the
+    // file is transcribed (end checkpoint).
+    final endId = files.length == 1 ? EndCheckpointUploads.endIdFor([files.single.path]) : null;
     final query = <String, String>{
+      if (endId != null) 'end_id': endId,
       if (conversationId != null && conversationId.isNotEmpty) 'conversation_id': conversationId,
       if (recordingSessionId != null && recordingSessionId.isNotEmpty) 'recording_session_id': recordingSessionId,
       if (audioStartSeconds != null) 'audio_start_seconds': audioStartSeconds.toString(),

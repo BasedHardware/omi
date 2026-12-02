@@ -14254,6 +14254,9 @@ class AppLocalizationsHr extends AppLocalizations {
   String get processingProgress => 'Obrada vaših snimki na čekanju…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Čeka se dostupna kvota za transkripciju';
+
+  @override
   String get processingDeferred => 'Čeka obradu';
 
   @override
@@ -15687,6 +15690,19 @@ class AppLocalizationsHr extends AppLocalizations {
   String get batteryRestartToRefresh => 'Ponovno pokrenite Omi za osvježavanje';
 
   @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Bit će obrađene $date kada se obnove tvoje minute';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Ili ih odmah obradi uz nadogradnju plana';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Obradit će se $date';
+  }
+
+  @override
   String get transcriptHoldLineHint => 'Pritisnite i držite redak da imenujete tko govori.';
 
   @override
@@ -15711,17 +15727,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get storageNotUploadedTitle => 'Još nije učitano';
 
   @override
-  String get storageOnThisPhone => 'Na ovom telefonu';
-
-  @override
-  String get storageOnYourOmi => 'Na vašem Omi uređaju';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Na ovom telefonu $phone · Na vašem Omi uređaju $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Brisanjem se ovaj audio trajno gubi.';
 
   @override
@@ -15734,11 +15739,6 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => 'Uklanja kopiju već transkribiranog audia s ovog telefona. Vaši razgovori ostaju.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Obrisati $duration audia?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16165,11 +16165,164 @@ class AppLocalizationsHr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Koristiš drugi uređaj? Pogledaj sve podržane uređaje';
 
   @override
+  String get connectAgentChatApps => 'Aplikacije za chat';
+
+  @override
+  String get connectClaudeTitle => 'Poveži Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Traje oko minutu. Dodaj Omi jednom u Claude i radit će na tvom telefonu i računalu.';
+
+  @override
+  String get connectClaudeStepCopy => 'Kopiramo poveznicu Omi poslužitelja';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Bit će u međuspremniku kad se Claude otvori.';
+
+  @override
+  String get connectClaudeStepAdd => 'Zalijepi je u prilagođeni poveznik';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude će otvoriti obrazac „Dodaj prilagođeni poveznik“. Nazovi ga Omi i zalijepi poveznicu.';
+
+  @override
+  String get connectClaudeStepApprove => 'Dodirni „Dodaj“, zatim „Poveži“ i prijavi se u Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Upotrijebi isti račun kao ovdje, pa se vrati. Vezu ćemo provjeriti automatski.';
+
+  @override
+  String get connectClaudeOpen => 'Kopiraj poveznicu i otvori Claude';
+
+  @override
+  String get disconnectClaude => 'Odspoji Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Odspojiti Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude više neće moći čitati tvoje Omi uspomene, razgovore ni zadatke.';
+
+  @override
+  String get connectAiPromptTitle => 'Dovedi Omi u AI koji već koristiš';
+
+  @override
+  String get connectAiPromptSubtitle => 'Poveži se jednom, a zatim pitaj o svojim razgovorima, uspomenama i zadacima.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Jedan dodir';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Oko minutu';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Ne koristim AI alate';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ako Claude zatraži OAuth Client ID, unesi $clientId i ostavi Client Secret praznim.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Možeš se povezati bilo kada u Postavkama › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor i drugi';
+
+  @override
+  String get connectAiPromptGearHint => 'Poveži ChatGPT, Claude ili svoje agente bilo kada u Postavkama.';
+
+  @override
+  String get recapNotifyTitle => 'Tvoj dnevni pregled je spreman';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi sažima tvoj dan: najvažnije trenutke, odluke i zadatke. Uključi obavijesti kako bi dobio svaki sažetak čim bude spreman.';
+
+  @override
+  String get recapNotifyAllow => 'Uključi obavijesti';
+
+  @override
   String get livePreviewLiveTextReason => 'Gledaj kako se tvoje riječi pojavljuju dok govoriš.';
 
   @override
   String paywallTrialFirstChargeOn(String date) {
     return 'Ako počnete danas, prva naplata oko $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Obriši s ovog telefona';
+
+  @override
+  String get storageDeleteFromOmi => 'Obriši s tvog Omi uređaja';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Obrisati $duration s ovog telefona?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Obrisati $duration s tvog Omi uređaja?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Tvoji uređaji';
+
+  @override
+  String get pairingYourDevicesHint => 'Dodirni uređaj koji želiš povezati.';
+
+  @override
+  String get pairingDeviceNearby => 'U blizini';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nije u blizini';
+
+  @override
+  String get pairingDeviceChecking => 'Provjera…';
+
+  @override
+  String get pairingDeviceCurrent => 'Trenutačni uređaj';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Povezivanje nije uspjelo';
+
+  @override
+  String get pairingDeviceOptions => 'Opcije uređaja';
+
+  @override
+  String get pairingRemoveDevice => 'Ukloni iz aplikacije Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Uređaj nije moguće ukloniti. Pokušaj ponovno ili ga ukloni u Postavke > Omi > Dodatna oprema.';
+
+  @override
+  String get pairingPairNewDevice => 'Upari novi uređaj';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nije na popisu? Uključi uređaj, približi ga telefonu pa ga upari kao novi uređaj.';
+
+  @override
+  String get storageOnThisPhone => 'Na ovom telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi uređaju';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Na ovom telefonu $phone · Na vašem Omi uređaju $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Obrisati $duration audia?';
   }
 
   @override
