@@ -152,11 +152,6 @@ checks:
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the hive chat tools read the caller limit with a raw body.get('limit', 10); dict.get returns None - not the default - when the backend sends an explicit null for an omitted optional parameter, and items[:None] silently returned every row instead of the documented page size, while a string limit raised TypeError and surfaced as a tool error; all three handlers must coerce the limit to a bounded int"
-  - id: iq-rating-score-parsing-tests
-    command: ["python3", "plugins/iq_rating/test_main.py"]
-    triggers: ["plugins/iq_rating/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "a non-object element or non-integer iq in the AI score array must skip only that element, not discard the whole batch's scores"
   - id: notion-id-sanitization-tests
     command: ["python3", "plugins/omi-notion-app/test_notion_id_sanitization.py"]
     triggers: ["plugins/omi-notion-app/**", ".github/checks-manifest.yaml"]
@@ -177,11 +172,6 @@ checks:
     triggers: ["plugins/omi-frankfurter-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Frankfurter currency conversion, latest rates, and supported currencies must safely handle unmanaged HTTP client contexts, non-dict API responses, and non-finite numbers without 500s or AttributeErrors"
-  - id: iq-rating-app-tests
-    command: ["python3", "plugins/iq_rating/test_main.py"]
-    triggers: ["plugins/iq_rating/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#13980: IQ rating plugin must filter human names, guard OpenAI API exceptions, retain batches on anomalous 200 responses, and run hermetic stdlib-only unit tests"
   - id: open-meteo-app-tests
     command: ["python3", "plugins/omi-open-meteo-app/test_main.py"]
     triggers: ["plugins/omi-open-meteo-app/**", ".github/checks-manifest.yaml"]
@@ -247,11 +237,6 @@ checks:
     triggers: ["plugins/omi-hacker-news-app/**"]
     lanes: ["local", "ci"]
     reason: "#13211: escaped literal angle-bracket text must survive Hacker News provider markup cleaning"
-  - id: composio-memory-route-tests
-    command: ["python3", "plugins/composio/test_omi_api_route.py"]
-    triggers: ["plugins/composio/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "#14384: Composio memory sync must post to the documented /user/memories integration route instead of the nonexistent /user/facts route"
   - id: usgs-earthquake-tests
     command: ["python3", "plugins/omi-usgs-earthquake-app/test_main.py"]
     triggers: ["plugins/omi-usgs-earthquake-app/**"]
@@ -1875,7 +1860,7 @@ checks:
     command: ["python3", "plugins/oauth/test_oauth_state_signing.py"]
     triggers: ["plugins/oauth/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange, mirroring the merged composio fix in #14689"
+    reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange"
   - id: hive-update-task-status-tests
     command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
@@ -2011,11 +1996,6 @@ checks:
     triggers: ["backend/**", "contracts/client-compat/**", "docs/api-reference/app-client-openapi.json", "scripts/check_client_compat.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#12661 changed client display projection wire models; adopted released decoder inputs must remain immutable and used request/response shapes compatible"
-  - id: composio-backend-route-auth-tests
-    command: ["python3", "plugins/composio/test_tools_auth.py"]
-    triggers: ["plugins/composio/**", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    reason: "Composio's backend routes (/api/omi/facts, /api/omi/facts/batch, /api/notion/blocks, /api/notion/page) take uid from the request and create memories in Omi with the app's integration key or read the user's Notion workspace with their stored OAuth token; the shared-secret guard must fail closed when unconfigured and reject missing/wrong tokens"
   - id: openfoodfacts-app-tests
     command: ["python3", "plugins/omi-openfoodfacts-app/test_main.py"]
     triggers: ["plugins/omi-openfoodfacts-app/**", ".github/checks-manifest.yaml"]
