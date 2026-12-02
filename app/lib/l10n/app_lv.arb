@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "Pēc {days} dienām",
     "paywallTrialEndsBody": "Izmēģinājuma periods beidzas. Jums tiks iekasēta maksa, ja neatcelsiet abonementu.",
     "paywallTrialFeatureModels": "Jaunākie AI modeļi",
+    "paywallTrialProofLabel": "Ko saka cilvēki",
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "paywallTrialBilledMonthly": "Rēķins katru mēnesi",
     "paywallTrialBilledYearly": "Rēķins katru gadu",

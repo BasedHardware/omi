@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "{days} päivän kuluttua",
     "paywallTrialEndsBody": "Kokeilujakso päättyy. Sinua veloitetaan, ellet peruuta tilausta.",
     "paywallTrialFeatureModels": "Uusimmat tekoälymallit",
+    "paywallTrialProofLabel": "Mitä ihmiset sanovat",
     "paywallTrialFeatureAsk": "Rajoittamaton Ask Omi",
     "paywallTrialBilledMonthly": "Laskutetaan kuukausittain",
     "paywallTrialBilledYearly": "Laskutetaan vuosittain",

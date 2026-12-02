@@ -13254,6 +13254,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialFeatureModels => 'Các mô hình AI mới nhất';
 
   @override
+  String get paywallTrialProofLabel => 'Mọi người nói gì';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override

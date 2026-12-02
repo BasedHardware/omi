@@ -4087,6 +4087,7 @@
     "paywallTrialInDaysTitle": "След {days} дни",
     "paywallTrialEndsBody": "Пробният период приключва. Ще бъдете таксувани, освен ако не анулирате.",
     "paywallTrialFeatureModels": "Най-новите AI модели",
+    "paywallTrialProofLabel": "Какво казват хората",
     "paywallTrialFeatureAsk": "Неограничен Ask Omi",
     "paywallTrialBilledMonthly": "Таксуване месечно",
     "paywallTrialBilledYearly": "Таксуване годишно",

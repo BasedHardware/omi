@@ -13269,6 +13269,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'En yeni yapay zeka modelleri';
 
   @override
+  String get paywallTrialProofLabel => 'İnsanlar ne diyor';
+
+  @override
   String get paywallTrialFeatureAsk => 'Sınırsız Ask Omi';
 
   @override
