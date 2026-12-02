@@ -1057,7 +1057,8 @@ def upload_audio_chunks_batch(
     )
 
     private_bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
-    bucket = private_bucket
+    bucket_name = audio_archive.regional_chunk_bucket(uid, private_cloud_sync_bucket)
+    bucket = private_bucket if bucket_name == private_cloud_sync_bucket else _get_storage_client().bucket(bucket_name)
 
     if all(chunk.get('custody_receipt') for chunk in sorted_chunks):
         return upload_projection(
@@ -1125,16 +1126,12 @@ def upload_audio_chunks_batch(
                 if span is not None:
                     payload = b''.join(chunk['data'] for chunk in sorted_chunks)
                     payload_digest = hashlib.sha256(payload)
-                    # The same key may already be committed in the derived chunk
-                    # bucket (written by the retired regional chunk route): readers
+                    # The same key may already be committed in the other chunk
+                    # bucket (a replay across a regional ramp step): readers
                     # resolve one object per path, so check every bucket.
                     committed = False
-                    for candidate in _chunk_bucket_names(private_cloud_sync_bucket):
-                        probe = (
-                            blob
-                            if candidate == private_cloud_sync_bucket
-                            else _get_storage_client().bucket(candidate).blob(path)
-                        )
+                    for candidate in _chunk_bucket_names(bucket_name):
+                        probe = blob if candidate == bucket_name else _get_storage_client().bucket(candidate).blob(path)
                         try:
                             exists = probe.exists()
                         except Exception as error:

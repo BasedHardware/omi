@@ -1,8 +1,9 @@
-"""Pusher PCM chunk batches write the private bucket; BUCKET_AUDIO_DERIVED stays read.
+"""Pusher PCM chunk batches ramp to BUCKET_AUDIO_DERIVED behind their own percent.
 
-Live PCM chunks are a rendition of the canonical raw-live packs. New batches go to
-the private bucket. Any chunk already in the derived bucket stays readable,
-collision-checked and deletable there.
+Live PCM chunks are a rendition of the canonical raw-live packs (which stay in the
+multi-region bucket). New batches for a regional-cohort owner go to the regional
+bucket; nothing existing moves, and every chunk path stays readable, collision-
+checked and deletable in either bucket.
 """
 
 from contextlib import nullcontext
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from google.cloud.exceptions import NotFound
 
+from config import audio_archive
 from utils.other import audio_chunk_replay
 from utils.other import storage
 
@@ -73,11 +75,17 @@ def buckets(monkeypatch):
     monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda uid, bucket=None: nullcontext())
     for name in (
         'AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED',
+        'AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT',
         'AUDIO_ARCHIVE_UID_ALLOWLIST',
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
     return by_name
+
+
+def _admit(monkeypatch, percent='100'):
+    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', 'true')
+    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT', percent)
 
 
 def _chunks(data=b'\x01\x02' * 8, start=100.0):
@@ -92,18 +100,60 @@ def _upload(chunks):
     )
 
 
-def test_new_batch_writes_the_private_bucket(buckets, monkeypatch):
+@pytest.mark.parametrize(
+    'enabled,percent,bucket_env,expected',
+    [
+        (None, None, DERIVED, PRIVATE),  # defaults: percent 0
+        ('true', None, DERIVED, PRIVATE),  # cache enable alone never moves chunks
+        ('false', '100', DERIVED, PRIVATE),  # REGIONAL_CACHE kill switch wins
+        ('true', '100', '', PRIVATE),  # no destination configured
+        ('true', 'bogus', DERIVED, PRIVATE),  # malformed means 0
+        ('true', '150', DERIVED, PRIVATE),  # out of range means 0
+        ('true', '100', DERIVED, DERIVED),
+    ],
+)
+def test_regional_chunk_bucket_is_dark_unless_every_knob_admits(monkeypatch, enabled, percent, bucket_env, expected):
+    for name, value in (
+        ('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', enabled),
+        ('AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT', percent),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', bucket_env)
+    monkeypatch.delenv('AUDIO_ARCHIVE_UID_ALLOWLIST', raising=False)
+    assert audio_archive.regional_chunk_bucket(UID, PRIVATE) == expected
+
+
+def test_regional_cache_percent_does_not_admit_chunks(monkeypatch):
+    # Step 1 (derived caches/staging) and step 2 (chunks) ramp independently.
     monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', 'true')
     monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT', '100')
+    monkeypatch.delenv('AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT', raising=False)
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
+    assert audio_archive.regional_bucket(UID, PRIVATE) == DERIVED
+    assert audio_archive.regional_chunk_bucket(UID, PRIVATE) == PRIVATE
+
+
+def test_non_admitted_owner_writes_the_private_bucket(buckets):
     paths = _upload(_chunks())
     assert buckets[PRIVATE].writes == [(paths[0], 0)]
     assert buckets[DERIVED].writes == []
 
 
-def test_identical_batch_already_in_the_derived_bucket_is_not_rewritten(buckets):
+def test_admitted_owner_writes_the_derived_bucket_create_only(buckets, monkeypatch):
+    _admit(monkeypatch)
+    paths = _upload(_chunks())
+    assert buckets[DERIVED].writes == [(paths[0], 0)]
+    assert buckets[PRIVATE].writes == []
+
+
+def test_identical_batch_already_in_the_other_bucket_is_not_rewritten(buckets, monkeypatch):
     data = b'\x01\x02' * 8
     path = 'chunks/owner/conv/100.000.batch.bin'
-    buckets[DERIVED].objects[path] = data
+    buckets[PRIVATE].objects[path] = data
+    _admit(monkeypatch)
 
     assert _upload(_chunks(data)) == [path]
     assert buckets[DERIVED].writes == [] and buckets[PRIVATE].writes == []
@@ -112,14 +162,15 @@ def test_identical_batch_already_in_the_derived_bucket_is_not_rewritten(buckets)
 def test_different_bytes_under_the_same_key_in_the_other_bucket_conflict(buckets, monkeypatch):
     path = 'chunks/owner/conv/100.000.batch.bin'
     buckets[DERIVED].objects[path] = b'\x09\x09' * 8
-    # The owner writes the private bucket, but the derived bucket still holds that key.
+    # Rolled back to 0: the owner writes the private bucket again, but the
+    # derived bucket still holds that key.
     with pytest.raises(storage.AudioChunkContentConflict):
         _upload(_chunks())
     assert buckets[PRIVATE].writes == []
 
 
 def test_identical_copy_in_one_bucket_never_hides_a_divergent_copy_in_the_other(buckets):
-    # The private copy matches this retry, but the derived copy (which
+    # Rolled back to 0: the private copy matches this retry, but the derived copy (which
     # the listing prefers) differs. Accepting the upload would let readers serve other bytes.
     data = b'\x01\x02' * 8
     path = 'chunks/owner/conv/100.000.batch.bin'
@@ -128,6 +179,17 @@ def test_identical_copy_in_one_bucket_never_hides_a_divergent_copy_in_the_other(
     with pytest.raises(storage.AudioChunkContentConflict):
         _upload(_chunks(data))
     assert buckets[PRIVATE].writes == [] and buckets[DERIVED].writes == []
+
+
+def test_rollout_allowlist_member_is_not_admitted_at_percent_zero(monkeypatch):
+    # Percent 0 is the rollback: allowlist membership for the other archive phases must not
+    # keep routing chunks regional.
+    monkeypatch.setattr(audio_archive, 'in_rollout_cohort', lambda uid, name: True)
+    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED', 'true')
+    monkeypatch.setenv('AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT', '0')
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
+    assert audio_archive.regional_bucket(UID, PRIVATE) == DERIVED  # step 1 allowlist canary unchanged
+    assert audio_archive.regional_chunk_bucket(UID, PRIVATE) == PRIVATE
 
 
 def test_delete_audio_chunks_sweeps_both_buckets(buckets):
