@@ -11,7 +11,13 @@ holders: active runs of those workflows whose environment is prod. A run's
 environment comes from the deployment GitHub records for its `environment:`
 job, or from its pending approval. A run whose environment is not known yet is
 reported as a holder (fail closed), because the group is taken when the run
-starts, before any environment job.
+starts, before any environment job. Each candidate run's own record decides whether it is still
+active.
+
+The run listings are read two ways and must account for each other: the status-filtered listing
+is a search index, and during the 2026-12-02 Actions outage it counted a run it returned no
+record for and omitted a run whose record said `waiting`. A count that neither listing accounts
+for fails the read (exit UNKNOWN).
 
     prod_train_lock.py status [--json]     exit 0 free, 10 held, 1 unknown
 
@@ -37,6 +43,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 REPO = 'BasedHardware/omi'
@@ -60,6 +67,9 @@ RUN_URL = re.compile(r'/actions/runs/(\d+)')
 BUILD_ONLY_TITLE = re.compile(r'Deploy Backend \(prod build-only service=\S+ source=\S* lock=build ')
 EXIT_FREE, EXIT_UNKNOWN, EXIT_HELD = 0, 1, 10
 RUN_PAGE_SIZE, MAX_RUN_PAGES = 100, 10
+# The unfiltered listing covers every run created inside this window. An index lag lasts minutes; a prod
+# writer active for longer is still returned by the status-filtered listing, which has no window.
+RECENT_WINDOW_HOURS = 48
 
 Api = Callable[[str, Mapping[str, Any]], Any]
 
@@ -148,27 +158,90 @@ def _registered_workflows(api: Api) -> dict[str, int]:
     return out
 
 
-def _active_runs(api: Api, workflow_id: int, workflow: str, state: str) -> list[Mapping[str, Any]]:
-    """Every run of one prod-train workflow in one state, all pages.
-
-    Read per workflow, not repo-wide: a repo-wide page of 100 active runs is newest-first, so
-    under a CI backlog a long prod train ages off it and the lock would read FREE (M1 L07-1).
-    A listing that ends short of its own total_count fails the read (exit UNKNOWN).
-    """
-
-    path = f'/repos/{REPO}/actions/workflows/{workflow_id}/runs'
+def _pages(api: Api, path: str, params: Mapping[str, Any]) -> tuple[list[Mapping[str, Any]], int]:
+    """Every record of one workflow-run listing, all pages, with the listing's own total_count."""
     out: list[Mapping[str, Any]] = []
     total = 0
     for page in range(1, MAX_RUN_PAGES + 1):
-        payload = api(path, {'status': state, 'per_page': RUN_PAGE_SIZE, 'page': page}) or {}
+        payload = api(path, {'per_page': RUN_PAGE_SIZE, 'page': page, **params}) or {}
         batch = payload.get('workflow_runs') or []
         total = int(payload.get('total_count', len(out) + len(batch)))
         out.extend(batch)
         if len(batch) < RUN_PAGE_SIZE or len(out) >= total:
             break
-    if len(out) < total:
-        raise LockReadError(f'{workflow} {state}: read {len(out)} of {total} runs')
-    return out
+    return out, total
+
+
+def _created_at(run: Mapping[str, Any]) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(run['created_at']).replace('Z', '+00:00'))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _recent_runs(api: Api, path: str, workflow: str, cutoff: datetime) -> list[Mapping[str, Any]]:
+    """The workflow's newest runs, unfiltered and newest first, back to `cutoff` or to the end of its history.
+
+    Fails the read when the pages stop inside the window: an active run newer than `cutoff` could be
+    among the runs not read.
+    """
+    out: list[Mapping[str, Any]] = []
+    total = 0
+    for page in range(1, MAX_RUN_PAGES + 1):
+        payload = api(path, {'per_page': RUN_PAGE_SIZE, 'page': page}) or {}
+        batch = payload.get('workflow_runs') or []
+        total = int(payload.get('total_count', len(out) + len(batch)))
+        out.extend(batch)
+        if len(out) >= total:
+            return out
+        oldest = _created_at(batch[-1]) if batch else None
+        if oldest is not None and oldest < cutoff:
+            return out
+        if oldest is None:
+            break  # a page with no datable record inside the window cannot date the listing
+    raise LockReadError(f'{workflow} unfiltered: read {len(out)} of {total} runs newer than {RECENT_WINDOW_HOURS}h')
+
+
+def _active_runs(api: Api, workflow_id: int, workflow: str, cutoff: datetime) -> list[Mapping[str, Any]]:
+    """Every active run of one prod-train workflow, by two independent listings.
+
+    The status-filtered listing is read per workflow and per state, all pages: a repo-wide page of
+    100 active runs is newest-first, so under a CI backlog a long prod train ages off it and the lock
+    would read FREE (M1 L07-1). That listing is a search index, and during the 2026-12-02 Actions
+    outage it disagreed with the run records both ways: it counted one in_progress gcp_backend.yml
+    run and returned no record for it, and it listed no gcp_diarizer.yml run while one's record said
+    `waiting`, which alone would have read FREE.
+
+    So the workflow is also read unfiltered, newest first, back to RECENT_WINDOW_HOURS, and the two
+    are unioned. Every run the filtered listing counts must be a record in either listing; a count
+    that is not fails the read (exit UNKNOWN) with the count it cannot account for.
+    """
+
+    path = f'/repos/{REPO}/actions/workflows/{workflow_id}/runs'
+    listed: dict[int, Mapping[str, Any]] = {}
+    short: tuple[str, int, int] | None = None  # first state whose listing ended short of its count
+    counted = 0
+    for state in ACTIVE_RUN_STATES:
+        runs, total = _pages(api, path, {'status': state})
+        listed.update({int(run['id']): run for run in runs})
+        counted += total
+        if len(runs) < total and short is None:
+            short = state, len(runs), total
+    extra = [
+        run
+        for run in _recent_runs(api, path, workflow, cutoff)
+        if run.get('status') in ACTIVE_RUN_STATES and int(run['id']) not in listed
+    ]
+    if len(listed) + len(extra) < counted:
+        state, read, total = short or (ACTIVE_RUN_STATES[0], len(listed), counted)
+        raise LockReadError(f'{workflow} {state}: read {read} of {total} runs')
+    return [*listed.values(), *extra]
+
+
+def _run_record(api: Api, run_id: int) -> Mapping[str, Any] | None:
+    """The run's own record, which decides whether it is still active. None once it has completed."""
+    record = api(f'/repos/{REPO}/actions/runs/{run_id}', {}) or {}
+    return record if record.get('status') in ACTIVE_RUN_STATES else None
 
 
 def _outside_lock(run: Mapping[str, Any]) -> bool:
@@ -187,18 +260,19 @@ def _outside_lock(run: Mapping[str, Any]) -> bool:
     )
 
 
-def read_status(api: Api = gh_api) -> LockStatus:
+def read_status(api: Api = gh_api, *, now: datetime | None = None) -> LockStatus:
     """Return the prod-train lock state. Raises LockReadError when GitHub cannot be read."""
 
     runs: dict[int, Mapping[str, Any]] = {}
     registered = _registered_workflows(api)
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=RECENT_WINDOW_HOURS)
     for workflow in sorted(PROD_TRAIN_WORKFLOWS & registered.keys()):
-        for state in ACTIVE_RUN_STATES:
-            for run in _active_runs(api, registered[workflow], workflow, state):
-                # Prod is reachable only through workflow_dispatch (environment input); push and
-                # workflow_run entry points always target development.
-                if run.get('event') == 'workflow_dispatch' and not _outside_lock(run):
-                    runs[int(run['id'])] = run
+        for listed in _active_runs(api, registered[workflow], workflow, cutoff):
+            run = _run_record(api, int(listed['id']))
+            # Prod is reachable only through workflow_dispatch (environment input); push and
+            # workflow_run entry points always target development.
+            if run and run.get('event') == 'workflow_dispatch' and not _outside_lock(run):
+                runs[int(run['id'])] = run
     if not runs:
         return LockStatus(held=False)
     since = min(str(run.get('created_at', '')) for run in runs.values())
