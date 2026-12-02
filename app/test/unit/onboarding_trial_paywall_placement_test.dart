@@ -93,6 +93,22 @@ void main() {
       expect(await SignupOffers.claimUpsellPresentation('u1'), isTrue);
       expect(_stored('u2'), SignupOffers.atSignup);
     });
+
+    test('a build that enrolls nobody leaves keys another build stored, and still clears the receipts', () async {
+      await SignupOffers.assign('u1', SignupOffers.afterConnect);
+      await SignupOffers.claimUpsellPresentation('u1');
+      await SignupOffers.paywall('u1', () async => false);
+      await SignupOffers.upsell('u1', () async => false);
+      OnboardingTrialPaywallPlacement.enrollmentForTesting = false;
+
+      SignupOffers.clear('u1');
+
+      final prefs = SharedPreferencesUtil();
+      expect(_stored('u1'), SignupOffers.afterConnect);
+      expect(prefs.getBool(SignupOffers.upsellPresentedKey('u1')), isTrue);
+      expect(prefs.getString(SignupOffers.paywallKey('u1')), isEmpty);
+      expect(prefs.getBool(SignupOffers.upsellKey('u1')), isFalse);
+    });
   });
 
   group('a presentation is stored where it is counted', () {

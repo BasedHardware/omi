@@ -96,6 +96,8 @@ abstract final class SignupOffers {
   static void clear(String uid) {
     SharedPreferencesUtil().remove(paywallKey(uid));
     SharedPreferencesUtil().remove(upsellKey(uid));
+    // A build that enrolls nobody leaves the experiment's keys alone, as before the experiment.
+    if (!OnboardingTrialPaywallPlacement.enrollmentEnabled) return;
     SharedPreferencesUtil().remove(upsellPresentedKey(uid));
     SharedPreferencesUtil().remove(placementKey(uid));
   }

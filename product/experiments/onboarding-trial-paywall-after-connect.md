@@ -104,15 +104,20 @@ never ships it.
 **Kill switch.** Two levels. A build without `enrollmentBuilt` ignores the rule and any stored arm
 completely. In a build with it: deactivate the rule. Phones stop enrolling new runs once they read the changed
 rule: the flag store serves a new rule version to every phone within its normal propagation (allow
-a few minutes), and a phone that cannot reach the store enrolls nobody. A run already enrolled
-finishes in its stored arm, `after_connect` included, and stays in the readout.
+a few minutes), and a phone that cannot reach the store enrolls nobody. Required release
+behaviour (blocking precondition 1, not built): once a phone reads the inactive rule it also
+suppresses deferred offers that are still pending, without replaying the sign-up offer; such a
+run stays in the readout. Today's code, reachable only in debug builds, does not do this: a run
+already enrolled finishes in its stored arm, `after_connect` included. Until precondition 1
+lands, the kill switch for a released build is the build gate itself.
 
 **Blocking preconditions.** All of these land before `enrollmentBuilt` is turned on and before
 the rule is activated. None of them is in #27039.
 1. Account-level first order and offer history. The first order an account got, a sign-up order
    it entered by default included, is kept for the account before any surface can change it, and
    is honoured across devices, a reinstall and sign-out. An inactive rule suppresses deferred
-   offers that are still pending. Today the arm and the answers live on one phone.
+   offers that are still pending, without replaying the sign-up offer. Today the arm and the
+   answers live on one phone, and an enrolled run finishes in its stored arm.
 2. Provider-confirmed outcomes: trial start, trial length and cancellation from Stripe and Google
    Play, or an experiment limited to a Stripe cohort that can be verified. Checked with a
    full-price purchase, a failed cancel, a cancel made outside the app and a checkout completed
