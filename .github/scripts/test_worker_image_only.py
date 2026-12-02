@@ -118,6 +118,7 @@ class Cluster:
         self.consumer_reads = 0
         self.drift_on_consumer_read = 0
         self.admission_mutates = False
+        self.annotate = None  # None, "dry-run" or "write": inject a Deployment annotation
 
     def __call__(self, *args):
         if args[0] == "get":
@@ -154,6 +155,8 @@ class Cluster:
                 parent[key] = op["value"]
         if self.admission_mutates or (self.admission_mutates_on_write and "--dry-run=server" not in args):
             candidate["spec"]["replicas"] = 2
+        if self.annotate and (self.annotate == "dry-run" or "--dry-run=server" not in args):
+            candidate["metadata"].setdefault("annotations", {})["injected"] = "x"
         if "--dry-run=server" not in args:
             obj.update(copy.deepcopy(candidate))
             self.writes += 1
@@ -1144,6 +1147,21 @@ class DormantT4Tests(unittest.TestCase):
             self.repin()
         self.assertEqual(self.cluster.writes, 0)
 
+    def test_refuses_deployment_metadata_drift_the_spec_hash_misses(self):
+        self.cluster.annotate = "dry-run"
+        with self.assertRaisesRegex(ValueError, "changed T4 metadata"):
+            self.repin()
+        self.assertEqual(self.cluster.writes, 0)
+        self.cluster.annotate = "write"
+        with self.assertRaisesRegex(ValueError, "stop and escalate"):
+            self.repin()
+        self.cluster.annotate = None
+        receipt = json.loads(self.receipt.read_text())
+        with self.assertRaisesRegex(ValueError, "metadata drift"):
+            worker.verify_t4(receipt, self.cluster)
+        self.t4["metadata"]["annotations"] = {"deployment.kubernetes.io/revision": "9"}
+        worker.verify_t4(receipt, self.cluster)
+
 
 class WorkflowTests(unittest.TestCase):
     """Integration tripwires complement the behavioral API tests; no cloud approval simulation."""
@@ -1243,6 +1261,10 @@ class WorkflowTests(unittest.TestCase):
             "git merge-base --is-ancestor a132bc69a99ed9c6ec7121b2f6f0cb50c54ff06a",
             self.step("Select merged production source and image tag")["run"],
         )
+
+    def test_t4_rehearsal_does_not_fire_the_deployment_notifier(self):
+        condition = self.step("Notify deployment status on Telegram")["if"]
+        self.assertIn("!(inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')", condition)
 
     def test_input_validation_executes_and_refuses_wrong_scope(self):
         step = self.step("Validate Environment Input")
@@ -1525,7 +1547,7 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
         ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
         ("deploy", 24, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "ae31e5a6e5d3ee49138cbb6f27742f65ea74623639c4debd530ab700ecc543b8",
-        ("deploy", 25, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "3becf75fe0cf6b73aa4f0c48c85633d84ffcc12e0d10865eab9d514d920aabd8",
+        ("deploy", 25, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "526bd0c3c33c23c7535666ad6df3344b73c9b78248ca3c68e5a6b4f6fe1c2b6f",
     }
 
     @staticmethod

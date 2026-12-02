@@ -706,7 +706,7 @@ jobs:
           service: ${{ env.SERVICE }}
 
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && !(inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')
         uses: BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}

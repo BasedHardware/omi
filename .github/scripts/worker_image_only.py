@@ -508,6 +508,13 @@ def dormant_t4_snapshot(run):
     return t4, {"target": target_state(primary)[0], "consumers": bindings(items)}
 
 
+def t4_metadata(obj):
+    """Deployment metadata the spec hash misses; the rollout-revision annotation legitimately moves."""
+    meta = obj["metadata"]
+    annotations = {k: v for k, v in meta.get("annotations", {}).items() if k != "deployment.kubernetes.io/revision"}
+    return digest([meta.get("labels", {}), annotations, meta.get("ownerReferences", []), meta.get("finalizers", [])])
+
+
 def repin_t4(baseline, image, receipt_path, run=kubectl, *, rehearsal=False):
     if rehearsal:
         require_dry_run_env()
@@ -518,11 +525,13 @@ def repin_t4(baseline, image, receipt_path, run=kubectl, *, rehearsal=False):
     require(actual == baseline, "target or shared-consumer drift from admitted baseline")
     require(image == actual["target"]["image"], "T4 candidate must match the admitted primary digest")
     after, patch, preview = server_preview(run, t4, image, target=T4_TARGET)
+    meta = t4_metadata(t4)
+    require(t4_metadata(preview) == meta, "admission dry-run changed T4 metadata")
     expected = copy.deepcopy(actual)
     for binding in expected["consumers"]:
         if binding["kind"] == "Deployment" and binding["name"] == T4_TARGET:
             binding.update(image=image, spec_sha256=after["spec_sha256"])
-    receipt = {"before": actual, "after": expected, "patch": patch}
+    receipt = {"before": actual, "after": expected, "patch": patch, "t4_metadata_sha256": meta}
 
     final_t4, final = dormant_t4_snapshot(run)
     require(final == actual, "consumer drift immediately before T4 repin")
@@ -535,14 +544,17 @@ def repin_t4(baseline, image, receipt_path, run=kubectl, *, rehearsal=False):
     if not rehearsal:
         result = run("patch", "deployment", T4_TARGET, "--type=json", "-p", json.dumps(patch), "-o", "json")
         require(
-            target_state(result, target=T4_TARGET)[0] == after and digest(result["spec"]) == digest(preview["spec"]),
+            target_state(result, target=T4_TARGET)[0] == after
+            and digest(result["spec"]) == digest(preview["spec"])
+            and t4_metadata(result) == meta,
             "T4 admission changed runtime configuration; stop and escalate",
         )
 
 
 def verify_t4(receipt, run=kubectl):
-    _, actual = dormant_t4_snapshot(guarded(run))
+    t4, actual = dormant_t4_snapshot(guarded(run))
     require(actual == receipt["after"], "post-roll T4, primary or shared-consumer drift")
+    require(t4_metadata(t4) == receipt.get("t4_metadata_sha256"), "post-roll T4 metadata drift")
 
 
 def main():
