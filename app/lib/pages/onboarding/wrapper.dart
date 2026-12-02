@@ -22,6 +22,7 @@ import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -194,8 +195,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   }
 
   /// The `trial` arm's placement: once per onboarding run, right after sign-up and consent, before
-  /// the first step. Dismissing it (close button) just continues onboarding; a relaunch after that
-  /// resumes at the reader's step ([SignupOffers]).
+  /// the first step, or after the Connect step ([_offersAfterConnect]). Dismissing it (close button)
+  /// just continues onboarding; a relaunch after that resumes at the reader's step ([SignupOffers]).
   bool _signupPaywallPurchased = false;
 
   Future<void> _maybeShowSignupPaywall() async {
@@ -227,17 +228,40 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     return PaywallOffer.fromCatalog(plans) == null ? null : false;
   }
 
+  /// The sign-up paywall, then the 30-day downsell when it was closed without a purchase.
+  Future<void> _showSignupOffers() async {
+    await _maybeShowSignupPaywall();
+    if (!mounted) return;
+    if (_signupPaywallShown && !_signupPaywallPurchased) {
+      await SignupOffers.upsell(
+          SharedPreferencesUtil().uid, () => TrialUpsellSheet.show(context, source: 'onboarding'));
+    }
+  }
+
+  /// Whether this run offers the sign-up paywall after the Connect step instead of before the
+  /// first step. Decided once per run and kept ([SignupOffers.offeredAfterConnect]), so a relaunch
+  /// never moves it. Only the `trial` arm has a sign-up paywall to move.
+  Future<bool> _offersAfterConnect() async {
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return false;
+    final after = await SignupOffers.offeredAfterConnect(
+        SharedPreferencesUtil().uid, OnboardingTrialPaywallPlacement.afterConnect);
+    OnboardingTrialPaywallPlacement.recordExposure(after ? SignupOffers.afterConnect : SignupOffers.atSignup);
+    return after;
+  }
+
   /// Pocket owns first-run onboarding after sign-in and consent.
   Future<void> _enterSteps() async {
     if (_enteringSteps) return;
     if (_entryPage != null) _stepTelemetry.exit();
     setState(() => _enteringSteps = true);
     try {
-      await _maybeShowSignupPaywall();
+      final afterConnect = await _offersAfterConnect();
       if (!mounted) return;
-      if (_signupPaywallShown && !_signupPaywallPurchased) {
-        await SignupOffers.upsell(
-            SharedPreferencesUtil().uid, () => TrialUpsellSheet.show(context, source: 'onboarding'));
+      // A run that resumes past the Connect step without an answer is offered now, like a sign-up
+      // paywall that could not be shown is on the next launch.
+      if (!afterConnect || PocketOnboardingFlow.resumesPastPairing(SharedPreferencesUtil().uid)) {
+        await _showSignupOffers();
         if (!mounted) return;
       }
       await routeToPage(
@@ -245,6 +269,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         PocketOnboardingFlow(
           onComplete: ({required bool paywallShown}) =>
               _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown),
+          afterPairing: afterConnect ? _showSignupOffers : null,
         ),
       );
     } finally {

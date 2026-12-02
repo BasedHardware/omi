@@ -23,16 +23,26 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 /// The native first-run onboarding flow. After the sign-up
-/// paywall (and its 30-day upsell, both owned by the wrapper): one screen per permission, language
+/// paywall (and its 30-day upsell, both owned by the wrapper, which may offer them after pairing
+/// instead through [afterPairing]): one screen per permission, language
 /// (before pairing, so the first conversation is transcribed in it), pairing, "Omi is already
 /// listening" (the reader's first real conversation and their voice profile), the device walkthrough
 /// when an Omi CV1 connected, and how did you find us. The name comes first, and only when sign-in
 /// did not provide one, so every later step (Omi's spoken greeting included) already uses it. The
 /// wrapper still owns completion through [onComplete].
 class PocketOnboardingFlow extends StatefulWidget {
-  const PocketOnboardingFlow({super.key, required this.onComplete});
+  const PocketOnboardingFlow({super.key, required this.onComplete, this.afterPairing});
 
   final Future<bool> Function({required bool paywallShown}) onComplete;
+
+  /// Runs when the reader leaves the pairing step, connected or not; the next step waits for it.
+  final Future<void> Function()? afterPairing;
+
+  /// A relaunch that resumes at a step after pairing.
+  static bool resumesPastPairing(String uid) {
+    final saved = SharedPreferencesUtil().getInt(_PocketOnboardingFlowState.resumeKey(uid), defaultValue: -1);
+    return saved > _PocketOnboardingFlowState.kPairingPage && saved < _PocketOnboardingFlowState.kNamePage;
+  }
 
   @override
   State<PocketOnboardingFlow> createState() => _PocketOnboardingFlowState();
@@ -103,9 +113,11 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     return DeviceUtils.isOmiCv1(modelNumber: devices.pairedDevice?.modelNumber, deviceName: device.name);
   }
 
-  void _leavePairing(bool connected) {
+  Future<void> _leavePairing(bool connected) async {
     PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
     _deviceConnected = connected;
+    final afterPairing = widget.afterPairing;
+    if (afterPairing != null) await afterPairing();
     _show(kFirstMemoryPage);
   }
 

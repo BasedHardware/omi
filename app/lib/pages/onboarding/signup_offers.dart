@@ -2,14 +2,35 @@ import 'package:omi/backend/preferences.dart';
 
 /// The sign-up trial paywall and Pocket's 30-day downsell are offered once per onboarding run.
 /// Once the reader has left one, a relaunch (including the one iOS forces after a permission change
-/// in Settings) resumes at their step instead of offering it again. Kept per account next to the
-/// onboarding resume step and cleared with it when onboarding completes.
+/// in Settings) resumes at their step instead of offering it again. Where the run offers them (at
+/// sign-up, or after the Connect step) is decided once and kept the same way, so a relaunch never
+/// moves them. Kept per account next to the onboarding resume step and cleared with it when
+/// onboarding completes.
 abstract final class SignupOffers {
   static String paywallKey(String uid) => 'onboarding/signupPaywall/$uid';
   static String upsellKey(String uid) => 'onboarding/trialUpsell/$uid';
+  static String placementKey(String uid) => 'onboarding/trialPaywallPlacement/$uid';
 
   static const _closed = 'closed';
   static const _purchased = 'purchased';
+
+  /// The two orders, as stored and as sent to analytics.
+  static const atSignup = 'signup';
+  static const afterConnect = 'after_connect';
+
+  /// Whether this onboarding run offers the paywall after the Connect step instead of at sign-up.
+  /// [decide] is asked once per run; a relaunch gets the stored answer. A reader who already left
+  /// the sign-up paywall stays in the sign-up order.
+  static Future<bool> offeredAfterConnect(String uid, Future<bool> Function() decide) async {
+    final prefs = SharedPreferencesUtil();
+    if (uid.isEmpty) return decide();
+    final stored = prefs.getString(placementKey(uid));
+    if (stored == afterConnect) return true;
+    if (stored == atSignup) return false;
+    final after = prefs.getString(paywallKey(uid)).isEmpty && await decide();
+    await prefs.saveString(placementKey(uid), after ? afterConnect : atSignup);
+    return after;
+  }
 
   /// Shows the sign-up paywall through [open] unless this account already left it. [open] returns
   /// whether the reader bought, or null when no paywall page was shown (nothing is stored then, so the
@@ -34,5 +55,6 @@ abstract final class SignupOffers {
   static void clear(String uid) {
     SharedPreferencesUtil().remove(paywallKey(uid));
     SharedPreferencesUtil().remove(upsellKey(uid));
+    SharedPreferencesUtil().remove(placementKey(uid));
   }
 }
