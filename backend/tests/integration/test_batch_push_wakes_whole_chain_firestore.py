@@ -586,8 +586,14 @@ def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
     assert_delivered(result)
     posted, admitted = result['wakes_posted'], result['admitted_accounts']
     for phase, counts in posted.items():
-        # Every call named every account; only the cohort's are accepted.
-        assert counts['calls'] > 0 and counts['accepted'] == counts['calls'] * admitted, (phase, counts)
+        # Every attempt named every account; only the cohort's are accepted. A call the route did not
+        # acknowledge is a hint the product's sender would have dropped too, so it is counted as lost
+        # rather than failing the run; every attempt is still counted, and a phase the route never
+        # answered fails here instead of passing as if its wakes had made the duplicates.
+        assert counts['calls'] > 0, (phase, counts)
+        assert counts['acked'] + counts['lost'] == counts['calls'], (phase, counts)
+        assert counts['acked'] > 0, (phase, counts)
+        assert counts['accepted'] == counts['acked'] * admitted, (phase, counts)
     units = len(result['rows']['units'])
     assert wake_outcomes(result, 'accepted') >= 3 * units, 'too few wakes to call them duplicates'
     assert wake_outcomes(result, 'walk_empty') > 0, 'no wake found its row already written'
@@ -638,10 +644,14 @@ def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_pace
     waited_on, waited_off = spans(on, 'written_at', 'closed_at'), spans(off, 'written_at', 'closed_at')
     assert max(waited_on) <= quick, f'a retried upload closed after {max(waited_on):.1f} s'
     assert max(waited_off) <= backoff + pace + 2 * PASS + 5, f'an upload closed after {max(waited_off):.1f} s'
-    # Every row the sweep wrote itself was found by the read the pace leaves alone. (How many it writes
-    # varies: no wake is sent for the other accounts, and an owner the sweep handed to the drain is the
-    # drain's from then on.)
+    # Every row the sweep wrote itself is counted with the read that found it. Which read found one varies
+    # between runs, and must: a new process reads the stock (the main cursor and the finish page) on its
+    # first pass whatever the pace, and again every pace interval, while the newest-commits read runs on
+    # every pass. A row a stock pass offers is counted ``main`` or ``finish`` (unit test
+    # ``test_the_sweep_names_the_read_that_found_each_row_it_writes``), so this world may carry those writes
+    # as well as ``newest`` ones; that no upload waited for one is the bounds and close sources above. How
+    # many rows the sweep writes at all also varies: no wake is sent for the other accounts, and an owner the
+    # sweep handed to the drain is the drain's from then on.
     writes = lambda **labels: instance_counter(result, 'omi_batch_pipeline_sweep_writes_total', **labels)
     by_sweep = sum(count for path, count in report.paths(result).items() if path.startswith('sweep/'))
-    assert writes(read='newest') == by_sweep
-    assert writes(read='main') == writes(read='finish') == 0
+    assert writes(read='newest') + writes(read='main') + writes(read='finish') == by_sweep

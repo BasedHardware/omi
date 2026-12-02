@@ -264,6 +264,9 @@ class UsageProvider with ChangeNotifier {
   bool get billingProviderFailed => billingProviderUnknown && _subscriptionReadFailed;
   bool _subscriptionReadFailed = false;
 
+  /// The last subscription read failed: what [subscription] holds is from an earlier read.
+  bool get subscriptionReadFailed => _subscriptionReadFailed;
+
   /// The provider is not known yet and a read is (or will be) in flight: show loading, not an error.
   bool get billingProviderPending => billingProviderUnknown && !billingProviderFailed;
 
