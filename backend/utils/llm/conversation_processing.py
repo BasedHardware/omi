@@ -571,23 +571,24 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
         legacy_packet, prefix=prefix, uid=uid, capture_evidence=context, words=words, inputs=kwargs
     )
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
+    packet_v2 = False
     if serving_for('NOTES_PACKET_V2_MODE', uid):
+        packet_v2 = True
         evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
         mount = replace(mount, instructions=mount.instructions + '\n\n' + PACKET_RULES + '\n\n' + OUTPUT_RULES)
     if frames:
         evidence.append(screen_frames_message(frames))
-    return mount, evidence, packet, legacy_packet
+    return mount, evidence, packet if packet_v2 else legacy_packet, packet_v2
 
 
-def _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs):
+def _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs):
     """Finalize the same serving instructions and parser for one provider turn."""
-    one_shot_packet = packet if serving_for('NOTES_PACKET_V2_MODE', uid) else legacy_packet
-    one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
-    evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
+    packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
+    evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
     extraction_parser = PydanticOutputParser(pydantic_object=_notes_output_schema(uid))
     format_instructions = extraction_parser.get_format_instructions()
     static_instructions = mount.instructions + '\n\n' + format_instructions
-    if not rich_mode and not serving_for('NOTES_PACKET_V2_MODE', uid):
+    if not rich_mode and not packet_v2:
         static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
     mount = Mount(
         instructions=static_instructions,
@@ -607,8 +608,8 @@ def one_shot_notes_messages(prefix: ConversationPromptPrefix, uid: str, **inputs
     escalated, _ = _shaped_notes_tier(words, 0)
     if escalated or plan_notes_agent(uid=uid, conversation_id=prefix.conversation_id, words=words).run:
         return None
-    mount, evidence, packet, legacy_packet = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
-    mount, _ = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, False, inputs)
+    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
+    mount, _ = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, False, inputs)
     return [
         {'role': 'system', 'text': mount.prefix()},
         {'role': 'user', 'text': evidence[0]['content']},
@@ -635,9 +636,7 @@ def _shaped_conversation_notes_steps(
     _record_shaped_notes_tier(escalated, escalation_reason, words, screen_count)
     if not prefix.has_usable_content and not frames:
         return Structured()
-    mount, evidence, packet, legacy_packet = _shaped_notes_evidence(
-        prefix, uid, context, words, rich_mode, frames, kwargs
-    )
+    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs)
     # The notes lane can be Anthropic (main default); it rejects both
     # response_format and prompt_cache_breakpoint. The shaped notes mount never
     # carries a cache breakpoint; parser-based extraction needs no provider
@@ -682,7 +681,7 @@ def _shaped_conversation_notes_steps(
         # answer the retryable 503 instead of buying a second stalled call.
         raise RequestDeadlineExceeded('notes fallback started after the request budget was spent')
     mark_notes_stage('one_shot_notes')
-    mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs)
+    mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs)
 
     async def invoke():
         recovered = recovered_notes_content()
