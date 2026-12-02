@@ -244,6 +244,32 @@ def trigger_widened(before: dict, after: dict) -> bool:
     return False
 
 
+def normalize_narrowed_inventory(section: str, previous: dict, row: dict, generated: dict) -> dict:
+    """Ignore budget comparisons for changes that only remove main-push work."""
+    changed_fields = {field for field in generated if previous.get(field) != row.get(field)}
+    if (
+        section == "workflows"
+        and changed_fields == {"triggers"}
+        and not trigger_widened(previous.get("triggers", {}), row.get("triggers", {}))
+    ):
+        previous = dict(previous)
+        previous["triggers"] = row["triggers"]
+    elif (
+        section == "jobs"
+        and changed_fields in ({"if"}, {"if", "needs"})
+        and push_condition_narrowed(previous.get("if"), row.get("if"))
+        and (
+            "needs" not in changed_fields
+            or dependencies_narrowed(previous.get("needs"), row.get("needs"))
+        )
+    ):
+        previous = dict(previous)
+        previous["if"] = row.get("if")
+        if "needs" in changed_fields:
+            previous["needs"] = row.get("needs")
+    return previous
+
+
 def totals(data: dict) -> tuple[dict, float]:
     daily = {"linux": 0, "macos": 0}
     signal = {}
@@ -340,26 +366,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                     if row["rationale"].startswith(("Initial workflow", "Unobserved in one-day", "2026-09-26 PR sample")):
                         errors.append(f"{key}: new entry needs reviewed rationale")
                     continue
+                previous = normalize_narrowed_inventory(section, previous, row, actual[section][key])
                 generated = actual[section][key]
                 group_runs = row.get("expected_merge_group_runs_per_day", 0)
                 previous_group_runs = previous.get("expected_merge_group_runs_per_day", 0)
                 group_runs_changed = group_runs != previous_group_runs
-                changed_fields = {field for field in generated if previous.get(field) != row.get(field)}
-                pure_trigger_narrowing = (
-                    section == "workflows"
-                    and changed_fields == {"triggers"}
-                    and not trigger_widened(previous.get("triggers", {}), row.get("triggers", {}))
-                )
-                pure_push_condition_narrowing = (
-                    section == "jobs"
-                    and changed_fields in ({"if"}, {"if", "needs"})
-                    and push_condition_narrowed(previous.get("if"), row.get("if"))
-                    and (
-                        "needs" not in changed_fields
-                        or dependencies_narrowed(previous.get("needs"), row.get("needs"))
-                    )
-                )
-                changed = (bool(changed_fields) and not (pure_trigger_narrowing or pure_push_condition_narrowing)) or group_runs_changed
+                changed = any(previous.get(field) != row.get(field) for field in generated) or group_runs_changed
                 raised = section == "jobs" and (row["budget_p50_minutes"] > previous["budget_p50_minutes"] or row["expected_runs_per_day"] > previous["expected_runs_per_day"])
                 raised = raised or (section == "jobs" and group_runs > previous_group_runs)
                 if section == "jobs":
