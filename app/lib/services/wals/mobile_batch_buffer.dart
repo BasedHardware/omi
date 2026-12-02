@@ -126,26 +126,55 @@ class MobileBatchBuffer {
   /// The first scan stays synchronous: the lane's readiness (and so whether
   /// account-switch preservation can write here) must not wait on a worker.
   /// Later scans run on a background isolate, where a large backlog cannot stall
-  /// frames, and apply only if no append raced them; the next scan catches up.
+  /// frames. Counts only grow between scans, so while one is pending a budget
+  /// refusal re-reads usage inline once ([_refreshIfRefused]), as the old
+  /// synchronous scan would have; a worker result raced by an append or by that
+  /// inline read is dropped, and the next scan catches up.
   Future<void> initialize() async {
-    await directory.create(recursive: true);
-    final path = directory.path;
-    if (!_scanned) {
-      final usage = _retainedBatchAudioUsage(path);
-      _files = usage.files;
-      _bytes = usage.bytes;
-      _scanned = true;
-      return;
+    final rescan = _scanned;
+    if (rescan) {
+      _pendingRescans++;
+      _inlineRefreshed = false;
     }
-    final (files, bytes) = (_files, _bytes);
-    final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
-        size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
-    if (_files != files || _bytes != bytes) return;
-    _files = usage.files;
-    _bytes = usage.bytes;
+    try {
+      await directory.create(recursive: true);
+      final path = directory.path;
+      if (!rescan) {
+        _setUsage(_retainedBatchAudioUsage(path));
+        _scanned = true;
+        return;
+      }
+      final version = _usageVersion;
+      final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
+          size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
+      if (_usageVersion == version) {
+        _files = usage.files;
+        _bytes = usage.bytes;
+      }
+    } finally {
+      if (rescan) _pendingRescans--;
+    }
   }
 
   bool _scanned = false;
+  int _pendingRescans = 0;
+  bool _inlineRefreshed = false;
+  // Bumped by every count change other than a worker result.
+  int _usageVersion = 0;
+
+  void _setUsage(({int files, int bytes}) usage) {
+    _files = usage.files;
+    _bytes = usage.bytes;
+    _usageVersion++;
+  }
+
+  /// A budget refusal while a re-scan is pending may come from counts the
+  /// uploader has since shrunk: re-read them inline, once per pending scan.
+  void _refreshIfRefused(bool Function() refused) {
+    if (_pendingRescans == 0 || _inlineRefreshed || !refused()) return;
+    _inlineRefreshed = true;
+    _setUsage(_retainedBatchAudioUsage(directory.path));
+  }
 
   static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
     var files = 0, bytes = 0;
@@ -171,6 +200,7 @@ class MobileBatchBuffer {
     BatchLiveContext? liveContext,
     int? Function()? observeLiveOrdinal,
   }) {
+    _refreshIfRefused(() => (_writer == null && _files >= _fileLimit) || _bytes + payload.length + 4 > maxBytes);
     if (failed ||
         (_writer == null && _files >= _fileLimit) ||
         uid.isEmpty ||
@@ -191,6 +221,7 @@ class MobileBatchBuffer {
       }
       if (_writer == null) {
         // A codec/origin change can seal an existing writer above.
+        _refreshIfRefused(() => _files >= _fileLimit);
         if (_files >= _fileLimit) return false;
         final token = const Uuid().v4().replaceAll('-', '');
         final start = now.microsecondsSinceEpoch / 1000000;
@@ -214,6 +245,7 @@ class MobileBatchBuffer {
         _journal!.writeAsStringSync(jsonEncode(wal.toJson()), flush: true);
         _writer = _openWriter(File('${directory.path}/$name'));
         _files++;
+        _usageVersion++;
         _wal = wal;
         _chunkFrames = 0;
         _liveContext = liveContext;
@@ -224,6 +256,7 @@ class MobileBatchBuffer {
       // OS-visible writes survive process kill; periodic fsync also bounds
       // power-loss exposure to one second. Seal always fsyncs before publish.
       _bytes += bytes.length;
+      _usageVersion++;
       _chunkFrames++;
       _wal!.totalFrames = _chunkFrames;
       _wal!.seconds = (_chunkFrames / codec.getFramesPerSecond()).ceil();

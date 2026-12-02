@@ -137,16 +137,24 @@ void main() {
     await buffer.close();
   });
 
-  test('a batch re-scan raced by an append keeps the live counts', () async {
+  test('a pending batch re-scan never refuses on counts the uploader has since freed', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
+      ..writeAsBytesSync(List.filled(10, 1));
     final buffer = MobileBatchBuffer(directory: directory, maxFiles: 1, publish: (_) async {});
     final now = DateTime.now();
     await buffer.initialize();
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse, reason: 'at its one-file cap');
+
+    // The uploader deletes the file, a re-grant starts a worker scan, and preservation appends
+    // before that scan lands (the account-switch path is synchronous and cannot wait).
+    retained.deleteSync();
     final rescan = buffer.initialize();
-    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isTrue);
+    expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: now), isTrue,
+        reason: 'the refusal re-reads usage inline instead of trusting the stale count');
     await rescan;
     buffer.seal();
     expect(buffer.append([2], uid: 'u', codec: BleAudioCodec.opus, now: now), isFalse,
-        reason: 'the appended file still counts against the one-file budget');
+        reason: 'the file just written still counts once the worker result arrives');
     await buffer.close();
   });
 
@@ -202,5 +210,14 @@ void main() {
     final backup = File('${directory.path}/wals_backup.json')..writeAsStringSync('{"wals": []}');
     expect(await LiveWalReceipt.retireCommitted(primary, backup), isFalse);
     expect(cursor.readAsStringSync(), saved);
+  });
+
+  test('receipt retirement leaves even a malformed cursor alone when the indexes are unusable', () async {
+    final pending = Directory(LiveWalReceipt.directory(directory).path)..createSync();
+    final cursor = File('${pending.path}/.retire-cursor')..writeAsStringSync('not a cursor');
+    final primary = File('${directory.path}/wals.json')..writeAsStringSync('{"wals": [');
+    final backup = File('${directory.path}/wals_backup.json')..writeAsStringSync('{"wals": []}');
+    expect(await LiveWalReceipt.retireCommitted(primary, backup), isFalse);
+    expect(cursor.readAsStringSync(), 'not a cursor');
   });
 }
