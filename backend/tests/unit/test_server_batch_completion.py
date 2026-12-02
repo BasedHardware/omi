@@ -414,9 +414,9 @@ def test_replayed_finalization_does_not_write_or_replace_its_original_finish_sta
     db = StrictFirestore(
         {ROW: stored, JOB_ROW: {**job(), 'created_at': requested, 'processing_trigger': 'client_finalize'}}
     )
-    assert complete(db, stored) == 'completed'
+    assert complete(db, stored) == 'completed_manual_end'
     db.rows[JOB_ROW]['updated_at'] = NOW + timedelta(seconds=10)
-    assert complete(db, stored) == 'completed'
+    assert complete(db, stored) == 'completed_manual_end'
     assert not db.transactions[-1].has_written
     assert db.rows[ROW][FINISH_STAMP_FIELD] == {'at': requested, 'path': FINALIZATION_JOB_PATH}
 
