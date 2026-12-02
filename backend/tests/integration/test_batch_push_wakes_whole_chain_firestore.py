@@ -49,10 +49,13 @@ Time. The default mode compresses what has a setting so the run fits the emulato
 (``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 30 s,
 serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
-values (about 6 minutes). A paced world's interval travels on the rule's payload, as an operator would
-set it; a production-timing world names none and gets the product's 300 s, except scenario 7, which
-names 120 s (the pace the rule is meant to start at). In both modes the pump runs one flight and one publication at a time, because
-the emulator locks a whole collection for any transaction that queries it (see ``plans.py``).
+values. In both modes the scenario worlds start once the arms' worlds have stopped (the arms are the only
+timed comparison), so a run takes the arms plus the slowest scenario rather than the longer of the two; the
+production-timing run is measured again on its own. A paced world's interval travels on the rule's payload,
+as an operator would set it; a production-timing world names none and gets the product's 300 s, except
+scenario 7, which names 120 s (the pace the rule is meant to start at). In both modes the pump runs one
+flight and one publication at a time, because the emulator locks a whole collection for any transaction
+that queries it (see ``plans.py``).
 
 Other switches: ``PUSH_CHAIN_DIR`` keeps logs, ``results.json`` and ``report.txt`` there;
 ``PUSH_CHAIN_ONLY=arms,unreachable`` runs a subset; ``PUSH_CHAIN_SPAWN=exec`` starts each instance with
@@ -415,8 +418,10 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
             # ``held``: the arms put the commit at different instants by design — baseline waits out the
             # head wait, the cohort skips it — and the cohort's write is then a wake, which may meet a busy
             # owner claim and retry on the coalescer's schedule (up to SETTLE_SECONDS + the busy delays).
-            # The span from commit to write therefore measures those two instants, not the class's cost; its
-            # cost is the end-to-end span from ready to written, below.
+            # The span from commit to write therefore measures those two instants, not the class's cost.
+            # Its residual slack: the end-to-end median below carries the baseline follower's head wait, so a
+            # cohort regression smaller than that wait stays invisible for this class; the other classes'
+            # commit-to-write stages, which skip the same head, are the tight check for a slow wake.
             stages.append(('committed to written', 'committed_at', 'written_at'))
         if kind != 'slow' or TIMING is PRODUCTION:
             # Compressed, the order wait of the slow class is the scripted retry (5 s) against a 10 s head
@@ -441,6 +446,12 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
         if was < TIMING.head_wait - 1 or now > max(3.0, 3 * EMULATOR_LOCK_SECONDS):
             problems.append(f'{kind}: order wait {was:.2f} s in baseline, {now:.2f} s for the cohort')
     assert not problems, '\n'.join(problems)
+    # The class exists to prove the skip, not only a median: a median can hide one follower that waited and
+    # one that did not. Every held follower whose head cannot arrive commits without the head wait.
+    followed = report.cell(arms[arm]['rows']['units'], 'held', True, followers=True)
+    assert followed, 'the arm has no held follower'
+    kept = [unit['sid'] for unit in followed if 'gone_head_skip' not in (unit.get('flags') or [])]
+    assert not kept, f'{arm}: held followers that kept the head wait: {kept}'
 
 
 def test_with_the_scans_paced_the_writing_instances_read_no_more_per_unit_than_in_baseline(runs):
