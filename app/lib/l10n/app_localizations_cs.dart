@@ -11725,12 +11725,6 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Vybrat osoby';
-
-  @override
-  String get cleanUpEllipsis => 'Vyčistit…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16229,5 +16223,259 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String storageDeleteOmiTitle(String duration) {
     return 'Smazat $duration z vašeho Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Vaše zařízení';
+
+  @override
+  String get pairingYourDevicesHint => 'Klepněte na zařízení, které chcete připojit.';
+
+  @override
+  String get pairingDeviceNearby => 'Nablízku';
+
+  @override
+  String get pairingDeviceNotNearby => 'Není nablízku';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrola…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuální zařízení';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Nepodařilo se připojit';
+
+  @override
+  String get pairingDeviceOptions => 'Možnosti zařízení';
+
+  @override
+  String get pairingRemoveDevice => 'Odebrat z Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Toto zařízení se nepodařilo odebrat. Zkuste to znovu nebo ho odeberte v Nastavení > Omi > Příslušenství.';
+
+  @override
+  String get pairingPairNewDevice => 'Spárovat nové zařízení';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Není v seznamu? Zapněte ho, přidržte ho blízko telefonu a spárujte ho jako nové zařízení.';
+
+  @override
+  String get voiceSetupTitle => 'Naučte Omi rozpoznávat hlasy';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return 'Hotovo: $done/$total';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Rozpoznávání hlasu je zapnuté';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Hlasy, které Omi rozpozná: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Váš hlas';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi zná váš hlas';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Aby si vás Omi nespletl s někým jiným';
+
+  @override
+  String get voiceSetupCloudAudio => 'Zvuk v cloudu';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Nahrávky se ukládají, aby se z nich Omi mohl učit';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi se učí každý hlas z uložených nahrávek';
+
+  @override
+  String get voiceSetupRemember => 'Pamatovat si hlasy lidí, které pojmenujete';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi uchovává krátký vzorek hlasu každého člověka, kterého pojmenujete';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi uchovává krátký vzorek, když někoho pojmenujete';
+
+  @override
+  String get voiceSetupTurnOn => 'Zapnout';
+
+  @override
+  String get voiceSetupTeach => 'Naučit Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Zapněte to, aby Omi příště rozpoznal $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Zvuk v cloudu je vypnutý';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi se učí hlasy z uložených nahrávek. Zapněte zvuk v cloudu, aby mohl rozpoznat $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Hlas nebyl uložen';
+
+  @override
+  String get personVoiceSection => 'Hlas';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi rozpozná hlas osoby $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi se učí hlas osoby $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Zatím žádný vzorek hlasu';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Označte $name v konverzaci a Omi uchová krátký vzorek hlasu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Ještě asi $seconds s čisté řeči od $name a bude to stačit.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi potřebuje také vzorek hlasu osoby $name. Nejdřív dokončete nastavení hlasu v sekci Lidé.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi potřebuje také vzorek hlasu osoby $name. Označte ji v konverzaci.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Nepodařilo se smazat všechny: smazáno $deleted/$total. Zkuste znovu smazat zbytek.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi právě nahrává konverzaci. Ukončete ji a Omi ji jako obvykle uloží a pak začne poslouchat váš hlas.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Ukončit konverzaci a učit';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Konverzaci se nepodařilo ukončit. Zkuste to znovu.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Během konverzace vyslovte něčí jméno a Omi se naučí daný hlas';
+
+  @override
+  String get storageOnThisPhone => 'V tomto telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'V tomto telefonu $phone · Na vašem Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Smazat $duration zvuku?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration ve vašem telefonu';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Tato nahrávka překračuje váš měsíční limit cloudových minut. Telefon ji zdarma přepíše, když se nabíjí.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Probíhá přepis v tomto telefonu…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Připravuje se přepis v telefonu';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Připojte se k Wi-Fi a nastavte přepis v telefonu';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Tento telefon ji nedokáže přepsat. Použijte minuty na tento měsíc nebo přejděte na vyšší tarif.';
+
+  @override
+  String get processOnPhoneNow => 'Zpracovat hned na telefonu';
+
+  @override
+  String get useThisMonthsMinutes => 'Použít minuty na tento měsíc';
+
+  @override
+  String get phoneKeptUploadStarted => 'Nahrávání s využitím minut na tento měsíc';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration čeká';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Zpracování nyní využije minuty na tento měsíc, nejnovější nahrávky jako první.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Zpracovává se';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Zpracovává se $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Zpracovává se $processed. Na $left už minuty na tento měsíc nestačí.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Na tento měsíc už nezbývají žádné minuty';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nic nečeká na zpracování';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Čeká se na obnovení vašich minut';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Zpracuje se zdarma po obnovení vašich minut dne $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Zpracuje se zdarma po $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Zpracuje se zdarma po obnovení vašich minut dne $date. Zpracujte ji hned pomocí minut na tento měsíc, nebo přejděte na vyšší tarif.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Zpracuje se zdarma po $date, nebo přejděte na vyšší tarif a zpracujte ji hned';
   }
 }

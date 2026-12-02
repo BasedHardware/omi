@@ -1083,7 +1083,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('helm -n "$DEPLOY_NAMESPACE" upgrade --install', helm["run"])
         self.assertIn("environment", self.workflow["jobs"]["deploy"])
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
-        self.assertIn("'prod-train'", self.workflow["concurrency"]["group"])
+        # Per-surface prod locks (2026-12-02): batch writers serialize on the worker's own release lock.
+        self.assertIn("format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', "
+                      "github.event.inputs.environment)", self.workflow["concurrency"]["group"])
+        self.assertNotIn("'prod-train'", self.workflow["concurrency"]["group"])
         names = [s.get("name") for s in self.steps]
         for gate in ("Select merged production source and image tag", "Verify serving Firestore indexes", "Verify promoted worker digest"):
             self.assertLess(names.index(gate), names.index(writer["name"]))
@@ -1345,7 +1348,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "8882f0924ea82e37d94e3cb2b7e9f68a6bb37272f3d393b13b91b89a32f7f591"
+    DRY_RUN_CONTEXT_DIGEST = "f3c36d3113b2fc00c0781f63f4be606becc3e74d5ca937f70cc80a6df5319e93"
 
     def context_digest(self):
         context = {
@@ -1525,10 +1528,12 @@ class WorkflowTests(unittest.TestCase):
         for name in ("Generate deployment summary", "Notify deployment status on Telegram"):
             self.assertIn("DRY-RUN (no write)", self.step(name)["with"]["release_version"])
 
-    def test_dry_run_keeps_the_shared_prod_train_lock(self):
+    def test_dry_run_keeps_the_worker_release_lock(self):
+        # Since 2026-12-02 the batch worker's prod lock is its own release (deploy-gke-batch-pipeline-worker-prod),
+        # not prod-train; the ramp controller still holds while any run of this workflow is active.
         group = self.workflow["concurrency"]["group"]
-        self.assertIn("'prod-train'", group)
-        self.assertNotIn("worker_dry_run", group)  # the dry-run never escapes the shared lock
+        self.assertNotIn("'prod-train'", group)
+        self.assertNotIn("worker_dry_run", group)  # the dry-run never escapes the worker's lock
 
 
 if __name__ == "__main__":

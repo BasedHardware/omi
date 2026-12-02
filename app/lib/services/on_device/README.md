@@ -1,7 +1,22 @@
 # Mobile on-device overflow
 
 Everything, including the enhanced iOS freemium provider, is behind the default-off
-`mobile-on-device-overflow` gate. A debug build can override it with
+`mobile-on-device-overflow` gate, except the phone-first path below.
+
+**Phone-first free tier (SCA-6157 C).** A free user's upload over this month's cloud minutes is
+answered `kept_on_device` when the app sent `X-Omi-Phone-First: 1`. The app sends it only while
+the runner is on (`mobile-on-device-runner-disabled` unset), `mobile-phone-first-disabled` is unset,
+and this phone can run an engine (`OnDeviceTranscriptionController.phoneFirstCapable`), as evaluated
+in this process: until the controller has read both kill gates since launch, uploads and the
+subscription read go without the header and nothing is skipped (`PhoneFirst.update`). Kept WALs
+(`keptForAllowance`) run on this runner with no overflow opt-in and the same default schedule
+(while charging); a missing model starts its Wi-Fi-only setup. `mobile-on-device-overflow` is not
+read on this path and still holds the at-cap storefront. When a subscription read from the last
+15 minutes (same UTC month) says the free account has 0 cloud seconds left, the app keeps new audio
+on the phone without uploading it (`PhoneFirst.knownOutOfMinutes`); with no fresh read it uploads
+and the server decides. Plan & Usage and On the Way show the kept
+hours with Process on Phone Now, Use This Month's Minutes and Upgrade
+(`pages/held_audio/held_audio_cards.dart`). A debug build can override it with
 `--dart-define=OMI_ON_DEVICE_OVERFLOW=true`. No remote flag is changed by the app.
 
 The existing WAL / native batch writer owns audio. `on_device_only` excludes a WAL

@@ -1119,28 +1119,56 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
     git('init', '-q')
     scripts = tmp_path / '.github/scripts'
     scripts.mkdir(parents=True)
-    (scripts / 'listen_runtime.py').write_text('# reviewed fixture\n')
+    listen_scripts = re.search(r"^listen_scripts='([^']+)'$", guard['run'], re.M).group(1).split()
+    for name in listen_scripts:
+        (tmp_path / name).write_text(f'# reviewed fixture {name}\n')
     git('add', '.')
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'reviewed')
-    reviewed = git('rev-parse', 'HEAD:.github/scripts')
-    command = re.sub(r'(?<=reviewed_scripts_tree=)[0-9a-f]{40}', reviewed, guard['run'])
+    tree = subprocess.check_output(['git', '-C', str(tmp_path), 'ls-tree', 'HEAD', '--', *listen_scripts], text=True)
+    reviewed = subprocess.check_output(['git', 'hash-object', '--stdin'], input=tree, text=True).strip()
+    command = re.sub(r'(?<=reviewed_listen_scripts=)[0-9a-f]{40}', reviewed, guard['run'])
     assert command != guard['run']
 
-    def run_guard():
+    def commit(message):
+        git('add', '.')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message)
+
+    def run_guard(cwd=tmp_path):
         import os
 
         return subprocess.run(
             ['bash', '-c', command],
-            cwd=tmp_path,
+            cwd=cwd,
             check=False,
             env={**os.environ, 'GITHUB_WORKFLOW_SHA': git('rev-parse', 'HEAD')},
         ).returncode
 
+    control = next(step for step in steps if step.get('name') == 'Checkout trusted overlay evidence controls')
+
+    def control_checkout():
+        # What actions/checkout materialises: a no-cone sparse checkout of the listed files only.
+        clone = tmp_path.parent / (tmp_path.name + '-control')
+        subprocess.run(['rm', '-rf', str(clone)], check=True)
+        subprocess.check_output(['git', 'clone', '-q', '--no-checkout', str(tmp_path), str(clone)])
+        patterns = control['with']['sparse-checkout'].split()
+        subprocess.check_output(['git', '-C', str(clone), 'sparse-checkout', 'set', '--no-cone', *patterns])
+        subprocess.check_output(['git', '-C', str(clone), 'checkout', '-q', 'HEAD'])
+        return clone
+
     assert run_guard() == 0
+    # Another CI script beside the pinned ones neither moves the pin nor reaches the control checkout.
+    (scripts / 'ui-author-approval.cjs').write_text('// unrelated\n')
+    commit('unrelated CI script')
+    assert run_guard(control_checkout()) == 0
+    (scripts / 'ui-author-approval.cjs').unlink()
+    commit('drop unrelated CI script')
     (scripts / 'yaml.py').write_text('# inert importable fixture\n')
     assert run_guard() != 0
-    git('add', '.')
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'added module')
+    commit('added module')
+    assert run_guard() != 0
+    (scripts / 'yaml.py').unlink()
+    (scripts / 'listen_runtime.py').write_text('# changed after review\n')
+    commit('changed a pinned script')
     assert run_guard() != 0
 
 
