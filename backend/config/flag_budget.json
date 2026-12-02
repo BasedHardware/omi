@@ -820,6 +820,11 @@
     "LISTEN_REPLAY_PREFIX_MARGIN_SECONDS": {
       "seeded": "2026-10-25"
     },
+    "LIVE_WINDOW_SECONDS": {
+      "owner": "Goal: Pipeline (SCA-6048)",
+      "review_by": "2026-12-14",
+      "reason": "six-hour capture-recency window for live-ready queue metrics"
+    },
     "MIN_EMBEDDING_AUDIO_DURATION": {
       "seeded": "2026-10-25"
     },

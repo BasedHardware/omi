@@ -4,7 +4,7 @@ import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -30,13 +30,15 @@ SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
 class ReconcileRequest(BaseModel):
     """A builder task. ``stage``, ``cid`` and ``lane`` are set only for an account whose stages run on
-    their own queues (utils/conversations/v3/handoff.py); a payload without them is the whole pass."""
+    their own queues (utils/conversations/v3/handoff.py). ``finish_landed_at`` marks a held End's
+    post-commit wake and carries its triggering speech timestamp."""
 
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
     stage: Literal['summary'] | None = None
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
+    finish_landed_at: AwareDatetime | None = None
 
     @field_validator('trigger', mode='wrap')
     @classmethod
@@ -52,6 +54,10 @@ async def _builder_task(body: ReconcileRequest):
     if body.stage == handoff.SUMMARY and body.cid:
         # One conversation's summary, handed off by the task that grouped the account.
         outcome = await service.run_summary_task(body.uid, body.cid)
+    elif body.finish_landed_at is not None:
+        outcome = await service.reconcile(
+            body.uid, lane=body.lane or handoff.BACKGROUND, finish_landed_at=body.finish_landed_at
+        )
     elif body.lane == handoff.USER:
         # A user's End on its own queue: group the account, then write that conversation's summary in
         # this task. A busy owner is retried by the queue instead of leaving the End to a later wake.

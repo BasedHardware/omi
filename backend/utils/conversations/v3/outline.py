@@ -185,6 +185,8 @@ HOLD_UNTIL = '_v3_hold_until'
 SETTLE_UNTIL = '_v3_settle_until'
 # Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass.
 UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
+# Set only on the cutting recording: the source IDs whose landing can release the hold.
+HELD_TRANSCRIPTS = '_v3_held_transcripts'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
@@ -419,11 +421,12 @@ def stretches(
     recording_starts = {row['id']: utc(row.get('started_at')) for row in members} if native_cuts else {}
     native_tails = {line['conversation_id']: line for line in lines if line['conversation_id'] in native_cuts}
     owner_cuts = {utc(at) for at in manual_cuts}
-    recording_cuts = {
-        utc(row['finished_at'])
+    recording_cut_sources = {
+        utc(row['finished_at']): row['id']
         for row in members
         if row.get('v3_manual_end') and row.get('finished_at') and policy.NATIVE_MANUAL_READY not in row
     }
+    recording_cuts = recording_cut_sources.keys()
     finalization_sources = {
         utc(row['finished_at']): row['id']
         for row in members
@@ -474,6 +477,7 @@ def stretches(
     for row in members:
         row.pop(HOLD_UNTIL, None)
         row.pop(SETTLE_UNTIL, None)
+        row.pop(HELD_TRANSCRIPTS, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
     # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
@@ -485,6 +489,7 @@ def stretches(
         # pending), so the window it closes is the last one and can stay open without joining later speech.
         first = min(held)
         until, finishing, awaited = held[first]
+        rows[finishing][HELD_TRANSCRIPTS] = tuple(row['id'] for row in awaited)
         waiting = {finishing} | {line['conversation_id'] for line in lines if line['start'] >= first}
         lines = [line for line in lines if line['start'] < first]
         hold = first, until
@@ -513,6 +518,8 @@ def stretches(
         while cut is not None and cut <= mark['start']:
             if previous and previous['first'] < cut and ends(cut, previous, mark):
                 previous['manual_end'] = True
+                if cut in recording_cut_sources:
+                    previous.setdefault('applied_manual_cut', (recording_cut_sources[cut], cut))
                 if cut in finalization_sources:
                     previous.setdefault('_finalization_finish_source', finalization_sources[cut])
             cut = next(cuts, None)
@@ -579,6 +586,8 @@ def stretches(
     while groups and cut is not None and cut <= now:
         if ends(cut, groups[-1]):
             groups[-1]['manual_end'] = True
+            if cut in recording_cut_sources:
+                groups[-1].setdefault('applied_manual_cut', (recording_cut_sources[cut], cut))
             groups[-1]['_finalization_finish_source'] = finalization_sources.get(cut)
             break
         cut = next(cuts, None)
