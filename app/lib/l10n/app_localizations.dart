@@ -21201,18 +21201,6 @@ abstract class AppLocalizations {
   /// **'Delete {name}'**
   String deleteNamedPerson(String name);
 
-  /// Menu item that starts picking people to delete (Title Case).
-  ///
-  /// In en, this message translates to:
-  /// **'Select People'**
-  String get selectPeople;
-
-  /// Menu item that reviews people Omi is unsure about for deletion (Title Case, one-character ellipsis because it opens a review).
-  ///
-  /// In en, this message translates to:
-  /// **'Clean Up…'**
-  String get cleanUpEllipsis;
-
   /// Banner title and menu subtitle: how many people have Unverified confidence.
   ///
   /// In en, this message translates to:
@@ -23720,6 +23708,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The latest AI models'**
   String get paywallTrialFeatureModels;
+
+  /// Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English.
+  ///
+  /// In en, this message translates to:
+  /// **'What people say'**
+  String get paywallTrialProofLabel;
 
   /// Paywall feature row
   ///
@@ -27687,24 +27681,6 @@ abstract class AppLocalizations {
   /// **'Not uploaded yet'**
   String get storageNotUploadedTitle;
 
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone'**
-  String get storageOnThisPhone;
-
-  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On your Omi'**
-  String get storageOnYourOmi;
-
-  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
-  ///
-  /// In en, this message translates to:
-  /// **'On this phone {phone} · On your Omi {device}'**
-  String storageOnPhoneAndOmi(String phone, String device);
-
   /// Manage Storage sheet: warning under 'Not uploaded yet' that deleting it cannot be undone and the audio is never transcribed.
   ///
   /// In en, this message translates to:
@@ -27728,12 +27704,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Removes this phone\'s copy of audio that\'s already transcribed. Your conversations stay.'**
   String get storageFreeUpMessage;
-
-  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete {duration} of audio?'**
-  String storageDeletePendingTitle(String duration);
 
   /// Confirm dialog body before deleting not-yet-uploaded audio.
   ///
@@ -28598,6 +28568,528 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'If you start today, first charge around {date}'**
   String paywallTrialFirstChargeOn(String date);
+
+  /// Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio stored on this phone (not the audio still on the Omi pendant).
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from this phone'**
+  String get storageDeleteFromPhone;
+
+  /// Manage Storage sheet, under 'Not uploaded yet': destructive row that deletes only the not-yet-uploaded audio still stored on the user's Omi pendant (wearable device), not the audio on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from your Omi'**
+  String get storageDeleteFromOmi;
+
+  /// Confirm dialog title before deleting not-yet-uploaded audio stored on this phone. {duration} is an amount of audio like '24h' or '53m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} from this phone?'**
+  String storageDeletePhoneTitle(String duration);
+
+  /// Confirm dialog title before deleting not-yet-uploaded audio still on the user's Omi pendant (wearable device). {duration} is an amount of audio like '24h' or '53m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} from your Omi?'**
+  String storageDeleteOmiTitle(String duration);
+
+  /// Connect page: heading over the list of devices already set up for this app
+  ///
+  /// In en, this message translates to:
+  /// **'Your devices'**
+  String get pairingYourDevices;
+
+  /// Connect page: line under 'Your devices'
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the device you want to connect.'**
+  String get pairingYourDevicesHint;
+
+  /// Connect page device row: the device is close to the phone right now
+  ///
+  /// In en, this message translates to:
+  /// **'Nearby'**
+  String get pairingDeviceNearby;
+
+  /// Connect page device row: the device was not found close to the phone
+  ///
+  /// In en, this message translates to:
+  /// **'Not nearby'**
+  String get pairingDeviceNotNearby;
+
+  /// Connect page device row: still checking whether the device is nearby
+  ///
+  /// In en, this message translates to:
+  /// **'Checking…'**
+  String get pairingDeviceChecking;
+
+  /// Connect page device row: this is the device the app is set to use
+  ///
+  /// In en, this message translates to:
+  /// **'Current device'**
+  String get pairingDeviceCurrent;
+
+  /// Connect page device row: the last connection attempt to this device failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect'**
+  String get pairingDeviceCouldNotConnect;
+
+  /// Accessibility label for the more button on a device row
+  ///
+  /// In en, this message translates to:
+  /// **'Device options'**
+  String get pairingDeviceOptions;
+
+  /// Menu action (Title Case verb): remove this device from the app's accessories
+  ///
+  /// In en, this message translates to:
+  /// **'Remove From Omi'**
+  String get pairingRemoveDevice;
+
+  /// Error toast when removing a device fails
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t remove this device. Try again, or remove it in Settings > Omi > Accessories.'**
+  String get pairingRemoveDeviceFailed;
+
+  /// Button: open Apple's accessory picker for a device not set up yet
+  ///
+  /// In en, this message translates to:
+  /// **'Pair a New Device'**
+  String get pairingPairNewDevice;
+
+  /// Connect page: hint under the Pair a New Device button
+  ///
+  /// In en, this message translates to:
+  /// **'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.'**
+  String get pairingNewDeviceHint;
+
+  /// People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing
+  ///
+  /// In en, this message translates to:
+  /// **'Teach Omi to recognize voices'**
+  String get voiceSetupTitle;
+
+  /// People page, top card 'Teach Omi to recognize voices': subtitle under the title, e.g. '2/3 done' = two of the three setup steps are done. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{done}/{total}' exactly, done first.
+  ///
+  /// In en, this message translates to:
+  /// **'{done}/{total} done'**
+  String voiceSetupProgress(int done, int total);
+
+  /// People page, top card 'Teach Omi to recognize voices': title once every setup step is done
+  ///
+  /// In en, this message translates to:
+  /// **'Voice recognition is on'**
+  String get voiceSetupReadyTitle;
+
+  /// People page, top card once voice setup is done: count = people whose voice Omi knows, total = all people, e.g. 'Voices Omi recognizes: 1/3'. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{count}/{total}' exactly, count first.
+  ///
+  /// In en, this message translates to:
+  /// **'Voices Omi recognizes: {count}/{total}'**
+  String voiceSetupReadyCount(int count, int total);
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: Omi knows the user's own voice
+  ///
+  /// In en, this message translates to:
+  /// **'Your voice'**
+  String get voiceSetupOwnVoice;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when done
+  ///
+  /// In en, this message translates to:
+  /// **'Omi knows your voice'**
+  String get voiceSetupOwnVoiceDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when not done yet
+  ///
+  /// In en, this message translates to:
+  /// **'So Omi never mistakes you for someone else'**
+  String get voiceSetupOwnVoiceTodo;
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: recordings are kept in the user's private cloud storage
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud audio'**
+  String get voiceSetupCloudAudio;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when on
+  ///
+  /// In en, this message translates to:
+  /// **'Recordings are saved, so Omi can learn from them'**
+  String get voiceSetupCloudAudioDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when off
+  ///
+  /// In en, this message translates to:
+  /// **'Omi learns each voice from saved recordings'**
+  String get voiceSetupCloudAudioTodo;
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: the setting that keeps a voice sample of people the user names
+  ///
+  /// In en, this message translates to:
+  /// **'Remember voices you name'**
+  String get voiceSetupRemember;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when on
+  ///
+  /// In en, this message translates to:
+  /// **'Omi keeps a short sample of each person you name'**
+  String get voiceSetupRememberDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when off
+  ///
+  /// In en, this message translates to:
+  /// **'Omi keeps a short sample when you name someone'**
+  String get voiceSetupRememberTodo;
+
+  /// Button (Title Case) that switches a voice setup step on
+  ///
+  /// In en, this message translates to:
+  /// **'Turn On'**
+  String get voiceSetupTurnOn;
+
+  /// Button (Title Case) that opens the flow where the user records their own voice
+  ///
+  /// In en, this message translates to:
+  /// **'Teach Omi'**
+  String get voiceSetupTeach;
+
+  /// Shown under 'Voice saving is off' after tagging a person; name is that person
+  ///
+  /// In en, this message translates to:
+  /// **'Turn it on so Omi can recognize {name} next time.'**
+  String voiceBlockerRememberDetail(String name);
+
+  /// After tagging a person: the voice was not learned because recordings are not saved to the cloud
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud audio is off'**
+  String get voiceBlockerCloudTitle;
+
+  /// Under 'Cloud audio is off'; name is the tagged person
+  ///
+  /// In en, this message translates to:
+  /// **'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize {name}.'**
+  String voiceBlockerCloudDetail(String name);
+
+  /// After tagging a person, briefly, while Omi checks why the voice was not learned
+  ///
+  /// In en, this message translates to:
+  /// **'Voice not saved'**
+  String get voiceNotSaved;
+
+  /// Section header on a person's page about recognizing their voice
+  ///
+  /// In en, this message translates to:
+  /// **'Voice'**
+  String get personVoiceSection;
+
+  /// Person page, Voice section: the voice is learned; name is the person
+  ///
+  /// In en, this message translates to:
+  /// **'Omi recognizes {name}\'s voice'**
+  String personVoiceRecognized(String name);
+
+  /// Person page, Voice section: the voice is being learned right now
+  ///
+  /// In en, this message translates to:
+  /// **'Learning {name}\'s voice…'**
+  String personVoiceLearning(String name);
+
+  /// Person page, Voice section: Omi has never heard a usable sample of this person
+  ///
+  /// In en, this message translates to:
+  /// **'No voice sample yet'**
+  String get personVoiceNoSample;
+
+  /// Under 'No voice sample yet'; name is the person
+  ///
+  /// In en, this message translates to:
+  /// **'Label {name} in a conversation and Omi will keep a short voice sample.'**
+  String personVoiceNoSampleDetail(String name);
+
+  /// Person page, Voice section: how much more clear speech Omi needs to learn the voice of {name} (a person's name). {seconds} is a number of seconds written with the unit symbol 's' so no noun is inflected; keep 's' (or the locale's standard seconds symbol) right after the number.
+  ///
+  /// In en, this message translates to:
+  /// **'About {seconds} s more of clear speech from {name} will do it.'**
+  String personVoiceNeedsSeconds(int seconds, String name);
+
+  /// Confidence sheet, how to reach Confirmed: voice setup (People page) is incomplete
+  ///
+  /// In en, this message translates to:
+  /// **'Omi also needs a voice sample of {name}. Finish voice setup in People first.'**
+  String confidenceNextVoiceSetup(String name);
+
+  /// Confidence sheet, how to reach Confirmed: a voice sample is missing and setup is complete
+  ///
+  /// In en, this message translates to:
+  /// **'Omi also needs a voice sample of {name}. Label them in a conversation.'**
+  String confidenceNextVoiceLabel(String name);
+
+  /// People page: error toast when a bulk delete removed only some of the selected people; '{deleted}/{total}' is a bare count pair, deleted first, e.g. '2/3'.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t delete everyone: {deleted}/{total} deleted. Try again for the rest.'**
+  String peopleDeletePartial(int deleted, int total);
+
+  /// Teach Omi your voice page: notice shown when an Omi conversation is still being recorded; the button below ends and saves it, then starts listening
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is recording a conversation right now. End it and Omi saves it as usual, then listens for your voice.'**
+  String get voiceProfileEndToTeach;
+
+  /// Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice
+  ///
+  /// In en, this message translates to:
+  /// **'End Conversation and Teach'**
+  String get voiceProfileEndAndTeach;
+
+  /// Teach Omi your voice page: error toast when ending the running conversation failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t end the conversation. Try again.'**
+  String get voiceProfileCouldNotEnd;
+
+  /// People page, top card once voice setup is done but the user has no people yet. Gender-neutral 'their'.
+  ///
+  /// In en, this message translates to:
+  /// **'Name someone in a conversation and Omi will learn their voice'**
+  String get voiceSetupReadyEmpty;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone'**
+  String get storageOnThisPhone;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On your Omi'**
+  String get storageOnYourOmi;
+
+  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone {phone} · On your Omi {device}'**
+  String storageOnPhoneAndOmi(String phone, String device);
+
+  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} of audio?'**
+  String storageDeletePendingTitle(String duration);
+
+  /// Title of a card on Plan & Usage and On the Way: recordings over this month's free cloud minutes that stay on the phone to be transcribed there. {duration} is a compact length like '2h 10m'.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} on your phone'**
+  String phoneKeptAudioTitle(String duration);
+
+  /// Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost.
+  ///
+  /// In en, this message translates to:
+  /// **'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.'**
+  String get phoneKeptAudioSubtitle;
+
+  /// Body of the 'on your phone' card while the phone is transcribing the recordings right now.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribing on this phone…'**
+  String get phoneKeptAudioTranscribing;
+
+  /// Body of the 'on your phone' card while the phone downloads or installs its speech model.
+  ///
+  /// In en, this message translates to:
+  /// **'Getting on-phone transcription ready'**
+  String get phoneKeptAudioSettingUp;
+
+  /// Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to Wi-Fi to set up on-phone transcription'**
+  String get phoneKeptAudioWaitingForWifi;
+
+  /// Body of the 'on your phone' card when this phone cannot run on-device transcription.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.'**
+  String get phoneKeptAudioUnsupported;
+
+  /// Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger.
+  ///
+  /// In en, this message translates to:
+  /// **'Process on Phone Now'**
+  String get processOnPhoneNow;
+
+  /// Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Use This Month\'s Minutes'**
+  String get useThisMonthsMinutes;
+
+  /// Short confirmation toast after the user chose to upload phone-kept recordings using this month's cloud minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading with this month\'s minutes'**
+  String get phoneKeptUploadStarted;
+
+  /// Title of a card for audio already uploaded to the cloud that waits to be processed. {duration} is a compact length like '3h 5m'.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} waiting'**
+  String cloudHeldAudioTitle(String duration);
+
+  /// Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first.
+  ///
+  /// In en, this message translates to:
+  /// **'Process now uses this month\'s minutes, newest first.'**
+  String get cloudHeldAudioBody;
+
+  /// Status on the 'waiting' card, a waiting conversation, or a short toast: the server is processing the waiting audio now.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing'**
+  String get cloudHeldAudioProcessing;
+
+  /// Toast after Process: this much waiting audio is now being processed. {duration} is a compact length like '1h 20m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing {duration}'**
+  String heldProcessStarted(String duration);
+
+  /// Toast after Process when only part of the waiting audio fit the remaining monthly minutes. {processed} and {left} are compact lengths like '45m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing {processed}. {left} didn\'t fit this month\'s minutes.'**
+  String heldProcessPartial(String processed, String left);
+
+  /// Toast after Process when there are no monthly cloud minutes left to spend.
+  ///
+  /// In en, this message translates to:
+  /// **'No minutes left this month'**
+  String get heldProcessNoMinutes;
+
+  /// Toast after Process when the server has no waiting audio (already processed or deleted).
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is waiting to process'**
+  String get heldProcessNothingWaiting;
+
+  /// On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for your minutes to renew'**
+  String get onTheWayCloudHeldTitle;
+
+  /// Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after your minutes renew on {date}'**
+  String cloudHeldAudioStatus(String date);
+
+  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after {date}'**
+  String heldProcessesFreeAfter(String date);
+
+  /// Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after your minutes renew on {date}. Process it now with this month\'s minutes, or upgrade.'**
+  String heldConversationBody(String date);
+
+  /// Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after {date}, or upgrade to process it now'**
+  String onTheWayCloudHeldSubtitle(String date);
+
+  /// Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging.
+  ///
+  /// In en, this message translates to:
+  /// **'Download only while charging'**
+  String get onDeviceChargingOnly;
+
+  /// Settings row label (Android, on-device transcription): which speech recognition model this phone uses. Tapping opens the model chooser.
+  ///
+  /// In en, this message translates to:
+  /// **'Model'**
+  String get onDeviceModelChoice;
+
+  /// Intro text at the top of the on-device speech model chooser (Android).
+  ///
+  /// In en, this message translates to:
+  /// **'Each model covers different languages. Only the one you use is downloaded.'**
+  String get onDeviceModelChoiceBody;
+
+  /// Title of the default choice in the speech model chooser: the app picks the model from the user's transcription language.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get onDeviceModelAuto;
+
+  /// Settings row value when the speech model is chosen automatically. {model} is a product name such as 'Parakeet v3' (never translated).
+  ///
+  /// In en, this message translates to:
+  /// **'Auto ({model})'**
+  String onDeviceModelAutoValue(String model);
+
+  /// Description under 'Auto' in the speech model chooser. {model} is a product name such as 'Parakeet v3' (never translated).
+  ///
+  /// In en, this message translates to:
+  /// **'Picks the model for your transcription language. Yours uses {model}.'**
+  String onDeviceModelAutoBody(String model);
+
+  /// Languages covered by the Parakeet v3 speech model, shown on its card in the speech model chooser.
+  ///
+  /// In en, this message translates to:
+  /// **'25 European languages, including English, Spanish, French, German, Italian, Portuguese, Polish, Dutch, Russian and Ukrainian.'**
+  String get onDeviceModelParakeetBody;
+
+  /// Languages covered by the SenseVoice speech model, shown on its card in the speech model chooser.
+  ///
+  /// In en, this message translates to:
+  /// **'Chinese, Cantonese, Japanese, Korean and English.'**
+  String get onDeviceModelSenseVoiceBody;
+
+  /// Description of the Whisper small speech model card in the speech model chooser: broad language coverage, the fallback model.
+  ///
+  /// In en, this message translates to:
+  /// **'Almost 100 languages. Use it when the others don\'t cover yours.'**
+  String get onDeviceModelWhisperSmallBody;
+
+  /// Description of the Whisper base speech model card in the speech model chooser: the smallest model.
+  ///
+  /// In en, this message translates to:
+  /// **'Almost 100 languages. Smaller and faster, but less accurate.'**
+  String get onDeviceModelWhisperBaseBody;
+
+  /// Notice in the speech model chooser and setup on phones with too little memory for the large models. 'Whisper base' is a product name (never translated).
+  ///
+  /// In en, this message translates to:
+  /// **'This phone has less than 6 GB of memory, so it uses Whisper base instead of the larger models.'**
+  String get onDeviceModelLowMemory;
+
+  /// Title of the confirmation dialog shown when picking a different on-device speech model while one is installed.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch speech model?'**
+  String get onDeviceModelSwitchTitle;
+
+  /// Body of the switch-model confirmation dialog. {model} is a product name such as 'Whisper small'; {size} is a size like '375 MB'.
+  ///
+  /// In en, this message translates to:
+  /// **'The current model will be deleted from this phone, and {model} ({size}) will download.'**
+  String onDeviceModelSwitchMessage(String model, String size);
+
+  /// Confirm button of the switch-model dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch'**
+  String get onDeviceModelSwitch;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

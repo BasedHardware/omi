@@ -169,7 +169,7 @@ void main() {
     syncProvider.setStatusFilter(WalStatusFilter.corrupted);
     expect(syncProvider.filteredByStatusWals, [missingFile]);
 
-    await syncProvider.clearStorage(StorageClearScope.notUploaded);
+    await syncProvider.clearStorage(StorageClearScope.notUploadedPhone);
 
     expect(syncProvider.allWals, [missingFile]);
     expect(syncProvider.pendingWals, isEmpty);

@@ -11723,12 +11723,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Chọn người';
-
-  @override
-  String get cleanUpEllipsis => 'Dọn dẹp…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -13258,6 +13252,9 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get paywallTrialFeatureModels => 'Các mô hình AI mới nhất';
+
+  @override
+  String get paywallTrialProofLabel => 'Mọi người nói gì';
 
   @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
@@ -15695,17 +15692,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get storageNotUploadedTitle => 'Chưa tải lên';
 
   @override
-  String get storageOnThisPhone => 'Trên điện thoại này';
-
-  @override
-  String get storageOnYourOmi => 'Trên Omi của bạn';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Xóa sẽ làm mất vĩnh viễn âm thanh này.';
 
   @override
@@ -15719,11 +15705,6 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Xóa bản sao âm thanh đã chuyển thành văn bản trên điện thoại này. Các cuộc trò chuyện của bạn vẫn được giữ nguyên.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return 'Xóa $duration âm thanh?';
-  }
 
   @override
   String get storageDeletePendingMessage =>
@@ -16236,4 +16217,326 @@ class AppLocalizationsVi extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Nếu bắt đầu hôm nay, thu phí lần đầu khoảng $date';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Xóa khỏi điện thoại này';
+
+  @override
+  String get storageDeleteFromOmi => 'Xóa khỏi Omi của bạn';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Xóa $duration khỏi điện thoại này?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Xóa $duration khỏi Omi của bạn?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Thiết bị của bạn';
+
+  @override
+  String get pairingYourDevicesHint => 'Chạm vào thiết bị bạn muốn kết nối.';
+
+  @override
+  String get pairingDeviceNearby => 'Ở gần';
+
+  @override
+  String get pairingDeviceNotNearby => 'Không ở gần';
+
+  @override
+  String get pairingDeviceChecking => 'Đang kiểm tra…';
+
+  @override
+  String get pairingDeviceCurrent => 'Thiết bị hiện tại';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Không thể kết nối';
+
+  @override
+  String get pairingDeviceOptions => 'Tùy chọn thiết bị';
+
+  @override
+  String get pairingRemoveDevice => 'Gỡ khỏi Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Không thể gỡ thiết bị này. Hãy thử lại hoặc gỡ thiết bị trong Cài đặt > Omi > Phụ kiện.';
+
+  @override
+  String get pairingPairNewDevice => 'Ghép nối thiết bị mới';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.';
+
+  @override
+  String get voiceSetupTitle => 'Dạy Omi nhận biết giọng nói';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total hoàn tất';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Đã bật nhận diện giọng nói';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Số giọng nói Omi nhận ra: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Giọng nói của bạn';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi nhận diện được giọng nói của bạn';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Để Omi không nhầm bạn với người khác';
+
+  @override
+  String get voiceSetupCloudAudio => 'Âm thanh đám mây';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Bản ghi được lưu để Omi có thể học từ đó';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi học từng giọng nói từ các bản ghi đã lưu';
+
+  @override
+  String get voiceSetupRemember => 'Ghi nhớ giọng nói của người bạn nhắc tên';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi lưu một mẫu giọng nói ngắn của mỗi người bạn nhắc tên';
+
+  @override
+  String get voiceSetupRememberTodo => 'Khi bạn nhắc đến ai đó, Omi lưu một mẫu giọng nói ngắn';
+
+  @override
+  String get voiceSetupTurnOn => 'Bật';
+
+  @override
+  String get voiceSetupTeach => 'Dạy Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Bật tùy chọn này để lần sau Omi nhận diện được $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Âm thanh đám mây đang tắt';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi học giọng nói từ các bản ghi đã lưu. Bật âm thanh đám mây để Omi nhận diện được $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Chưa lưu giọng nói';
+
+  @override
+  String get personVoiceSection => 'Giọng nói';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi nhận diện được giọng nói của $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi đang học giọng nói của $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Chưa có mẫu giọng nói';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Gắn nhãn $name trong một cuộc trò chuyện để Omi lưu một mẫu giọng nói ngắn.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Thêm khoảng $seconds s lời nói rõ ràng từ $name là đủ.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi cũng cần mẫu giọng nói của $name. Trước tiên, hãy hoàn tất thiết lập giọng nói trong mục Mọi người.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi cũng cần mẫu giọng nói của $name. Hãy gắn nhãn người đó trong một cuộc trò chuyện.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Không thể xóa tất cả: đã xóa $deleted/$total. Hãy thử lại với những người còn lại.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi đang ghi âm một cuộc trò chuyện. Hãy kết thúc cuộc trò chuyện; Omi sẽ lưu như thường lệ rồi lắng nghe giọng nói của bạn.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Kết thúc cuộc trò chuyện và dạy';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Hãy nêu tên ai đó trong cuộc trò chuyện để Omi học giọng nói của họ';
+
+  @override
+  String get storageOnThisPhone => 'Trên điện thoại này';
+
+  @override
+  String get storageOnYourOmi => 'Trên Omi của bạn';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Xóa $duration âm thanh?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration trên điện thoại của bạn';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Đã vượt quá số phút đám mây của tháng này. Điện thoại sẽ phiên âm miễn phí khi đang sạc.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Đang phiên âm trên điện thoại này…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Đang chuẩn bị phiên âm trên điện thoại';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Kết nối Wi-Fi để thiết lập phiên âm trên điện thoại';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Điện thoại này không thể phiên âm nội dung này. Hãy dùng số phút của tháng này hoặc nâng cấp.';
+
+  @override
+  String get processOnPhoneNow => 'Xử lý ngay trên điện thoại';
+
+  @override
+  String get useThisMonthsMinutes => 'Dùng số phút của tháng này';
+
+  @override
+  String get phoneKeptUploadStarted => 'Đang tải lên bằng số phút của tháng này';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration đang chờ';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Đang xử lý';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Đang xử lý $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Đang xử lý $processed. $left không đủ số phút còn lại trong tháng này.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Hết số phút trong tháng này';
+
+  @override
+  String get heldProcessNothingWaiting => 'Không có gì đang chờ xử lý';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Đang chờ gia hạn số phút';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Được xử lý miễn phí sau $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date. Dùng số phút của tháng này để xử lý ngay hoặc nâng cấp.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Được xử lý miễn phí sau $date, hoặc nâng cấp để xử lý ngay';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Chỉ tải xuống khi đang sạc';
+
+  @override
+  String get onDeviceModelChoice => 'Mô hình';
+
+  @override
+  String get onDeviceModelChoiceBody =>
+      'Mỗi mô hình hỗ trợ những ngôn ngữ khác nhau. Chỉ mô hình bạn dùng mới được tải xuống.';
+
+  @override
+  String get onDeviceModelAuto => 'Tự động';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Tự động ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Chọn mô hình phù hợp với ngôn ngữ phiên âm của bạn. Bạn đang dùng $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 ngôn ngữ châu Âu, gồm tiếng Anh, Tây Ban Nha, Pháp, Đức, Ý, Bồ Đào Nha, Ba Lan, Hà Lan, Nga và Ukraina.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Tiếng Trung, tiếng Quảng Đông, tiếng Nhật, tiếng Hàn và tiếng Anh.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Gần 100 ngôn ngữ. Dùng mô hình này khi các mô hình khác không hỗ trợ ngôn ngữ của bạn.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Gần 100 ngôn ngữ. Nhỏ hơn và nhanh hơn nhưng kém chính xác hơn.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Điện thoại này có dưới 6 GB bộ nhớ nên dùng Whisper base thay cho các mô hình lớn hơn.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Chuyển mô hình nhận dạng giọng nói?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và $model ($size) sẽ được tải xuống.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Chuyển';
 }

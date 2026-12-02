@@ -19,6 +19,7 @@ import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 
 typedef SubscriptionCodeRequest = Future<ApiResult<bool>> Function(String code, {bool Function()? canSend});
@@ -26,6 +27,24 @@ typedef SubscriptionCodeRequest = Future<ApiResult<bool>> Function(String code, 
 typedef UsageRequest = Future<UserUsageResponse?> Function({required String period, required String? timeZone});
 
 typedef ProcessingBacklogRequest = Future<ProcessingBacklog?> Function({required String idempotencyKey});
+
+typedef CloudHeldProcessRequest = Future<CloudHeldProcessOutcome> Function(
+    {required String idempotencyKey, String? conversationId});
+
+/// The allowance reason for a plan that used this month's cloud seconds (backend `subscription.py`).
+const planAllowanceExhaustedReason = 'plan_allowance_exhausted';
+
+/// Phone-first (SCA-6157 C): a free plan whose allowance snapshot says exactly 0 cloud seconds
+/// remain because the month's minutes are used up. Unknown (an unknown plan, no snapshot, null
+/// remaining) is not "out", and neither is 0 for another reason (`allowance_unavailable` or
+/// `usage_invalid` when a dependency failed): the upload goes and the server decides (it keeps on
+/// device only for its `free` entitlement class).
+bool freeOutOfCloudMinutes(UserSubscriptionResponse subscription) {
+  final plan = subscription.subscription.plan;
+  if (plan.isUnknown || plan.isPaid) return false;
+  final allowance = subscription.transcriptionAllowance;
+  return allowance != null && allowance.remainingSeconds == 0 && allowance.reason == planAllowanceExhaustedReason;
+}
 
 /// What Restore Purchases found: a paid plan, the free plan, or no answer.
 enum RestoreOutcome { paid, free, failed }
@@ -36,6 +55,7 @@ class UsageProvider with ChangeNotifier {
     UsageRequest? usageRequest,
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
     ProcessingBacklogRequest? processBacklogRequest,
+    CloudHeldProcessRequest? cloudHeldProcessRequest,
     SubscriptionCodeRequest? redeemCodeRequest,
     DateTime Function()? now,
     PlayBilling? playBilling,
@@ -44,6 +64,7 @@ class UsageProvider with ChangeNotifier {
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
+        _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
         _redeemCodeRequest = redeemCodeRequest ?? redeemSubscriptionCode,
         _now = now ?? DateTime.now;
 
@@ -53,6 +74,7 @@ class UsageProvider with ChangeNotifier {
   final SubscriptionCodeRequest _redeemCodeRequest;
   final DateTime Function() _now;
   final ProcessingBacklogRequest _processBacklogRequest;
+  final CloudHeldProcessRequest _cloudHeldProcessRequest;
   final PlayBilling? _playBilling;
   PlayOffers? _playOffers;
   bool _playOffersLoading = false;
@@ -80,6 +102,87 @@ class UsageProvider with ChangeNotifier {
   }
 
   bool get isProcessingBacklog => _isProcessingBacklog;
+
+  // Held cloud audio (SCA-6157 C). One idempotency key per target ('' = all, else a conversation
+  // id), kept through transport failures and cleared by any definitive answer.
+  final Map<String, String> _cloudHeldKeys = {};
+  final Set<String> _cloudHeldInFlight = {};
+  static const _maxProcessContinuations = 10;
+
+  /// A Process request for [conversationId] (null: all held audio) is in flight.
+  bool isProcessingCloudHeld([String? conversationId]) => _cloudHeldInFlight.contains(conversationId ?? '');
+
+  /// Allowance-held cloud audio from the last subscription read.
+  CloudHeldAudio? get cloudHeldAudio => _subscription?.cloudHeldAudio;
+
+  /// Seconds of cloud minutes left this month, null when unlimited or unknown.
+  int? get remainingAllowanceSeconds => _subscription?.transcriptionAllowance?.remainingSeconds;
+
+  /// This month's minutes can pay for something now: unlimited, or some remain.
+  bool get hasAllowanceLeft {
+    final allowance = _subscription?.transcriptionAllowance;
+    if (allowance == null) return !isOutOfCredits && _subscription != null;
+    if (allowance.isBlocked) return false;
+    final remaining = allowance.remainingSeconds;
+    return remaining == null ? allowance.isManaged : remaining > 0;
+  }
+
+  /// Process held cloud audio with this month's minutes, newest first (contract §4). Only after
+  /// an explicit tap. Refreshes the subscription on every definitive answer.
+  Future<CloudHeldProcessOutcome> processCloudHeldAudio({String? conversationId}) async {
+    final target = conversationId ?? '';
+    if (_cloudHeldInFlight.contains(target)) return const CloudHeldProcessFailed();
+    final generation = _sessionGeneration;
+    final key = _cloudHeldKeys[target] ??= const Uuid().v4();
+    _cloudHeldInFlight.add(target);
+    notifyListeners();
+    try {
+      var outcome = await _cloudHeldProcessRequest(idempotencyKey: key, conversationId: conversationId);
+      // One tap releases everything that fits: the server bounds each request (`truncated`), and
+      // each continuation is a new request with a new key (contract §4).
+      for (var more = 0;
+          more < _maxProcessContinuations &&
+              generation == _sessionGeneration &&
+              outcome is CloudHeldProcessReleased &&
+              outcome.truncated &&
+              outcome.releasedCount > 0 &&
+              (outcome.leftCount > 0 || outcome.leftSeconds > 0);
+          more++) {
+        final previous = outcome;
+        final next = await _cloudHeldProcessRequest(idempotencyKey: const Uuid().v4(), conversationId: conversationId);
+        if (next is! CloudHeldProcessReleased) break;
+        outcome = CloudHeldProcessReleased(
+          releasedCount: previous.releasedCount + next.releasedCount,
+          releasedSeconds: previous.releasedSeconds + next.releasedSeconds,
+          leftCount: next.leftCount,
+          leftSeconds: next.leftSeconds,
+          remainingSeconds: next.remainingSeconds,
+          truncated: next.truncated,
+        );
+      }
+      if (generation != _sessionGeneration) return const CloudHeldProcessFailed();
+      if (outcome is! CloudHeldProcessFailed) {
+        _cloudHeldKeys.remove(target);
+        final held = _subscription?.cloudHeldAudio;
+        if (outcome is CloudHeldProcessReleased && held != null && _subscription != null && conversationId == null) {
+          _subscription = _subscription!.withCloudHeldAudio(outcome.leftCount > 0 || outcome.leftSeconds > 0
+              ? CloudHeldAudio(
+                  count: outcome.leftCount, seconds: outcome.leftSeconds, processing: outcome.releasedCount > 0)
+              : null);
+        }
+        unawaited(fetchSubscription(fresh: true));
+      }
+      return outcome;
+    } catch (e) {
+      Logger.debug('Failed to process held cloud audio: $e');
+      return const CloudHeldProcessFailed();
+    } finally {
+      if (generation == _sessionGeneration) {
+        _cloudHeldInFlight.remove(target);
+        notifyListeners();
+      }
+    }
+  }
 
   /// Fences a confirmation across account changes while allowing plan refreshes.
   int get backlogDecisionSession => _sessionGeneration;
@@ -470,6 +573,8 @@ class UsageProvider with ChangeNotifier {
     _error = null;
     _subscriptionReadFailed = false;
     _sessionGeneration++;
+    _cloudHeldKeys.clear();
+    _cloudHeldInFlight.clear();
     _isSubscriptionLoading = false;
     _isUsageLoading = false;
     _isPaymentLoading = false;
@@ -574,6 +679,7 @@ class UsageProvider with ChangeNotifier {
 
     final generation = _sessionGeneration;
     final backlogGeneration = _backlogMutationGeneration;
+    final askedCloudHeld = PhoneFirst.active;
     _isSubscriptionLoading = true;
     _subscriptionReadFailed = false;
     _error = null;
@@ -588,8 +694,10 @@ class UsageProvider with ChangeNotifier {
         return;
       }
       _subscription = subscription;
+      _lastReadAskedCloudHeld = askedCloudHeld;
       _afterSubscriptionLoaded();
       TranscriptionAllowanceCache.replace(subscription.transcriptionAllowance);
+      unawaited(PhoneFirst.recordAllowance(freeOutOfMinutes: freeOutOfCloudMinutes(subscription), at: _now()));
       unawaited(_prepareOnDeviceNearCap(subscription.transcriptionAllowance));
       PlatformManager.instance.analytics.setSubscriptionTier(subscription.subscription.plan.name);
     } catch (e) {
@@ -624,6 +732,16 @@ class UsageProvider with ChangeNotifier {
     final canUseManaged = _isPaidPlan && (allowance == null || allowance.isManaged);
     if (!canUseManaged || prefs.paywallOnDeviceSttConfigId.isEmpty) return;
     if (await PhoneTranscriptionChoice.release(prefs)) _onPhoneChoiceChanged?.call();
+  }
+
+  bool _lastReadAskedCloudHeld = false;
+
+  /// Phone-first turned on in this process after the last subscription read went without
+  /// [PhoneFirst.header] (the launch read usually starts before the on-device controller has
+  /// evaluated its gates): read once more so `cloud_held_audio` shows.
+  Future<void> refreshIfCloudHeldMissed() async {
+    if (_subscription == null || _lastReadAskedCloudHeld || !PhoneFirst.active) return;
+    await fetchSubscription(fresh: true);
   }
 
   /// Alias for fetchSubscription - refreshes subscription data from backend

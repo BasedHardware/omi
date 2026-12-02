@@ -744,6 +744,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(web.loaded.length, 1);
+      expect(find.byType(WebPaywallPage), findsOneWidget);
+      expect(find.byKey(const Key('trial_paywall_proof')), findsNothing,
+          reason: 'the hosted page has no in-app quotes');
       const next = w.NavigationRequest(url: 'https://example.invalid/next', isMainFrame: true);
       // While open and not on Play, the page may navigate.
       expect(await web.navigation.request(next), w.NavigationDecision.navigate);
@@ -1158,6 +1161,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(WebPaywallPage), findsNothing);
     expect(find.byType(OutlinePaywallPage), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing);
     expect(world.usage.playBilledPurchaser, isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
@@ -1179,6 +1183,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.byType(PlayPlansContent), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing, reason: 'no trial page content, no quotes');
     expect(find.textContaining('free'), findsNothing);
     expect(find.textContaining('₹22,500.00'), findsWidgets);
     world.platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];

@@ -297,8 +297,13 @@ class WorkflowValidationTest(unittest.TestCase):
 
     def test_dispatch_gate(self):
         workflow = yaml.load((ROOT / ".github/workflows/gcp_diarizer.yml").read_text(), Loader=yaml.BaseLoader)
-        self.assertIn("'prod-train'", workflow["concurrency"]["group"])
-        self.assertIn("github.event.inputs.break_glass_lock != 'true'", workflow["concurrency"]["group"])
+        # Per-surface prod locks (2026-12-02): depth mode serializes on the worker release's own lock.
+        self.assertNotIn("'prod-train'", workflow["concurrency"]["group"])
+        self.assertIn(
+            "format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', "
+            "github.event.inputs.environment)",
+            workflow["concurrency"]["group"],
+        )
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
         first = workflow["jobs"]["deploy"]["steps"][0]
         fields = {

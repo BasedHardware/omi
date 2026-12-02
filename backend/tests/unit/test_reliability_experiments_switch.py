@@ -25,6 +25,7 @@ def clean(monkeypatch):
     monkeypatch.setattr(experiments, '_warmer', None)
     monkeypatch.setattr(experiments, '_rule_warmer', None)
     monkeypatch.setattr(experiments, '_everyone', None)
+    monkeypatch.setattr(experiments, '_everyone_payload', None)
     reliability_flags.reset()
     yield
     reliability_flags.reset()
@@ -104,6 +105,7 @@ def test_the_rollout_runtime_binds_the_flag_store_read(monkeypatch):
     assert experiments._resolver is reliability_flags.admits
     assert experiments._warmer is reliability_flags.warm
     assert experiments._everyone is reliability_flags.everyone
+    assert experiments._everyone_payload is reliability_flags.everyone_payload
     # No store configured in a test process: every rule reads as absent, so everything is off.
     assert experiments.enabled('commit_wake', 'u') is False
 
@@ -313,3 +315,95 @@ async def test_a_stale_answer_for_everyone_is_served_while_it_is_learned_again(m
             break
         await asyncio.sleep(0.01)
     assert reliability_flags.everyone('batch_scan_pace') is False  # lowered below 100 %: off within a refresh
+
+
+# --- a rule's payload, for a value every account shares ------------------------------------------
+
+PAYLOAD = '{"interval_seconds": 120}'
+
+
+def test_a_thread_reads_the_payload_only_of_a_rule_that_admits_everyone(monkeypatch):
+    store_rules(
+        monkeypatch,
+        batch_scan_pace={'active': True, 'rollout_percentage': 100, 'payload': PAYLOAD},
+        commit_wake={'active': True, 'rollout_percentage': 25, 'allow_uids': ['in'], 'payload': '{"x": 1}'},
+        fresh_class_for_new_audio={'active': True, 'rollout_percentage': 100},
+    )
+    assert reliability_flags.everyone_payload('batch_scan_pace') == PAYLOAD
+    assert reliability_flags.everyone_payload('commit_wake') is None  # admits some accounts, not everyone
+    assert reliability_flags.everyone_payload('fresh_class_for_new_audio') is None  # on, and carries none
+    assert reliability_flags.everyone_payload('fast_end_feedback') is None  # no rule
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: 1 / 0)
+    assert reliability_flags.everyone_payload('batch_scan_pace') is None  # a store fault carries nothing
+    assert reliability_flags.everyone('batch_scan_pace') is False
+
+
+@pytest.mark.parametrize(
+    'doc',
+    [
+        {'active': False, 'rollout_percentage': 100, 'payload': PAYLOAD},
+        {'active': True, 'rollout_percentage': 99, 'payload': PAYLOAD},
+        {'active': True, 'rollout_percentage': 100, 'deny_uids': ['x'], 'payload': PAYLOAD},
+        {'active': True, 'rollout_percentage': 0, 'allow_uids': ['a'], 'payload': PAYLOAD},
+    ],
+)
+def test_a_rule_that_is_not_on_for_everyone_carries_no_payload(monkeypatch, doc):
+    store_rules(monkeypatch, batch_scan_pace=doc)
+    assert reliability_flags.everyone_payload('batch_scan_pace') is None
+
+
+@pytest.mark.asyncio
+async def test_an_event_loop_never_reads_the_payload_inline(monkeypatch):
+    readers = store_rules(monkeypatch, batch_scan_pace={'active': True, 'rollout_percentage': 100, 'payload': PAYLOAD})
+    loop_thread = threading.current_thread().name
+    # First check in this process: nothing known, and a worker thread goes to learn it.
+    assert reliability_flags.everyone_payload('batch_scan_pace') is None
+    for _ in range(200):
+        if reliability_flags.everyone_payload('batch_scan_pace'):
+            break
+        await asyncio.sleep(0.01)
+    assert reliability_flags.everyone_payload('batch_scan_pace') == PAYLOAD
+    assert reliability_flags.everyone('batch_scan_pace') is True  # one read learned both
+    assert readers and loop_thread not in readers
+
+
+@pytest.mark.asyncio
+async def test_an_edited_payload_is_served_stale_while_it_is_learned_again(monkeypatch):
+    store_rules(monkeypatch, batch_scan_pace={'active': True, 'rollout_percentage': 100, 'payload': PAYLOAD})
+    clock = [1000.0]
+    monkeypatch.setattr(reliability_flags, '_now', lambda: clock[0])
+    await asyncio.to_thread(reliability_flags.everyone_payload, 'batch_scan_pace')
+    edited = '{"interval_seconds": 300}'
+    store_rules(monkeypatch, batch_scan_pace={'active': True, 'rollout_percentage': 100, 'payload': edited})
+    clock[0] += reliability_flags.REFRESH_SECONDS + 1
+    assert reliability_flags.everyone_payload('batch_scan_pace') == PAYLOAD  # what was last learned
+    for _ in range(200):
+        if reliability_flags.everyone_payload('batch_scan_pace') == edited:
+            break
+        await asyncio.sleep(0.01)
+    assert reliability_flags.everyone_payload('batch_scan_pace') == edited
+
+
+def test_payload_for_everyone_is_none_without_a_resolver_a_payload_or_on_a_fault(monkeypatch):
+    assert experiments.payload_for_everyone('batch_scan_pace') is None
+    for answer in (lambda name: 1 / 0, lambda name: 120, lambda name: '', lambda name: None):
+        experiments.configure_resolver(None, everyone_payload=answer)
+        assert experiments.payload_for_everyone('batch_scan_pace') is None
+    experiments.configure_resolver(None, everyone_payload=lambda name: PAYLOAD if name == 'batch_scan_pace' else None)
+    assert experiments.payload_for_everyone('batch_scan_pace') == PAYLOAD
+    assert experiments.payload_for_everyone('commit_wake') is None
+    with pytest.raises(KeyError):
+        experiments.payload_for_everyone('no_such_rule')
+
+
+def test_the_local_override_switches_a_name_on_but_carries_no_payload(monkeypatch):
+    monkeypatch.setenv(experiments.ENV, 'batch_scan_pace')
+    assert experiments.enabled_for_everyone('batch_scan_pace') is True
+    assert experiments.payload_for_everyone('batch_scan_pace') is None
+    # Not even a payload a reachable flag store holds for that rule: the override's value is the default.
+    experiments.configure_resolver(None, everyone_payload=lambda name: PAYLOAD)
+    assert experiments.payload_for_everyone('batch_scan_pace') is None
+    monkeypatch.setenv(experiments.ENV, 'all')
+    assert experiments.payload_for_everyone('batch_scan_pace') is None
+    monkeypatch.setenv(experiments.ENV, 'commit_wake')
+    assert experiments.payload_for_everyone('batch_scan_pace') == PAYLOAD
