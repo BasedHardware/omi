@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-free-minutes-row-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Home for a free owner at 40%, 50%, 70% of the month's free minutes and at the cap (launch sheet, then Home). Top: main. Bottom: this change. The row shows only at 50% and 70%; the cap behaviour is the same.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-free-minutes-row-dark-xxxl-before-after.png",
+      "platform": "mobile-ios",
+      "description": "70% of the free minutes in dark and at the largest text size, main then this change. At the largest size Upgrade sits under the copy and the X stays top right.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-free-minutes-row-locales.png",
+      "platform": "mobile-ios",
+      "description": "This change at 70% in German, Japanese and Arabic.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-free-minutes-row-path-paywalls.png",
+      "platform": "mobile-ios",
+      "description": "This change: row at 50%, gone after the X, back at 70%, Upgrade opens the existing trial page with the existing prices, Home without the row afterwards, and the existing plans sheet for a past subscriber.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
