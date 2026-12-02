@@ -11709,12 +11709,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Select People';
-
-  @override
-  String get cleanUpEllipsis => 'Clean Up…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16346,4 +16340,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String confidenceNextVoiceLabel(String name) {
     return 'Omi also needs a voice sample of $name. Label them in a conversation.';
   }
+
+  @override
+  String deletingPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Deleting $count people…',
+      one: 'Deleting 1 person…',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Deleted $deleted of $total people. Try again for the rest.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi is recording a conversation right now. End it and Omi saves it as usual, then listens for your voice.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'End Conversation and Teach';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Couldn\'t end the conversation. Try again.';
 }

@@ -11662,12 +11662,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'เลือกบุคคล';
-
-  @override
-  String get cleanUpEllipsis => 'ล้างรายการ…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16156,117 +16150,117 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get voiceSetupTitle => 'Teach Omi to recognize voices';
+  String get voiceSetupTitle => 'สอนให้ Omi จดจำเสียงพูด';
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done of $total steps done';
+    return 'เสร็จแล้ว $done จาก $total ขั้นตอน';
   }
 
   @override
-  String get voiceSetupReadyTitle => 'Voice recognition is on';
+  String get voiceSetupReadyTitle => 'เปิดการจดจำเสียงแล้ว';
 
   @override
   String voiceSetupReadyCount(int total, int count) {
     String _temp0 = intl.Intl.pluralLogic(
       total,
       locale: localeName,
-      other: 'Omi recognizes $count of $total people by voice',
-      one: 'Omi recognizes $count of 1 person by voice',
-      zero: 'Name someone in a conversation and Omi will learn their voice',
+      other: 'Omi จดจำเสียงได้ $count คน จาก $total คน',
+      one: 'Omi จดจำเสียงได้ $count คน จาก 1 คน',
+      zero: 'เอ่ยชื่อใครสักคนในบทสนทนา แล้ว Omi จะเรียนรู้เสียงของคนนั้น',
     );
     return '$_temp0';
   }
 
   @override
-  String get voiceSetupOwnVoice => 'Your voice';
+  String get voiceSetupOwnVoice => 'เสียงของคุณ';
 
   @override
-  String get voiceSetupOwnVoiceDone => 'Omi knows your voice';
+  String get voiceSetupOwnVoiceDone => 'Omi จดจำเสียงของคุณได้แล้ว';
 
   @override
-  String get voiceSetupOwnVoiceTodo => 'So Omi never mistakes you for someone else';
+  String get voiceSetupOwnVoiceTodo => 'เพื่อให้ Omi ไม่เข้าใจผิดว่าคุณเป็นคนอื่น';
 
   @override
-  String get voiceSetupCloudAudio => 'Cloud audio';
+  String get voiceSetupCloudAudio => 'เสียงบนคลาวด์';
 
   @override
-  String get voiceSetupCloudAudioDone => 'Recordings are saved, so Omi can learn from them';
+  String get voiceSetupCloudAudioDone => 'บันทึกเสียงจะถูกบันทึกไว้เพื่อให้ Omi เรียนรู้';
 
   @override
-  String get voiceSetupCloudAudioTodo => 'Omi learns each voice from saved recordings';
+  String get voiceSetupCloudAudioTodo => 'Omi เรียนรู้เสียงแต่ละเสียงจากบันทึกที่บันทึกไว้';
 
   @override
-  String get voiceSetupRemember => 'Remember voices you name';
+  String get voiceSetupRemember => 'จดจำเสียงของคนที่คุณเอ่ยชื่อ';
 
   @override
-  String get voiceSetupRememberDone => 'Omi keeps a short sample of each person you name';
+  String get voiceSetupRememberDone => 'Omi เก็บตัวอย่างเสียงสั้นๆ ของแต่ละคนที่คุณเอ่ยชื่อ';
 
   @override
-  String get voiceSetupRememberTodo => 'Omi keeps a short sample when you name someone';
+  String get voiceSetupRememberTodo => 'เมื่อคุณเอ่ยชื่อใคร Omi จะเก็บตัวอย่างเสียงสั้นๆ ไว้';
 
   @override
-  String get voiceSetupTurnOn => 'Turn On';
+  String get voiceSetupTurnOn => 'เปิด';
 
   @override
-  String get voiceSetupTeach => 'Teach Omi';
+  String get voiceSetupTeach => 'สอน Omi';
 
   @override
   String voiceBlockerRememberDetail(String name) {
-    return 'Turn it on so Omi can recognize $name next time.';
+    return 'เปิดการตั้งค่านี้เพื่อให้ Omi จดจำ $name ได้ในครั้งถัดไป';
   }
 
   @override
-  String get voiceBlockerCloudTitle => 'Cloud audio is off';
+  String get voiceBlockerCloudTitle => 'ปิดเสียงบนคลาวด์อยู่';
 
   @override
   String voiceBlockerCloudDetail(String name) {
-    return 'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize $name.';
+    return 'Omi เรียนรู้เสียงจากบันทึกที่บันทึกไว้ เปิดเสียงบนคลาวด์เพื่อให้ Omi จดจำ $name ได้';
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'No saved audio to learn from';
+  String get voiceBlockerNoAudioTitle => 'ไม่มีเสียงที่บันทึกไว้ให้เรียนรู้';
 
   @override
   String voiceBlockerNoAudioDetail(String name) {
-    return 'Label $name in a newer conversation and Omi will learn their voice.';
+    return 'ติดป้ายกำกับ $name ในบทสนทนาใหม่ แล้ว Omi จะเรียนรู้เสียงของคนนั้น';
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi needs your voice first';
+  String get voiceBlockerOwnVoiceTitle => 'Omi ต้องเรียนรู้เสียงของคุณก่อน';
 
   @override
   String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Teach Omi your voice so it never mistakes you for $name.';
+    return 'สอนเสียงของคุณให้ Omi เพื่อไม่ให้ Omi เข้าใจผิดว่าคุณเป็น $name';
   }
 
   @override
   String voiceBlockerFixed(String name) {
-    return 'Done. Omi will learn $name\'s voice next time you talk.';
+    return 'เรียบร้อย ครั้งหน้าที่คุณพูด Omi จะเรียนรู้เสียงของ $name';
   }
 
   @override
-  String get voiceNotSaved => 'Voice not saved';
+  String get voiceNotSaved => 'ไม่ได้บันทึกเสียง';
 
   @override
-  String get personVoiceSection => 'Voice';
+  String get personVoiceSection => 'เสียง';
 
   @override
   String personVoiceRecognized(String name) {
-    return 'Omi recognizes $name\'s voice';
+    return 'Omi จดจำเสียงของ $name ได้แล้ว';
   }
 
   @override
   String personVoiceLearning(String name) {
-    return 'Learning $name\'s voice…';
+    return 'กำลังเรียนรู้เสียงของ $name…';
   }
 
   @override
-  String get personVoiceNoSample => 'No voice sample yet';
+  String get personVoiceNoSample => 'ยังไม่มีตัวอย่างเสียง';
 
   @override
   String personVoiceNoSampleDetail(String name) {
-    return 'Label $name in a conversation and Omi will keep a short voice sample.';
+    return 'ติดป้ายกำกับ $name ในบทสนทนา แล้ว Omi จะเก็บตัวอย่างเสียงสั้นๆ ไว้';
   }
 
   @override
@@ -16274,19 +16268,45 @@ class AppLocalizationsTh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       seconds,
       locale: localeName,
-      other: 'About $seconds more seconds of clear speech from $name will do it.',
-      one: 'About 1 more second of clear speech from $name will do it.',
+      other: 'ขอเสียงพูดชัดเจนเพิ่มอีกประมาณ $seconds วินาทีจาก $name ก็พอ',
+      one: 'ขอเสียงพูดชัดเจนจาก $name เพิ่มอีกประมาณ 1 วินาทีก็พอ',
     );
     return '$_temp0';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return 'Omi also needs a voice sample of $name. Finish voice setup in People first.';
+    return 'Omi ต้องมีตัวอย่างเสียงของ $name ด้วย โปรดตั้งค่าเสียงให้เสร็จใน People ก่อน';
   }
 
   @override
   String confidenceNextVoiceLabel(String name) {
-    return 'Omi also needs a voice sample of $name. Label them in a conversation.';
+    return 'Omi ต้องมีตัวอย่างเสียงของ $name ด้วย โปรดติดป้ายกำกับในบทสนทนา';
   }
+
+  @override
+  String deletingPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'กำลังลบ $count คน…',
+      one: 'กำลังลบ 1 คน…',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'ลบแล้ว $deleted จาก $total คน ลองอีกครั้งเพื่อลบคนที่เหลือ';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi กำลังบันทึกบทสนทนาอยู่ จบบทสนทนา แล้ว Omi จะบันทึกตามปกติก่อนฟังเสียงของคุณ';
+
+  @override
+  String get voiceProfileEndAndTeach => 'จบบทสนทนาและสอน';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'จบบทสนทนาไม่ได้ โปรดลองอีกครั้ง';
 }

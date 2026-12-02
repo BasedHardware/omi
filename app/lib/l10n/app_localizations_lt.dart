@@ -11741,12 +11741,6 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Pasirinkti žmones';
-
-  @override
-  String get cleanUpEllipsis => 'Sutvarkyti…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16261,117 +16255,117 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get voiceSetupTitle => 'Teach Omi to recognize voices';
+  String get voiceSetupTitle => 'Išmokykite Omi atpažinti balsus';
 
   @override
   String voiceSetupProgress(int done, int total) {
-    return '$done of $total steps done';
+    return 'Atlikta $done iš $total žingsnių';
   }
 
   @override
-  String get voiceSetupReadyTitle => 'Voice recognition is on';
+  String get voiceSetupReadyTitle => 'Balso atpažinimas įjungtas';
 
   @override
   String voiceSetupReadyCount(int total, int count) {
     String _temp0 = intl.Intl.pluralLogic(
       total,
       locale: localeName,
-      other: 'Omi recognizes $count of $total people by voice',
-      one: 'Omi recognizes $count of 1 person by voice',
-      zero: 'Name someone in a conversation and Omi will learn their voice',
+      other: 'Omi pagal balsą atpažįsta $count žmones iš $total',
+      one: 'Omi pagal balsą atpažįsta $count žmogų iš 1',
+      zero: 'Pokalbio metu įvardykite žmogų ir Omi išmoks atpažinti jo balsą',
     );
     return '$_temp0';
   }
 
   @override
-  String get voiceSetupOwnVoice => 'Your voice';
+  String get voiceSetupOwnVoice => 'Jūsų balsas';
 
   @override
-  String get voiceSetupOwnVoiceDone => 'Omi knows your voice';
+  String get voiceSetupOwnVoiceDone => 'Omi pažįsta jūsų balsą';
 
   @override
-  String get voiceSetupOwnVoiceTodo => 'So Omi never mistakes you for someone else';
+  String get voiceSetupOwnVoiceTodo => 'Kad Omi niekada nesupainiotų jūsų su kitu žmogumi';
 
   @override
-  String get voiceSetupCloudAudio => 'Cloud audio';
+  String get voiceSetupCloudAudio => 'Garso įrašai debesyje';
 
   @override
-  String get voiceSetupCloudAudioDone => 'Recordings are saved, so Omi can learn from them';
+  String get voiceSetupCloudAudioDone => 'Įrašai išsaugomi, kad Omi galėtų iš jų mokytis';
 
   @override
-  String get voiceSetupCloudAudioTodo => 'Omi learns each voice from saved recordings';
+  String get voiceSetupCloudAudioTodo => 'Omi mokosi kiekvieno balso iš išsaugotų įrašų';
 
   @override
-  String get voiceSetupRemember => 'Remember voices you name';
+  String get voiceSetupRemember => 'Įsiminti įvardytų žmonių balsus';
 
   @override
-  String get voiceSetupRememberDone => 'Omi keeps a short sample of each person you name';
+  String get voiceSetupRememberDone => 'Omi išsaugo trumpą kiekvieno jūsų įvardyto žmogaus balso pavyzdį';
 
   @override
-  String get voiceSetupRememberTodo => 'Omi keeps a short sample when you name someone';
+  String get voiceSetupRememberTodo => 'Įvardijus žmogų, Omi išsaugo trumpą jo balso pavyzdį';
 
   @override
-  String get voiceSetupTurnOn => 'Turn On';
+  String get voiceSetupTurnOn => 'Įjungti';
 
   @override
-  String get voiceSetupTeach => 'Teach Omi';
+  String get voiceSetupTeach => 'Išmokyti Omi';
 
   @override
   String voiceBlockerRememberDetail(String name) {
-    return 'Turn it on so Omi can recognize $name next time.';
+    return 'Įjunkite, kad kitą kartą Omi atpažintų $name.';
   }
 
   @override
-  String get voiceBlockerCloudTitle => 'Cloud audio is off';
+  String get voiceBlockerCloudTitle => 'Garso įrašai debesyje išjungti';
 
   @override
   String voiceBlockerCloudDetail(String name) {
-    return 'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize $name.';
+    return 'Omi mokosi balsų iš išsaugotų įrašų. Įjunkite garso įrašus debesyje, kad Omi galėtų atpažinti $name.';
   }
 
   @override
-  String get voiceBlockerNoAudioTitle => 'No saved audio to learn from';
+  String get voiceBlockerNoAudioTitle => 'Nėra išsaugoto garso, iš kurio būtų galima mokytis';
 
   @override
   String voiceBlockerNoAudioDetail(String name) {
-    return 'Label $name in a newer conversation and Omi will learn their voice.';
+    return 'Pažymėkite $name naujesniame pokalbyje ir Omi išmoks jo balsą.';
   }
 
   @override
-  String get voiceBlockerOwnVoiceTitle => 'Omi needs your voice first';
+  String get voiceBlockerOwnVoiceTitle => 'Pirmiausia Omi turi išmokti jūsų balsą';
 
   @override
   String voiceBlockerOwnVoiceDetail(String name) {
-    return 'Teach Omi your voice so it never mistakes you for $name.';
+    return 'Išmokykite Omi savo balso, kad ji nesupainiotų jūsų su $name.';
   }
 
   @override
   String voiceBlockerFixed(String name) {
-    return 'Done. Omi will learn $name\'s voice next time you talk.';
+    return 'Atlikta. Kitą kartą kalbantis Omi mokysis $name balso.';
   }
 
   @override
-  String get voiceNotSaved => 'Voice not saved';
+  String get voiceNotSaved => 'Balsas neišsaugotas';
 
   @override
-  String get personVoiceSection => 'Voice';
+  String get personVoiceSection => 'Balsas';
 
   @override
   String personVoiceRecognized(String name) {
-    return 'Omi recognizes $name\'s voice';
+    return 'Omi atpažįsta $name balsą';
   }
 
   @override
   String personVoiceLearning(String name) {
-    return 'Learning $name\'s voice…';
+    return 'Omi mokosi $name balso…';
   }
 
   @override
-  String get personVoiceNoSample => 'No voice sample yet';
+  String get personVoiceNoSample => 'Balso pavyzdžio dar nėra';
 
   @override
   String personVoiceNoSampleDetail(String name) {
-    return 'Label $name in a conversation and Omi will keep a short voice sample.';
+    return 'Pažymėkite $name pokalbyje ir Omi išsaugos trumpą jo balso pavyzdį.';
   }
 
   @override
@@ -16379,19 +16373,45 @@ class AppLocalizationsLt extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       seconds,
       locale: localeName,
-      other: 'About $seconds more seconds of clear speech from $name will do it.',
-      one: 'About 1 more second of clear speech from $name will do it.',
+      other: 'Pakaks dar maždaug $seconds sekundžių aiškios $name kalbos.',
+      one: 'Pakaks dar maždaug 1 sekundės aiškios $name kalbos.',
     );
     return '$_temp0';
   }
 
   @override
   String confidenceNextVoiceSetup(String name) {
-    return 'Omi also needs a voice sample of $name. Finish voice setup in People first.';
+    return 'Omi reikia ir $name balso pavyzdžio. Pirmiausia užbaikite balso sąranką skiltyje „Žmonės“.';
   }
 
   @override
   String confidenceNextVoiceLabel(String name) {
-    return 'Omi also needs a voice sample of $name. Label them in a conversation.';
+    return 'Omi reikia ir $name balso pavyzdžio. Pažymėkite šį žmogų pokalbyje.';
   }
+
+  @override
+  String deletingPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Šalinami $count žmonės…',
+      one: 'Šalinamas 1 žmogus…',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Ištrinta $deleted iš $total žmonių. Bandykite dar kartą ištrinti likusius.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi šiuo metu įrašo pokalbį. Užbaikite jį: Omi išsaugos kaip įprastai, tada klausysis jūsų balso.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Baigti pokalbį ir mokyti';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Nepavyko užbaigti pokalbio. Bandykite dar kartą.';
 }

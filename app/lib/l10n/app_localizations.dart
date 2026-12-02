@@ -21201,18 +21201,6 @@ abstract class AppLocalizations {
   /// **'Delete {name}'**
   String deleteNamedPerson(String name);
 
-  /// Menu item that starts picking people to delete (Title Case).
-  ///
-  /// In en, this message translates to:
-  /// **'Select People'**
-  String get selectPeople;
-
-  /// Menu item that reviews people Omi is unsure about for deletion (Title Case, one-character ellipsis because it opens a review).
-  ///
-  /// In en, this message translates to:
-  /// **'Clean Up…'**
-  String get cleanUpEllipsis;
-
   /// Banner title and menu subtitle: how many people have Unverified confidence.
   ///
   /// In en, this message translates to:
@@ -28790,6 +28778,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi also needs a voice sample of {name}. Label them in a conversation.'**
   String confidenceNextVoiceLabel(String name);
+
+  /// People page: progress toast shown right after the user confirms deleting several selected people, until the result replaces it
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Deleting 1 person…} other{Deleting {count} people…}}'**
+  String deletingPeople(int count);
+
+  /// People page: error toast when a bulk delete removed only some of the selected people; deleted < total
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted {deleted} of {total} people. Try again for the rest.'**
+  String peopleDeletePartial(int deleted, int total);
+
+  /// Teach Omi your voice page: notice shown when an Omi conversation is still being recorded; the button below ends and saves it, then starts listening
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is recording a conversation right now. End it and Omi saves it as usual, then listens for your voice.'**
+  String get voiceProfileEndToTeach;
+
+  /// Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice
+  ///
+  /// In en, this message translates to:
+  /// **'End Conversation and Teach'**
+  String get voiceProfileEndAndTeach;
+
+  /// Teach Omi your voice page: error toast when ending the running conversation failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t end the conversation. Try again.'**
+  String get voiceProfileCouldNotEnd;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

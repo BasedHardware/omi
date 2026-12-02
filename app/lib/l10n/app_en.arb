@@ -14064,14 +14064,6 @@
             }
         }
     },
-    "selectPeople": "Select People",
-    "@selectPeople": {
-        "description": "Menu item that starts picking people to delete (Title Case)."
-    },
-    "cleanUpEllipsis": "Clean Up…",
-    "@cleanUpEllipsis": {
-        "description": "Menu item that reviews people Omi is unsure about for deletion (Title Case, one-character ellipsis because it opens a review)."
-    },
     "cleanUpUnsureCount": "{count, plural, =1{1 person Omi is unsure about} other{{count} people Omi is unsure about}}",
     "@cleanUpUnsureCount": {
         "description": "Banner title and menu subtitle: how many people have Unverified confidence.",
@@ -20212,5 +20204,38 @@
                 "type": "String"
             }
         }
+    },
+    "deletingPeople": "{count, plural, =1{Deleting 1 person…} other{Deleting {count} people…}}",
+    "@deletingPeople": {
+        "description": "People page: progress toast shown right after the user confirms deleting several selected people, until the result replaces it",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "peopleDeletePartial": "Deleted {deleted} of {total} people. Try again for the rest.",
+    "@peopleDeletePartial": {
+        "description": "People page: error toast when a bulk delete removed only some of the selected people; deleted < total",
+        "placeholders": {
+            "deleted": {
+                "type": "int"
+            },
+            "total": {
+                "type": "int"
+            }
+        }
+    },
+    "voiceProfileEndToTeach": "Omi is recording a conversation right now. End it and Omi saves it as usual, then listens for your voice.",
+    "@voiceProfileEndToTeach": {
+        "description": "Teach Omi your voice page: notice shown when an Omi conversation is still being recorded; the button below ends and saves it, then starts listening"
+    },
+    "voiceProfileEndAndTeach": "End Conversation and Teach",
+    "@voiceProfileEndAndTeach": {
+        "description": "Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice"
+    },
+    "voiceProfileCouldNotEnd": "Couldn't end the conversation. Try again.",
+    "@voiceProfileCouldNotEnd": {
+        "description": "Teach Omi your voice page: error toast when ending the running conversation failed"
     }
 }
