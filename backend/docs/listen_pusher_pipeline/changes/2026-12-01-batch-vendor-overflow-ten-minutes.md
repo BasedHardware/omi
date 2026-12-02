@@ -84,7 +84,7 @@ unit then stays on the GPU. Units already moved finish on their vendor.
 Old values against the served ones on the drill chain (real store, GPU ring, pump, provider stage and
 ordered merge; fake vendors), with the shipped route table and the overlay's own values:
 
-- `tests/unit/test_batch_vendor_outage_drills.py`: a unit that waited 700 s is on the GPU under 1200 and
+- `tests/unit/test_batch_vendor_overflow_served_values_drills.py`: a unit that waited 700 s is on the GPU under 1200 and
   moved under 600, one that waited 500 s is on the GPU under both; a unit stamped under 1200 keeps 20
   minutes; a 400-unit backlog fills exactly 16 and 6 slots before and 64 and 20 now and the fake vendors
   never see more (66 against 252 calls a minute, backlog transcribed by 1,580 s against 710 s) while
