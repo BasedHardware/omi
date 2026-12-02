@@ -15,9 +15,11 @@ import json
 import random
 import zlib
 from types import SimpleNamespace
+from pathlib import Path
 
 from google.api_core.exceptions import InvalidArgument
 import pytest
+import yaml
 
 from database import conversations_v3 as store
 from database.conversations import _prepare_conversation_for_write as REAL_PREPARE  # before any fixture stubs it
@@ -2163,6 +2165,80 @@ async def test_mixed_builder_pass_preserves_unreadable_source_and_bounds_retries
     assert strict.rows[path('bad')]['claims']
     assert strict.rows[path('bad')]['v3_pending'] is False
     assert strict.rows[path('bad')][store.SOURCE_DISPOSITION_FIELD] is None
+    assert strict.rows[path('bad')]['v3_audio_purge_pending'] is False
+
+
+@pytest.mark.asyncio
+async def test_unreadable_deleted_source_keeps_purge_obligation_at_retry_exhaustion(strict, monkeypatch):
+    loader = production_loader(strict, monkeypatch)
+    bad_start = T0 + timedelta(hours=2)
+    put_recording(strict, speech(4), status='completed', landed=bad_start)
+    strict.rows[path('bad')] = {
+        **strict.rows[path('r')],
+        'id': 'bad',
+        'started_at': bad_start,
+        'finished_at': bad_start + timedelta(minutes=2),
+        'v3_speech_landed_at': bad_start + timedelta(minutes=2),
+        'data_protection_level': 'enhanced',
+        'has_content': True,
+        'deleted_spans': [
+            {
+                'conversation_id': 'deleted-card',
+                'start': bad_start,
+                'end': bad_start + timedelta(minutes=2),
+            }
+        ],
+        'transcript_segments': 'broken encrypted payload',
+        'transcript_segments_compressed': True,
+    }
+    now = bad_start + timedelta(hours=1)
+
+    for attempt in range(1, store.SOURCE_RETRY_LIMIT + 1):
+        assert await reconcile_at(strict, monkeypatch, now + timedelta(minutes=attempt), loader=loader) == 'committed'
+        row = strict.rows[path('bad')]
+        assert row[store.SOURCE_RETRY_FIELD] == attempt
+        if attempt < store.SOURCE_RETRY_LIMIT:
+            assert row['v3_pending'] is True
+            assert row['v3_audio_purge_pending'] is False
+        else:
+            assert row[store.SOURCE_DISPOSITION_FIELD] == 'unreadable'
+            assert row['v3_pending'] is False
+            assert row['v3_audio_purge_pending'] is True
+
+
+@pytest.mark.asyncio
+async def test_configured_pendant_canary_counts_landing_and_first_card(strict, monkeypatch):
+    canary_uid_hash = sha256(UID.encode()).hexdigest()
+    monkeypatch.setenv('CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256', canary_uid_hash)
+    events = Counter()
+
+    class CanaryCounter:
+        def labels(self, event):
+            return SimpleNamespace(inc=lambda: events.update([event]))
+
+    monkeypatch.setattr(metrics, 'PENDANT_CANARY', CanaryCounter())
+    metrics.source_landed(UID, ('omi', 'standard'))
+    put_recording(strict, speech(4), status='completed', landed=T0 + timedelta(minutes=2))
+
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(minutes=30)) == 'committed'
+    assert events == Counter({'landed': 1, 'card': 1})
+
+
+def test_pendant_canary_hash_is_secret_backed_for_writer_and_builder():
+    root = Path(__file__).resolve().parents[2]
+    manifest = yaml.safe_load((root / 'deploy/runtime_env.yaml').read_text())['environments']['prod']
+    canary_key = 'CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256'
+
+    listen = manifest['gke']['backend-listen']['env'][canary_key]
+    assert listen == {'secret': {'name': 'prod-omi-backend-listen-private-env', 'key': canary_key}}
+
+    builder = manifest['cloud_run']['services']['backend-sync']['secrets'][canary_key]
+    assert builder == {'secret': canary_key, 'version': 'latest'}
+
+    chart = yaml.safe_load(
+        (root / 'charts/backend-listen/prod_omi_backend_listen_values.yaml').read_text()
+    )
+    assert canary_key in chart['privateSecretEnv']['keys']
 
 
 @pytest.mark.asyncio

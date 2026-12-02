@@ -2354,16 +2354,17 @@ def commit_projection(
                         (0 if before.get(SOURCE_DISPOSITION_FIELD) else int(before.get(SOURCE_RETRY_FIELD) or 0)) + 1,
                     )
                     update.update({SOURCE_RETRY_FIELD: attempts, SOURCE_DISPOSITION_FIELD: None})
-                    # Keep purge disarmed while another read can still recover this source. At
-                    # exhaustion an unreadable source retains any deletion purge owed by this pass.
-                    if attempts < SOURCE_RETRY_LIMIT or not unreadable:
-                        update['v3_audio_purge_pending'] = False
                     if attempts < SOURCE_RETRY_LIMIT:
+                        # The source is still pending, so audio purging cannot run yet. Keep
+                        # the obligation only on the terminal clear below; otherwise a deleted
+                        # source that remains unreadable would lose its purge marker at exhaustion.
+                        update['v3_audio_purge_pending'] = False
                         # Move behind the current pending page. The pending chain and sweep both see it.
                         update.update(v3_pending=True, v3_pending_since=now)
                     else:
-                        # Terminal for automatic retries. mark_pending can reopen a repaired source
-                        # that has not been erased by the deletion purge.
+                        # Terminal for automatic retries. mark_pending can explicitly reopen it
+                        # when the read path is repaired. Keep any deletion-triggered purge
+                        # obligation computed above so the purge sweep can erase deleted audio.
                         update.update(TERMINAL_PENDING_CLEAR)
                         update[SOURCE_DISPOSITION_FIELD] = 'unreadable' if unreadable else 'unplaced'
                 elif (
