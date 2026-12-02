@@ -263,10 +263,10 @@ def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(c
 
         async def hanging_pass() -> None:
             calls.append('silent_device')
-            await asyncio.sleep(3600)
+            await asyncio.Event().wait()  # never set: only the job's timeout ends it
 
         notifications.run_silent_device_push = hanging_pass
-        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.01
+        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.5
 
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
