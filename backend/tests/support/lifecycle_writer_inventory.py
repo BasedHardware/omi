@@ -309,7 +309,7 @@ FIELD_SITES = {
             ),
         ),
     ],
-    # An ended conversation planned from its End's live words (live_words_cascade part 4): the same row
+    # An ended conversation planned from its End's live words (end_open_conversation): the same row
     # planner.build makes for a finished window, with no transcript; the builder's commit writes it.
     'utils/conversations/v3/end_record.py': [
         (

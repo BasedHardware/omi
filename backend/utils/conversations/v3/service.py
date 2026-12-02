@@ -1096,7 +1096,7 @@ async def _plan_projection(
             # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
             # it. Off, or with no such credit on the conversation, the count is unchanged.
             unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
-            # Part 4 of the same experiment: a conversation written from its End's live words alone
+            # Experiment end_open_conversation: a conversation written from its End's live words alone
             # (end_record) gets its first stored speech. Its notes read no stored text, so every landed
             # word is new to them, and the pass this owes is not the row's one late rewrite.
             tail_only = end_record.first_stored_words(prior, before, new_words)
@@ -1634,7 +1634,7 @@ async def reconcile(
             existing.update(adopted)
             rows = await plan()
         if not (derive or on_open):
-            # Experiment live_words_cascade, part 4: an End with live words and no stored speech gets its
+            # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
             ends = await run_blocking(db_executor, end_record.load, uid, now)
             for record in end_record.rows(uid, ends, rows, existing, silence_gap=silence_gap) if ends else ():

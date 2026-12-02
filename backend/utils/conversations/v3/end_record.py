@@ -1,5 +1,5 @@
 """The conversation a user End closed, written before any of its speech is stored (reliability
-experiment ``live_words_cascade``, part 4; needs ``end_open_conversation`` for the stored End).
+experiment ``end_open_conversation``).
 
 Baseline: a conversation row is built from stored transcript lines only. An End pressed while the speech
 is still on the phone or in transcription stores its End and answers "pending"; the conversation, its
@@ -7,8 +7,9 @@ title and its summary appear when stored text lands, which is as late as transcr
 
 With the experiment on, the builder pass the End wakes writes that conversation itself when
 
-* the stored End carries live words (``live_tail``) and the row attributes of the listening session's
-  recording (``end_recording``, kept by the End request: ``note_recording``), and
+* the stored End carries live words (``live_tail``, which a phone sends and the server accepts only
+  under ``live_words_cascade``) and the row attributes of the listening session's recording
+  (``end_recording``, kept by the End request: ``note_recording``), and
 * no conversation holds speech for that End: none carries its instant, none is still open before it,
   none overlaps the time of its words.
 
@@ -28,7 +29,8 @@ No word is written to a transcript, a recording row or anywhere but the stored E
 text never lands stays as it is: a conversation with notes and no transcript.
 
 Off, nothing here runs: no attribute is kept with an End, no End is read by the pass, and an End with no
-stored text waits for it.
+stored text waits for it. On without ``live_words_cascade`` no End carries live words, so the pass reads
+the recent Ends, finds none to write for, and plans exactly as before.
 """
 
 import logging
@@ -51,7 +53,7 @@ REFUSED = ('deleted', 'discarded', 'is_locked', 'uses_custom_stt')
 
 
 def enabled(uid) -> bool:
-    return live_tail.enabled(uid) and manual_cuts.enabled(uid)
+    return manual_cuts.enabled(uid)
 
 
 def note_recording(uid, cut_id, recording, raw_tail) -> None:

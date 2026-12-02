@@ -775,7 +775,7 @@ def process_in_progress_conversation(
         if owner
         else retrieve_in_progress_conversation(uid)
     )
-    # Part 4 of live_words_cascade: with the End's live words go the recording attributes a conversation is
+    # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
     v3_end_record.note_recording(uid, cut_id, conversation, live_tail)

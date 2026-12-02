@@ -10,7 +10,7 @@ Reliability experiment ``live_words_cascade`` is the one exception to "no conten
 conversation's summary pass and removed once stored text covers it or the cut is a day old. Off, the
 field is never written or read.
 
-With the same experiment a cut that carries live words also carries ``end_recording``, the few row attributes
+Under ``end_open_conversation`` a cut that carries live words also carries ``end_recording``, the few row attributes
 of the listening session's recording that a conversation is built with (no content). The builder reads it,
 with the live words, to write the ended conversation before any stored text has landed
 (``utils/conversations/v3/end_record.py``). Off, the field is never written or read.

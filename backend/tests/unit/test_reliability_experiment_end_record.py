@@ -1,9 +1,9 @@
-"""Experiment ``live_words_cascade``, part 4: an End with no stored text gets its conversation at once.
+"""Experiment ``end_open_conversation``: an End with no stored text gets its conversation at once.
 
 Off (the default) nothing is kept with an End, the builder reads no End for this and plans exactly as
-before. On, the pass an End wakes writes the ended conversation from that End's live words when no
-conversation holds its speech, stored text that lands later joins that same conversation, and its
-first landing owes one summary pass outside the one late rewrite.
+before. On, the pass an End wakes writes the ended conversation from that End's live words (they arrive
+only with ``live_words_cascade``) when no conversation holds its speech, stored text that lands later
+joins that same conversation, and its first landing owes one summary pass outside the one late rewrite.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -17,7 +17,9 @@ from utils.conversations.v3 import end_record, live_tail, planner, policy
 
 NOW = datetime(2026, 12, 1, 20, 54, 50, tzinfo=timezone.utc)
 END = NOW + timedelta(seconds=9)
-ON = 'live_words_cascade,vendor_recognizer_on_opened_app,end_open_conversation'
+ON = 'end_open_conversation'
+# The live words themselves are accepted, stored and read by the summary only under these two.
+WITH_WORDS = ON + ',live_words_cascade,vendor_recognizer_on_opened_app'
 RECORDING = {'language': 'en', 'source': 'omi', 'data_protection_level': 'enhanced', 'private_cloud_sync_enabled': True}
 
 
@@ -272,7 +274,8 @@ def test_no_created_delivery_while_the_notes_rest_on_live_words_alone():
     assert policy.created_eligible({**done, policy.END_RECORD: False}) is True
 
 
-def test_the_summary_reads_the_records_live_words(on, monkeypatch):
+def test_the_summary_reads_the_records_live_words(monkeypatch):
+    monkeypatch.setenv(reliability_experiments.ENV, WITH_WORDS)
     row = record_row()
     monkeypatch.setattr(cuts_db, 'tail', Mock(return_value=words((3, 5), (5, 8))))
     text, used, since = live_tail.for_conversation('u', row, now=END + timedelta(seconds=5))

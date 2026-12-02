@@ -1089,7 +1089,7 @@ class Ownership:
         # holding at End. The reach stops at the next row's start. Without the field (the baseline) every
         # row's reach is its own window.
         self._reach: dict[str, Any] = {}
-        # Experiment live_words_cascade, part 4: a row written from its End's live words alone
+        # Experiment end_open_conversation: a row written from its End's live words alone
         # (policy.END_RECORD, v3/end_record.py) has no stored line yet, so its reach starts at its own
         # start instead of after a last line. Every other row keeps the rule above.
         self._reach_from: dict[str, Any] = {}

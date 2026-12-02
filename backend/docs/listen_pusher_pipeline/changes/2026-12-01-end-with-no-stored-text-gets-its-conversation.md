@@ -1,7 +1,8 @@
 # An End with no stored text gets its conversation at once
 
-Part 4 of reliability experiment `live_words_cascade` (needs `vendor_recognizer_on_opened_app` and
-`end_open_conversation`). Off, nothing below runs.
+Reliability experiment `end_open_conversation`. It acts only on an End that carries live words, which a
+phone sends and the server accepts under `live_words_cascade` (with `vendor_recognizer_on_opened_app`). Off,
+nothing below runs.
 
 ## Before
 
@@ -31,7 +32,8 @@ queues do not help: nothing is queued until a conversation exists.
 - The first stored words to land clear `v3_end_record` and owe one more summary pass, not counted as the
   row's one late rewrite, so notes, memories and tasks rest on the stored transcript. Until then the row
   owes no conversation-created delivery (`policy.created_eligible`).
-- The app sends only the live provider's words in `live_tail`, never the phone's own recogniser's.
+- The app sends only the live provider's words in `live_tail`, never the phone's own recogniser's (app half
+  of `live_words_cascade`, whose End request carries the words).
 
 Not changed: no word is written to a transcript or a recording row; the trust exception stays the one
 `live_words_cascade` already states (phone-supplied words reach the notes prompt of the conversation their
@@ -44,6 +46,7 @@ Log lines `event=v3_end_record outcome=planned|skipped reason=...` (counts only)
 
 ## Rollback
 
-Deactivate the `live_words_cascade` rule for the account. Rows already written are ordinary user-ended
+Deactivate the `end_open_conversation` rule for the account (or `live_words_cascade`: without live words
+no record is written). Rows already written are ordinary user-ended
 conversations and keep working: stored text still joins them through the `end_open_conversation` rule once
 they hold a line, and a row that never got one stays as it is.
