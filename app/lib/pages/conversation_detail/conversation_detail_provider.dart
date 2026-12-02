@@ -82,6 +82,7 @@ class ConversationDetailProvider extends ChangeNotifier
     ConversationReprocessCall? reprocess,
     ConversationDetailFetchCall? fetchConversation,
     Future<ConversationByIdResult> Function(String)? fetchConversationResult,
+    Future<ConversationByIdResult> Function(String)? backgroundFetchConversationResult,
     SpeakerRejectionCall? rejectSpeaker,
     EnabledSummaryAppsFetch? fetchEnabledSummaryApps,
     SuggestedSummaryAppsFetch? fetchSuggestedSummaryApps,
@@ -109,6 +110,15 @@ class ConversationDetailProvider extends ChangeNotifier
         _fetchConversationResult = fetchConversationResult ??
             (fetchConversation == null
                 ? ((id) => getConversationDetailReadResult(id, userInitiated: true))
+                : ((id) async {
+                    final value = await fetchConversation(id);
+                    return (item: value, ok: value != null, inaccessible: false);
+                  })),
+        // A read after the reader left carries no open mark (conversation_detail_intent.dart).
+        _backgroundReadResult = backgroundFetchConversationResult ??
+            fetchConversationResult ??
+            (fetchConversation == null
+                ? getConversationDetailReadResult
                 : ((id) async {
                     final value = await fetchConversation(id);
                     return (item: value, ok: value != null, inaccessible: false);
@@ -141,6 +151,7 @@ class ConversationDetailProvider extends ChangeNotifier
   @override
   final PreferredSummaryAppWrite preferredSummaryAppWrite;
   final Future<ConversationByIdResult> Function(String) _fetchConversationResult;
+  final Future<ConversationByIdResult> Function(String) _backgroundReadResult;
   final SpeakerRejectionCall _rejectSpeaker;
   String? _speakerSummaryConversationId;
   int _speakerEditGeneration = 0;
@@ -588,7 +599,7 @@ class ConversationDetailProvider extends ChangeNotifier
       }
       // This also follows a safety-WAL donor's bridge redirect. Reprocess
       // itself does not follow that redirect or accept a deleted conversation.
-      final current = (await _fetchConversationResult(conversationId)).item;
+      final current = (await _backgroundReadResult(conversationId)).item;
       if (current == null ||
           current.deleted ||
           _speakerConversationDeleted(conversationId) ||
@@ -1206,10 +1217,12 @@ class ConversationDetailProvider extends ChangeNotifier
           switch (result) {
             ReprocessBusy() => SummaryFailureKind.busy,
             ReprocessRateLimited() => SummaryFailureKind.rateLimited,
+            ReprocessProviderAccountFailure() => SummaryFailureKind.providerAccount,
             ReprocessTranscriptionPending() => SummaryFailureKind.transcriptionPending,
             _ when appId != null => SummaryFailureKind.template,
             _ => SummaryFailureKind.generic,
           },
+          providerAccountFailure: result is ReprocessProviderAccountFailure ? result : null,
         );
         return false;
       }
@@ -1288,11 +1301,20 @@ class ConversationDetailProvider extends ChangeNotifier
     reprocessConversationId = '';
   }
 
-  void _failReprocess(ServerConversation target, String? appId, SummaryFailureKind kind) {
+  void _failReprocess(ServerConversation target, String? appId, SummaryFailureKind kind,
+      {ReprocessProviderAccountFailure? providerAccountFailure}) {
     _finishReprocessLoading();
     lastFailedReprocessConversationId = target.id;
     lastFailedReprocessAppId = appId;
-    recordSummaryFailure(SummaryFailure(conversationId: target.id, kind: kind, appId: appId));
+    recordSummaryFailure(
+      SummaryFailure(
+        conversationId: target.id,
+        kind: kind,
+        appId: appId,
+        providerAccountCode: providerAccountFailure?.code,
+        providerAccountGatewayMessage: providerAccountFailure?.gatewayMessage,
+      ),
+    );
     // Not transcribed is not an error: a summary retry cannot change it.
     kind == SummaryFailureKind.transcriptionPending
         ? notifyInfo('REPROCESS_TRANSCRIPTION_PENDING')

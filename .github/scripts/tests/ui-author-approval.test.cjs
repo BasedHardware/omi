@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
-const {decision} = require('../ui-author-approval.cjs');
+const {decision, swiftUI} = require('../ui-author-approval.cjs');
 const actor = {id:9387252};
 const nik = {id:43514161};
 const pr = {user:{id:1},head:{sha:'a'.repeat(40)},commits:1,changed_files:1};
@@ -54,21 +54,43 @@ function fixture() {
   const statuses = [];
   const calls = [];
   const refs = new Set();
+  // Ref name -> object sha, and tag object sha -> tagger, as GitHub would store them.
+  const refShas = new Map();
+  const tagObjects = new Map();
   const github = {rest:{pulls:{get:async ({pull_number}) => ({data:prs.find(p => p.number === pull_number)}),list:'prs'},
     issues:{listComments:'comments',createComment:async ({issue_number,body}) => {
       comments[issue_number].push({id:10,user:{type:'Bot'},body});
     }},git:{
-      createRef:async ({ref}) => {
+      createTag:async ({tagger}) => {
+        const sha = require('node:crypto').randomBytes(20).toString('hex');
+        tagObjects.set(sha,{tagger});
+        return {data:{sha}};
+      },
+      getTag:async ({tag_sha}) => {
+        if (!tagObjects.has(tag_sha)) throw Object.assign(new Error('Not Found'),{status:404});
+        return {data:tagObjects.get(tag_sha)};
+      },
+      createRef:async ({ref,sha}) => {
         const key = ref.slice('refs/'.length);
         if (refs.has(key)) throw Object.assign(new Error('Reference already exists'),{status:422});
         refs.add(key);
+        refShas.set(key,sha);
       },
       getRef:async ({ref}) => {
         if (!refs.has(ref)) throw Object.assign(new Error('Reference not found'),{status:404});
+        const sha = refShas.get(ref) || 'e'.repeat(40);
+        return {data:{object:{sha,type:tagObjects.has(sha) ? 'tag' : 'commit'}}};
       },
-      deleteRef:async ({ref}) => assert.ok(refs.delete(ref)),
+      deleteRef:async ({ref}) => {
+        if (!refs.delete(ref)) throw Object.assign(new Error('Reference does not exist'),{status:404});
+        refShas.delete(ref);
+      },
     },repos:{createCommitStatus:async s => statuses.push({...s,node_id:String(statuses.length + 1)}),compareCommitsWithBasehead:async args => {
-      calls.push(args);return {data:{files:ui,commits:[{sha:'d'.repeat(40)}],total_commits:1}};
+      calls.push(args);
+      if (args.basehead === `${'b'.repeat(40)}...${'f'.repeat(40)}`) {
+        return {data:{status:'ahead',files:[],commits:prs.map(candidate => ({sha:candidate.head.sha})),total_commits:prs.length}};
+      }
+      return {data:{status:'ahead',files:ui,commits:[{sha:'d'.repeat(40)}],total_commits:1}};
     }}},paginate:async (method,args) => method === 'prs'
       ? prs.filter(p => p.state === args.state).map(p => ({...p})) : comments[args.issue_number],
     graphql:async (query,args) => ({repository:{object:{oid:args.oid,authors:{totalCount:0,nodes:[]}}}})};
@@ -76,8 +98,20 @@ function fixture() {
     yield {data:statuses.filter(s => s.sha === ref).reverse()};
   };
   const context = {repo:{owner:'test',repo:'test'},sha:p.base.sha,payload:{pull_request:{...p}}};
-  return {p,prs,comments,statuses,calls,github,context,refs};
+  return {p,prs,comments,statuses,calls,github,context,refs,refShas,tagObjects};
 }
+function mergeGroupContext(f, tail = 1) {
+  const headSha = 'f'.repeat(40);
+  return {...f.context,sha:headSha,payload:{action:'checks_requested',merge_group:{
+    base_sha:'b'.repeat(40),base_ref:'refs/heads/main',head_sha:headSha,
+    head_ref:`refs/heads/gh-readonly-queue/main/pr-${tail}`,
+  }}};
+}
+test('merge-group resolver can create approval marker comments', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const [resolveJob] = workflow.split('\n  guard:\n');
+  assert.match(resolveJob,/^      issues: write$/m);
+});
 test('over 100 same-head requests coalesce on main and keep the latest decision', async () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const [requestJob, workerJob] = workflow.split('\n  guard:\n');
@@ -199,6 +233,98 @@ test('a request times out on a leaked lock and supersedes prior success', async 
   assert.equal(statuses.at(-1).sha,f.p.head.sha);
   assert.deepEqual([...refs],[ref]);
 });
+// A lock as the fixed script creates it: an annotated tag stamped `ageMs` before `now`.
+function plantLock(f, sha, ageMs, now = Date.now()) {
+  const tag = require('node:crypto').randomBytes(20).toString('hex');
+  const ref = `tags/ui-author-approval-lock/${sha}`;
+  f.tagObjects.set(tag,{tagger:{name:'x',email:'x@example.invalid',date:new Date(now - ageMs).toISOString()}});
+  f.refs.add(ref);
+  f.refShas.set(ref,tag);
+  return tag;
+}
+test('a lock older than 10 minutes is broken, logged, and replaced by the request', async t => {
+  const f = fixture();
+  const ref = `tags/ui-author-approval-lock/${f.p.head.sha}`;
+  const stale = plantLock(f, f.p.head.sha, 11 * 60_000);
+  const warn = t.mock.method(console,'warn',() => {});
+  let dispatched = 0;
+  f.github.rest.actions = {createWorkflowDispatch:async () => {dispatched++;}};
+  f.comments[1].push(approve);
+  assert.equal(await run.requestEvaluation(f),1);
+  assert.equal(dispatched,1);
+  assert.equal(warn.mock.callCount(),1);
+  const [message] = warn.mock.calls[0].arguments;
+  assert.match(message,new RegExp(`stale UI approval status lock for ${f.p.head.sha}: age \\d+ s`));
+  assert.ok(f.refs.has(`tags/ui-author-approval-break/${stale}`),'the break is claimed on the stale tag');
+  assert.equal(f.refs.has(ref),false,'the lock is released after the request');
+});
+test('a lock younger than 10 minutes is waited on for 45 s and never broken', async t => {
+  const f = fixture();
+  const ref = `tags/ui-author-approval-lock/${f.p.head.sha}`;
+  const live = plantLock(f, f.p.head.sha, 60_000);
+  const warn = t.mock.method(console,'warn',() => {});
+  const base = Date.now();
+  let now = base;
+  t.mock.method(Date,'now',() => (now += 45_000));
+  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('blocked request was dispatched')};
+  f.comments[1].push(approve);
+  await assert.rejects(run.requestEvaluation(f),/Could not acquire UI approval status lock/);
+  assert.equal(warn.mock.callCount(),0);
+  assert.equal(f.refShas.get(ref),live,'the live holder keeps its lock');
+  assert.equal(f.refs.has(`tags/ui-author-approval-break/${live}`),false);
+  assert.equal(f.statuses.at(-1).state,'failure');
+});
+test('two waiters breaking one stale lock: exactly one holds it at a time', async t => {
+  const f = fixture();
+  const sha = f.p.head.sha;
+  plantLock(f, sha, 11 * 60_000);
+  t.mock.method(console,'warn',() => {});
+  // Hold both waiters after they have read the same stale tag, so each
+  // could delete the lock the other just created if breaking were not claimed.
+  const bothRead = Promise.withResolvers();
+  let reads = 0;
+  const getTag = f.github.rest.git.getTag;
+  f.github.rest.git.getTag = async args => {
+    const result = await getTag(args);
+    if (++reads === 2) bothRead.resolve();
+    await bothRead.promise;
+    return result;
+  };
+  // Slow the first lock delete so the other waiter can delete and re-create
+  // in between, which is the interleaving that would give two holders.
+  const deleteRef = f.github.rest.git.deleteRef;
+  let deletes = 0;
+  f.github.rest.git.deleteRef = async args => {
+    if (++deletes === 1) await new Promise(resolve => setTimeout(resolve,100));
+    return deleteRef(args);
+  };
+  let inside = 0, maxInside = 0;
+  const ran = [];
+  const hold = name => run.withStatusLock(f.github,f.context,sha,async () => {
+    inside++;
+    maxInside = Math.max(maxInside,inside);
+    ran.push(name);
+    await new Promise(resolve => setTimeout(resolve,300));
+    inside--;
+    return name;
+  });
+  const results = await Promise.all([hold('a'),hold('b')]);
+  assert.equal(maxInside,1,'no two operations ran under the lock at once');
+  assert.deepEqual(results.sort(),['a','b']);
+  assert.deepEqual(ran.sort(),['a','b']);
+  assert.equal(f.refs.has(`tags/ui-author-approval-lock/${sha}`),false);
+});
+test('releasing a lock that is already gone does not fail the request', async () => {
+  const f = fixture();
+  f.comments[1].push(approve);
+  f.github.rest.actions = {createWorkflowDispatch:async () => {}};
+  f.github.rest.git.deleteRef = async ({ref}) => {
+    f.refs.delete(ref);
+    throw Object.assign(new Error('Reference does not exist'),{status:404});
+  };
+  assert.equal(await run.requestEvaluation(f),1);
+  assert.equal(f.statuses.at(-1).state,'pending');
+});
 test('request admission waits for a success write already in flight', async () => {
   const f = fixture();
   const {github,context,statuses} = f;
@@ -219,8 +345,9 @@ test('request admission waits for a success write already in flight', async () =
   };
   const getRef = github.rest.git.getRef;
   github.rest.git.getRef = async args => {
-    await getRef(args);
+    const result = await getRef(args);
     requested.resolve();
+    return result;
   };
   const running = run.evaluateDispatch({github,context:{...context,payload:{inputs}}});
   await writing.promise;
@@ -240,6 +367,39 @@ test('the dispatched worker rejects invalid routing inputs before writing status
   await assert.rejects(dispatch({pull_number:'1',head_sha:'main'}),/Invalid UI approval evaluation inputs/);
   await assert.rejects(dispatch({pull_number:'0',head_sha:pr.head.sha}),/Invalid UI approval evaluation inputs/);
   assert.deepEqual(statuses,[]);
+});
+test('merge-group status requires UI approval from every PR represented in the group', async () => {
+  const f = fixture();
+  f.p.user = actor;
+  f.comments[1].push(approve);
+  const second = {...f.p,number:2,head:{sha:'e'.repeat(40)}};
+  f.prs.push(second);
+  f.comments[2] = [{...approve,id:2,body:`/approve-ui ${second.head.sha}`}];
+
+  await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f,2)});
+  const groupStatuses = f.statuses.filter(status => status.sha === 'f'.repeat(40));
+  assert.deepEqual(groupStatuses.map(status => status.state),['pending','success']);
+  assert.equal(groupStatuses.at(-1).context,'UI author approval');
+
+  const rejected = fixture();
+  rejected.p.user = actor;
+  const unapproved = {...rejected.p,number:2,head:{sha:'e'.repeat(40)}};
+  rejected.prs.push(unapproved);
+  rejected.comments[2] = [];
+  await run.evaluateMergeGroup({github:rejected.github,context:mergeGroupContext(rejected,2)});
+  const rejectedStatuses = rejected.statuses.filter(status => status.sha === 'f'.repeat(40));
+  assert.deepEqual(rejectedStatuses.map(status => status.state),['pending','failure']);
+  assert.equal(rejected.comments[2].some(comment => comment.user?.type === 'Bot'),true);
+});
+test('merge-group status fails closed when its tail PR cannot be resolved', async () => {
+  const f = fixture();
+  await assert.rejects(
+    run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f,99)}),
+    /open main-target PR/,
+  );
+  assert.deepEqual(f.statuses.filter(status => status.sha === 'f'.repeat(40)).map(status => status.state),[
+    'pending','failure',
+  ]);
 });
 test('synchronize still reconciles both active heads if one dispatch fails', async () => {
   const f = fixture();
@@ -466,7 +626,7 @@ test('other large generated Swift is scanned at both immutable refs without a wa
   assert.equal(f.statuses.at(-1).state,'success');
   assert.deepEqual(f.refs,[f.p.base.sha,f.p.head.sha]);
   assert.deepEqual(f.blobs,[f.metadata.sha,f.metadata.sha]);
-  const ui = largeSwiftFixture('import SwiftUI\n');
+  const ui = largeSwiftFixture('import SwiftUI\nstruct Big: View {}\n');
   await run(ui);
   assert.equal(ui.statuses.at(-1).state,'failure');
   ui.comments[1].push(approve); await run(ui);
@@ -505,7 +665,7 @@ test('generated API outputs alone pass without approval or Swift source fetches'
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
   assert.equal(f.comments[1].length,0);
-  const large = largeSwiftFixture('import SwiftUI\n',generatedApiFiles.at(-1));
+  const large = largeSwiftFixture('import SwiftUI\nstruct Big: View {}\n',generatedApiFiles.at(-1));
   await run(large);
   assert.equal(large.statuses.at(-1).state,'success');
   assert.deepEqual(large.refs,[]);
@@ -536,7 +696,7 @@ test('renames to or from the exempt Swift output still inspect the other Swift p
     f.github.rest.repos.getContent = async ({path,ref}) => {
       assert.equal(path,'desktop/macos/Desktop/Sources/Services/Custom.swift');
       refs.push(ref);
-      const source = 'import SwiftUI';
+      const source = 'import SwiftUI\nstruct Custom: View {}';
       return {data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}};
     };
     await run(f);
@@ -604,8 +764,147 @@ test('R29 carry refuses UI changes, rebases, unreadable ranges and later rejects
 });
 test('R29 carry scans Swift in the range by content', async () => {
   const f = carryFixture({rangeFiles:[{filename:'desktop/macos/Desktop/Sources/Chrome/Custom.swift'}]});
-  const source = 'import SwiftUI';
+  const source = 'import SwiftUI\nstruct Custom: View {}';
   f.github.rest.repos.getContent = async () => ({data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}});
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
+});
+
+// David 2026-11-28: the PR's own UI hunks decide, not ancestry.
+function contentFixture({approvedFiles, headFiles}) {
+  const f = carryFixture({rangeFiles:[{filename:'app/lib/pages/home.dart'}], status:'diverged'});
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    f.calls.push(args);
+    const [, head] = args.basehead.split('...');
+    const files = head === f.approved ? approvedFiles : head === B ? headFiles
+      : [{filename:'app/lib/pages/home.dart'}];
+    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
+  };
+  return f;
+}
+const home = (patch, extra = {}) => ({filename:'app/lib/pages/home.dart', status:'modified', patch, ...extra});
+test('a rebase keeps the approval when the PR UI hunks are the same at moved lines', async () => {
+  const f = contentFixture({
+    approvedFiles:[home('@@ -10,2 +10,3 @@\n ctx\n+Text(a)'), {filename:'backend/x.py', patch:'@@ -1 +1 @@\n+1'}],
+    headFiles:[home('@@ -40,2 +40,3 @@\n ctx\n+Text(a)'), {filename:'backend/x.py', patch:'@@ -1 +1 @@\n+2'}],
+  });
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.ok(f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+});
+test('content carry refuses edited, added, removed, unreadable and patchless UI changes', async () => {
+  for (const [label, approvedFiles, headFiles] of [
+    ['edited', [home('@@ -1 +1 @@\n+Text(a)')], [home('@@ -1 +1 @@\n+Text(b)')]],
+    ['added', [home('@@ -1 +1 @@\n+Text(a)')], [home('@@ -1 +1 @@\n+Text(a)'),
+      {filename:'app/lib/widgets/new.dart', status:'added', patch:'@@ -0,0 +1 @@\n+x'}]],
+    ['removed', [home('@@ -1 +1 @@\n+Text(a)'), {filename:'app/lib/widgets/w.dart', status:'added', patch:'@@ -0,0 +1 @@\n+x'}],
+      [home('@@ -1 +1 @@\n+Text(a)')]],
+    ['patchless', [home(undefined)], [home(undefined)]],
+    ['truncated', Array(300).fill(home('@@ -1 +1 @@\n+a')), Array(300).fill(home('@@ -1 +1 @@\n+a'))],
+  ]) {
+    const f = contentFixture({approvedFiles, headFiles});
+    await run(f).catch(() => {});  // a truncated head list fails the whole evaluation closed
+    assert.equal(f.statuses.at(-1).state,'failure',label);
+  }
+  const f = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)')], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  f.comments[1].push(cmd(2,'reject',f.approved));
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure','a later reject still withdraws');
+});
+
+test('a stack carry compares the PR UI change against main, not the lane tip', async () => {
+  const f = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)')], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  const main = 'e'.repeat(40);
+  f.p.base = {ref:'lane/x', sha:'c'.repeat(40)};
+  f.context.payload = {issue:{number:1,pull_request:{}}};
+  f.headSha = B;
+  f.github.rest.git.getRef = async ({ref}) => ref === 'heads/main' ? {data:{object:{sha:main}}}
+    : (() => { if (!f.refs.has(ref)) throw Object.assign(new Error('Reference not found'),{status:404}); })();
+  const lane = [home('@@ -1 +1 @@\n+Text(a)'), {filename:'app/lib/widgets/lane.dart', status:'added', patch:'@@ -0,0 +1 @@\n+L2'}];
+  const approvedFromMain = [home('@@ -1 +1 @@\n+Text(a)')];
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    f.calls.push(args);
+    const [base, head] = args.basehead.split('...');
+    const files = base === main ? (head === f.approved ? approvedFromMain : lane) : [home('@@ -1 +1 @@\n+Text(a)')];
+    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
+  };
+  await run(f).catch(() => {});
+  assert.equal(f.statuses.at(-1).state,'failure','UI the lane added after the approval refuses the carry');
+  assert.ok(f.calls.some(c => c.basehead === `${main}...${f.approved}`));
+  assert.ok(!f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+  // Same UI change against main at both heads: the stack carry holds.
+  const g = contentFixture({approvedFiles:approvedFromMain, headFiles:approvedFromMain});
+  Object.assign(g.p, {base:{ref:'lane/x', sha:'c'.repeat(40)}});
+  g.context.payload = {issue:{number:1,pull_request:{}}};
+  g.headSha = B;
+  g.github.rest.git.getRef = f.github.rest.git.getRef;
+  await run(g);
+  assert.equal(g.statuses.at(-1).state,'success');
+});
+
+// David 2026-11-29: the gate fires on what a user sees, and stays closed when unsure.
+test('Swift that only imports a UI framework is not UI; anything that can draw is', () => {
+  for (const source of [
+    'import AppKit\nfinal class Opener { func open(_ url: URL) { NSWorkspace.shared.open(url) } }',
+    'import AppKit\nlet pasteboard = NSPasteboard.general\nlet apps = NSRunningApplication.runningApplications(withBundleIdentifier: id)',
+    'import SwiftUI\nfinal class Store: ObservableObject { @Published var count = 0 }',
+    'import Foundation\nstruct DesktopBoundarySignal: Encodable, Equatable, Sendable {}',
+  ]) assert.equal(swiftUI(source),false,source);
+  for (const source of [
+    'import SwiftUI\nstruct Card: View { var body: some View { EmptyView() } }',
+    'import SwiftUI\nextension Store { var tint: Color { .red } }',
+    'import SwiftUI\nfinal class Model: ObservableObject { @State var open = false }',
+    'import SwiftUI\nfunc label() -> Text { Text("Hi") }',
+    'import AppKit\nfunc warn() { let alert = NSAlert(); alert.runModal() }',
+    'import AppKit\nlet item = NSStatusBar.system.statusItem(withLength: 24)',
+    'import AppKit\nfunc tint() -> NSColor { .systemRed }',
+    'import Cocoa\nfunc front() { NSApp.activate(ignoringOtherApps: true) }',
+    'import AppKit\nfinal class Chrome: NSPanel {}',
+    'final class Bare: Base, NSViewController {}',
+    'import SwiftUI\nextension Thing { func style() -> some ShapeStyle { .tint } }',
+    // Rendering policy with no view in the file: sizes, radii and positions decide what is drawn.
+    'import SwiftUI\nenum NodeVisualPolicy { static func radius(zoom: CGFloat) -> CGFloat { zoom > 1 ? 16 : 12 } }',
+    'import AppKit\nimport SwiftUI\nstruct RenderPlanner { let viewportSize: CGSize; let maximumNodeLimit = 1_200 }',
+    'import AppKit\nfunc origin(in frame: NSRect) -> NSPoint { frame.origin }',
+  ]) assert.equal(swiftUI(source),true,source);
+});
+test('a Swift file that imports AppKit for a non-drawing API needs no approval', async () => {
+  const f = fixture();
+  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename:'desktop/macos/Desktop/Sources/AppState/AppState+ListenEvents.swift'}],commits:[],total_commits:0}});
+  const reply = source => async () => ({data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}});
+  f.github.rest.repos.getContent = reply('import AppKit\nfunc open(_ url: URL) { NSWorkspace.shared.open(url) }');
+  await run(f); assert.equal(f.statuses.at(-1).state,'success');
+  // Drawing at either side of the diff keeps the requirement.
+  f.github.rest.repos.getContent = async ({ref}) => reply(ref === f.p.base.sha
+    ? 'import AppKit\nfunc warn() { NSAlert().runModal() }' : 'import AppKit\nfunc warn() {}')();
+  await run(f); assert.equal(f.statuses.at(-1).state,'failure');
+});
+test('test sources are not UI; the views they test are', async () => {
+  const gated = p => decision({...pr,user:actor},[{filename:p}],[],[]).allowed === false;
+  for (const filename of ['web/app/src/components/settings/PlansSheet.checkout.test.tsx',
+    'desktop/windows/src/renderer/src/BarApp.test.tsx', 'web/app/src/components/__tests__/Row.tsx',
+    'desktop/windows/src/renderer/src/chat.spec.tsx']) assert.equal(gated(filename),false,filename);
+  for (const filename of ['web/app/src/components/settings/PlansSheet.tsx', 'desktop/windows/src/renderer/src/BarApp.tsx',
+    'web/app/src/components/Contest.tsx', 'web/app/src/components/latest.tsx', 'app/lib/pages/test/page.dart',
+    'desktop/macos/Desktop/Sources/Views/SpeedTestView.swift']) assert.equal(gated(filename),true,filename);
+  // A rename between a test and a view is a view change.
+  assert.equal(decision({...pr,user:actor},[{filename:'web/app/src/components/Row.test.tsx',
+    previous_filename:'web/app/src/components/Row.tsx'}],[],[]).allowed,false);
+  // macOS tests are not fetched or scanned, even when they build views.
+  const f = fixture();
+  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename:'desktop/macos/Desktop/Tests/ChatViewTests.swift'}],commits:[],total_commits:0}});
+  f.github.rest.repos.getContent = async () => assert.fail('test sources are not read');
+  await run(f); assert.equal(f.statuses.at(-1).state,'success');
+});
+test('generated l10n output stays gated, with or without its .arb source', () => {
+  const out = ['app/lib/l10n/app_localizations.dart','app/lib/l10n/app_localizations_de.dart'].map(filename => ({filename}));
+  assert.equal(decision({...pr,user:actor},out,[],[]).allowed,false);
+  assert.equal(decision({...pr,user:actor},[{filename:'app/lib/l10n/app_en.arb'},...out],[],[]).allowed,false);
+});
+test('a later hand edit to generated l10n output drops a carried approval', async () => {
+  const arb = patch => ({filename:'app/lib/l10n/app_en.arb', status:'modified', patch});
+  const out = patch => ({filename:'app/lib/l10n/app_localizations_en.dart', status:'modified', patch});
+  const edited = contentFixture({approvedFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "A";')],
+    headFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "Changed by hand";')]});
+  await run(edited); assert.equal(edited.statuses.at(-1).state,'failure');
 });

@@ -28,6 +28,7 @@ import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/storefront_region.dart';
 
 class ApiClient {
   static const Duration requestTimeoutRead = Duration(seconds: 30);
@@ -231,6 +232,7 @@ Future<Map<String, String>> buildHeaders({
     'X-Omi-Plan-Identity': '1',
     'X-App-Build': PlatformManager.instance.appBuild,
     appChannelHeader: currentAppChannel().wire,
+    if (storefrontRegion() case final region?) storefrontRegionHeader: region,
     ...fromHeaders,
   };
 
@@ -315,7 +317,6 @@ bool shouldAttachOmiCredentials(String url) {
 /// Central guard for callers that historically requested auth unconditionally.
 /// A custom backend remains credential-free, while explicit calls to an
 /// official Omi authority (such as the agent VM) retain authentication.
-@visibleForTesting
 bool shouldHonorRequestedOmiAuth({required bool requested, required bool customBackendActive, String? url}) {
   if (!requested) return false;
   if (!customBackendActive) return true;

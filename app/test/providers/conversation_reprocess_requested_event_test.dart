@@ -70,6 +70,7 @@ void main() {
     await run(const ReprocessRateLimited());
     await run(const ReprocessTranscriptionPending());
     await run(const ReprocessFailed(statusCode: 500));
+    await run(const ReprocessProviderAccountFailure(code: ReprocessProviderAccountCode.invalidKey));
     expect(
         analytics
             .propertiesOf('Conversation Reprocess Requested')
@@ -79,6 +80,7 @@ void main() {
           {'trigger': 'unknown', 'result': 'busy'},
           {'trigger': 'unknown', 'result': 'rate_limited'},
           {'trigger': 'unknown', 'result': 'transcription_pending'},
+          {'trigger': 'unknown', 'result': 'failed'},
           {'trigger': 'unknown', 'result': 'failed'},
         ]);
   });

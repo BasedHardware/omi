@@ -134,6 +134,11 @@ extension _CaptureUplinkPolicy on CaptureController {
         await _ensureDeviceSocketConnection();
         if (!_committedUplinkAdmitted) continue;
         if (_bleBytesStream == null) await _initiateDeviceAudioStreaming();
+        if (_committedUplinkAdmitted &&
+            recordingState == RecordingState.deviceRecord &&
+            (!_usesNativeIngress || _ingressPort?.supportsIngressHealth == false)) {
+          _markCaptureStarted();
+        }
         _fenceUplinkForSync();
       }
     } catch (error, stack) {
@@ -203,6 +208,7 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   Future<void> _abandonTranscriptionSocket({required String reason}) async {
     final previousSocket = _socket;
+    _retireEndBarrier();
     _socket = null;
     _transcriptServiceReady = false;
     if (previousSocket != null) _completeWedgeSession(previousSocket, intentional: true);
@@ -215,9 +221,6 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   bool get _shouldReconnectTranscriptionSocket {
     final activeDeviceCapture = _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused;
-    final activePhoneOrSystemCapture = recordingState == RecordingState.record ||
-        recordingState == RecordingState.interrupted ||
-        recordingState == RecordingState.systemAudioRecord;
-    return activeDeviceCapture || activePhoneOrSystemCapture;
+    return activeDeviceCapture || recordingState == RecordingState.systemAudioRecord;
   }
 }

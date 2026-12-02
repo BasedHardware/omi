@@ -806,8 +806,7 @@
         "tests/unit/test_verify_pusher_live_alert_route.py",
         "tests/unit/test_backend_runtime_env_validator.py",
         "tests/unit/test_pusher_static_capability_admission.py",
-        "tests/unit/test_verify_pusher_cohost_env_diff.py",
-        "tests/unit/test_conversation_notes_v2_beta_rollout.py"
+        "tests/unit/test_verify_pusher_cohost_env_diff.py"
       ],
       "checks": [],
       "invariants": [
@@ -952,15 +951,20 @@
         ".github/workflows/grafana_dashboard_provisioning.yml",
         "backend/scripts/provision_grafana_dashboards.py",
         "backend/scripts/provision_monitoring_alerts.py",
+        "backend/scripts/restore_soniox_alert.py",
         "backend/scripts/verify_gmp_frontend_render.py",
         "backend/charts/monitoring/gmp/**",
         "backend/scripts/monitoring_gmp_shadow.py",
         "backend/charts/monitoring/gmp-query-migration-inventory.json",
-        "backend/charts/monitoring/gmp-shadow-mappings.json"
+        "backend/charts/monitoring/gmp-shadow-mappings.json",
+        "backend/scripts/monitoring_scope.py",
+        "backend/charts/monitoring/provisioning-scopes.json"
       ],
       "tests": [
         "tests/unit/test_provision_grafana_dashboards.py",
         "tests/unit/test_provision_monitoring_alerts.py",
+        "tests/unit/test_restore_soniox_alert.py",
+        "tests/unit/test_grafana_soniox_workflow.py",
         "tests/unit/test_monitoring_gmp_frontend.py",
         "tests/unit/test_monitoring_datasource_health.py",
         "tests/unit/test_cloud_run_metrics_egress_workflow.py",
@@ -969,11 +973,13 @@
       "checks": [],
       "invariants": [
         "production alert changes require explicit prod dispatch with the production Environment secret; dashboard JSON applies to prod on push from the no-reviewer grafana-dashboards-prod environment",
+        "soniox-alert dispatch skips every dashboard step, writes only omi-batch-soniox-daily-hours after read-only receiver and canary checks, and captures a source-bound inverse that verifies restored definition or absence",
         "alert upserts retain unknown live rules, preserve provenance, back up before writes, and verify complete definitions",
         "dashboard imports preserve folders and authenticated requests never follow redirects",
         "GMP addition preserves local sources, HPA routing, recording rules and the history warmup pin",
         "canaries are installed, read back and queried before KeepLast business updates",
-        "shadow comparison rejects missingness, nonfinite values and redirected credentials; it never authorizes cutover"
+        "shadow comparison rejects missingness, nonfinite values and redirected credentials; it never authorizes cutover",
+        "a scoped production dispatch writes only the dashboards and rules its reviewed scope selects, never widens to the allowlist, Business boards or unrelated definitions, and backs up only what it can change"
       ]
     },
     {
@@ -1114,10 +1120,15 @@
       "id": "listen_helm_deployment",
       "risk": "high",
       "sources": [
-        ".github/workflows/gcp_backend_listen_helm.yml"
+        ".github/workflows/gcp_backend_listen_helm.yml",
+        ".github/scripts/listen_helm_env_overrides.py",
+        ".github/scripts/listen_overlay_evidence.py",
+        ".github/scripts/listen_runtime.py",
+        ".github/scripts/listen_runtime_manifest.json"
       ],
       "tests": [
         "tests/unit/test_listen_helm_env_overrides.py",
+        "tests/unit/test_listen_overlay_evidence.py",
         "tests/unit/test_listen_overlay_workflow.py"
       ],
       "checks": [],

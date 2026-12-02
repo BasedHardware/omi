@@ -225,6 +225,10 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     train_pins = {'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'BATCH_PROJECTION_OUTBOX'}
     live_title_key = 'CONVERSATIONS_V3_LIVE_TITLE'
     fast_finish_key = 'CONVERSATIONS_V3_FAST_FINISH'
+    long_finish_pins = {
+        'CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT': {'value': '25', 'category': 'rollout'},
+        'CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS': {'value': '7200', 'category': 'config'},
+    }
     # The dark pump keeps the dark successor's silence-skip value (SCA-3318).
     overridden = (
         set(ACTIVE_OVERRIDES)
@@ -235,14 +239,19 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
             'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
             'BATCH_PIPELINE_SERVING_TICK_SECONDS',
             'BATCH_VENDOR_ROUTE_TABLE',
+            'BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH',
             live_title_key,
             fast_finish_key,
         }
         | train_pins
+        | set(long_finish_pins)
     )
     assert set(pump['env']) - set(integration['env']) <= overridden
     for name in set(integration['env']) - overridden:
         assert pump['env'][name] == integration['env'][name], name
+    # SCA-6173: integration drains at catch-up depth 16; the pump stays pinned at 1.
+    assert integration['env']['BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH']['value'] == '16'
+    assert pump['env']['BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH']['value'] == '1'
     # SCA-4928: the pump retains its prior tick and full vendor route table.
     assert pump['env']['BATCH_PIPELINE_SERVING_TICK_SECONDS'] == {'value': '10', 'category': 'rollout'}
     route_table = pump['env']['BATCH_VENDOR_ROUTE_TABLE']
@@ -261,6 +270,10 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     assert services['backend']['env'][fast_finish_key] == fast_finish_on
     assert integration['env'][fast_finish_key] == fast_finish_on
     assert pump['env'][fast_finish_key] == {'value': 'cohort', 'category': 'ops_kill'}
+    # SCA-5555: the pump retains its long Finish values independently of Integration.
+    for name, entry in long_finish_pins.items():
+        assert pump['env'][name] == entry
+        assert name not in services['backend']['env']
     for name, service in services.items():
         if name not in {'backend', 'backend-integration', PROJECTION_PUMP}:
             assert fast_finish_key not in service.get('env', {}), name

@@ -39,8 +39,12 @@ def test_live_state_describes_use_the_raw_api_representation() -> None:
 
 
 def test_rollback_rule_removal_is_scoped_to_the_apply_variant_rules() -> None:
-    text = _step_text(_workflow())
-    assert '--allow-rule-removal-of' in text
+    steps = _workflow()['jobs']['apply']['steps']
+    text = next(step['run'] for step in steps if '--live before.json' in step.get('run', ''))
+    assert 'if [[ "$LIFECYCLE_VARIANT" == "rollback" ]]; then' in text
+    assert 'apply_file="backend/deploy/storage-lifecycle/${RESOLVED_ENVIRONMENT}.json"' in text
+    assert 'extra+=(--allow-rule-removal-of "$apply_file")' in text
+    assert '"${extra[@]}"' in text
     assert '--allow-rule-removal)' not in text.replace(
         '--allow-rule-removal-of', ''
     ), 'blanket --allow-rule-removal must not be wired into the automatic rollback path'

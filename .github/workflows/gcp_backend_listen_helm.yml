@@ -1,5 +1,5 @@
 name: Upgrade Backend Listen Helm Chart
-run-name: ${{ inputs.mode == 'evidence' && format('listen-evidence {0}', inputs.evidence_request_id) || 'Upgrade Backend Listen Helm Chart' }}
+run-name: ${{ inputs.mode == 'evidence' && format('listen-evidence {0}', inputs.evidence_request_id) || inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || 'Upgrade Backend Listen Helm Chart' }}
 
 on:
   # Auto-apply when chart values or templates change on main, so new secret
@@ -34,7 +34,7 @@ on:
         default: ''
         type: string
       mode:
-        description: 'deploy applies the chart; image-only replaces the primary Listen image; rollback restores an earlier Helm revision; private-env-migrate syncs private references without rolling'
+        description: 'Deploy, rollback, image-only, private-env-migrate, evidence, or a read-only production canary permission check'
         required: true
         default: 'deploy'
         type: choice
@@ -44,6 +44,7 @@ on:
           - evidence
           - image-only
           - private-env-migrate
+          - canary-permissions
       evidence_request_id:
         description: 'Single-use Release evidence request ID; evidence mode only'
         required: false
@@ -56,6 +57,11 @@ on:
         description: 'Short-SHA image to deploy (blank keeps the running image). Prod requires an ancestor of main.'
         required: false
         default: ''
+      image_reference:
+        description: 'Prod only: immutable Listen image to deploy, gcr.io/<project>/backend@sha256:<digest>, built from a commit the checked-out source contains. Never together with image_tag (blank keeps the image_tag and running-image behavior)'
+        required: false
+        default: ''
+        type: string
       helm_revision:
         description: 'Helm revision to roll back to (blank = previous). See the Helm history step output.'
         required: false
@@ -135,10 +141,62 @@ env:
   REGION: us-central1
 
 jobs:
+  canary-permission-readback:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}
+    environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a pinned main dispatch
+        env:
+          DISPATCH_ENVIRONMENT: ${{ inputs.environment }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          DISPATCH_BRANCH: ${{ inputs.branch }}
+          BREAK_GLASS: ${{ inputs.break_glass_lock }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISPATCH_ENVIRONMENT" != prod ]]; then
+            echo "::error::Listen canary permission readback requires environment=prod"
+            exit 1
+          fi
+          [[ "$GITHUB_REF" == refs/heads/main && "$DISPATCH_BRANCH" == main &&
+            "$GITHUB_RUN_ATTEMPT" == 1 && "$EXPECTED_SHA" == "$GITHUB_SHA" && "$BREAK_GLASS" == false ]]
+      - name: Checkout the dispatch revision
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: .github/listen-canary-control
+          persist-credentials: false
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Read Listen URL map, backend and NEG permissions
+        working-directory: .github/listen-canary-control/backend
+        run: |
+          set -euo pipefail
+          code=0
+          python3 -m scripts.listen_canary_permissions > "$RUNNER_TEMP/listen-canary-permissions.json" || code=$?
+          {
+            echo 'Production Listen canary IAM readback'
+            echo
+            echo '```json'
+            cat "$RUNNER_TEMP/listen-canary-permissions.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
   helm-upgrade:
+    if: ${{ inputs.mode != 'canary-permissions' }}
     outputs:
       checked_out_sha: ${{ steps.admit-deploy-source.outputs.checked_out_sha }}
-      neg_coverage_exporter_image_tag: ${{ steps.resolve-listen-image.outputs.neg_coverage_exporter_image_tag }}
+      neg_coverage_exporter_image_digest: ${{ steps.resolve-listen-image.outputs.neg_coverage_exporter_image_digest }}
     # On manual dispatch use the chosen environment; on auto push only deploy
     # to dev (prod still requires an explicit workflow_dispatch for safety).
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
@@ -154,6 +212,7 @@ jobs:
         env:
           DISPATCH_MODE: ${{ inputs.mode }}
           DISPATCH_ENVIRONMENT: ${{ inputs.environment }}
+          DISPATCH_IMAGE_REFERENCE: ${{ inputs.image_reference }}
         run: |
           set -euo pipefail
           case "$DISPATCH_ENVIRONMENT" in development|prod) ;; *) exit 1 ;; esac
@@ -169,6 +228,24 @@ jobs:
               and .listen_edge_image_digest == "" and .break_glass_lock == "false"
               and (.evidence_request | fromjson | type == "object" and
                 (if has("image_only") then .overlay_state == "references" else true end))' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+          fi
+          # image_reference names one immutable Listen image and never rides with image_tag, so a
+          # tag-bound evidence request leaves it blank. A deploy admits its source after checkout;
+          # evidence and image-only take only the image their request already binds; rollback and
+          # private-env-migrate take none. Prod only: a later chart-only run keeps a serving digest
+          # in prod alone, so a development digest would block those runs.
+          IMAGE_REFERENCE="${DISPATCH_IMAGE_REFERENCE:-}"
+          jq -e --arg ref "$IMAGE_REFERENCE" '.inputs | (.image_reference // "") == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+          if [[ -n "$IMAGE_REFERENCE" ]]; then
+            [[ "$DISPATCH_ENVIRONMENT" == prod ]] || exit 1
+            [[ "$IMAGE_REFERENCE" =~ ^gcr\.io/[a-z][a-z0-9-]+/backend@sha256:[0-9a-f]{64}$ ]] || exit 1
+            jq -e '.inputs | (.image_tag // "") == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+            case "$DISPATCH_MODE" in
+              deploy) ;;
+              evidence|image-only)
+                jq -e --arg ref "$IMAGE_REFERENCE" '.inputs.evidence_request | fromjson | .image == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1 ;;
+              *) exit 1 ;;
+            esac
           fi
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -201,6 +278,7 @@ jobs:
              "$GITHUB_RUN_ATTEMPT" == 1 && "$DEPLOY_ENV" == prod &&
              "$GITHUB_SHA" == "$(git rev-parse HEAD)" ]]
           jq -e --arg control "$GITHUB_SHA" '.inputs | .branch == "main" and .image_tag == ""
+              and ((.image_reference // "") as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref))
               and (.expected_sha | test("^[0-9a-f]{40}$")) and .break_glass_lock == "false"
               and .helm_revision == "" and .listen_edge_image_digest == "" and .evidence_request_id == ""
               and .gateway_feature_mode == "chart-default" and .chat_agent_route == "chart-default"
@@ -288,19 +366,28 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: .github/listen-evidence-control
           persist-credentials: false
+          # Only the files evidence mode runs or hashes. Python puts .github/scripts first on sys.path, so
+          # nothing else from that directory may reach the runner (the guard below checks the listing).
           sparse-checkout: |
-            .github/scripts
-            .github/workflows/gcp_backend_listen_helm.yml
+            /.github/scripts/listen_helm_env_overrides.py
+            /.github/scripts/listen_overlay_evidence.py
+            /.github/scripts/listen_runtime.py
+            /.github/scripts/listen_runtime_manifest.json
+            /.github/workflows/gcp_backend_listen_helm.yml
+          sparse-checkout-cone-mode: false
 
       - name: Verify staged evidence scripts before Python
-        if: ${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).image_only != null }}
+        if: ${{ inputs.mode == 'evidence' }}
         working-directory: .github/listen-evidence-control
         shell: bash
         run: |
           set -euo pipefail
-          reviewed_scripts_tree=686d4a44e3041439050d65e39c2aca271f562386
+          # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
+          reviewed_listen_scripts=624d778fa07058fce68daa5f56d116615ff6a4bc
+          listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
-          test "$(git rev-parse HEAD:.github/scripts)" = "$reviewed_scripts_tree"
+          test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"
+          test "$(LC_ALL=C ls -A .github/scripts | tr '\n' ' ')" = 'listen_helm_env_overrides.py listen_overlay_evidence.py listen_runtime.py listen_runtime_manifest.json '
           changed=$(git status --porcelain=v1 --untracked-files=all --ignored -- .github/scripts)
           test -z "$changed"
 
@@ -356,7 +443,9 @@ jobs:
       - name: Produce private-overlay effect receipt without mutation
         if: ${{ inputs.mode == 'evidence' }}
         env:
-          LISTEN_PRIVATE_VALUES_YAML: ${{ fromJSON(inputs.evidence_request).overlay_state != 'references' && secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}
+          # Step env is evaluated even when the step is skipped: guard fromJSON, or every deploy and rollback
+          # dispatch with the default empty evidence_request fails template validation before any job runs.
+          LISTEN_PRIVATE_VALUES_YAML: ${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' && secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}
         run: |
           set -euo pipefail
           umask 077
@@ -390,8 +479,36 @@ jobs:
         if: ${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}
         env:
           REQUESTED_TAG: ${{ github.event.inputs.image_tag }}
+          REQUESTED_IMAGE_REFERENCE: ${{ github.event.inputs.image_reference }}
         run: |
           set -euo pipefail
+          LISTEN_REPOSITORY="gcr.io/${{ vars.GCP_PROJECT_ID }}/backend"
+          REQUESTED_DIGEST=""
+          if [[ -n "${REQUESTED_IMAGE_REFERENCE:-}" ]]; then
+            # image_reference is the image_tag rule applied to a digest: this deploy's own Listen
+            # repository, and a revision label naming a cohort-aware commit the checked-out source
+            # contains (the checks the kept-digest lane below applies). The commit then takes the
+            # explicit image_tag path, so prod still admits only ancestors of main.
+            if [[ -n "${REQUESTED_TAG}" ]]; then
+              echo "ERROR: image_reference and image_tag are mutually exclusive." >&2
+              exit 1
+            fi
+            REQUESTED_DIGEST="${REQUESTED_IMAGE_REFERENCE#"${LISTEN_REPOSITORY}@"}"
+            if [[ "$REQUESTED_IMAGE_REFERENCE" != "${LISTEN_REPOSITORY}@${REQUESTED_DIGEST}" ||
+                  ! "$REQUESTED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "ERROR: image_reference must be exactly ${LISTEN_REPOSITORY}@sha256:<64 hex>." >&2
+              exit 1
+            fi
+            gcloud auth configure-docker gcr.io --quiet
+            REQUESTED_COMMIT="$(docker buildx imagetools inspect "$REQUESTED_IMAGE_REFERENCE" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}')"
+            if [[ ! "$REQUESTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+                ! git merge-base --is-ancestor "$REQUESTED_COMMIT" HEAD ||
+                ! git cat-file -e "${REQUESTED_COMMIT}:backend/config/rollout_cohorts.py" 2>/dev/null; then
+              echo "ERROR: image_reference does not identify a cohort-aware commit the checked-out source contains." >&2
+              exit 1
+            fi
+            REQUESTED_TAG="$REQUESTED_COMMIT"
+          fi
           IMAGE="$(kubectl -n ${{ vars.ENV }}-omi-backend get deploy/${{ vars.ENV }}-omi-backend-listen -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
           RUNNING_TAG="${IMAGE##*:}"
           if [[ -z "${REQUESTED_TAG}" ]]; then
@@ -446,15 +563,23 @@ jobs:
             fi
           fi
           echo "BACKEND_LISTEN_SOURCE_SHA=$(git rev-parse "${REQUESTED_TAG}^{commit}")" >> "$GITHUB_ENV"
+          if [[ -n "$REQUESTED_DIGEST" ]]; then
+            echo "Deploying image digest ${LISTEN_REPOSITORY}@${REQUESTED_DIGEST} (currently ${IMAGE:-<none>})"
+            echo "BACKEND_LISTEN_IMAGE_DIGEST=$REQUESTED_DIGEST" >> "$GITHUB_ENV"
+            echo "neg_coverage_exporter_image_digest=$REQUESTED_DIGEST" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           RESOLVED_TAG=$(git rev-parse --short=7 "${REQUESTED_TAG}^{commit}")
-          if ! gcloud container images describe "gcr.io/${{ vars.GCP_PROJECT_ID }}/backend:${RESOLVED_TAG}" >/dev/null 2>&1; then
-            echo "ERROR: gcr.io/${{ vars.GCP_PROJECT_ID }}/backend:${RESOLVED_TAG} does not exist." >&2
+          # The exporter chart is pinned by digest, so the tag's digest is read where its existence was.
+          RESOLVED_DIGEST="$(gcloud container images describe "${LISTEN_REPOSITORY}:${RESOLVED_TAG}" --format='value(image_summary.digest)' 2>/dev/null || true)"
+          if [[ ! "$RESOLVED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: ${LISTEN_REPOSITORY}:${RESOLVED_TAG} does not exist." >&2
             echo "The image is built by the backend deploy workflow; run that for this commit first." >&2
             exit 1
           fi
           echo "Deploying image tag ${RESOLVED_TAG} (currently ${RUNNING_TAG:-<none>})"
           echo "BACKEND_LISTEN_IMAGE_TAG=$RESOLVED_TAG" >> "$GITHUB_ENV"
-          echo "neg_coverage_exporter_image_tag=$RESOLVED_TAG" >> "$GITHUB_OUTPUT"
+          echo "neg_coverage_exporter_image_digest=$RESOLVED_DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Bind the forward Listen digest source for the index gate
         if: ${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' && fromJSON(inputs.evidence_request).operation == 'deploy' }}
@@ -713,9 +838,15 @@ jobs:
           # Private values are secretKeyRefs (privateSecretEnv), so the rendered
           # manifest carries names and references only.
           ARGV_FILE="$RUNNER_TEMP/listen-deploy.argv"
+          # One full reference for the argv builder: the admitted or kept digest, else the resolved tag.
+          if [[ -n "${BACKEND_LISTEN_IMAGE_DIGEST:-}" ]]; then
+            BACKEND_LISTEN_IMAGE_REFERENCE="gcr.io/${{ vars.GCP_PROJECT_ID }}/backend@${BACKEND_LISTEN_IMAGE_DIGEST}"
+          else
+            BACKEND_LISTEN_IMAGE_REFERENCE="gcr.io/${{ vars.GCP_PROJECT_ID }}/backend:${BACKEND_LISTEN_IMAGE_TAG}"
+          fi
           python3 .github/scripts/listen_overlay_evidence.py argv \
             --overrides-file "$LISTEN_HELM_ENV_OVERRIDES_ARGV" --output "$ARGV_FILE" \
-            --image-tag "${BACKEND_LISTEN_IMAGE_DIGEST:-$BACKEND_LISTEN_IMAGE_TAG}" --environment "${{ vars.ENV }}" \
+            --image-reference "$BACKEND_LISTEN_IMAGE_REFERENCE" --environment "${{ vars.ENV }}" \
             --project "${{ vars.GCP_PROJECT_ID }}" --runtime-project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"
           mapfile -t DEPLOY_ARGV < "$ARGV_FILE"
           DRY_RUN=("${DEPLOY_ARGV[@]}" --dry-run=client)
@@ -879,10 +1010,12 @@ jobs:
   deploy-neg-coverage-exporter:
     name: Deploy NEG coverage exporter
     needs: helm-upgrade
-    # The tag output is emitted only by the explicit deploy resolver; rollback
-    # and kept-tag paths leave it empty. `needs` also requires the listen job
+    # The digest output is emitted only by the explicit deploy resolver (an
+    # image_reference, or the digest an image_tag resolves to); rollback and
+    # kept-image paths leave it empty. `needs` also requires the listen job
     # (including its readiness gate and rollout verification) to succeed.
-    if: ${{ inputs.mode == 'deploy' && github.event.inputs.environment == 'prod' && needs.helm-upgrade.outputs.neg_coverage_exporter_image_tag != '' }}
+    # Carry the required Helm job's mode guard into the readiness proof.
+    if: ${{ inputs.mode != 'canary-permissions' && inputs.mode == 'deploy' && github.event.inputs.environment == 'prod' && needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest != '' }}
     environment: prod
     permissions:
       contents: 'read'
@@ -916,7 +1049,7 @@ jobs:
       - name: Deploy and verify NEG coverage exporter
         if: ${{ inputs.mode != 'evidence' }}
         env:
-          IMAGE_TAG: ${{ needs.helm-upgrade.outputs.neg_coverage_exporter_image_tag }}
+          IMAGE_DIGEST: ${{ needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest }}
         run: |
           set -euo pipefail
           report_exporter_failure() {
@@ -933,14 +1066,14 @@ jobs:
           if ! helm -n prod-omi-monitoring upgrade --install prod-omi-neg-coverage-exporter \
             ./backend/charts/monitoring/neg-coverage-exporter \
             -f ./backend/charts/monitoring/neg-coverage-exporter/prod-values.yaml \
-            --set-string "image.tag=${IMAGE_TAG}" \
+            --set-string "image.digest=${IMAGE_DIGEST}" --set-string image.tag= \
             --dry-run; then
             report_exporter_failure "Helm dry run"
           fi
           if ! helm -n prod-omi-monitoring upgrade --install prod-omi-neg-coverage-exporter \
             ./backend/charts/monitoring/neg-coverage-exporter \
             -f ./backend/charts/monitoring/neg-coverage-exporter/prod-values.yaml \
-            --set-string "image.tag=${IMAGE_TAG}" \
+            --set-string "image.digest=${IMAGE_DIGEST}" --set-string image.tag= \
             --atomic --wait --timeout 5m; then
             report_exporter_failure "Helm upgrade"
           fi
@@ -949,6 +1082,6 @@ jobs:
           fi
           {
             echo "### NEG coverage exporter deployment succeeded"
-            echo "- Image: gcr.io/${{ vars.GCP_PROJECT_ID }}/backend:${IMAGE_TAG}"
+            echo "- Image: gcr.io/${{ vars.GCP_PROJECT_ID }}/backend@${IMAGE_DIGEST}"
             echo "- Backend-listen rollout completed successfully in the preceding job."
           } >> "$GITHUB_STEP_SUMMARY"

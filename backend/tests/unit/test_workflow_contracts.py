@@ -659,7 +659,7 @@ def test_backend_static_contract_job_uses_the_pinned_backend_environment():
     pre_deploy = (BACKEND_DIR / 'scripts/pre-deploy-check.sh').read_text(encoding='utf-8')
 
     assert 'uses: actions/setup-python@v6' in workflow
-    assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in workflow
+    assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in workflow
     assert 'uv pip sync pylock.toml --system' in workflow
     assert 'backend/scripts/pre-deploy-check.sh' in workflow
     assert 'python3 -m pip install' not in pre_deploy
@@ -1197,6 +1197,51 @@ def _workflow_policy():
     return module
 
 
+def _file_test_step_indices(steps):
+    # A unary operator starts a test or a new operand of a compound [[ condition.
+    # Skip quoted words when looking for && or || inside that condition.
+    word = r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"']+)"""
+    matcher = re.compile(
+        r"(?<![^\s;()&|])(?:\[\[|\[|test)[ \t]+(?:[!(][ \t]*)*-[fe](?=[ \t])"
+        r"|(?<![^\s;()&|])\[\[[ \t]+"
+        rf"(?:(?!\]\](?=\s|$)){word}[ \t]+)*?"
+        r"(?:&&|\|\|)[ \t]+(?:[!(][ \t]*)*-[fe](?=[ \t])"
+    )
+    return [index for index, step in enumerate(steps) if matcher.search(step.get("run", "").replace("\\\n", ""))]
+
+
+@pytest.mark.parametrize("operator", ["-f", "-e"])
+@pytest.mark.parametrize(
+    "file_test",
+    [
+        "[[ {operator} {path} ]]",
+        "[ ! {operator} {path} ]",
+        "test {operator} {path}",
+        "[[ ( {operator} {path} ) ]]",
+        '[[ "$ready" == yes && {operator} {path} ]]',
+    ],
+)
+def test_diarizer_file_test_matcher_detects_pre_checkout_checks(operator, file_test):
+    steps = [
+        {"run": file_test.format(operator=operator, path="backend/charts/diarizer/prod_values.yaml")},
+        {"uses": "actions/checkout@v4"},
+    ]
+    assert _file_test_step_indices(steps) == [0]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]',
+        '[[ "$SOURCE_REF" =~ "literal -e text" ]]',
+        '[[ "$SOURCE_REF" == "-f" ]]',
+        'docker build -f "$dockerfile" .',
+    ],
+)
+def test_diarizer_file_test_matcher_ignores_non_operators(script):
+    assert _file_test_step_indices([{"run": script}]) == []
+
+
 def test_gcp_diarizer_checks_deployment_files_only_after_checkout():
     workflow_path = BACKEND_DIR.parent / ".github/workflows/gcp_diarizer.yml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
@@ -1205,11 +1250,7 @@ def test_gcp_diarizer_checks_deployment_files_only_after_checkout():
         index for index, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@")
     )
     target_index = next(index for index, step in enumerate(steps) if step.get("name") == "Resolve deployment target")
-    file_check_indices = [
-        index
-        for index, step in enumerate(steps)
-        if re.search(r"(?:\[\[?|\btest\b)[^\n]*(?:-f|-e)\b", step.get("run", ""))
-    ]
+    file_check_indices = _file_test_step_indices(steps)
 
     assert file_check_indices
     assert target_index > checkout_index
@@ -2259,6 +2300,8 @@ if args[:3] == ['container', 'images', 'describe']:
     ref = args[3]
     tag = ref.rsplit(':', 1)[-1]
     tags = json.load(open(os.environ['STUB_GIT_TAGS']))
+    if tag in tags and '--format=value(image_summary.digest)' in args:
+        print(os.environ.get('STUB_GCLOUD_DIGEST', 'sha256:' + 'e' * 64))
     sys.exit(0 if tag in tags else 1)
 if args[:2] == ['config', 'get-value']:
     print(os.environ.get('STUB_GCLOUD_PROJECT', '(unset)'))
@@ -2309,6 +2352,127 @@ def _run_step(run: str, env: dict[str, str], substitutions: dict[str, str], tmp_
                     key, value = line.split('=', 1)
                     outputs[key] = value
     return proc, outputs
+
+
+def _listen_digest_env(tmp_path, bin_dir, *, reference, source, label=None, **listen):
+    """A digest deploy: the registry answers only for ``reference`` and labels it ``label`` (default ``source``)."""
+    docker = bin_dir / 'docker'
+    docker.write_text(
+        '#!/bin/bash\n'
+        f'[[ "$1 $2 $3 $4" == "buildx imagetools inspect {reference}" ]] || exit 1\n'
+        f'echo {source if label is None else label}\n',
+        encoding='utf-8',
+    )
+    docker.chmod(0o755)
+    return (
+        {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        | _listen_env(tmp_path, {source[:7]: source, source: source}, **listen)
+        | {'REQUESTED_TAG': '', 'REQUESTED_IMAGE_REFERENCE': reference}
+    )
+
+
+def test_listen_image_reference_admits_only_a_contained_listen_digest(tmp_path):
+    step = _workflow_run_step('gcp_backend_listen_helm.yml', 'Resolve backend-listen image tag')
+    assert step['env']['REQUESTED_IMAGE_REFERENCE'] == '${{ github.event.inputs.image_reference }}'
+    run = step['run']
+    bin_dir = _stub_bin(tmp_path)
+    digest = 'sha256:' + 'a' * 64
+    source = 'c' * 40
+    reference = f'gcr.io/test-project/backend@{digest}'
+    running = 'gcr.io/test-project/backend:abc1234'
+
+    case = tmp_path / 'admitted'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running)
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 0, proc.stderr
+    # The digest is what Helm pins, the exporter follows it, and the index gate reads the image's commit.
+    assert outputs == {
+        'BACKEND_LISTEN_SOURCE_SHA': source,
+        'BACKEND_LISTEN_IMAGE_DIGEST': digest,
+        'neg_coverage_exporter_image_digest': digest,
+    }
+    assert f'Deploying image digest {reference} ' in proc.stdout
+
+    # No running release is needed: a digest deploy never reads the serving tag.
+    case = tmp_path / 'admitted-without-release'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image='')
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 0, proc.stderr
+    assert outputs['BACKEND_LISTEN_IMAGE_DIGEST'] == digest
+
+    refused = {
+        'with-image-tag': ({'REQUESTED_TAG': source[:7]}, {}, 'mutually exclusive'),
+        'other-project': ({'REQUESTED_IMAGE_REFERENCE': f'gcr.io/other-project/backend@{digest}'}, {}, 'exactly'),
+        'other-image': ({'REQUESTED_IMAGE_REFERENCE': f'gcr.io/test-project/pusher@{digest}'}, {}, 'exactly'),
+        'tag-reference': ({'REQUESTED_IMAGE_REFERENCE': 'gcr.io/test-project/backend:abc1234'}, {}, 'exactly'),
+        'short-digest': ({'REQUESTED_IMAGE_REFERENCE': reference[:-1]}, {}, 'exactly'),
+        'trailing-text': ({'REQUESTED_IMAGE_REFERENCE': reference + ' x'}, {}, 'exactly'),
+        'unlabelled': ({}, {'label': ''}, 'cohort-aware commit'),
+        'short-label': ({}, {'label': source[:7]}, 'cohort-aware commit'),
+        'not-contained': ({}, {'ancestors': []}, 'cohort-aware commit'),
+    }
+    for name, (overrides, stub, message) in refused.items():
+        case = tmp_path / name
+        env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running, **stub)
+        proc, outputs = _run_step(run, env | overrides, _LISTEN_SUBSTITUTIONS, case)
+        assert proc.returncode == 1, name
+        assert message in proc.stderr, name
+        assert outputs == {}, name
+
+    case = tmp_path / 'pre-cohort'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running)
+    (case / 'cohort-commits.json').write_text(json.dumps([]), encoding='utf-8')
+    env |= {'STUB_GIT_COHORT_PATH_COMMITS': str(case / 'cohort-commits.json')}
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 1
+    assert 'cohort-aware commit' in proc.stderr
+    assert outputs == {}
+
+    # The exporter job takes the same digest and never a tag.
+    workflow = yaml.safe_load(
+        (BACKEND_DIR.parent / '.github/workflows/gcp_backend_listen_helm.yml').read_text(encoding='utf-8')
+    )
+    exporter = workflow['jobs']['deploy-neg-coverage-exporter']
+    assert 'neg_coverage_exporter_image_digest' in exporter['if']
+    deploy = exporter['steps'][-1]
+    assert deploy['env'] == {'IMAGE_DIGEST': '${{ needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest }}'}
+    assert deploy['run'].count('--set-string "image.digest=${IMAGE_DIGEST}" --set-string image.tag= \\\n') == 2
+    assert 'image.tag=${' not in deploy['run']
+
+
+@pytest.mark.parametrize(
+    'resolved,pin',
+    [
+        ({'BACKEND_LISTEN_IMAGE_DIGEST': 'sha256:' + 'a' * 64}, 'image.digest=sha256:' + 'a' * 64),
+        ({'BACKEND_LISTEN_IMAGE_TAG': 'abc1234'}, 'image.tag=abc1234'),
+    ],
+)
+def test_listen_dry_run_builds_the_helm_argv_from_one_full_reference(tmp_path, resolved, pin):
+    """The dry-run step composes repository plus pin, and the real argv builder turns it into the Helm pin."""
+    run = _workflow_run_step('gcp_backend_listen_helm.yml', 'Helm diff (dry run)')['run']
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    calls = tmp_path / 'helm-calls'
+    (bin_dir / 'helm').write_text(f'#!/bin/bash\nprintf \'%s\\n\' "$*" >> "{calls}"\n', encoding='utf-8')
+    (bin_dir / 'python3').write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n', encoding='utf-8')
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    overrides = tmp_path / 'overrides.argv'
+    overrides.write_text('', encoding='utf-8')
+    rendered = _render_run(
+        run, {'vars.ENV': 'prod', 'vars.GCP_PROJECT_ID': 'infra-control', 'vars.RUNTIME_GCP_PROJECT_ID': 'runtime-data'}
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith('BACKEND_LISTEN_')}
+    env |= {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': str(tmp_path)}
+    env |= {'LISTEN_HELM_ENV_OVERRIDES_ARGV': str(overrides)} | resolved
+    proc = subprocess.run(['bash', '-c', rendered], cwd=BACKEND_DIR.parent, env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    argv = (tmp_path / 'listen-deploy.argv').read_text(encoding='utf-8').splitlines()
+    assert argv[-2:] == ['--set-string', pin]
+    assert argv[argv.index('--set') + 1] == 'image.repository=gcr.io/infra-control/backend'
+    assert sum(arg.startswith(('image.tag=', 'image.digest=')) for arg in argv) == 1
+    # The same argv, plus the client dry run, is what Helm was asked to render.
+    assert calls.read_text(encoding='utf-8').splitlines()[-1] == ' '.join([*argv[1:], '--dry-run=client'])
 
 
 def _listen_env(tmp_path: Path, tags: dict, *, image='', ancestors=None):
@@ -2379,7 +2543,15 @@ def test_listen_deploy_tag_resolution_executes_against_stubbed_tools(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert outputs['BACKEND_LISTEN_IMAGE_TAG'] == 'ddddddd'
     assert outputs['BACKEND_LISTEN_SOURCE_SHA'] == 'd' * 40
-    assert outputs['neg_coverage_exporter_image_tag'] == 'ddddddd'
+    # The exporter is pinned by the digest the admitted tag resolves to.
+    assert outputs['neg_coverage_exporter_image_digest'] == 'sha256:' + 'e' * 64
+
+    case = tmp_path / 'explicit-tag-without-digest'
+    env |= {'STUB_GCLOUD_DIGEST': ''}
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 1
+    assert 'does not exist' in proc.stderr
+    assert 'neg_coverage_exporter_image_digest' not in outputs
 
     case = tmp_path / 'kept-digest'
     digest = 'sha256:' + 'a' * 64

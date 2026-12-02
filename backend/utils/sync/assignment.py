@@ -12,7 +12,6 @@ from utils.sync import processing_hold, bridge_pending
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
-from config.episodes import episodes_enabled, episode_compose_transcript_ready_enabled
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
 import time
 
@@ -29,6 +28,7 @@ from database._client import firestore_document_kind, firestore_error_document_p
 from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, STRUCTURAL_REASONS
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES
+from utils.conversations.end_checkpoint_receipt import late_tail_patch
 from utils.conversations.size_limit import (
     CONVERSATION_ABSORPTION_BYTE_CAP,
     projected_document_bytes,
@@ -277,7 +277,6 @@ def assign_in_transaction(
     if absorbed is not None:
         absorbed.clear()
     incoming = deepcopy(incoming)
-    transcript_receipt = incoming.pop('_episode_transcript_receipt', False)
     lineage_eligible = incoming.pop('_sync_lineage_eligible', False) is True
     lineage_binding = incoming.pop('_sync_lineage_binding', None)
     capture_clock_shift = float(incoming.pop('_sync_capture_clock_offset', 0.0) or 0.0)
@@ -1109,10 +1108,6 @@ def assign_in_transaction(
         index.read(extent)
         result.update(write_span(result, arrival_at=incoming.get('arrival_at')))
         if survivors or transfers:
-            if transcript_receipt and episodes_enabled() and episode_compose_transcript_ready_enabled():
-                # Commit the revision signal with speech, including every size rollover.
-                # Exact assignment retries preserve the original marker.
-                result['episode_transcript_updated_at'] = datetime.now(timezone.utc)
             rearm_on_revision_change(current or {}, result)
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
@@ -1154,6 +1149,17 @@ def assign_in_transaction(
                 result['v3_pending_since'] = result.get('v3_pending_since') or datetime.now(timezone.utc)
                 for cid in custody_donors:
                     donor_updates[cid].update(custody_updates.pop(cid))
+        # Only words the row did not already hold count: a safety-copy re-transcription of speech the
+        # live socket delivered before the End is not a late tail.
+        tail_patch = late_tail_patch(
+            current or {},
+            [seg['timestamp'] for seg in survivors],
+            result['sync_content_revision'],
+            texts=[seg.get('text') for seg in survivors],
+            existing_texts=[seg.get('text') for seg in existing],
+        )
+        if tail_patch:
+            result.update(end_tail_revision=tail_patch['end_tail_revision'], end_tail_pending=False)
         payload = encode(result)
         payload.pop('photos', None)
         if current is not None:

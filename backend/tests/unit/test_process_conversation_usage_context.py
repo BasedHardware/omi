@@ -118,7 +118,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         "database.redis_db",
         "database.conversations",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.action_items",
         "database.folders",
@@ -310,7 +309,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         "retrieve_metadata_from_text",
         "retrieve_metadata_from_message",
         "retrieve_metadata_fields_from_transcript",
-        "obtain_emotional_message",
     ]:
         setattr(llm_chat, attr, MagicMock())
 
@@ -320,13 +318,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
     for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
-
-    utils_hume = add("utils.other.hume", AutoMockModule("utils.other.hume"))
-    for attr in ["get_hume", "HumeJobCallbackModel", "HumeJobModelPredictionResponseModel"]:
-        setattr(utils_hume, attr, MagicMock())
-
-    utils_rag = add("utils.retrieval.rag", AutoMockModule("utils.retrieval.rag"))
-    utils_rag.retrieve_rag_conversation_context = MagicMock()
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))
     utils_webhooks.conversation_created_webhook = MagicMock()
@@ -1170,6 +1161,31 @@ def test_trigger_apps_explicit_selection_execution_failure_is_fail_closed(monkey
     assert conv.apps_results == []
 
 
+def test_trigger_apps_preserves_explicit_selection_request_deadline(monkeypatch):
+    """An expired request budget must escape before app failure becomes a generic selection error."""
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=None)
+    conv = _make_trigger_conversation()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = TimeoutError('provider request timed out')
+
+    def expired_budget():
+        raise process_conversation.RequestDeadlineExceeded('request budget spent during app execution')
+
+    monkeypatch.setattr(process_conversation, 'require_request_budget', expired_budget)
+    with p2, p4, p5, p6:
+        with pytest.raises(process_conversation.RequestDeadlineExceeded):
+            process_conversation.trigger_conversation_apps(
+                'user-explicit',
+                conv,
+                is_reprocess=True,
+                app_id=selected.id,
+                explicit_app=selected,
+                usage_attribution=process_conversation.AppUsageAttribution.EXPLICIT_SELECTION,
+            )
+
+
 def test_trigger_apps_explicit_selection_empty_content_is_fail_closed(monkeypatch):
     """SCA-359: empty model output is a failed selection, not a silent notes fallback."""
     selected = _make_mock_app('selected-app', 'SelectedApp')
@@ -1424,8 +1440,8 @@ def test_changed_transcript_reprocess_rederives_and_records_the_transcript(monke
     assert {process_conversation.DERIVED_EFFECTS_TRANSCRIPT_FIELD: _unchanged_digest()} in update_calls
 
 
-def test_failed_selected_app_never_rewrites_tasks_or_goal_progress(monkeypatch):
-    """summary-v2 F4: the task delete/replace must not follow a failed template."""
+def test_failed_selected_app_never_runs_reprocess_derived_effects(monkeypatch):
+    """A failed template leaves derived effects to a successful retry."""
 
     def _failing_trigger_apps(uid, conversation, **kwargs):
         raise process_conversation.ExplicitAppSelectionFailedError('selected-app produced no summary content')
@@ -1434,6 +1450,7 @@ def test_failed_selected_app_never_rewrites_tasks_or_goal_progress(monkeypatch):
     with pytest.raises(HTTPException):
         _run_explicit_selection_flow(monkeypatch, _failing_trigger_apps, update_calls)
 
+    process_conversation._extract_memories.assert_not_called()
     process_conversation._save_action_items.assert_not_called()
     assert _goal_submissions() == []
     assert not any(process_conversation.DERIVED_EFFECTS_TRANSCRIPT_FIELD in call for call in update_calls)

@@ -131,6 +131,9 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['deleted'],
+                ['v3_recording_ids'],
+                ['claims', 'deleted_spans', 'deleted', 'is_locked'],
+                ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
                 [
                     'v3_process_pending',
                     'v3_process_attempts',
@@ -140,7 +143,25 @@ class StrictFirestoreDocument:
                     'finalization_owner_epoch',
                 ],
                 ['created_at', 'summary_blocked_reason'],
+                ['uid', 'recording_session_id', 'live_continuation'],
                 ["is_locked"],
+                ['v3_memory_pending'],
+                ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
+                [
+                    'v3_memory_pending',
+                    'v3_memory_attempts',
+                    'v3_memory_hash',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                ],
+                [
+                    'deleted',
+                    'discarded',
+                    'sync_merged_into',
+                    'sync_content_revision',
+                    'finalization_engine',
+                    'finalization_owner_epoch',
+                ],
                 ["folder_id"],
                 ['v3_pending'],
                 ["language"],
@@ -246,7 +267,8 @@ class StrictFirestoreDocument:
                 ],
             ):
                 raise UnsupportedFirestoreOperationError(
-                    "only privacy, folder membership, language, episode visibility and speaker-receipt projections are supported"
+                    "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
+                    "are supported"
                 )
             data = {key: value for key, value in data.items() if key in field_paths}
         return StrictFirestoreSnapshot(data)

@@ -24,6 +24,8 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'synced_conversations_page.dart';
@@ -108,7 +110,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildStorageSettings(userProvider, syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(walSeconds(syncProvider.derivedWals.pendingWork)),
+                      _buildFilterChips(
+                          walSeconds(syncProvider.derivedWals.pendingWork.where((w) => !walIsConversationCopy(w)))),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -136,12 +139,16 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     final uploaded = p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).length;
     final sorted = p.displaySortedWals;
     final attentionWals = sorted.where((w) => _needsAttention(w.syncDisplayState)).toList();
-    final readyWals = p.derivedWals.pendingWork
+    final waitingWals = p.derivedWals.pendingWork
         .where(
           (w) =>
               w.syncDisplayState == WalSyncDisplayState.waiting || w.syncDisplayState == WalSyncDisplayState.retrying,
         )
         .toList();
+    // Backup copies of conversations the server already has are not ready to sync and never headline
+    // the card (ruling David 2026-11-29); the sync details sheet lists them.
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
@@ -218,6 +225,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           }),
         );
       }
+    } else if (readyWals.isNotEmpty && pipeline.state == AudioPipelineState.notUploading) {
+      // A server or account error, named as one; Sync stays available for a deliberate retry.
+      title = l.uploadsNotGoingThrough;
+      subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
+      titleColor = Colors.orangeAccent;
+      action = statusActionPill(l.sync, OmiColors.accent, startSync);
     } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
       final seconds = walSeconds(readyWals) + unlistedRingSeconds;
       title = seconds > 0
@@ -229,6 +242,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
       action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
           () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
+    } else if (waitingWals.isNotEmpty) {
+      // Only backup copies of saved conversations remain: calm, but no completion claim while
+      // they have not uploaded. The sync details sheet lists them.
+      title = l.syncCardNoNewRecordings;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else {
       // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
       title = l.syncCardAllBackedUp;
@@ -248,7 +266,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              if (showSpinner) ...[const OmiSpinner(size: OmiSpinnerSize.small), const SizedBox(width: 12)],
+              // The step bar is the indicator when it shows; the spinner covers the steps without one.
+              if (showSpinner && barStep == null) ...[
+                const OmiSpinner(size: OmiSpinnerSize.small),
+                const SizedBox(width: 12),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,10 +380,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
 
   Widget _buildStorageSettings(UserProvider userProvider, SyncProvider syncProvider) {
-    final isPhoneOn = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
     final isCloudOn = userProvider.privateCloudSyncEnabled;
     final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
     final autoRemoveDays = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
+    final recentPolicy = SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent;
 
     // One group for every storage choice. Auto-remove used to be its own
     // "Local Copies" section, and Manage Storage hid behind an app bar menu
@@ -372,7 +394,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.mobile),
           title: context.l10n.storeAudioOnPhone,
-          value: isPhoneOn ? context.l10n.on : context.l10n.off,
+          value: keepAudioOnPhoneValue(context.l10n),
           onTap: () => routeToPage(context, const LocalStoragePage()).then((_) => setState(() {})),
         ),
         OmiSettingsRow(
@@ -381,21 +403,23 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           value: isCloudOn ? context.l10n.on : context.l10n.off,
           onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
         ),
-        OmiSettingsRow.toggle(
-          leading: const Icon(Icons.auto_delete),
-          title: context.l10n.autoRemoveSyncedCopiesTitle,
-          subtitle: context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays),
-          value: autoRemoveOn,
-          onChanged: (value) async {
-            SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-            if (value) {
-              // Apply immediately: expired copies should not wait for the
-              // next sync pass or app restart.
-              await context.read<SyncProvider>().applySyncedCopyRetention();
-            }
-            if (context.mounted) setState(() {});
-          },
-        ),
+        // The 7-day policy replaces Auto-Remove; upgraded installs keep their legacy toggle.
+        if (!recentPolicy)
+          OmiSettingsRow.toggle(
+            leading: const Icon(Icons.auto_delete),
+            title: context.l10n.autoRemoveSyncedCopiesTitle,
+            subtitle: context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays),
+            value: autoRemoveOn,
+            onChanged: (value) async {
+              SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+              if (value) {
+                // Apply immediately: expired copies should not wait for the
+                // next sync pass or app restart.
+                await context.read<SyncProvider>().applySyncedCopyRetention();
+              }
+              if (context.mounted) setState(() {});
+            },
+          ),
         if (syncProvider.storageAmounts.allCount > 0)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.trashCan),
@@ -831,7 +855,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   Widget _rowTrailing(Wal wal, WalSyncDisplayState state) {
     if (state == WalSyncDisplayState.syncing) {
-      return const OmiSpinner(size: OmiSpinnerSize.small);
+      // A row leaving the device draws its download meter; no spinner beside it.
+      return _rowDownloadFraction(wal) != null ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
     if (walRetryCanHelpOrRetrying(wal)) {
       return OmiButton.secondary(
@@ -1031,20 +1056,23 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       builder: (sheetContext) => OfflineSyncStorageSheet(
         amounts: amounts,
         onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
-        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
+        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
         onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
-        footer: _AutoRemoveRow(
-          initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
-          onChanged: (value) async {
-            SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-            if (value) {
-              // Apply immediately: expired copies should not wait for the next
-              // sync pass or app restart.
-              await provider.applySyncedCopyRetention();
-            }
-            if (mounted) setState(() {});
-          },
-        ),
+        footer: SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent
+            ? null
+            : _AutoRemoveRow(
+                initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
+                onChanged: (value) async {
+                  SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+                  if (value) {
+                    // Apply immediately: expired copies should not wait for the next
+                    // sync pass or app restart.
+                    await provider.applySyncedCopyRetention();
+                  }
+                  if (mounted) setState(() {});
+                },
+              ),
       ),
     );
   }

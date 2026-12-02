@@ -33,15 +33,16 @@ from models.structured import Structured  # type: ignore[reportAttributeAccessIs
 from routers.listen.policy import persist_conversation_policy
 from routers.listen.contracts import ConversationCaptureOrigin, persisted_started_seconds
 from utils.byok import get_byok_keys
-from utils.executors import db_executor, run_blocking, start_background_task
+from utils.executors import start_background_task
 from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_listen_audio_outcome
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations import quiet_finalization
 from utils.conversations.live_continuation import resolve_live_continuation
-from database.listen_continuations import supersede_live_continuation
 from database.listen_continuations import calendar_continuity_row
+from database.listen_continuations import read_live_continuation_pointer
+from database.listen_continuations import supersede_live_continuation
 from models.conversation_continuity import calendar_continuity_identity, continuation_timeout, resumable_continuation
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.finalization_failure import classify_finalization_failure
@@ -59,17 +60,13 @@ from utils.transcribe_decisions import (
     should_attach_to_existing_in_progress,
 )
 from utils.transcribe_store import calendar_db, conversations_db, redis_db
-from config.occasion_conversations import OCCASION_MAX_SPAN_SECONDS
-from utils.conversations.recorded_time import conversation_span
 from utils.conversations.lifecycle_clocks import speech_clock, utc
 from utils.stt.speech_clock import quiet_since, rotation_due
 from database.server_batch_audio import close_server_batch_audio
 from utils.observability.recording_rotation import record_rotation
 from utils.conversations.v3 import policy as v3_policy
 from config.conversations_v3 import recording_rotation_enabled, rotation_seconds
-from utils.episodes.boundaries import ingest_context
-from utils.episodes.batch_close import attach_admitted_batch_capture
-from routers.listen.occasion import occasion_attach_target
+from utils.boundary_evidence.boundaries import ingest_context
 from routers.listen.boundary_poll import poll_calendar, ingest_calendar
 
 logger = logging.getLogger(__name__)
@@ -112,6 +109,9 @@ class LiveConversationController:
         self._producer_skips: dict[str, None] = {}  # insertion-ordered, last 64 rows
         # Retired recording -> (failed seal attempts, next attempt). Kept until a seal is admitted.
         self._unsealed_rotations: dict[str, tuple[int, datetime]] = {}
+        self._rotation_pointer_confirmed = False
+        self._rotation_pointer_uncertain = False
+        self._rotation_pointer_attempted = False
         self._batch_producer_tokens: dict[str, str] = {}
         self._batch_renewed_at: datetime | None = None
 
@@ -666,13 +666,15 @@ class LiveConversationController:
 
     async def create_new_in_progress_conversation(
         self, *, rollover: bool = False, supersede: str | None = None
-    ) -> None:
+    ) -> bool | None:
         """Open the next recording generation.
 
         ``supersede`` names a live recording a v3 rotation retires: the create never resumes a
         continuation (that would return the same row) and moves the origin's pointer to the successor.
         """
         request = self.host.request
+        previous_recording_session_id = self.host.recording_session_id
+        previous_batch_record_capture = getattr(self.host, 'batch_record_capture', None)
         carry_from: Optional[tuple[str, str]] = None
         if rollover:
             previous_id = self.host.state.current_conversation_id
@@ -695,11 +697,6 @@ class LiveConversationController:
             source = ConversationSource.omi
         use_client_conversation_id = bool(self.host.client_conversation_id) and not rollover
         proposed_id = self.host.client_conversation_id if use_client_conversation_id else str(uuid.uuid4())
-        if use_client_conversation_id:
-            # Occasion conversations: a new recording id (a pendant reconnect, a new session) inside
-            # the occasion window continues the open conversation instead of starting another. An
-            # already-bound id ignores this proposal, so a true reconnect resumes as before.
-            proposed_id = await self._occasion_attach_target() or proposed_id
         proposed_id_is_server_generated = not use_client_conversation_id
         binding = await self.host.persistence.call(
             lifecycle_service.open_live_recording_session,
@@ -930,36 +927,100 @@ class LiveConversationController:
                     proposed['recording_session_id'],
                 )
                 return
-        await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
+        pointer_required = bool(supersede and self.host.client_conversation_id and not self.host.is_multi_channel)
+        if not pointer_required:
+            await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
         if source == ConversationSource.desktop and meeting:
             await self.host.persistence.call(redis_db.set_conversation_meeting_id, conversation_id, meeting['id'])
         if not await self._claim_batch_producer(conversation_id, {**payload, **(self.host.batch_record_capture or {})}):
             raise WebSocketException(code=1013, reason='Recording ownership changed; retry')
         await self._persist_policy_and_arm_quiet_check(conversation_id)
-        self.host.state.current_conversation_id = conversation_id
-        if supersede and self.host.client_conversation_id and not self.host.is_multi_channel:
-            # Only a claimed, armed successor the socket now writes to takes the pointer.
+        if pointer_required:
+            proposed = {
+                'conversation_id': conversation_id,
+                'recording_session_id': self.host.recording_session_id,
+            }
+            own_ids = list(self.host.recording_session_ids_by_conversation)[-16:]
+            self._rotation_pointer_attempted = True
+            confirmed = False
+            known_not_moved = False
+            write_failed = False
             try:
                 moved = await self.host.persistence.call(
                     supersede_live_continuation,
                     request.uid,
                     self.host.client_conversation_id,
                     previous_id=supersede,
-                    proposed={
-                        'conversation_id': conversation_id,
-                        'recording_session_id': self.host.recording_session_id,
-                    },
-                    own_ids=list(self.host.recording_session_ids_by_conversation)[-16:],
+                    proposed=proposed,
+                    own_ids=own_ids,
                 )
+                confirmed = moved == 'moved'
+                known_not_moved = not confirmed
+                if moved == 'other_owner':
+                    record_rotation('other_owner')
+                    logger.warning('event=v3_recording_rotation continuation=other_owner')
             except Exception as error:
-                # The switch already happened; finish binding the successor. A reconnect may resume
-                # the sealed row, which stale recovery and the normal reconnect rules handle.
-                moved = 'pointer_failed'
+                write_failed = True
                 record_rotation('pointer_failed')
                 logger.warning('event=v3_recording_rotation continuation=pointer_failed type=%s', type(error).__name__)
-            if moved == 'other_owner':
-                record_rotation('other_owner')
-                logger.warning('event=v3_recording_rotation continuation=other_owner')
+                # The transaction is idempotent for this socket's successor, so retry once
+                # before treating a transport error as an unresolved pointer move.
+                try:
+                    moved = await self.host.persistence.call(
+                        supersede_live_continuation,
+                        request.uid,
+                        self.host.client_conversation_id,
+                        previous_id=supersede,
+                        proposed=proposed,
+                        own_ids=own_ids,
+                    )
+                    confirmed = moved == 'moved'
+                    known_not_moved = not confirmed
+                except Exception as retry_error:
+                    logger.warning(
+                        'event=v3_recording_rotation continuation=pointer_retry_failed type=%s',
+                        type(retry_error).__name__,
+                    )
+
+            if not confirmed:
+                # Read only the origin pointer: admission can adopt a proposed continuation and
+                # would overwrite a competing generation after an explicit other_owner result.
+                try:
+                    persisted = await self.host.persistence.call(
+                        read_live_continuation_pointer,
+                        request.uid,
+                        self.host.client_conversation_id,
+                    )
+                    confirmed = persisted == proposed
+                    known_not_moved = not confirmed
+                except Exception as read_error:
+                    known_not_moved = False
+                    self._rotation_pointer_uncertain = True
+                    logger.warning(
+                        'event=v3_recording_rotation continuation=pointer_readback_failed type=%s',
+                        type(read_error).__name__,
+                    )
+
+            if not confirmed:
+                self.host.recording_session_id = previous_recording_session_id
+                self.host.batch_record_capture = previous_batch_record_capture
+                self._rotation_pointer_uncertain = not known_not_moved
+                if not write_failed:
+                    record_rotation('pointer_failed')
+                    logger.warning(
+                        'event=v3_recording_rotation continuation=not_confirmed outcome=%s',
+                        'not_moved' if known_not_moved else 'unknown',
+                    )
+                return False if known_not_moved else None
+            self._rotation_pointer_confirmed = True
+        elif supersede:
+            # No origin continuation exists for multi-channel or anonymous sessions.
+            self._rotation_pointer_confirmed = True
+
+        # Switch only after the continuation transaction or its readback confirms the successor.
+        self.host.state.current_conversation_id = conversation_id
+        if pointer_required:
+            await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
         # Fresh v2 generation: the origin is pinned by the receiver at the
         # first accepted audio frame associated with this conversation.
         self._adopt_capture_timeline(conversation_id, None)
@@ -973,29 +1034,13 @@ class LiveConversationController:
             note_carry = getattr(self.host.speakers, 'note_rollover_carry', None)
             if note_carry is not None:
                 note_carry(carried_ids)
-        if server_batch_owned(self.host.batch_record_capture or {}):
-            # Give the capture its episode now, not at audio close: Home paints a
-            # member from its first appearance instead of a standalone row that
-            # folds in minutes later. Metadata only, fail-open, off this path.
-            # Scheduled after rollover so a deleted loser is never attached.
-            start_background_task(
-                run_blocking(
-                    db_executor,
-                    attach_admitted_batch_capture,
-                    request.uid,
-                    conversation_id,
-                    # The snapshot is eligibility only; the payload carries the
-                    # clocks the admission attach needs to place the member.
-                    {**payload, **(self.host.batch_record_capture or {})},
-                ),
-                name='listen_batch_admission_attach',
-            )
         await self._refresh_speakers(
             conversation_id,
             owner_carry_scope=carry_from[1] if automatic_donor and carry_from else None,
             owner_carry_donor=automatic_donor,
         )
         self.send_conversation_session(binding, self.host.recording_session_id)
+        return True if pointer_required else None
 
     async def rollover_after_transcript_decode_failure(self) -> None:
         """Move live speech first, then finalize the displaced generation normally.
@@ -1230,17 +1275,6 @@ class LiveConversationController:
                 continue
             await self._finalize_isolated(self.process_conversation, conversation['id'], stage='stale_in_progress')
 
-    def _occasion_span_exceeded(self, conversation: dict[str, Any]) -> bool:
-        if not getattr(self.host, 'occasion_mode', False):
-            return False
-        span = conversation_span(conversation)
-        return (
-            span is not None and (span.recorded_end - span.recorded_start).total_seconds() >= OCCASION_MAX_SPAN_SECONDS
-        )
-
-    async def _occasion_attach_target(self) -> Optional[str]:
-        return await occasion_attach_target(self)
-
     def _skipped_for_producer(self, conversation: dict[str, Any]) -> bool:
         if not listen_reconnect.producer(conversation):
             return False
@@ -1292,6 +1326,9 @@ class LiveConversationController:
         previous_capture = getattr(self.host, 'batch_record_capture', None)
         bindings = dict(getattr(self.host, 'recording_session_ids_by_conversation', {}))
         failed: BaseException | None = None
+        self._rotation_pointer_confirmed = False
+        self._rotation_pointer_attempted = False
+        self._rotation_pointer_uncertain = False
         try:
             await self.create_new_in_progress_conversation(rollover=True, supersede=previous_id)
         except asyncio.CancelledError:
@@ -1300,26 +1337,43 @@ class LiveConversationController:
             failed = error
             logger.warning('event=v3_recording_rotation outcome=create_failed type=%s', type(error).__name__)
         successor = self.host.state.current_conversation_id
-        if not successor or successor == previous_id:
-            # Nothing switched: drop the unbound successor's residue and keep the current recording.
+        if not self._rotation_pointer_confirmed:
+            # Never infer success from an in-memory id change. A failed or ambiguous pointer write
+            # leaves the old row unsealed until a later attempt confirms the pointer.
             current = getattr(self.host, 'recording_session_ids_by_conversation', {})
             strays = {cid: sid for cid, sid in current.items() if cid not in bindings and cid != previous_id}
+            self.host.state.current_conversation_id = previous_id
             self.host.recording_session_id = previous_session
             self.host.batch_record_capture = previous_capture
-            if hasattr(self.host, 'recording_session_ids_by_conversation'):
-                current.clear()
-                current.update(bindings)
-            if failed is not None:
-                await self._clear_failed_successor(previous_id, strays, failed)
+            if not self._rotation_pointer_uncertain:
+                if hasattr(self.host, 'recording_session_ids_by_conversation'):
+                    current.clear()
+                    current.update(bindings)
+                if strays:
+                    await self._clear_failed_successor(
+                        previous_id,
+                        strays,
+                        failed or RuntimeError('continuation pointer was not moved'),
+                    )
             self._rotation_retry_at = self.clock() + timedelta(seconds=ROTATION_RETRY_SECONDS)
-            record_rotation('create_failed' if failed is not None else 'same_row')
+            if not self._rotation_pointer_attempted:
+                record_rotation('create_failed' if failed is not None else 'same_row')
             if isinstance(failed, WebSocketException):
                 raise failed  # ownership changed or the producer-token cap: close like any other create
             return
+
+        if not successor or successor == previous_id:
+            # A confirmed pointer with no local successor is an invariant failure; keep the old
+            # recording live and let stale recovery reconcile it instead of sealing it here.
+            self._rotation_retry_at = self.clock() + timedelta(seconds=ROTATION_RETRY_SECONDS)
+            record_rotation('same_row')
+            return
+
         archive = getattr(getattr(self.host, 'receiver', None), 'raw_archive', None)
         if archive is not None:
             await archive.retarget(previous_id, successor)
         self._unsealed_rotations[previous_id] = (0, self.clock())
+        self._rotation_retry_at = None
         await self._seal_rotated()
 
     async def _clear_failed_successor(self, previous_id: str, strays: dict[str, str], failed: BaseException) -> None:
@@ -1476,10 +1530,6 @@ class LiveConversationController:
             external_data = conversation.get('external_data')
             if isinstance(external_data, dict) and (context := external_data.get('calendar_meeting_context')):
                 await self.host.persistence.call(ingest_context, self.host.request.uid, context)
-            if action == ConversationLifecycleAction.continue_current and self._occasion_span_exceeded(conversation):
-                # One occasion is capped like a smart-merged chain: all-day capture still rolls over.
-                logger.info('event=occasion_span_rollover conversation=%s', conversation_id)
-                action = ConversationLifecycleAction.process_and_create_new
             if (
                 producer
                 and (edge := listen_reconnect.utc(producer.get('boundary_at'))) is not None

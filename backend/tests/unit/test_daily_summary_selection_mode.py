@@ -16,6 +16,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterator, List, Tuple
 
+import pytest
+
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 # Imported for its cost, not its API. The job imports learned_today, which builds
@@ -238,6 +240,80 @@ def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
         assert released == []
         assert 'notifications_job_run_lock_acquire_failed' in caplog.text
         assert 'redis down' in caplog.text
+
+
+def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def failing_pass() -> None:
+            calls.append('silent_device')
+            raise RuntimeError('firestore down')
+
+        notifications.run_silent_device_push = failing_pass
+        notifications.silent_device_push_mode = lambda: 'dry_run'
+
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'silent_device', 'summary']
+        assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
+
+
+def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def hanging_pass() -> None:
+            calls.append('silent_device')
+            await asyncio.Event().wait()  # never set: only the job's timeout ends it
+
+        notifications.run_silent_device_push = hanging_pass
+        notifications.silent_device_push_mode = lambda: 'dry_run'
+        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.5
+
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'silent_device', 'summary']
+        assert 'silent_device_push pass failed error_type=TimeoutError' in caplog.text
+
+
+@pytest.mark.parametrize('value', [None, '', 'off', 'OFF', 'onn', 'true'])
+def test_silent_device_pass_is_not_scheduled_while_off(monkeypatch, value) -> None:
+    if value is None:
+        monkeypatch.delenv('SILENT_DEVICE_PUSH_MODE', raising=False)
+    else:
+        monkeypatch.setenv('SILENT_DEVICE_PUSH_MODE', value)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        def pass_called():  # recorded at the call, before any task could be scheduled
+            calls.append('silent_device')
+            return asyncio.sleep(0)
+
+        notifications.run_silent_device_push = pass_called
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary']
+
+
+def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+
+        def acquire(_token: str, ttl: int = 55 * 60) -> bool:
+            raise RuntimeError('redis down')
+
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        calls = _install_send_spies(notifications)
+
+        async def spy_pass() -> None:
+            calls.append('silent_device')
+
+        notifications.run_silent_device_push = spy_pass
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['summary']
 
 
 def test_send_daily_wear_disabled_does_not_bulk_send() -> None:

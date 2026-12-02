@@ -11,7 +11,7 @@
   "evidence_prs": [],
   "scope_hints": [
     "backend/utils/memory/read_resilience.py",
-    "backend/utils/episodes/composer_context.py"
+    "backend/utils/summary_context/composer_context.py"
   ],
   "status": "open"
 }

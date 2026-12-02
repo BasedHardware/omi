@@ -81,15 +81,15 @@ class _ChatGptConnectSheetState extends State<ChatGptConnectSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: OmiSpacing.sm),
-          const Row(
+          Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              AgentMonogram('omi', size: 56),
-              Padding(
+              AgentLogo(AgentLogos.omi, size: 56),
+              const Padding(
                 padding: EdgeInsets.symmetric(horizontal: OmiSpacing.md),
                 child: Icon(Icons.sync_alt, semanticLabel: null),
               ),
-              AgentMonogram('GPT', size: 56),
+              AgentLogo(AgentLogos.chatGpt, size: 56),
             ],
           ),
           const SizedBox(height: OmiSpacing.lg),

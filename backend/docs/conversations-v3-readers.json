@@ -39,6 +39,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/batch_voice_evidence.py:collection": {
+    "policy": "both",
+    "reason": "Reads only the owner-scoped target's source recording IDs in the receipt transaction to revalidate the target's binding to the evidence."
+  },
   "backend/database/capture_coverage.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -151,30 +155,6 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
-  "backend/database/episode_attach_memo.py:collection": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/episode_batch_pending.py:collection": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/episode_live_members.py:collection": {
-    "policy": "storage",
-    "reason": "Episode live-member transactions by id for accounts not on v3; episode admission rejects recordings as members and v3 owners make no episode writes. Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/episode_recorded_components.py:collection": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/episode_timeline.py:collection": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/episodes.py:collection": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
   "backend/database/folders.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -191,6 +171,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/home_visibility_index.py:collection": {
+    "policy": "storage",
+    "reason": "Reads only the created_at of the owner's newest conversation, across every status and layer, to certify the Home index cutoff. Returns no rows to any client."
+  },
   "backend/database/lifecycle_metrics_queries.py:collection_group": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -200,10 +184,6 @@
     "reason": "Listen batch reconnect continuity resumes the open capture document by id. Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
   "backend/database/listen_continuations.py:collection": {
-    "policy": "storage",
-    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
-  },
-  "backend/database/live_member_notes.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
@@ -362,6 +342,14 @@
   "backend/database/summary_debt_queries.py:collection_group": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/transcript_multipart.py:collection": {
+    "policy": "storage",
+    "reason": "Hydrates only verified transcript children under the owner and conversation of a committed manifest."
+  },
+  "backend/database/transcript_part_retirement.py:collection": {
+    "policy": "storage",
+    "reason": "Retirement validates the marker path and rereads the owner-scoped parent and account erasure fence in its bounded deletion transaction."
   },
   "backend/database/user_data_deletion.py:collection": {
     "policy": "storage",
@@ -847,6 +835,10 @@
     "policy": "conversations",
     "reason": "Owner-scoped re-read of one claimed v3-derived conversation (claim requires v3_derived and not recording) for its conversation-created webhook payload."
   },
+  "backend/utils/conversations/v3/memory.py:collection_group": {
+    "policy": "operator",
+    "reason": "Scheduled memory redrive projects only pending-work and finalization ownership metadata. The owner-scoped memory claim checks current eligibility before reading content."
+  },
   "backend/utils/conversations/v3/service.py:collection_group": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -870,10 +862,6 @@
   "backend/utils/dream_canary.py:get_conversation_raw_snapshot": {
     "policy": "operator",
     "reason": "Internal canary metadata validation; not a user-facing reader or model input."
-  },
-  "backend/utils/dream_state_pass.py:collection": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
   "backend/utils/email/day3_reengagement.py:collection": {
     "policy": "conversations",
@@ -923,55 +911,7 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
-  "backend/utils/episodes/capture_groups.py:get_conversation": {
-    "policy": "both",
-    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
-  },
-  "backend/utils/episodes/composer.py:get_conversation": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/episodes/composer_default_context_io.py:collection": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/episodes/f_join.py:get_conversation_raw_snapshot": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/episodes/finalize.py:get_conversation": {
-    "policy": "both",
-    "reason": "Lifecycle/capture/finalization raw metadata exception; downstream recording guards suppress all paid/derived work."
-  },
-  "backend/utils/episodes/finalize.py:get_conversation_raw_snapshot": {
-    "policy": "both",
-    "reason": "Lifecycle/capture/finalization raw metadata exception; downstream recording guards suppress all paid/derived work."
-  },
-  "backend/utils/episodes/home_read.py:collection": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/episodes/intake_worker.py:collection": {
-    "policy": "storage",
-    "reason": "Owner-scoped sync revision receipt for authenticated workerd membership repair. Reads storage version metadata only."
-  },
-  "backend/utils/episodes/live.py:get_conversation_raw_snapshot": {
-    "policy": "both",
-    "reason": "Explicit capture, audio, recording, sync or finalization metadata exception; recording processing has a no-model exit."
-  },
-  "backend/utils/episodes/output_language.py:get_conversation_raw_snapshot": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/episodes/service.py:get_conversation": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/episodes/service.py:get_conversation_raw_snapshot": {
-    "policy": "conversations",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/episodes/visibility.py:get_conversation_raw_snapshot": {
+  "backend/utils/summary_context/composer_default_context_io.py:collection": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
@@ -1002,10 +942,6 @@
   "backend/utils/recording_speakers.py:get_conversation": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/retrieval/rag.py:get_conversations_by_id": {
-    "policy": "conversations",
-    "reason": "Batch hydration inherits the default recording exclusion."
   },
   "backend/utils/retrieval/tool_services/action_items.py:get_conversation": {
     "policy": "conversations",
@@ -1110,5 +1046,13 @@
   "backend/utils/batch_pipeline/live.py:get_conversation": {
     "policy": "both",
     "reason": "Record admission's manual-finish first transcript re-reads one owner-scoped recording, decoded, to decide whether it still has no transcript before any provider call and again before the provisional write; recording-layer access by its capture owner."
+  },
+  "backend/utils/conversations/end_checkpoint.py:get_conversation": {
+    "policy": "both",
+    "reason": "End checkpoint finalization metadata: reads only whether the in-progress conversation already holds transcript segments, to choose which conversation a batch End waits on; no model or derived work."
+  },
+  "backend/database/notifications.py:collection": {
+    "policy": "both",
+    "reason": "The silent-device push reads only created_at of an owner's newest row and whether any row has an Omi source: a recording and a conversation both mean the Omi was heard. No content, model or derived work."
   }
 }

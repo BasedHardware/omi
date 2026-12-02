@@ -161,6 +161,44 @@ def extract_app_build(request: object | None, *, build_allowlist: frozenset[str]
         return 'unknown'
 
 
+_release_builds: set[str] = set()
+_release_builds_lock = threading.Lock()
+
+
+def release_build_band(request: object | None, platform: str, *, floors: Mapping[str, int], max_exact: int) -> str:
+    """Exact recent release build, ``older``, ``other`` or ``unknown`` (SCA-4753).
+
+    A build at or above its platform's floor keeps its exact number until the
+    process has seen ``max_exact`` distinct exact builds; later ones share
+    ``other``. Builds below the floor are ``older``. A floor only lets more
+    builds through as releases ship, so a stale floor degrades to ``other``
+    rather than to an allowlist that matches nothing.
+    """
+    try:
+        headers = _headers_mapping(request)
+        build = None
+        for raw in (headers.get('x-app-build'), headers.get('x-app-version')):
+            if isinstance(raw, str) and raw and len(raw) <= MAX_LABEL_LENGTH:
+                build = parse_client_build(raw)
+                if build is not None:
+                    break
+    except Exception:
+        return 'unknown'
+    floor = floors.get(platform)
+    if build is None or floor is None:
+        return 'unknown'
+    if build < floor:
+        return 'older'
+    candidate = str(build)
+    with _release_builds_lock:
+        if candidate in _release_builds:
+            return candidate
+        if len(_release_builds) >= max_exact:
+            return 'other'
+        _release_builds.add(candidate)
+    return candidate
+
+
 def extract_client_kind(request: object | None) -> str:
     """Closed ``CLIENT_KINDS`` value from first-party headers; never identifiers."""
     try:

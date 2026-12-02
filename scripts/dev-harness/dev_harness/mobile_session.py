@@ -257,12 +257,41 @@ def _rollback_claims(paths: Sequence[Path]) -> None:
             pass
 
 
+def session_ports(offset: int, env: Mapping[str, str] | None = None) -> dict[str, int]:
+    """Every port a session's stack listens on at ``offset``: the core harness ports plus derived services.
+
+    The derived services (``local-stripe``, offline ``fake-llm``, ``local-stt``, ``voice-embedding``) listen at the backend port plus a
+    fixed step, so they must be claimed like the core ports, or two stacks can collide on them, and forwarded to an
+    Android device (``device_runner`` reverses exactly these), or the hosted checkout page is unreachable there.
+    Which ones start follows the same environment ``_session_env`` gives the session's stack.
+    """
+    from types import SimpleNamespace
+
+    from . import local_finalize, local_stripe, local_stt, local_voice
+
+    source = dict(os.environ if env is None else env)
+    source[config.PORT_OFFSET_ENV] = str(offset)
+    source.setdefault("PROVIDER_MODE", "offline")
+    ports = config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)})
+    backend = SimpleNamespace(backend_port=ports["backend"])
+    if local_stripe.enabled(source):
+        ports["local_stripe"] = local_stripe.port(backend, source)  # type: ignore[arg-type]  # only backend_port is read
+    if config.provider_mode_from_env(source) == "offline":
+        ports["fake_llm"] = ports["backend"] + local_finalize.FAKE_LLM_PORT_OFFSET
+    if local_stt.enabled(source):
+        ports["local_stt"] = local_stt.port(backend, source)  # type: ignore[arg-type]  # only backend_port is read
+    if local_voice.enabled(source):
+        ports["local_voice"] = local_voice.port(backend)  # type: ignore[arg-type]  # only backend_port is read
+    return ports
+
+
 def _claim_port_offset(
     root: Path,
     session_id: str,
     *,
     requested_offset: int | None = None,
     listeners: Callable[[int], tuple[int, ...]] = safety.listening_pids,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[int, dict[str, int]]:
     """Atomically claim an isolated port set, refusing foreign listeners.
 
@@ -289,7 +318,7 @@ def _claim_port_offset(
     refusals: list[str] = []
     for offset in candidates:
         claim_path = ports_dir / f"{offset}.json"
-        ports = config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)})
+        ports = session_ports(offset, env)
         for port in sorted(set(ports.values())):
             try:
                 pids = listeners(port)
@@ -344,7 +373,14 @@ def _claim_port_offset(
     )
 
 
-def _release_port_offset(root: Path, offset: int, session_id: str) -> None:
+def _release_port_offset(
+    root: Path,
+    offset: int,
+    session_id: str,
+    ports: Mapping[str, int] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Release a session's claims: the ports its lease recorded, else the ports ``session_ports`` derives now."""
     ports_dir = root / PORTS_DIRNAME
     claim_path = ports_dir / f"{offset}.json"
     try:
@@ -357,7 +393,8 @@ def _release_port_offset(root: Path, offset: int, session_id: str) -> None:
         raise SessionError(
             f"port offset {offset} is claimed by session {claim.get('session_id')!r}, not {session_id!r}; refusing"
         )
-    ports = config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)})
+    if ports is None:
+        ports = session_ports(offset, env)
     for port in sorted(set(ports.values())):
         port_path = _port_claim_path(ports_dir, port)
         try:
@@ -478,7 +515,9 @@ def acquire(
         stream.write("")
 
     try:
-        port_offset, ports = _claim_port_offset(root, session_id, requested_offset=offset, listeners=listeners)
+        port_offset, ports = _claim_port_offset(
+            root, session_id, requested_offset=offset, listeners=listeners, env=env
+        )
     except BaseException:
         # A half-acquired session (empty lease file, no port claim) must not
         # poison the name for the next attempt.
@@ -719,7 +758,7 @@ def release(
     check_ownership(lease, allow_dead_owner=True)
     stopper = stop_services or (lambda root, sid, session_env: stop(root, sid, session_env, devices=devices))
     stopper(repo_root, session_id, env)
-    _release_port_offset(root, int(lease["port_offset"]), session_id)
+    _release_port_offset(root, int(lease["port_offset"]), session_id, ports=lease.get("ports"))
     # The session directory carries its own harness sentinel (written at
     # acquire), so the destructive check proves ownership of exactly this dir.
     target = safety.validate_destructive_target(directory, state_root=directory, repo_root=Path(repo_root))

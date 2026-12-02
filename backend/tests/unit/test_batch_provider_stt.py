@@ -196,6 +196,8 @@ def test_provider_unit_is_admitted_outside_the_gpu_ring(world, monkeypatch):
     admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
     row = job(store, 'p1')
     assert row['state'] == PENDING and row['merge_pending'] is True
+    assert row['provider_eligible_at'] == 100.0
+    assert row['provider_eligibility_source'] == 'provider_admission'
     assert row['stt_route'] == {
         'stt_route': 'provider',
         'provider_reason': 'unsupported_language',
@@ -275,6 +277,9 @@ def test_one_paid_call_then_result_ready_and_merge_in_capture_order(world, monke
     # Route proof the rollout observer reads from the job doc (no worker route log on this path).
     assert row['stt_route']['stt_route'] == 'provider' and row['stt_route']['provider_service'] == 'modulate'
     assert row['provider_intent']['token'] and 'failure' not in row['provider_intent']
+    assert row['provider_intent']['eligible_at'] == 100.0
+    assert row['provider_attempts'][0]['eligible_at'] == 100.0
+    assert row['provider_attempts'][0]['eligibility_source'] == 'provider_admission'
     provider_entry = merge.commit_next(OWNER, 201.0)
     # Vendor speaker labels are used directly, so projection needs the recovered-result marker.
     assert provider_entry['segment_id'] == 'p1' and provider_entry['recovery_version'] == 1
@@ -302,6 +307,44 @@ def test_unfunded_owner_is_deferred_without_download_or_spend(world, monkeypatch
     assert (outcome.outcome, outcome.reason, outcome.available_at) == ('deferred', 'not_due', 260.0)
     assert artifacts.fetches == 0 and vendor.calls == 0
     assert job(store, 'p1')['state'] == PENDING
+    assert job(store, 'p1')['provider_eligible_at'] == 260.0
+    assert job(store, 'p1')['provider_eligibility_source'] == 'eligibility_deferred_until'
+
+
+def test_funding_reeligibility_uses_the_persisted_due_boundary(world, monkeypatch):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    artifacts, vendor = Artifacts(), Vendor()
+    denied = stage(store, artifacts, vendor, allowed=lambda *_: _DENIED).run('p1')
+    assert denied.outcome == 'deferred'
+    assert job(store, 'p1')['provider_eligible_at'] == 2000.0
+    assert job(store, 'p1')['provider_eligibility_source'] == 'eligibility_deferred_until'
+
+    assert stage(store, artifacts, vendor, now=2050.0).run('p1').reason == 'processed'
+    row = job(store, 'p1')
+    assert row['provider_intent']['eligible_at'] == 2000.0
+    assert row['provider_intent']['eligibility_source'] == 'eligibility_deferred_until'
+    assert row['provider_attempts'][0]['eligible_at'] == 2000.0
+    assert row['provider_attempts'][0]['started_at'] == 2050.0
+
+
+def test_legacy_pending_row_without_eligibility_stays_unpaired_at_start(world, monkeypatch):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    legacy = job(store, 'p1')
+    legacy.pop('provider_eligible_at')
+    legacy.pop('provider_eligibility_source')
+    store.run(lambda tx: tx.put('jobs', 'p1', legacy))
+
+    outcome = stage(store, Artifacts(), Vendor(), now=2050.0).run('p1')
+
+    assert outcome.reason == 'processed'
+    row = job(store, 'p1')
+    attempt = row['provider_attempts'][0]
+    assert attempt['started_at'] == 2050.0
+    assert 'eligible_at' not in attempt
+    assert 'eligibility_source' not in attempt
+    assert 'eligible_at' not in row['provider_intent']
 
 
 @pytest.mark.parametrize('reason', ['allowance_exhausted', 'budget_exhausted'])
@@ -420,6 +463,7 @@ def test_crash_after_paid_call_reconciles_without_a_second_call(world, monkeypat
         200.0 + ABANDON_SECONDS,
     )
     assert vendor.calls == 1
+    assert job(store, 'p1')['provider_attempts'][0]['eligible_at'] == 100.0
 
     # The killed delivery had in fact persisted the deterministic object: settle from it.
     token = job(store, 'p1')['provider_intent']['token']
@@ -1748,3 +1792,124 @@ def test_provider_stage_transaction_exhaustion_releases_lease_and_retries(monkey
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'dependency_warming'}
     assert [call[0] for call in outbox.calls] == ['claim_key', 'release']
+
+
+def test_native_finish_fallback_shadow_uses_provider_fences(world, monkeypatch):
+    from testing.pipeline_sim.native_finish_fallback import attempt_key, decision
+    from utils.batch_pipeline.vendor_route_contracts import VendorAttemptOutcome
+
+    _, store = world
+    segment = 'shadow-finish'
+    route = SttRoute('provider', 'none', 'soniox', 'en')
+    admit(monkeypatch, store, [item(segment, 10)], 'shadow-finish-content', route)
+    protocol = provider_stt.ProviderSttStore(store)
+
+    # Add the native and explicit-Finish provenance from record intake. This
+    # simulation uses the real provider CAS and leaves the GPU ring untouched.
+    def pin_finish(tx):
+        row = tx.get('jobs', segment)
+        row['projection_binding'].update(native_record=True, record_origin=True)
+        row['native_finish_identity'] = {'job_id': 'synthetic-finish', 'revision': 2}
+        tx.put('jobs', segment, row)
+
+    store.run(pin_finish)
+
+    def shadow(now=220, budget=True):
+        return decision(protocol.read(segment), intent_at=100, now=now, gpu_reservation_available=budget)
+
+    assert shadow(now=219) == 'before_deadline'
+    assert shadow(budget=False) == 'gpu_budget_unavailable'
+    assert shadow() == shadow() == 'candidate'
+    assert attempt_key(segment, protocol.read(segment)) == ('synthetic-finish', 2, segment, 'gpu')
+    assert Scheduler(store).pull(220, limit=4) == []
+
+    started = protocol.start(segment, 'provider-token', 180, 'soniox')
+    adopted = protocol.start(segment, 'redelivery-token', 221, 'soniox')
+    assert adopted['provider_intent'] == started['provider_intent']
+    assert len(adopted['provider_attempts']) == 1
+    assert shadow() == 'reconcile_required'
+
+    # Reconciliation can discover a late successful artifact, which owns the
+    # unit. A repeated submit or settle cannot mint a second result.
+    assert (
+        protocol.settle(
+            segment,
+            'provider-token',
+            240,
+            'gs://synthetic/late.enc',
+            attempt_outcome=VendorAttemptOutcome.OK,
+            audio_seconds=5,
+        )
+        == 'settled'
+    )
+    assert shadow(now=241) == 'result_won'
+    assert not protocol.settle(segment, 'provider-token', 242, 'gs://synthetic/duplicate.enc')
+    assert Scheduler(store).pull(245, limit=4) == []
+
+
+@pytest.mark.parametrize(
+    'outcomes,expected',
+    [
+        (['rate_limited'], 'candidate'),
+        (['abandoned'], 'reconcile_required'),
+        (['timeout'], 'reconcile_required'),
+        (['timeout', 'abandoned'], 'attempts_exhausted'),
+        (['rate_limited'] * 4, 'attempts_exhausted'),
+    ],
+)
+def test_native_finish_fallback_shadow_bounds_spend(outcomes, expected):
+    from testing.pipeline_sim.native_finish_fallback import decision
+    from utils.batch_pipeline.vendor_route_contracts import VendorAttempt, VendorAttemptOutcome
+
+    row = {
+        'native_finish_identity': {'job_id': 'finish', 'revision': 1},
+        'projection_binding': {'native_record': True},
+        'stt_route': SttRoute('provider', 'none', 'soniox', 'en').__dict__,
+        'state': PENDING,
+        'provider_attempts': [
+            VendorAttempt(
+                i, 'soniox' if i == 1 else 'modulate', f'k{i}', 0, 150, 'builtin', VendorAttemptOutcome(outcome), 151
+            ).to_dict()
+            for i, outcome in enumerate(outcomes, 1)
+        ],
+    }
+    assert decision(row, intent_at=100, now=250, gpu_reservation_available=True) == expected
+
+
+@pytest.mark.parametrize('provider_starts_first', [False, True])
+def test_native_finish_shadow_handoff_requires_current_provider_owner(world, monkeypatch, provider_starts_first):
+    from testing.pipeline_sim.native_finish_fallback import decision
+
+    _, store = world
+    sid = 'shadow-race'
+    admit(monkeypatch, store, [item(sid, 10)], 'shadow-race-content', SttRoute('provider', 'none', 'soniox', 'en'))
+    protocol = provider_stt.ProviderSttStore(store)
+
+    def pin_finish(tx):
+        row = tx.get('jobs', sid)
+        row['projection_binding']['native_record'] = True
+        row['native_finish_identity'] = {'job_id': 'synthetic-finish', 'revision': 1}
+        tx.put('jobs', sid, row)
+
+    store.run(pin_finish)
+
+    def simulate_transfer(tx):
+        # Counterfactual writes in the synthetic store only. Test the provider's
+        # real start/settle CAS against a state change under its own owner fence.
+        row, _ = protocol.fence.checked(tx, sid)
+        if decision(row, intent_at=100, now=220, gpu_reservation_available=True) != 'candidate':
+            return False
+        row.update(state='ready', stt_route=SttRoute('parakeet', 'none', 'none', 'en').__dict__)
+        tx.put('jobs', sid, row)
+        return True
+
+    if provider_starts_first:
+        assert protocol.start(sid, 'provider-token', 219, 'soniox')['state'] == RUNNING
+        assert not store.run(simulate_transfer)
+        assert protocol.settle(sid, 'provider-token', 221, 'gs://synthetic/winner.enc') == 'settled'
+    else:
+        assert store.run(simulate_transfer)
+        assert not store.run(simulate_transfer)
+        assert protocol.start(sid, 'provider-token', 221, 'soniox') is None
+        assert protocol.settle(sid, 'provider-token', 222, 'gs://synthetic/stale.enc') is False
+    assert Scheduler(store).pull(230, limit=4) == []
