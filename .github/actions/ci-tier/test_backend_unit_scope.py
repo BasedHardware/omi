@@ -23,8 +23,8 @@ def gh(files, code=0):
 
 
 class Scope(unittest.TestCase):
-    def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0):
-        return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code))
+    def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0, group_files=None):
+        return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code), merge_group_files=group_files)
 
     def test_reads_the_workflows_own_push_paths(self):
         paths = scope.push_paths(TEXT)
@@ -56,6 +56,18 @@ class Scope(unittest.TestCase):
     def test_every_other_event_applies(self):
         for event in ("push", "workflow_dispatch", "workflow_call", "merge_group", ""):
             self.assertTrue(self.decide(["README.md"], event=event)[0], event)
+
+    def test_merge_group_scope_uses_changed_paths_and_cleanly_skips_noops(self):
+        self.assertTrue(self.decide([], event="merge_group", group_files=["backend/routers/sync.py"])[0])
+        self.assertTrue(self.decide([], event="merge_group", group_files=[".github/workflows/new.yml"])[0])
+        applies, reason = self.decide([], event="merge_group", group_files=["README.md"])
+        self.assertFalse(applies)
+        self.assertIn("none of 1", reason)
+        applies, reason = self.decide([], event="merge_group", group_files=[])
+        self.assertFalse(applies)
+        self.assertIn("no changed paths", reason)
+        self.assertTrue(self.decide([], event="merge_group", group_files=None)[0])  # missing diff fails closed
+        self.assertTrue(self.decide([], event="merge_group", group_files=["README.md"] * scope.FILE_LIMIT)[0])
 
     def test_any_doubt_applies(self):
         self.assertTrue(self.decide(["README.md"], code=1)[0])                      # gh failed
