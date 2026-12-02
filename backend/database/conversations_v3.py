@@ -2321,13 +2321,16 @@ def commit_projection(
                         (0 if before.get(SOURCE_DISPOSITION_FIELD) else int(before.get(SOURCE_RETRY_FIELD) or 0)) + 1,
                     )
                     update.update({SOURCE_RETRY_FIELD: attempts, SOURCE_DISPOSITION_FIELD: None})
-                    update['v3_audio_purge_pending'] = False
+                    # Keep purge disarmed while another read can still recover this source. At
+                    # exhaustion an unreadable source retains any deletion purge owed by this pass.
+                    if attempts < SOURCE_RETRY_LIMIT or not unreadable:
+                        update['v3_audio_purge_pending'] = False
                     if attempts < SOURCE_RETRY_LIMIT:
                         # Move behind the current pending page. The pending chain and sweep both see it.
                         update.update(v3_pending=True, v3_pending_since=now)
                     else:
-                        # Terminal for automatic retries. The recording and its speech remain intact
-                        # and mark_pending can explicitly reopen it when the read path is repaired.
+                        # Terminal for automatic retries. mark_pending can reopen a repaired source
+                        # that has not been erased by the deletion purge.
                         update.update(TERMINAL_PENDING_CLEAR)
                         update[SOURCE_DISPOSITION_FIELD] = 'unreadable' if unreadable else 'unplaced'
                 elif (

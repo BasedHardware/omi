@@ -10,6 +10,7 @@ from collections import Counter
 from copy import deepcopy
 import base64
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 import random
 import zlib
@@ -2162,6 +2163,49 @@ async def test_mixed_builder_pass_preserves_unreadable_source_and_bounds_retries
     assert strict.rows[path('bad')]['claims']
     assert strict.rows[path('bad')]['v3_pending'] is False
     assert strict.rows[path('bad')][store.SOURCE_DISPOSITION_FIELD] is None
+
+
+@pytest.mark.asyncio
+async def test_unreadable_source_arms_deletion_purge_at_retry_exhaustion(strict, monkeypatch):
+    loader = production_loader(strict, monkeypatch)
+    put_recording(strict, speech(4), status='completed', landed=T0)
+    row = strict.rows[path('r')]
+    row.update(
+        data_protection_level='enhanced',
+        has_content=True,
+        transcript_segments='broken encrypted payload',
+        transcript_segments_compressed=True,
+        deleted_spans=[{'conversation_id': 'deleted-card', 'start': T0, 'end': row['finished_at']}],
+        v3_audio_purge_pending=False,
+    )
+
+    for attempt in range(1, store.SOURCE_RETRY_LIMIT + 1):
+        now = T0 + timedelta(hours=1, minutes=attempt)
+        assert await reconcile_at(strict, monkeypatch, now, loader=loader) == 'committed'
+        row = strict.rows[path('r')]
+        exhausted = attempt == store.SOURCE_RETRY_LIMIT
+        assert row[store.SOURCE_RETRY_FIELD] == attempt
+        assert row['v3_pending'] is (not exhausted)
+        assert row['v3_audio_purge_pending'] is exhausted
+
+    assert row[store.SOURCE_DISPOSITION_FIELD] == 'unreadable'
+    assert store.claim_audio_purge(UID, 'r', firestore_client=strict)
+
+
+@pytest.mark.asyncio
+async def test_configured_pendant_canary_counts_landing_and_first_card(strict, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256', sha256(UID.encode()).hexdigest())
+    landed = metrics.PENDANT_CANARY.labels('landed')
+    card = metrics.PENDANT_CANARY.labels('card')
+    landed_before = landed._value.get()
+    card_before = card._value.get()
+
+    put_recording(strict, speech(4), status='completed', landed=T0)
+    metrics.source_landed(UID, ('omi', 'standard'))
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(hours=1)) == 'committed'
+    assert strict.rows[path('r')]['claims']
+    assert landed._value.get() == landed_before + 1
+    assert card._value.get() == card_before + 1
 
 
 @pytest.mark.asyncio

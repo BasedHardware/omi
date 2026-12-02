@@ -126,9 +126,14 @@ leaves the last observation in place. Deploy the Firestore composite index befor
 this view in production. `omi_conversations_v3_first_speech_to_visible_seconds` measures the
 first durable landing to the first visible builder projection, for sources with a landing clock.
 
-Set `CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256` on the writer and builder to the SHA-256 hex
-digest of the same authorized internal pendant account's UID. The canary exports only two event labels, `landed`
-and `card`. Verify both event series reach `gmp-cloud-run` before relying on its three-hour alert.
+Before merging the runtime bindings, provision the Secret Manager resource
+`CONVERSATIONS_V3_PENDANT_CANARY_UID_SHA256` with the SHA-256 hex digest of the authorized
+internal pendant account's UID. Verify access for the Cloud Run runtime and the GKE external
+secrets controller. Cloud Run injects the digest on `backend-integration`, its derived
+`backend-projection-pump` deployment, and the `backend-sync` builder.
+GKE syncs the same secret into `prod-omi-backend-secrets` for `backend-listen`. Confirm the
+GKE secret key has synced before rolling the listen workload. Verify both `landed` and `card`
+events reach monitoring before relying on the three-hour alert.
 
 ## Fewer database requests per pass
 
