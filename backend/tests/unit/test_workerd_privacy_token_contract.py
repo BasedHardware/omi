@@ -15,7 +15,7 @@ def test_workerd_privacy_token_contract_matches_python():
         ('privacyUserFields', USER_POLICY_FIELDS),
         ('privacyRootAuthorities', _ROOT_AUTHORITIES),
     ):
-        fields = re.search(rf'var {declaration} = \[\]string\{{([^}}]*)\}}', source)
+        fields = re.search(rf'{declaration} := \[\]string\{{([^}}]*)\}}', source)
         assert fields, declaration
         assert set(re.findall(r'"([^"]+)"', fields.group(1))) == expected
 

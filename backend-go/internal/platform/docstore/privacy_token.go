@@ -13,13 +13,6 @@ import (
 
 const privacyCollection = "batch_pipeline_privacy"
 
-// These are the top-level fields and root collections used by Python's
-// batch_privacy_write_fence.authority_tokens. Unmasked and upsert writes can
-// change existence or remove omitted fields, so their payload cannot narrow it.
-var privacyConversationFields = []string{"deleted", "sync_merged_into", "record_lane_owner", "uses_custom_stt", "private_cloud_sync_enabled"}
-var privacyUserFields = []string{"data_protection_level", "migration_status", "private_cloud_sync_enabled", "speaker_auto_enroll_privacy_version", "store_recording_permission"}
-var privacyRootAuthorities = []string{"account_deletions", "legal_holds", "legal_hold_deletion_gates"}
-
 func privacyTopLevelField(path string) string {
 	head, _, _ := strings.Cut(path, ".")
 	return strings.Trim(head, "`")
@@ -35,18 +28,28 @@ func touchesPrivacyFields(fields map[string]any, authority []string) bool {
 }
 
 func privacyTokenPath(ref Ref, mayChangeExistence bool, fields map[string]any) string {
+	// Match Python's batch_privacy_write_fence.authority_tokens. An upsert or
+	// unmasked write can change existence or remove omitted policy fields.
+	privacyConversationFields := []string{"deleted", "sync_merged_into", "record_lane_owner", "uses_custom_stt", "private_cloud_sync_enabled"}
+	privacyUserFields := []string{"data_protection_level", "migration_status", "private_cloud_sync_enabled", "speaker_auto_enroll_privacy_version", "store_recording_permission"}
+	privacyRootAuthorities := []string{"account_deletions", "legal_holds", "legal_hold_deletion_gates"}
 	parts := strings.Split(ref.path, "/")
-	if len(parts) == 2 {
+	switch len(parts) {
+	case 2:
 		if parts[0] == privacyCollection {
 			return ref.path
 		}
-		if !slices.Contains(privacyRootAuthorities, parts[0]) &&
-			!(parts[0] == "users" && (mayChangeExistence || touchesPrivacyFields(fields, privacyUserFields))) {
+		userAuthority := parts[0] == "users" && (mayChangeExistence || touchesPrivacyFields(fields, privacyUserFields))
+		if !userAuthority && !slices.Contains(privacyRootAuthorities, parts[0]) {
 			return ""
 		}
-	} else if len(parts) != 4 || parts[0] != "users" ||
-		(parts[2] != "deleted_conversations" &&
-			!(parts[2] == "conversations" && (mayChangeExistence || touchesPrivacyFields(fields, privacyConversationFields)))) {
+	case 4:
+		conversationAuthority := parts[2] == "conversations" &&
+			(mayChangeExistence || touchesPrivacyFields(fields, privacyConversationFields))
+		if parts[0] != "users" || (!conversationAuthority && parts[2] != "deleted_conversations") {
+			return ""
+		}
+	default:
 		return ""
 	}
 	digest := sha256.Sum256([]byte(parts[1]))
@@ -90,12 +93,15 @@ func validatePrivacyAuthority(fields map[string]any, masked bool) error {
 }
 
 func (t *Tx) notePrivacyWrite(ref Ref, mayChangeExistence, masked bool, value any) error {
-	fields, _ := value.(map[string]any)
+	fields, isMap := value.(map[string]any)
 	path := privacyTokenPath(ref, mayChangeExistence, fields)
 	if path == "" {
 		return nil
 	}
 	if path == ref.path {
+		if !isMap {
+			return errors.New("docstore: privacy authority must survive deletion and requires a field map")
+		}
 		if err := validatePrivacyAuthority(fields, masked); err != nil {
 			return err
 		}

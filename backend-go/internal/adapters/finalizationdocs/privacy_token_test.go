@@ -35,7 +35,7 @@ func assertPrivacyTokenRotated(t *testing.T, bench docstoretest.Bench, path, own
 	}
 	row := snapshot.Data()
 	token := field[string](row, "memo_token")
-	if matched, _ := regexp.MatchString(`^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$`, token); !matched || token == previousMemoToken {
+	if !regexp.MustCompile(`^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$`).MatchString(token) || token == previousMemoToken {
 		t.Fatal("expected a fresh Python-compatible memo token")
 	}
 	if row["generation"] != int64(7) || row["memo_schema"] != int64(1) || row["blocked"] != false || row["purging"] != false {
@@ -46,7 +46,7 @@ func assertPrivacyTokenRotated(t *testing.T, bench docstoretest.Bench, path, own
 		cmd := exec.CommandContext(t.Context(), python, "tests/support/check_go_privacy_token.py", project, owner, previousMemoToken,
 			previousVersion.UTC().Format(time.RFC3339Nano))
 		cmd.Dir = "../../../../backend"
-		cmd.Env = append(os.Environ(), "PYTHONPATH=.")
+		cmd.Env = append(cmd.Environ(), "PYTHONPATH=.")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("Python memo fence: %v\n%s", err, out)
 		}
