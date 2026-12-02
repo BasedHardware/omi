@@ -585,6 +585,7 @@ def _reconcile_groups(monkeypatch, uid, *, derive=False, on_open=False):
             cohesion=False,
             derive=derive,
             on_open=on_open,
+            continuity=False,
         )
     )
 

@@ -481,6 +481,51 @@ async def _load_live_batch(
     raise AssertionError('bounded pending batch sizes are empty')
 
 
+async def _reconcile_groups(
+    uid,
+    eligible,
+    now,
+    *,
+    since,
+    until,
+    internal_end,
+    historical_timing,
+    silence_gap,
+    lock_delay,
+    custom_timing,
+    cohesion,
+    derive,
+    on_open,
+    continuity,
+):
+    measure_finish = not derive and await finish_home_sli.measured_async(uid)
+    held_finishes = set() if measure_finish else None
+    owner_cuts = []
+    if historical_timing is not None:
+        groups = historical_stretches(eligible, now, since=since, until=until, internal_end=internal_end)
+    else:
+        # Experiment end_open_conversation: owner-level End instants cut the live builder's stretches.
+        # Off (the baseline) this reads nothing and passes no cuts. Backfill and re-derive do not read them.
+        if not derive and manual_cuts.enabled(uid):
+            owner_cuts = await run_blocking(db_executor, manual_cuts.load, uid, eligible)
+        groups = outline.stretches(
+            eligible,
+            now,
+            silence_gap=silence_gap,
+            lock_delay=lock_delay,
+            settle_on_landing=settle_on_landing_enabled(custom_timing=custom_timing, cohesion=cohesion, derive=derive),
+            max_window=timedelta(seconds=max_window_seconds()),
+            **({'manual_cuts': owner_cuts} if owner_cuts else {}),
+            # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
+            continuity=continuity,
+            **({'finish_routes': held_finishes} if measure_finish else {}),
+            settle_older=not (derive or on_open) and settle_older_enabled(uid),
+        )
+    if held_finishes:
+        finish_home_sli.observe_held(uid, sorted(held_finishes))
+    return groups, owner_cuts, measure_finish
+
+
 def _smaller_seed_ceiling(error, page, ceiling=None):
     """The next SEED_CEILINGS step after a commit-time locked-closure batch cap, or None to park.
 
@@ -1268,7 +1313,7 @@ async def _plan_projection(
                 finish_home_sli.remember_window(
                     finish_windows,
                     enabled=measure_finish,
-                    ended=ended,
+                    ended=bool(ended),
                     window=window,
                     row=row,
                     prior=prior,
@@ -1505,34 +1550,23 @@ async def reconcile(
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
-        measure_finish = not derive and await finish_home_sli.measured_async(uid)
-        held_finishes = set() if measure_finish else None
-        owner_cuts = []
         continuity = capture_continuity_enabled() and not derive if historical_timing is None else False
-        if historical_timing is not None:
-            groups = historical_stretches(eligible, now, since=since, until=until, internal_end=internal_end)
-        else:
-            # Experiment end_open_conversation: owner-level End instants cut the live builder's stretches.
-            # Off (the baseline) this reads nothing and passes no cuts. Backfill and re-derive do not read them.
-            if not derive and manual_cuts.enabled(uid):
-                owner_cuts = await run_blocking(db_executor, manual_cuts.load, uid, eligible)
-            groups = outline.stretches(
-                eligible,
-                now,
-                silence_gap=silence_gap,
-                lock_delay=lock_delay,
-                settle_on_landing=settle_on_landing_enabled(
-                    custom_timing=custom_timing, cohesion=cohesion, derive=derive
-                ),
-                max_window=timedelta(seconds=max_window_seconds()),
-                **({'manual_cuts': owner_cuts} if owner_cuts else {}),
-                # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
-                continuity=continuity,
-                finish_routes=held_finishes,
-                settle_older=not (derive or on_open) and settle_older_enabled(uid),
-            )
-        if held_finishes:
-            finish_home_sli.observe_held(uid, sorted(held_finishes))
+        groups, owner_cuts, measure_finish = await _reconcile_groups(
+            uid,
+            eligible,
+            now,
+            since=since,
+            until=until,
+            internal_end=internal_end,
+            historical_timing=historical_timing,
+            silence_gap=silence_gap,
+            lock_delay=lock_delay,
+            custom_timing=custom_timing,
+            cohesion=cohesion,
+            derive=derive,
+            on_open=on_open,
+            continuity=continuity,
+        )
         if not (derive or on_open):
             held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
             if held:
