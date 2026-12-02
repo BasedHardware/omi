@@ -21,7 +21,7 @@ from datetime import datetime
 import json
 import re
 import uuid
-from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping, overload
 
 import dataclasses
 import functools
@@ -421,6 +421,16 @@ class FirestoreEnrichmentOutbox:
             self._wake(row)  # Named task: an existing wake answers AlreadyExists, which counts as success.
 
     # --- consumers ------------------------------------------------------------------------------
+    @overload
+    def claim_key(
+        self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: Literal[False] = False
+    ) -> Claim | Outcome: ...
+
+    @overload
+    def claim_key(
+        self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: Literal[True]
+    ) -> Claim | Outcome | StagedGoAdmission: ...
+
     def claim_key(
         self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: bool = False
     ) -> Claim | Outcome | StagedGoAdmission:
@@ -462,7 +472,12 @@ class FirestoreEnrichmentOutbox:
         held_go_pin = None
         live_user = [] if pin_ready_go else None
 
-        def claim(old, load_created_at=None, source_snapshot=None, transaction=None):
+        def claim(
+            old,
+            load_created_at=None,
+            source_snapshot: DocumentSnapshot | None = None,
+            transaction: firestore.Transaction | None = None,
+        ):
             nonlocal held_source, held_go_pin
             held_source = None
             held_go_pin = None
@@ -552,6 +567,8 @@ class FirestoreEnrichmentOutbox:
                 if (
                     pin_ready_go
                     and eligible
+                    and source_snapshot is not None
+                    and transaction is not None
                     # Acquiring a new lease fences an expired owner.
                     and not old.get('owner')
                     and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
