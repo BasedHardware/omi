@@ -16439,4 +16439,101 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Назвіть когось у розмові, і Omi вивчить голос цієї людини';
+
+  @override
+  String get storageOnThisPhone => 'На цьому телефоні';
+
+  @override
+  String get storageOnYourOmi => 'На вашому Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На цьому телефоні $phone · На вашому Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Видалити $duration аудіо?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration на вашому телефоні';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Перевищено ліміт хмарних хвилин цього місяця. Телефон безкоштовно транскрибує запис під час заряджання.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Триває транскрибування на цьому телефоні…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Підготовка транскрибування на телефоні';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Підключіться до Wi-Fi, щоб налаштувати транскрибування на телефоні';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Цей телефон не може транскрибувати запис. Використайте хвилини цього місяця або оновіть план.';
+
+  @override
+  String get processOnPhoneNow => 'Обробити на телефоні зараз';
+
+  @override
+  String get useThisMonthsMinutes => 'Використати хвилини цього місяця';
+
+  @override
+  String get phoneKeptUploadStarted => 'Завантаження з використанням хвилин цього місяця';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration очікує';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Обробка зараз використає хвилини цього місяця, починаючи з найновіших записів.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Обробка';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Обробляється $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Обробляється $processed. $left не вмістилося у хвилини цього місяця.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'На цей місяць хвилин не залишилося';
+
+  @override
+  String get heldProcessNothingWaiting => 'Немає записів, що очікують обробки';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Очікування поновлення хвилин';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Буде оброблено безкоштовно після поновлення хвилин $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Буде оброблено безкоштовно після $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Буде оброблено безкоштовно після поновлення хвилин $date. Обробіть зараз за хвилини цього місяця або оновіть план.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Безкоштовна обробка після $date або оновіть план, щоб обробити зараз';
+  }
 }

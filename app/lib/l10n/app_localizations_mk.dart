@@ -16473,4 +16473,102 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get voiceSetupReadyEmpty => 'Наведете нечие име во разговор и Omi ќе го научи гласот на таа личност';
+
+  @override
+  String get storageOnThisPhone => 'На овој телефон';
+
+  @override
+  String get storageOnYourOmi => 'На вашиот Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На овој телефон $phone · На вашиот Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Избриши $duration аудио?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration на телефонот';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Ги надмина минутите за облак за овој месец. Телефонот бесплатно ќе го транскрибира додека се полни.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Се транскрибира на овој телефон…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Се подготвува транскрипција на телефонот';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Поврзете се на Wi-Fi за да поставите транскрипција на телефонот';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Овој телефон не може да го транскрибира. Искористете ги минутите за овој месец или надградете го планот.';
+
+  @override
+  String get processOnPhoneNow => 'Транскрибирај на телефонот сега';
+
+  @override
+  String get useThisMonthsMinutes => 'Искористи ги минутите за овој месец';
+
+  @override
+  String get phoneKeptUploadStarted => 'Се прикачува со минутите за овој месец';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration на чекање';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'Обработката сега ги користи минутите за овој месец, почнувајќи од најновите снимки.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Се обработува';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Се обработува $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Се обработува $processed. $left не се вклопи во минутите за овој месец.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Нема преостанати минути за овој месец';
+
+  @override
+  String get heldProcessNothingWaiting => 'Нема ништо што чека обработка';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Се чека обновување на минутите';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Бесплатно се обработува откако минутите ќе се обноват на $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Бесплатно се обработува по $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Бесплатно се обработува откако минутите ќе се обноват на $date. Обработи го сега со минутите за овој месец или надгради го планот.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Бесплатно се обработува по $date, или надгради го планот за да го обработиш сега';
+  }
 }

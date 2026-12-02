@@ -28862,6 +28862,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Name someone in a conversation and Omi will learn their voice'**
   String get voiceSetupReadyEmpty;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone'**
+  String get storageOnThisPhone;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On your Omi'**
+  String get storageOnYourOmi;
+
+  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone {phone} · On your Omi {device}'**
+  String storageOnPhoneAndOmi(String phone, String device);
+
+  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} of audio?'**
+  String storageDeletePendingTitle(String duration);
+
+  /// Title of a card on Plan & Usage and On the Way: recordings over this month's free cloud minutes that stay on the phone to be transcribed there. {duration} is a compact length like '2h 10m'.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} on your phone'**
+  String phoneKeptAudioTitle(String duration);
+
+  /// Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost.
+  ///
+  /// In en, this message translates to:
+  /// **'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.'**
+  String get phoneKeptAudioSubtitle;
+
+  /// Body of the 'on your phone' card while the phone is transcribing the recordings right now.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribing on this phone…'**
+  String get phoneKeptAudioTranscribing;
+
+  /// Body of the 'on your phone' card while the phone downloads or installs its speech model.
+  ///
+  /// In en, this message translates to:
+  /// **'Getting on-phone transcription ready'**
+  String get phoneKeptAudioSettingUp;
+
+  /// Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to Wi-Fi to set up on-phone transcription'**
+  String get phoneKeptAudioWaitingForWifi;
+
+  /// Body of the 'on your phone' card when this phone cannot run on-device transcription.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.'**
+  String get phoneKeptAudioUnsupported;
+
+  /// Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger.
+  ///
+  /// In en, this message translates to:
+  /// **'Process on Phone Now'**
+  String get processOnPhoneNow;
+
+  /// Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Use This Month\'s Minutes'**
+  String get useThisMonthsMinutes;
+
+  /// Short confirmation toast after the user chose to upload phone-kept recordings using this month's cloud minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading with this month\'s minutes'**
+  String get phoneKeptUploadStarted;
+
+  /// Title of a card for audio already uploaded to the cloud that waits to be processed. {duration} is a compact length like '3h 5m'.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} waiting'**
+  String cloudHeldAudioTitle(String duration);
+
+  /// Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first.
+  ///
+  /// In en, this message translates to:
+  /// **'Process now uses this month\'s minutes, newest first.'**
+  String get cloudHeldAudioBody;
+
+  /// Status on the 'waiting' card, a waiting conversation, or a short toast: the server is processing the waiting audio now.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing'**
+  String get cloudHeldAudioProcessing;
+
+  /// Toast after Process: this much waiting audio is now being processed. {duration} is a compact length like '1h 20m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing {duration}'**
+  String heldProcessStarted(String duration);
+
+  /// Toast after Process when only part of the waiting audio fit the remaining monthly minutes. {processed} and {left} are compact lengths like '45m'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processing {processed}. {left} didn\'t fit this month\'s minutes.'**
+  String heldProcessPartial(String processed, String left);
+
+  /// Toast after Process when there are no monthly cloud minutes left to spend.
+  ///
+  /// In en, this message translates to:
+  /// **'No minutes left this month'**
+  String get heldProcessNoMinutes;
+
+  /// Toast after Process when the server has no waiting audio (already processed or deleted).
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is waiting to process'**
+  String get heldProcessNothingWaiting;
+
+  /// On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for your minutes to renew'**
+  String get onTheWayCloudHeldTitle;
+
+  /// Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after your minutes renew on {date}'**
+  String cloudHeldAudioStatus(String date);
+
+  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after {date}'**
+  String heldProcessesFreeAfter(String date);
+
+  /// Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after your minutes renew on {date}. Process it now with this month\'s minutes, or upgrade.'**
+  String heldConversationBody(String date);
+
+  /// Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.
+  ///
+  /// In en, this message translates to:
+  /// **'Processes free after {date}, or upgrade to process it now'**
+  String onTheWayCloudHeldSubtitle(String date);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

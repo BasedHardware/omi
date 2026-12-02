@@ -20265,5 +20265,161 @@
     "voiceSetupReadyEmpty": "Name someone in a conversation and Omi will learn their voice",
     "@voiceSetupReadyEmpty": {
         "description": "People page, top card once voice setup is done but the user has no people yet. Gender-neutral 'their'."
+    },
+    "storageOnThisPhone": "On this phone",
+    "@storageOnThisPhone": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone."
+    },
+    "storageOnYourOmi": "On your Omi",
+    "@storageOnYourOmi": {
+        "description": "Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name."
+    },
+    "storageOnPhoneAndOmi": "On this phone {phone} · On your Omi {device}",
+    "@storageOnPhoneAndOmi": {
+        "description": "Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.",
+        "placeholders": {
+            "phone": {
+                "type": "String"
+            },
+            "device": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeletePendingTitle": "Delete {duration} of audio?",
+    "@storageDeletePendingTitle": {
+        "description": "Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneKeptAudioTitle": "{duration} on your phone",
+    "@phoneKeptAudioTitle": {
+        "description": "Title of a card on Plan & Usage and On the Way: recordings over this month's free cloud minutes that stay on the phone to be transcribed there. {duration} is a compact length like '2h 10m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneKeptAudioSubtitle": "Over this month's cloud minutes. Your phone transcribes it for free while it charges.",
+    "@phoneKeptAudioSubtitle": {
+        "description": "Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost."
+    },
+    "phoneKeptAudioTranscribing": "Transcribing on this phone…",
+    "@phoneKeptAudioTranscribing": {
+        "description": "Body of the 'on your phone' card while the phone is transcribing the recordings right now."
+    },
+    "phoneKeptAudioSettingUp": "Getting on-phone transcription ready",
+    "@phoneKeptAudioSettingUp": {
+        "description": "Body of the 'on your phone' card while the phone downloads or installs its speech model."
+    },
+    "phoneKeptAudioWaitingForWifi": "Connect to Wi-Fi to set up on-phone transcription",
+    "@phoneKeptAudioWaitingForWifi": {
+        "description": "Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi."
+    },
+    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Use this month's minutes or upgrade.",
+    "@phoneKeptAudioUnsupported": {
+        "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
+    },
+    "processOnPhoneNow": "Process on Phone Now",
+    "@processOnPhoneNow": {
+        "description": "Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger."
+    },
+    "useThisMonthsMinutes": "Use This Month's Minutes",
+    "@useThisMonthsMinutes": {
+        "description": "Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes."
+    },
+    "phoneKeptUploadStarted": "Uploading with this month's minutes",
+    "@phoneKeptUploadStarted": {
+        "description": "Short confirmation toast after the user chose to upload phone-kept recordings using this month's cloud minutes."
+    },
+    "cloudHeldAudioTitle": "{duration} waiting",
+    "@cloudHeldAudioTitle": {
+        "description": "Title of a card for audio already uploaded to the cloud that waits to be processed. {duration} is a compact length like '3h 5m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "cloudHeldAudioBody": "Process now uses this month's minutes, newest first.",
+    "@cloudHeldAudioBody": {
+        "description": "Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first."
+    },
+    "cloudHeldAudioProcessing": "Processing",
+    "@cloudHeldAudioProcessing": {
+        "description": "Status on the 'waiting' card, a waiting conversation, or a short toast: the server is processing the waiting audio now."
+    },
+    "heldProcessStarted": "Processing {duration}",
+    "@heldProcessStarted": {
+        "description": "Toast after Process: this much waiting audio is now being processed. {duration} is a compact length like '1h 20m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "heldProcessPartial": "Processing {processed}. {left} didn't fit this month's minutes.",
+    "@heldProcessPartial": {
+        "description": "Toast after Process when only part of the waiting audio fit the remaining monthly minutes. {processed} and {left} are compact lengths like '45m'.",
+        "placeholders": {
+            "processed": {
+                "type": "String"
+            },
+            "left": {
+                "type": "String"
+            }
+        }
+    },
+    "heldProcessNoMinutes": "No minutes left this month",
+    "@heldProcessNoMinutes": {
+        "description": "Toast after Process when there are no monthly cloud minutes left to spend."
+    },
+    "heldProcessNothingWaiting": "Nothing is waiting to process",
+    "@heldProcessNothingWaiting": {
+        "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
+    },
+    "onTheWayCloudHeldTitle": "Waiting for your minutes to renew",
+    "@onTheWayCloudHeldTitle": {
+        "description": "On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans."
+    },
+    "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
+    "@cloudHeldAudioStatus": {
+        "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "heldProcessesFreeAfter": "Processes free after {date}",
+    "@heldProcessesFreeAfter": {
+        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "heldConversationBody": "Processes free after your minutes renew on {date}. Process it now with this month's minutes, or upgrade.",
+    "@heldConversationBody": {
+        "description": "Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "onTheWayCloudHeldSubtitle": "Processes free after {date}, or upgrade to process it now",
+    "@onTheWayCloudHeldSubtitle": {
+        "description": "Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }

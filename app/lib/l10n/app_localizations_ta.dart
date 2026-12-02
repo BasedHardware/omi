@@ -16530,4 +16530,102 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get voiceSetupReadyEmpty =>
       'உரையாடலில் ஒருவரின் பெயரைக் குறிப்பிடுங்கள்; Omi அந்தக் குரலை அடையாளம் காணக் கற்றுக்கொள்ளும்';
+
+  @override
+  String get storageOnThisPhone => 'இந்த ஃபோனில்';
+
+  @override
+  String get storageOnYourOmi => 'உங்கள் Omi இல்';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'இந்த ஃபோனில் $phone · உங்கள் Omi இல் $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ஆடியோவை நீக்கவா?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration உங்கள் போனில்';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'இந்த மாத கிளவுட் நிமிட வரம்பை மீறியது. சார்ஜ் ஆகும்போது உங்கள் போன் பதிவுகளை இலவசமாக எழுத்தாக்கும்.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'இந்த போனில் எழுத்தாக்குகிறது…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'போனில் எழுத்தாக்கத்தைத் தயாராக்குகிறது';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'போனில் எழுத்தாக்கத்தை அமைக்க Wi-Fi-க்கு இணையுங்கள்';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'இந்த போனால் இதை எழுத்தாக்க முடியாது. இந்த மாத நிமிடங்களைப் பயன்படுத்துங்கள் அல்லது மேம்படுத்துங்கள்.';
+
+  @override
+  String get processOnPhoneNow => 'இப்போது போனில் செயலாக்கவும்';
+
+  @override
+  String get useThisMonthsMinutes => 'இந்த மாத நிமிடங்களைப் பயன்படுத்தவும்';
+
+  @override
+  String get phoneKeptUploadStarted => 'இந்த மாத நிமிடங்களைப் பயன்படுத்தி பதிவேற்றுகிறது';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration காத்திருக்கிறது';
+  }
+
+  @override
+  String get cloudHeldAudioBody =>
+      'இப்போது செயலாக்கினால் இந்த மாத நிமிடங்கள் பயன்படுத்தப்படும்; புதிய பதிவுகள் முதலில் செயலாக்கப்படும்.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'செயலாக்குகிறது';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration செயலாக்கப்படுகிறது';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed செயலாக்கப்படுகிறது. இந்த மாத நிமிடங்களுக்குள் $left சேரவில்லை.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'இந்த மாதம் நிமிடங்கள் மீதமில்லை';
+
+  @override
+  String get heldProcessNothingWaiting => 'செயலாக்க எதுவும் காத்திருக்கவில்லை';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'நிமிடங்கள் புதுப்பிக்கக் காத்திருக்கிறது';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '$date அன்று நிமிடங்கள் புதுப்பிக்கப்பட்டதும் இலவசமாகச் செயலாக்கப்படும்';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return '$date-க்குப் பிறகு இலவசமாகச் செயலாக்கப்படும்';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '$date அன்று நிமிடங்கள் புதுப்பிக்கப்பட்டதும் இலவசமாகச் செயலாக்கப்படும். இந்த மாத நிமிடங்களைப் பயன்படுத்தி இப்போதே செயலாக்குங்கள் அல்லது மேம்படுத்துங்கள்.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date-க்குப் பிறகு இலவசமாகச் செயலாக்கப்படும்; அல்லது இப்போதே செயலாக்க மேம்படுத்துங்கள்';
+  }
 }

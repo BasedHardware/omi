@@ -443,7 +443,9 @@ jobs:
       - name: Produce private-overlay effect receipt without mutation
         if: ${{ inputs.mode == 'evidence' }}
         env:
-          LISTEN_PRIVATE_VALUES_YAML: ${{ fromJSON(inputs.evidence_request).overlay_state != 'references' && secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}
+          # Step env is evaluated even when the step is skipped: guard fromJSON, or every deploy and rollback
+          # dispatch with the default empty evidence_request fails template validation before any job runs.
+          LISTEN_PRIVATE_VALUES_YAML: ${{ inputs.mode == 'evidence' && fromJSON(inputs.evidence_request).overlay_state != 'references' && secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}
         run: |
           set -euo pipefail
           umask 077
