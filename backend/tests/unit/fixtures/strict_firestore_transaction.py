@@ -143,6 +143,7 @@ class StrictFirestoreDocument:
                     'finalization_owner_epoch',
                 ],
                 ['created_at', 'summary_blocked_reason'],
+                ['uid', 'recording_session_id', 'live_continuation'],
                 ["is_locked"],
                 ['v3_memory_pending'],
                 ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
