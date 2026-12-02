@@ -50,6 +50,8 @@ from utils.stt.connect_timing import ConnectTimer
 from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
+from utils.stt.modulate_batch import MODULATE_BATCH_MAX_BYTES
+from utils.stt.modulate_batch import modulate_payload_too_large as _modulate_payload_too_large
 from utils.stt.modulate_batch import wav_duration_seconds as _wav_duration_seconds
 from utils.stt import long_finish_metrics, server_text_send
 from utils.stt.allowance_watch import observe_request
@@ -69,6 +71,7 @@ from utils.stt.vendor_guard import (
     record_breaker_success,
     record_vendor_burn,
     record_vendor_payload,
+    release_breaker_trial,
 )
 
 _DG_TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
@@ -669,6 +672,22 @@ def modulate_batch_words(
     return words
 
 
+class ModulatePayloadTooLargeError(TranscriptionFailure):
+    """Non-retryable Modulate payload-size rejection (> 100 MB or 413/429 too-large body).
+
+    Subclasses ``TranscriptionFailure`` with ``INVALID_INPUT`` so the frozen wire
+    vocabulary is preserved while callers can distinguish oversize payloads for
+    failover to another recognizer without retrying Modulate or tripping its breaker.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            TranscriptionOutcome.INVALID_INPUT,
+            provider=PrerecordedSTTService.MODULATE,
+            retryable=False,
+        )
+
+
 @timeit
 def modulate_prerecorded_from_bytes(
     audio_bytes: bytes,
@@ -684,6 +703,8 @@ def modulate_prerecorded_from_bytes(
 
     server_text_send.require('modulate')
     require_provider_environment(PrerecordedSTTService.MODULATE)
+    if len(audio_bytes) > MODULATE_BATCH_MAX_BYTES:
+        raise ModulatePayloadTooLargeError()
     api_key = os.environ['MODULATE_API_KEY']
     fail_fast = vendor_fail_fast_enabled()
     if fail_fast and not breaker_allows(ENDPOINT_STT):
@@ -753,6 +774,13 @@ def modulate_prerecorded_from_bytes(
                     provider=PrerecordedSTTService.MODULATE,
                     retryable=False,
                 ) from error
+            if _modulate_payload_too_large(response.status_code, response.text):
+                record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
+                if fail_fast:
+                    release_breaker_trial(ENDPOINT_STT)
+                # Oversize upload is deterministic: never retry and never count
+                # against the vendor circuit breaker as throttling or outage.
+                raise ModulatePayloadTooLargeError() from error
             raise
         post_2xx = True
         if fail_fast:
@@ -813,7 +841,9 @@ def modulate_prerecorded_from_bytes(
 
 
 def _modulate_soniox_failover_reason(error: BaseException) -> Optional[str]:
-    """Only account-state refusals and breaker openings may spend a second vendor attempt."""
+    """Only account-state refusals, breaker openings, and oversize uploads may spend a second vendor attempt."""
+    if isinstance(error, ModulatePayloadTooLargeError):
+        return 'payload_too_large'
     if isinstance(error, TranscriptionFailure):
         if error.outcome is TranscriptionOutcome.PROVIDER_BUDGET_EXHAUSTED:
             return 'provider_budget_exhausted'
