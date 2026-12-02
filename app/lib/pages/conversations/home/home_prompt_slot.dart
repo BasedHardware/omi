@@ -1,16 +1,19 @@
 // Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
-// (payment, then connect a device, then firmware, then voice profile, then Review), so prompts never
-// stack on Home. When
+// (payment, then connect a device, then firmware, then voice profile, then free minutes running
+// out, then Review), so prompts never stack on Home. When
 // none of those wants the slot, the quiet-payer row may take it; it decides for itself.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
+import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/review/widgets/review_entry_card.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -21,7 +24,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 
 /// What can ask for the reader's attention above Home's list, most important first.
-enum HomePrompt { payment, connectDevice, firmware, voiceProfile, review }
+enum HomePrompt { payment, connectDevice, firmware, voiceProfile, freeMinutes, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
@@ -29,6 +32,7 @@ HomePrompt? homePrompt({
   bool deviceMissing = false,
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
+  bool freeMinutesWarning = false,
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
@@ -36,6 +40,8 @@ HomePrompt? homePrompt({
   if (deviceMissing) return HomePrompt.connectDevice;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
+  // Dated and answered with one tap, so it goes before Review's standing queue.
+  if (freeMinutesWarning) return HomePrompt.freeMinutes;
   if (reviewWaiting) return HomePrompt.review;
   return null;
 }
@@ -47,7 +53,10 @@ HomePrompt? homePrompt({
 /// profile need a connected Omi, so they never compete with it). Review questions are still fetched while another prompt shows,
 /// so they appear as soon as the slot frees up.
 class HomePromptSlot extends StatefulWidget {
-  const HomePromptSlot({super.key});
+  const HomePromptSlot({super.key, this.openFreeMinutesPlans});
+
+  /// What the free-minutes row's Upgrade opens; tests swap in a fake. Defaults to the paywall.
+  final Future<void> Function(BuildContext context)? openFreeMinutesPlans;
 
   @override
   State<HomePromptSlot> createState() => _HomePromptSlotState();
@@ -63,6 +72,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    PaywallPacing.shown.addListener(_onPaywallShown);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final review = context.read<ReviewProvider?>();
@@ -81,8 +91,22 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     review.load();
   }
 
+  /// The free-minutes row yields to any paywall: it leaves when one appears. A paywall records
+  /// itself while it builds, so the rebuild waits for that frame.
+  void _onPaywallShown() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    PaywallPacing.shown.removeListener(_onPaywallShown);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -100,11 +124,13 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final voiceMissing =
         deviceReady && context.select<HomeProvider?, bool>((h) => h != null && !h.isLoading && !h.hasSpeakerProfile);
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
+    final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
     final prompt = homePrompt(
       paymentIssue: payment,
       deviceMissing: deviceMissing,
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
+      freeMinutesWarning: minutes != null && minutes.due,
       reviewWaiting: review,
     );
     return switch (prompt) {
@@ -112,6 +138,11 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       HomePrompt.connectDevice => const ConnectDevicePromptRow(),
       HomePrompt.firmware => const UpdateFirmwareCardWidget(),
       HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
+      HomePrompt.freeMinutes => FreeMinutesRow(
+          warning: minutes!,
+          onAnswered: () => setState(() {}),
+          openPlans: widget.openFreeMinutesPlans,
+        ),
       HomePrompt.review => const ReviewEntryCard(),
       null => const QuietPayerRow(),
     };

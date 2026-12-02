@@ -4636,6 +4636,8 @@
     "monthlySwitchDoneBody": "تم دفع {price} اليوم. يتجدد شهريًا.",
     "processingDeleteScopeChanged": "تغيّرت قائمة المعالجة. راجع القائمة وحاول مرة أخرى.",
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "تم استخدام {used} من {limit} دقيقة مجانية",
+    "freeMinutesResets": "تتجدد في {date}",
     "freeCapTitle": "لقد استخدمت {minutes} دقيقة هذا الشهر",
     "freeCapBody": "لا يزال Omi يسجّل. اختر كيف تواصل التفريغ.",
     "omiProPlanName": "Omi Pro",

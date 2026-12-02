@@ -27003,6 +27003,18 @@ abstract class AppLocalizations {
   /// **'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.'**
   String get syncTooOldExplanation;
 
+  /// Home row title for a free plan past half of this month's cloud transcription minutes. Both numbers are whole minutes.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve used {used} of {limit} free minutes'**
+  String freeMinutesUsedTitle(int used, int limit);
+
+  /// Line under the free minutes Home row: the date this month's free minutes start again.
+  ///
+  /// In en, this message translates to:
+  /// **'Resets {date}'**
+  String freeMinutesResets(String date);
+
   /// Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes
   ///
   /// In en, this message translates to:

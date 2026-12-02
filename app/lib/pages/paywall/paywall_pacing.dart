@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'package:omi/backend/preferences.dart';
 
 /// When this account last saw a paywall. Every paywall surface records itself when it appears, so
@@ -8,8 +10,14 @@ abstract final class PaywallPacing {
 
   static String get _key => 'paywallLastShownMs:${SharedPreferencesUtil().uid}';
 
-  static void markShown({DateTime? now}) =>
-      SharedPreferencesUtil().saveInt(_key, (now ?? DateTime.now()).millisecondsSinceEpoch);
+  /// Ticks each time a paywall records itself, so a surface that yields to paywalls can leave. A
+  /// paywall records itself while it builds: a listener that rebuilds must wait for that frame to end.
+  static final ValueNotifier<int> shown = ValueNotifier<int>(0);
+
+  static void markShown({DateTime? now}) {
+    SharedPreferencesUtil().saveInt(_key, (now ?? DateTime.now()).millisecondsSinceEpoch);
+    shown.value++;
+  }
 
   static bool shownRecently({DateTime? now}) {
     final last = SharedPreferencesUtil().getInt(_key);

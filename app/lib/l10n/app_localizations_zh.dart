@@ -15056,6 +15056,16 @@ class AppLocalizationsZh extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    return '已用 $used/$limit 分钟免费时长';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return '$date 重置';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return '本月的 $minutes 分钟已用完';
   }

@@ -17,8 +17,15 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 | Locked | `HomeLockedRowView` | A day's conversations and held audio over the plan's limit, as one row with their count and Unlock. |
 
 One prompt sits above the list at most: payment, then firmware, then voice profile,
-then Review (`HomePromptSlot`). When none of those applies, the slot may hold the
-quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which decides for itself.
+then free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
+the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
+decides for itself.
+
+The free-minutes row (`FreeMinutesRow`, "You've used 150 of 300 free minutes") shows to a
+free Omi owner at 50% and again at 70% of the month's cloud minutes, with the numbers the
+usage screen shows. Upgrade opens the paywall through `PaywallRouter`; Upgrade or the X puts
+that step away for the month. It never shows within `PaywallPacing.window` of a paywall, and
+leaves when one appears. At the limit the locked row and the cap offer take over.
 
 ## Rules
 

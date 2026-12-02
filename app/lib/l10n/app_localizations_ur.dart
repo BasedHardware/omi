@@ -15318,6 +15318,16 @@ class AppLocalizationsUr extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    return '$used/$limit مفت منٹ استعمال ہو چکے';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return '$date کو ری سیٹ';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'آپ نے اس مہینے کے $minutes منٹ استعمال کر لیے ہیں';
   }
