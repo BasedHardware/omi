@@ -2017,58 +2017,29 @@ def test_idempotent_hit_without_new_context_writes_nothing(monkeypatch):
     assert writes == []
 
 
-def test_http_continuation_assembles_one_recording_and_retry_never_creates_another(monkeypatch, segment_api_client):
-    """Exercise actual routing, request validation, assembly and existing admission ownership."""
-    from routers import developer_segments as intake
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-
-    store = StrictFirestore()
-    monkeypatch.setenv(intake.CONTINUATION_FLAG_KEY, 'serve')
-    monkeypatch.setattr(intake.firestore, 'transactional', lambda fn: fn)
-    monkeypatch.setattr(intake, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(intake.encryption, 'encrypt', lambda value, owner: value)
-    monkeypatch.setattr(intake.encryption, 'decrypt', lambda value, owner: value)
-    monkeypatch.setattr(intake, 'purge_chunks', lambda *args: None)
-    persisted = {}
-    processed = []
-
-    def get(_owner, conversation_id, **kwargs):
-        return persisted.get(conversation_id)
-
-    def persist(_owner, row):
-        persisted[row['id']] = row
-
-    def process(_owner, _language, conversation, **kwargs):
-        processed.append(conversation)
-        conversation.status = ConversationStatus.completed
-        return conversation
-
-    monkeypatch.setattr(conversations_db, 'get_conversation', get)
-    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
-    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persist)
-    monkeypatch.setattr(developer, 'process_conversation', process)
-    replies = []
-    bodies = []
-    for index, count in enumerate([500, 500, 1]):
+def test_http_continuation_chunk_is_refused_and_never_processed(monkeypatch, segment_api_client):
+    """Chunked continuation uploads are retired: the 409 the server gave while the mode was off."""
+    processed = MagicMock()
+    monkeypatch.setattr(developer, 'process_conversation', processed)
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    for index in range(2):
         body = _request(
             client_session_id='synthetic-continuation',
             chunk_index=index,
-            chunk_count=3,
+            chunk_count=2,
             finished_at=NOW + timedelta(hours=1),
-            transcript_segments=[
-                {**_segment(), 'speaker_id': position % 2, 'start': float(position), 'end': float(position) + 0.5}
-                for position in range(index * 500, index * 500 + count)
-            ],
         ).model_dump(mode='json')
-        bodies.append(body)
         reply = segment_api_client.post('/v1/conversations/from-segments', json=body)
-        assert reply.status_code == 200
-        replies.append(reply.json())
-    assert len({reply['id'] for reply in replies}) == 1
-    assert [reply['status'] for reply in replies] == ['processing', 'processing', 'completed']
-    assert len(processed) == 1
-    assert len(processed[0].transcript_segments) == 1001
-    retry = segment_api_client.post('/v1/conversations/from-segments', json=bodies[-1])
-    assert retry.status_code == 200
-    assert retry.json()['id'] == replies[-1]['id']
-    assert len(processed) == 1
+        assert reply.status_code == 409
+        assert reply.json()['detail'] == 'Continuation uploads are not enabled'
+    processed.assert_not_called()
+
+
+def test_continuation_chunk_for_a_deleted_conversation_still_acknowledges_deletion(monkeypatch):
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: True)
+    request = _request(
+        client_session_id='deleted-session', chunk_index=0, chunk_count=2, finished_at=NOW + timedelta(hours=1)
+    )
+    response = developer._create_conversation_from_segments('uid1', request)
+    assert response.status == 'deleted'
+    assert response.id == developer._from_segments_conversation_id('uid1', 'deleted-session')
