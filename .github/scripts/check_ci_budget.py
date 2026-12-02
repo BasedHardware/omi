@@ -193,6 +193,31 @@ def load_base(root: Path, base: str) -> dict | None:
     return json.loads(result.stdout)
 
 
+def push_condition_narrowed(before: str | None, after: str | None) -> bool:
+    """Return true when a job condition differs only by removing push events."""
+    if not isinstance(before, str) or not isinstance(after, str):
+        return False
+    if "github.event_name == 'push'" not in before or "github.event_name == 'push'" in after:
+        return False
+    narrowed = re.sub(
+        r"\s*\(\s*github\.event_name\s*==\s*'push'\s*&&[^()]*\)\s*\|\|\s*",
+        " ",
+        before,
+    )
+    narrowed = narrowed.replace(" || github.event_name == 'push'", "")
+    narrowed = narrowed.replace("(github.event_name == 'schedule')", "github.event_name == 'schedule'")
+    return re.sub(r"\s+", "", narrowed) == re.sub(r"\s+", "", after)
+
+
+def dependencies_narrowed(before, after) -> bool:
+    """Return true when a job only drops one or more upstream dependencies."""
+    before = [before] if isinstance(before, str) else before
+    after = [after] if isinstance(after, str) else after
+    if not isinstance(before, list) or not isinstance(after, list):
+        return False
+    return set(after) < set(before)
+
+
 def trigger_widened(before: dict, after: dict) -> bool:
     """A conservative semantic comparison of GitHub event filters."""
     if set(after) - set(before):
@@ -319,7 +344,22 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 group_runs = row.get("expected_merge_group_runs_per_day", 0)
                 previous_group_runs = previous.get("expected_merge_group_runs_per_day", 0)
                 group_runs_changed = group_runs != previous_group_runs
-                changed = any(previous.get(field) != row.get(field) for field in generated) or group_runs_changed
+                changed_fields = {field for field in generated if previous.get(field) != row.get(field)}
+                pure_trigger_narrowing = (
+                    section == "workflows"
+                    and changed_fields == {"triggers"}
+                    and not trigger_widened(previous.get("triggers", {}), row.get("triggers", {}))
+                )
+                pure_push_condition_narrowing = (
+                    section == "jobs"
+                    and changed_fields in ({"if"}, {"if", "needs"})
+                    and push_condition_narrowed(previous.get("if"), row.get("if"))
+                    and (
+                        "needs" not in changed_fields
+                        or dependencies_narrowed(previous.get("needs"), row.get("needs"))
+                    )
+                )
+                changed = (bool(changed_fields) and not (pure_trigger_narrowing or pure_push_condition_narrowing)) or group_runs_changed
                 raised = section == "jobs" and (row["budget_p50_minutes"] > previous["budget_p50_minutes"] or row["expected_runs_per_day"] > previous["expected_runs_per_day"])
                 raised = raised or (section == "jobs" and group_runs > previous_group_runs)
                 if section == "jobs":

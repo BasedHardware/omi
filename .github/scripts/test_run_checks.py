@@ -329,24 +329,11 @@ class ManifestContractTests(unittest.TestCase):
     def test_ci_lane_is_reachable_from_repo_checks(self) -> None:
         workflow = (WORKFLOWS_DIR / "repo-checks.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"run_checks\.py\s+--lane\s+ci")
-        # #9744: main pushes must pass a body through --pr-body-file (not
-        # --skip-pr-body-checks). #11835: the body must be the squash commit
-        # message PLUS the live merged PR body, because this repo squashes
-        # with the commit list rather than the PR description.
-        # P18's read-only main health call has no proposed change or PR body.
-        # Only that explicit input may omit metadata; normal main pushes keep it.
-        # The nightly branch may append further nightly-only flags (for example
-        # --keep-going after nightly 39610825548 masked later failures).
-        normal_workflow = re.sub(
-            r"\$\{\{ inputs\.nightly_main_sha != '' && '[^']*--skip-pr-body-checks[^']*' \|\| '' \}\}",
-            "",
-            workflow,
-        )
-        self.assertNotIn("--skip-pr-body-checks", normal_workflow)
-        self.assertRegex(workflow, r"git log -1 --format=%B HEAD")
-        self.assertRegex(workflow, r"pr_metadata\.py")
-        self.assertRegex(workflow, r"--from-commit-body-file")
-        self.assertRegex(workflow, r"--pr-body-file")
+        self.assertIn("name: Run nightly deterministic check manifest", workflow)
+        self.assertIn("if: inputs.nightly_main_sha != ''", workflow)
+        self.assertIn("--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going", workflow)
+        self.assertNotIn("main-push-commit", workflow)
+        self.assertNotIn("pr_metadata.py", workflow)
         manifest = load_manifest(MANIFEST_PATH)
         self.assertTrue(any("ci" in check.lanes for check in manifest.checks))
 
@@ -360,11 +347,13 @@ class ManifestContractTests(unittest.TestCase):
         for name in ("repo-checks.yml", "mobile-app-checks.yml", "desktop-swift-ci.yml"):
             workflow = (WORKFLOWS_DIR / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
-                self.assertIn(
-                    "inputs.nightly_main_sha != '' && "
-                    "'--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going'",
-                    workflow,
+                expected = (
+                    "--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going"
+                    if name == "repo-checks.yml"
+                    else "inputs.nightly_main_sha != '' && "
+                    "'--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going'"
                 )
+                self.assertIn(expected, workflow)
 
     def test_manifest_test_modules_execute_their_cases(self) -> None:
         """A registered test command must not be able to pass without running tests.
@@ -1015,10 +1004,8 @@ esac
             selected = {check.id for check in resolve_checks(manifest, ["app/lib/example.dart"], lane)}
             self.assertIn("failure-class-protocol", selected)
 
-    def test_main_push_includes_pr_body_checks_when_body_supplied(self) -> None:
-        """#9744: main pushes now pass the merge-commit body through
-        --pr-body-file, so body-requiring checks (product-invariants,
-        failure-class-protocol) must run — not be silently skipped."""
+    def test_ci_lane_can_include_pr_body_checks_when_body_supplied(self) -> None:
+        """Body-requiring checks run when a caller supplies a PR body."""
         manifest = load_manifest(MANIFEST_PATH)
         selected = {
             check.id
@@ -1040,9 +1027,8 @@ esac
         self.assertIn("{head}", check.command)
         self.assertNotIn("{changed_files}", check.command)
 
-    def test_main_push_without_body_still_excludes_pr_body_checks(self) -> None:
-        """Fail-closed: a main push with no body must NOT run body-requiring
-        checks (they would fail on empty text), preserving the old skip."""
+    def test_ci_lane_without_body_excludes_pr_body_checks(self) -> None:
+        """Fail closed when a caller has no PR body."""
         manifest = load_manifest(MANIFEST_PATH)
         selected = {
             check.id

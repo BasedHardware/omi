@@ -151,6 +151,7 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     trigger = workflow.split('jobs:', 1)[0]
 
     assert "  pull_request:\n    branches: main\n" in trigger
+    assert '  push:' not in trigger
     assert "  merge_group:\n    types: [checks_requested]\n" in trigger
     assert 'paths:' not in trigger
 
@@ -265,7 +266,7 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'push', 'merge_group'])
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
 @pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
 def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
     """Execute the workflow shell against a depth-one merge, without network."""
@@ -302,7 +303,6 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     environment = os.environ | {
         'EVENT_NAME': event,
         'PR_BASE_REF': 'main',
-        'PUSH_BEFORE': base,
         'MERGE_GROUP_BASE_SHA': base,
         'FULL_CI': 'true',
         'GITHUB_OUTPUT': str(output),
