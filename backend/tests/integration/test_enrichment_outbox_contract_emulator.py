@@ -624,6 +624,98 @@ def test_held_delivery_reuses_the_authorized_source_version(outbox, monkeypatch)
     assert len(reads) == 1 and reads[0] is not None
 
 
+@pytest.mark.parametrize('authority', ['active', 'byok', 'account_deletion', 'tombstone'])
+def test_ready_hold_pins_with_the_claim_before_posting(outbox, monkeypatch, authority):
+    import httpx
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    from utils.enrichment.consumer import EnrichmentConsumer
+    from utils.sync import go_finalization, processing_hold
+
+    client, uid, _ = outbox
+    user = client.collection('users').document(uid)
+    source = user.collection('conversations').document('c')
+    marker = client.collection('account_deletions').document(uid)
+    tombstone = user.collection('deleted_conversations').document('c')
+    source.set(
+        {
+            'id': 'c',
+            'owner_uid': uid,
+            'source': 'omi',
+            'status': 'completed',
+            'data_protection_level': 'standard',
+            'sync_content_revision': 1,
+            processing_hold.FIELD: {
+                'held': True,
+                'pending_since': 1,
+                'last_content_at': 1,
+                processing_hold.GO_CANDIDATE: True,
+            },
+        }
+    )
+    reprocess.mark(uid, 'c', 'en', now=1, sync_hold=True)
+    key = reprocess.key(uid, 'c')
+    original = row(client, uid, 'c')
+    if authority == 'account_deletion':
+        marker.set({'wipe_status': 'deletion_started'})
+    if authority == 'tombstone':
+        tombstone.set({'deleted': True})
+
+    reads = []
+    get = DocumentReference.get
+
+    def count_get(document, *args, **kwargs):
+        if document in (marker, tombstone):
+            reads.append(document)
+        return get(document, *args, **kwargs)
+
+    def lost_response(*args):
+        assert source.get().get('finalization_engine') == 'pending'
+        assert row(client, uid, 'c')['owner']
+        assert args[-1]['source_revision'] == 1
+        raise httpx.ReadTimeout('fixture lost the admission response')
+
+    post = Mock(side_effect=lost_response)
+    allow = Mock(return_value=authority != 'byok')
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    monkeypatch.setattr(go_finalization, '_post', post)
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.invalid', 'fixture'))
+    monkeypatch.setattr(go_finalization, 'allow_new_source', allow)
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
+
+    def process(owner, conversation, _language):
+        observed, completed = go_finalization.callback_source(owner, conversation, force=False)
+        assert not completed
+        go_finalization.admit_ready_hold(owner, conversation, observed)
+        return SUMMARY
+
+    monkeypatch.setattr('utils.enrichment.callback.enrich_conversation', process)
+    store = FirestoreEnrichmentOutbox(client)
+    try:
+        result = EnrichmentConsumer(store).run_push(key, original['task_token'], now=max(1000, original['due_at']))
+    finally:
+        if authority == 'account_deletion':
+            marker.delete()
+    pending = source.get().to_dict()
+    if authority == 'active':
+        post.assert_called_once()
+        allow.assert_called_once_with(uid)
+        assert result.outcome is Outcome.RETRY
+        assert pending['finalization_engine'] == 'pending'
+        assert pending[processing_hold.FIELD]['held'] is False
+        assert row(client, uid, 'c')['owner'] is None
+        assert reads == [marker, tombstone]
+    else:
+        post.assert_not_called()
+        assert 'finalization_engine' not in pending
+        if authority == 'byok':
+            allow.assert_called_once_with(uid)
+            assert result.outcome is Outcome.DONE
+        else:
+            allow.assert_not_called()
+            assert result.outcome is Outcome.DISCARDED
+
+
 @pytest.mark.parametrize(
     'source_state', ['in_flight', 'discarded', 'summarized', 'deletion_started', 'purging', 'leased']
 )

@@ -32,7 +32,6 @@ from utils.enrichment import age_gate, callback, outbox
 from utils.enrichment.consumer import EnrichmentConsumer
 from utils.rollout import go_finalization_admission as rollout
 from utils.sync import go_finalization, processing_hold
-from utils.workers.consumer import run_push
 
 ENTRYPOINT = 'go_serving_sync_admission_from_fresh_held_assignment'
 CONTROL_ORIGIN = 'https://worker.example.invalid'
@@ -186,7 +185,7 @@ class HeldDelivery:
 
     def deliver(self, token, now):
         self.now = now
-        return run_push(self.consumer, self.store, self.ref.id, token, now=now).outcome.value
+        return self.consumer.run_push(self.ref.id, token, now=now).outcome.value
 
     def verify_quiet(self):
         # Before the due delivery the same callback refuses to release the hold.

@@ -30,6 +30,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from functools import partial
 from typing import Any, Callable, ClassVar, Iterator
 
 from fastapi import HTTPException
@@ -38,7 +39,7 @@ from database.outbox import Claim, OutboxKind, Outcome
 from config.sync_reprocess import empty_output_backoff_seconds
 from utils.enrichment.outbox import EMPTY_OUTPUT_DEFER_REASON, LIVE_DEFER_SECONDS, V3_CUSTODY_MAX_DEFERS
 from utils.observability.reasons import ConsumerReason, RetryReason
-from utils.workers.consumer import Result, Role
+from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -208,6 +209,14 @@ class EnrichmentConsumer:
 
         return enrich_conversation
 
+    def run_push(self, row_id: str, wake_token: str, *, now: float) -> Result:
+        from database.outbox_firestore import FirestoreEnrichmentOutbox
+
+        claim_key = None
+        if self._process is None and isinstance(self.outbox, FirestoreEnrichmentOutbox):
+            claim_key = partial(self.outbox.claim_key, pin_ready_go=True)
+        return run_push(self, self.outbox, row_id, wake_token, now=now, claim_key=claim_key)
+
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
         # A consumer-side write that already moved ownership makes the release refuse, so that settles STALE.
@@ -289,6 +298,7 @@ class EnrichmentConsumer:
             held_source = getattr(claim, 'held_source', None)
             if self._process is None and held_source is not None and not first_week_forced:
                 context['held_source_snapshot'] = held_source
+                context['held_go_pin'] = getattr(claim, 'held_go_pin', None)
         summary_seen = superseded = empty_blocked = False
         retry_revision = None
         lost = threading.Event()

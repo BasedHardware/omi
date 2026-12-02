@@ -248,3 +248,34 @@ def completion_patch(
     state.update(full_snapshot=dict(snapshot), pending_since=None, held=False)
     state.pop('unprocessed_donor', None)
     return state
+
+
+def settlement_patch(
+    existing: Mapping[str, Any],
+    snapshot: dict | None,
+    *,
+    automatic: bool = True,
+    for_go: bool = False,
+    accepted: float | None = None,
+) -> dict:
+    from utils.conversations import summary_delivery
+
+    state = dict(existing.get(FIELD) or {})
+    if not for_go and snapshot is not None:
+        state = completion_patch(existing, snapshot, automatic=automatic)
+    else:
+        state.update(pending_since=None, held=False, unprocessed_donor=False)
+    state.pop(GO_CANDIDATE, None)
+    state.pop(GO_PENDING_FULL_SNAPSHOT, None)
+    updates: dict[str, Any] = {FIELD: state}
+    if for_go:
+        # Go promotes this source snapshot only when it commits usable notes.
+        if snapshot is not None:
+            state[GO_PENDING_FULL_SNAPSHOT] = snapshot
+        updates.update(finalization_engine='pending', finalization_owner_epoch=1)
+        if accepted is not None and 'summary_first_pending_at' not in existing:
+            updates['summary_first_pending_at'] = accepted
+            updates['summary_due_at'] = existing.get(
+                'summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing)
+            )
+    return updates

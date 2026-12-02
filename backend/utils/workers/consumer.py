@@ -147,9 +147,17 @@ def _unclaimed(consumer: QueueConsumer, claimed: object) -> Result:
     raise ValueError(f'claim_key returned unsupported outcome {outcome.value!r}')
 
 
-def run_push(consumer: QueueConsumer, outbox: Outbox, row_id: str, wake_token: str, *, now: float) -> Result:
+def run_push(
+    consumer: QueueConsumer,
+    outbox: Outbox,
+    row_id: str,
+    wake_token: str,
+    *,
+    now: float,
+    claim_key: Callable[..., Claim | Outcome] | None = None,
+) -> Result:
     """Handle one Cloud Tasks wake: claim by key, process, settle the row."""
-    claimed = outbox.claim_key(row_id, wake_token, consumer.lease_seconds, now=now)
+    claimed = (claim_key or outbox.claim_key)(row_id, wake_token, consumer.lease_seconds, now=now)
     if not isinstance(claimed, Claim):
         return _unclaimed(consumer, claimed)
     return _count(consumer, _process(consumer, outbox, claimed, now))

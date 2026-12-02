@@ -111,6 +111,7 @@ def _outbox():
 class _VersionedClaim(Claim):
     write_version: tuple[DocumentReference, datetime] = dataclasses.field(repr=False, compare=False)
     held_source: DocumentSnapshot | None = dataclasses.field(default=None, repr=False, compare=False)
+    held_go_pin: dict | Literal[False] | None = dataclasses.field(default=None, repr=False, compare=False)
 
 
 def _claim(
@@ -118,6 +119,7 @@ def _claim(
     row_id: str,
     write_version: tuple[DocumentReference, datetime] | None = None,
     held_source: DocumentSnapshot | None = None,
+    held_go_pin: dict | Literal[False] | None = None,
 ) -> Claim:
     fields = (
         _PAYLOAD_FIELDS
@@ -136,7 +138,9 @@ def _claim(
         policy_id=row.get('policy_id'),
     )
     if write_version is not None:
-        return _VersionedClaim(**vars(claim), write_version=write_version, held_source=held_source)
+        return _VersionedClaim(
+            **vars(claim), write_version=write_version, held_source=held_source, held_go_pin=held_go_pin
+        )
     return claim
 
 
@@ -389,7 +393,9 @@ class FirestoreEnrichmentOutbox:
             self._wake(row)  # Named task: an existing wake answers AlreadyExists, which counts as success.
 
     # --- consumers ------------------------------------------------------------------------------
-    def claim_key(self, row_id: str, wake_token: str, lease_seconds: float, *, now: float) -> Claim | Outcome:
+    def claim_key(
+        self, row_id: str, wake_token: str, lease_seconds: float, *, now: float, pin_ready_go: bool = False
+    ) -> Claim | Outcome:
         if not _DOCUMENT_ID.fullmatch(row_id or '') or not _TOKEN.fullmatch(wake_token or ''):
             return Outcome.STALE  # No row can hold this binding (invariant 2: unknown rows are stale).
         from utils.conversations.demand_processing import admit
@@ -425,10 +431,12 @@ class FirestoreEnrichmentOutbox:
         committed_version: list[tuple[DocumentReference, datetime]] = []
 
         held_source = None
+        held_go_pin = None
 
-        def claim(old, load_created_at=None, source_snapshot=None):
-            nonlocal held_source
+        def claim(old, load_created_at=None, source_snapshot=None, transaction=None):
+            nonlocal held_source, held_go_pin
             held_source = None
+            held_go_pin = None
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -486,9 +494,10 @@ class FirestoreEnrichmentOutbox:
                 ):
                     return None, (Outcome.DONE, None)
             if source and row.get('sync_hold') and not row.get('effects_only') and not row.get('summary_repair'):
-                from utils.sync.go_finalization import eligible_held_source
+                from utils.sync.go_finalization import eligible_held_source, stage_ready_hold
 
-                if eligible_held_source(source) or (
+                eligible = eligible_held_source(source)
+                if eligible or (
                     source.get(ENGINE_FIELD) == 'pending'
                     and source.get(CUSTODY_FIELD) is None
                     and not source.get('deleted')
@@ -496,6 +505,13 @@ class FirestoreEnrichmentOutbox:
                     and not source.get('sync_merged_into')
                 ):
                     held_source = source_snapshot
+                if (
+                    pin_ready_go
+                    and eligible
+                    and not row.get(FIRST_WEEK_FORCED_POLICY_FIELD)
+                    and not row.get('record_notes_producers')
+                ):
+                    held_go_pin = stage_ready_hold(transaction, row, source_snapshot, now=now)
             row.update(lease_until=now + lease_seconds, owner=owner)
             return row, (None, row)
 
@@ -528,7 +544,7 @@ class FirestoreEnrichmentOutbox:
         if outcome is Outcome.DEFERRED:
             self._rearmed(row)
             return outcome
-        return _claim(row, row_id, committed_version[0] if committed_version else None, held_source)
+        return _claim(row, row_id, committed_version[0] if committed_version else None, held_source, held_go_pin)
 
     def claim(self, n: int, lease_seconds: float, *, now: float) -> list[Claim]:
         """Pull: claim up to ``n`` due, unleased rows by their stored wake token.
@@ -694,7 +710,7 @@ class FirestoreEnrichmentOutbox:
             # Park only while the lease and live privacy authority still hold.
             pending = mutate_with_privacy_fence(
                 claim.row_id,
-                lambda old, _load_created_at, _source: rearm(old),
+                lambda old, _load_created_at, _source, _transaction: rearm(old),
                 wake_token=None,
                 stale=None,
                 blocked=None,

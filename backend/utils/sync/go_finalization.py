@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import cache
 import os
 from contextlib import nullcontext
+from typing import Literal
 from urllib.parse import urlsplit
 
 from google.auth.exceptions import GoogleAuthError
@@ -124,7 +125,10 @@ def eligible_held_source(row: dict) -> bool:
 
 def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
     """Handoff an eligible hold after the callback's existing readiness check."""
-    if not eligible_held_source(row) or not allow_new_source(uid):
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    context = PROCESS_CONTEXT.get()
+    if not eligible_held_source(row) or (context and context.get('held_go_pin') is False) or not allow_new_source(uid):
         return
     from database import conversations
     from utils.enrichment.retry_reason import FirstSummaryCallbackPending
@@ -142,6 +146,43 @@ def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
     release_for_python(uid, conversation_id, {**row, ENGINE_FIELD: 'pending', EPOCH_FIELD: 1})
     # A definitive refusal released the pin. Retry using the new Python epoch.
     raise FirstSummaryCallbackPending('Go hold admission declined')
+
+
+def stage_ready_hold(transaction, obligation: dict, source, *, now: float) -> dict | Literal[False] | None:
+    """Stage a fresh pin under the claim's live fences, then POST after commit."""
+    from config.firestore_read_levers import lever_enabled
+    from database import conversations
+
+    uid, conversation_id = obligation['uid'], obligation['conversation_id']
+    raw = source.to_dict()
+    revision = raw.get('sync_content_revision')
+    if (
+        not processing_hold.enabled_for(obligation)
+        or raw.get('id') != conversation_id
+        or raw.get('owner_uid', uid) != uid
+        or raw.get('has_photos') is True
+        or isinstance(raw.get('transcript_segments'), dict)
+        or type(revision) is not int
+        or revision <= 0
+        # A pin needs the tombstone in this transaction's live conflict set.
+        or lever_enabled('privacy_negative_lookup_cache', uid)
+    ):
+        return None
+    row = conversations.get_conversation(
+        uid, conversation_id, include_transcript_decode_status=True, source_snapshot=source
+    )
+    if not row or row.get('_recovery_transcript_decoded') is not True or not eligible_held_source(row):
+        return None
+    outcome, due = processing_hold.admission(row, obligation, now=now)
+    if due is not None or outcome not in ('ready', 'max_hold'):
+        return None
+    if not allow_new_source(uid):
+        return False
+    updates = processing_hold.settlement_patch(
+        raw, processing_hold.content_snapshot(row), for_go=True, accepted=obligation['first_pending_at']
+    )
+    transaction.update(source.reference, updates)
+    return {ENGINE_FIELD: 'pending', EPOCH_FIELD: 1, 'sync_content_revision': revision, 'hold_outcome': outcome}
 
 
 def _post(origin: str, audience: str, body: dict) -> int:
@@ -176,6 +217,14 @@ def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dic
 
     context = PROCESS_CONTEXT.get()
     snapshot = context.pop('held_source_snapshot', None) if context is not None else None
+    pin = context.get('held_go_pin') if context is not None else None
+    if isinstance(pin, dict):
+        processing_hold.record(pin['hold_outcome'])
+        record_admission('go', 'admitted')
+        release_for_python(uid, conversation_id, pin)
+        from utils.enrichment.retry_reason import FirstSummaryCallbackPending
+
+        raise FirstSummaryCallbackPending('Go hold admission declined')
     if snapshot is not None:
         try:
             engine = snapshot.get(ENGINE_FIELD)

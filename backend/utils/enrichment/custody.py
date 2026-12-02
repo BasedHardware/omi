@@ -28,7 +28,7 @@ def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool 
     """Retire privacy-fenced work. Return None for a superseded push."""
     return mutate_with_privacy_fence(
         document_id,
-        lambda row, _load_created_at, _source: (row, False),
+        lambda row, _load_created_at, _source, _transaction: (row, False),
         wake_token=wake_token,
         stale=None if wake_token is not None else False,
         blocked=True,
@@ -37,7 +37,9 @@ def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool 
 
 def mutate_with_privacy_fence(
     document_id: str,
-    operation: Callable[[Row, Callable[[], object], firestore.DocumentSnapshot | None], tuple[Row | None, ResultT]],
+    operation: Callable[
+        [Row, Callable[[], object], firestore.DocumentSnapshot | None, Any], tuple[Row | None, ResultT]
+    ],
     *,
     wake_token: str | None,
     stale: GateResultT,
@@ -90,7 +92,7 @@ def mutate_with_privacy_fence(
                 return (live_sources[conversation_id].to_dict() or {}).get('created_at')
             return age_gate.conversation_created_at(row, client, transaction=transaction)
 
-        updated, result = operation(row, load_created_at, source)
+        updated, result = operation(row, load_created_at, source, transaction)
         if updated is None:
             transaction.delete(ref)
         elif updated != row:
@@ -99,10 +101,9 @@ def mutate_with_privacy_fence(
 
     def apply(transaction):
         result = discard(transaction)
-        # The only staged write is to this row. A committed claim can reuse
-        # its exact update time when it releases the lease.
+        # The outbox update is staged last, after any pending source pin.
         if committed_version is not None and transaction.write_results:
-            committed_version.append((ref, transaction.write_results[0].update_time))
+            committed_version.append((ref, transaction.write_results[-1].update_time))
         return result
 
     return run_with_transaction_contention_retry(
