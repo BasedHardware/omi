@@ -29,7 +29,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
@@ -55,6 +55,7 @@ from database.privacy_check_metrics import POST_WINDOW_DEAD_LETTERS
 
 logger = logging.getLogger('redrive_batch_privacy_migration_epoch')
 PAGE = 500
+EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 TERMINAL = {'completed', 'superseded', 'gone'}
 STOP_FOR_NOW = {'early', 'waiting_for_upload', 'held'}
 
@@ -261,7 +262,7 @@ def plan(target: Any, source: Any, event: Any, epoch: datetime, report: Report) 
                 snapshot
                 for snapshot in page
                 if snapshot.exists
-                and matches(snapshot, snapshot.to_dict() or {}, uid, reason, cid, changed_at, sweeps._EARLIEST)
+                and matches(snapshot, snapshot.to_dict() or {}, uid, reason, cid, changed_at, EARLIEST)
             ]
             before = resolved.reads
             try:

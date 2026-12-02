@@ -110,17 +110,17 @@ class MigrationOrigin:
         if missing and self.epoch is not None:
             # TTL keeps deleting on a frozen source: a receipt can be gone now yet
             # have been copied. Its state at the epoch decides, never the copy time.
-            for snapshot in self._at_epoch(missing):
+            for snapshot in self._at_epoch(missing, self.epoch):
                 self.reads += 1
                 if snapshot.exists:
                     times[snapshot.reference.path] = snapshot.create_time
         return times
 
-    def _at_epoch(self, references: list) -> list:
+    def _at_epoch(self, references: list, epoch: datetime) -> list:
         # Reads older than an hour must name a whole minute; the source is frozen
         # well before the epoch, so the minute floor sees the same documents.
-        floor = self.epoch.replace(second=0, microsecond=0)
-        for read_time in dict.fromkeys((self.epoch, floor)):
+        floor = epoch.replace(second=0, microsecond=0)
+        for read_time in dict.fromkeys((epoch, floor)):
             try:
                 return _historical_get_all(self.client, references, ['owner_id'], read_time)
             except (InvalidArgument, FailedPrecondition):
