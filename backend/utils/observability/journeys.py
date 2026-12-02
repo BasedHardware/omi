@@ -42,10 +42,15 @@ ReconciliationOutcome = Literal['requeued', 'enqueue_failed']
 
 _JOURNEYS = frozenset({'chat_response', 'pusher_session', 'capture_finalization'})
 
-_LIVE_CLOSE_FLEX_TERMINAL = Counter(
-    'omi_live_close_flex_terminal_total',
-    'Terminal finalization jobs in the live-close Flex experiment',
-    ['arm', 'outcome'],
+# Tests reimport this module while keeping the process-wide registry.
+_LIVE_CLOSE_FLEX_TERMINAL = cast(
+    Counter,
+    getattr(REGISTRY, '_names_to_collectors', {}).get('omi_live_close_flex_terminal_total')
+    or Counter(
+        'omi_live_close_flex_terminal_total',
+        'Terminal finalization jobs in the live-close Flex experiment',
+        ['arm', 'outcome'],
+    ),
 )
 
 # Sibling of omi_journey_terminal_total, deliberately not a label on it (that label set is pinned
