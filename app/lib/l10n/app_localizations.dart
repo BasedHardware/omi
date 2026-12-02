@@ -21201,18 +21201,6 @@ abstract class AppLocalizations {
   /// **'Delete {name}'**
   String deleteNamedPerson(String name);
 
-  /// Menu item that starts picking people to delete (Title Case).
-  ///
-  /// In en, this message translates to:
-  /// **'Select People'**
-  String get selectPeople;
-
-  /// Menu item that reviews people Omi is unsure about for deletion (Title Case, one-character ellipsis because it opens a review).
-  ///
-  /// In en, this message translates to:
-  /// **'Clean Up…'**
-  String get cleanUpEllipsis;
-
   /// Banner title and menu subtitle: how many people have Unverified confidence.
   ///
   /// In en, this message translates to:
@@ -28670,6 +28658,198 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.'**
   String get pairingNewDeviceHint;
+
+  /// People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing
+  ///
+  /// In en, this message translates to:
+  /// **'Teach Omi to recognize voices'**
+  String get voiceSetupTitle;
+
+  /// People page, top card 'Teach Omi to recognize voices': subtitle under the title, e.g. '2/3 done' = two of the three setup steps are done. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{done}/{total}' exactly, done first.
+  ///
+  /// In en, this message translates to:
+  /// **'{done}/{total} done'**
+  String voiceSetupProgress(int done, int total);
+
+  /// People page, top card 'Teach Omi to recognize voices': title once every setup step is done
+  ///
+  /// In en, this message translates to:
+  /// **'Voice recognition is on'**
+  String get voiceSetupReadyTitle;
+
+  /// People page, top card once voice setup is done: count = people whose voice Omi knows, total = all people, e.g. 'Voices Omi recognizes: 1/3'. Written as a bare count pair so no translation inflects a noun around a number; keep the digits form '{count}/{total}' exactly, count first.
+  ///
+  /// In en, this message translates to:
+  /// **'Voices Omi recognizes: {count}/{total}'**
+  String voiceSetupReadyCount(int count, int total);
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: Omi knows the user's own voice
+  ///
+  /// In en, this message translates to:
+  /// **'Your voice'**
+  String get voiceSetupOwnVoice;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when done
+  ///
+  /// In en, this message translates to:
+  /// **'Omi knows your voice'**
+  String get voiceSetupOwnVoiceDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when not done yet
+  ///
+  /// In en, this message translates to:
+  /// **'So Omi never mistakes you for someone else'**
+  String get voiceSetupOwnVoiceTodo;
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: recordings are kept in the user's private cloud storage
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud audio'**
+  String get voiceSetupCloudAudio;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when on
+  ///
+  /// In en, this message translates to:
+  /// **'Recordings are saved, so Omi can learn from them'**
+  String get voiceSetupCloudAudioDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when off
+  ///
+  /// In en, this message translates to:
+  /// **'Omi learns each voice from saved recordings'**
+  String get voiceSetupCloudAudioTodo;
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: the setting that keeps a voice sample of people the user names
+  ///
+  /// In en, this message translates to:
+  /// **'Remember voices you name'**
+  String get voiceSetupRemember;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when on
+  ///
+  /// In en, this message translates to:
+  /// **'Omi keeps a short sample of each person you name'**
+  String get voiceSetupRememberDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when off
+  ///
+  /// In en, this message translates to:
+  /// **'Omi keeps a short sample when you name someone'**
+  String get voiceSetupRememberTodo;
+
+  /// Button (Title Case) that switches a voice setup step on
+  ///
+  /// In en, this message translates to:
+  /// **'Turn On'**
+  String get voiceSetupTurnOn;
+
+  /// Button (Title Case) that opens the flow where the user records their own voice
+  ///
+  /// In en, this message translates to:
+  /// **'Teach Omi'**
+  String get voiceSetupTeach;
+
+  /// Shown under 'Voice saving is off' after tagging a person; name is that person
+  ///
+  /// In en, this message translates to:
+  /// **'Turn it on so Omi can recognize {name} next time.'**
+  String voiceBlockerRememberDetail(String name);
+
+  /// After tagging a person: the voice was not learned because recordings are not saved to the cloud
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud audio is off'**
+  String get voiceBlockerCloudTitle;
+
+  /// Under 'Cloud audio is off'; name is the tagged person
+  ///
+  /// In en, this message translates to:
+  /// **'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize {name}.'**
+  String voiceBlockerCloudDetail(String name);
+
+  /// After tagging a person, briefly, while Omi checks why the voice was not learned
+  ///
+  /// In en, this message translates to:
+  /// **'Voice not saved'**
+  String get voiceNotSaved;
+
+  /// Section header on a person's page about recognizing their voice
+  ///
+  /// In en, this message translates to:
+  /// **'Voice'**
+  String get personVoiceSection;
+
+  /// Person page, Voice section: the voice is learned; name is the person
+  ///
+  /// In en, this message translates to:
+  /// **'Omi recognizes {name}\'s voice'**
+  String personVoiceRecognized(String name);
+
+  /// Person page, Voice section: the voice is being learned right now
+  ///
+  /// In en, this message translates to:
+  /// **'Learning {name}\'s voice…'**
+  String personVoiceLearning(String name);
+
+  /// Person page, Voice section: Omi has never heard a usable sample of this person
+  ///
+  /// In en, this message translates to:
+  /// **'No voice sample yet'**
+  String get personVoiceNoSample;
+
+  /// Under 'No voice sample yet'; name is the person
+  ///
+  /// In en, this message translates to:
+  /// **'Label {name} in a conversation and Omi will keep a short voice sample.'**
+  String personVoiceNoSampleDetail(String name);
+
+  /// Person page, Voice section: how much more clear speech Omi needs to learn the voice of {name} (a person's name). {seconds} is a number of seconds written with the unit symbol 's' so no noun is inflected; keep 's' (or the locale's standard seconds symbol) right after the number.
+  ///
+  /// In en, this message translates to:
+  /// **'About {seconds} s more of clear speech from {name} will do it.'**
+  String personVoiceNeedsSeconds(int seconds, String name);
+
+  /// Confidence sheet, how to reach Confirmed: voice setup (People page) is incomplete
+  ///
+  /// In en, this message translates to:
+  /// **'Omi also needs a voice sample of {name}. Finish voice setup in People first.'**
+  String confidenceNextVoiceSetup(String name);
+
+  /// Confidence sheet, how to reach Confirmed: a voice sample is missing and setup is complete
+  ///
+  /// In en, this message translates to:
+  /// **'Omi also needs a voice sample of {name}. Label them in a conversation.'**
+  String confidenceNextVoiceLabel(String name);
+
+  /// People page: error toast when a bulk delete removed only some of the selected people; '{deleted}/{total}' is a bare count pair, deleted first, e.g. '2/3'.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t delete everyone: {deleted}/{total} deleted. Try again for the rest.'**
+  String peopleDeletePartial(int deleted, int total);
+
+  /// Teach Omi your voice page: notice shown when an Omi conversation is still being recorded; the button below ends and saves it, then starts listening
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is recording a conversation right now. End it and Omi saves it as usual, then listens for your voice.'**
+  String get voiceProfileEndToTeach;
+
+  /// Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice
+  ///
+  /// In en, this message translates to:
+  /// **'End Conversation and Teach'**
+  String get voiceProfileEndAndTeach;
+
+  /// Teach Omi your voice page: error toast when ending the running conversation failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t end the conversation. Try again.'**
+  String get voiceProfileCouldNotEnd;
+
+  /// People page, top card once voice setup is done but the user has no people yet. Gender-neutral 'their'.
+  ///
+  /// In en, this message translates to:
+  /// **'Name someone in a conversation and Omi will learn their voice'**
+  String get voiceSetupReadyEmpty;
 
   /// Toggle on the on-device transcription setup screen (Android): the speech model download waits until the phone is charging.
   ///

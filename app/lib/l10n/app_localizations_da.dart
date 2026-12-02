@@ -11708,12 +11708,6 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Vælg personer';
-
-  @override
-  String get cleanUpEllipsis => 'Ryd op…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -16260,6 +16254,125 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get pairingNewDeviceHint =>
       'Ikke på listen? Tænd den, hold den tæt på din telefon, og par den derefter som en ny enhed.';
+
+  @override
+  String get voiceSetupTitle => 'Lær Omi at genkende stemmer';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return 'Fuldført: $done/$total';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Stemmegenkendelse er slået til';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Stemmer, Omi genkender: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Din stemme';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi kender din stemme';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Så Omi ikke forveksler dig med en anden';
+
+  @override
+  String get voiceSetupCloudAudio => 'Lyd i skyen';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Optagelser gemmes, så Omi kan lære af dem';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi lærer hver stemme fra gemte optagelser';
+
+  @override
+  String get voiceSetupRemember => 'Husk stemmer på personer, du navngiver';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi gemmer en kort stemmeprøve af hver person, du navngiver';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi gemmer en kort stemmeprøve, når du navngiver en person';
+
+  @override
+  String get voiceSetupTurnOn => 'Slå til';
+
+  @override
+  String get voiceSetupTeach => 'Lær Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Slå det til, så Omi kan genkende $name næste gang.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Lyd i skyen er slået fra';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi lærer stemmer fra gemte optagelser. Slå lyd i skyen til, så Omi kan genkende $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Stemmen blev ikke gemt';
+
+  @override
+  String get personVoiceSection => 'Stemme';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi genkender ${name}s stemme';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi lærer ${name}s stemme…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Ingen stemmeprøve endnu';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Markér $name i en samtale, så gemmer Omi en kort stemmeprøve.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Omkring $seconds s mere tydelig tale fra $name er nok.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi skal også bruge en stemmeprøve af $name. Færdiggør først stemmeopsætningen under Personer.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi skal også bruge en stemmeprøve af $name. Markér personen i en samtale.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Kunne ikke slette alle: $deleted/$total slettet. Prøv igen for resten.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi optager en samtale lige nu. Afslut den, så gemmer Omi den som normalt og lytter derefter efter din stemme.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Afslut samtale og lær';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Samtalen kunne ikke afsluttes. Prøv igen.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nævn en person i en samtale, så lærer Omi stemmen';
 
   @override
   String get onDeviceChargingOnly => 'Download kun under opladning';

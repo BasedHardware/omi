@@ -58,12 +58,17 @@ Future<bool> confirmAndDeletePeople(BuildContext context, PeopleProvider provide
     destructive: true,
   );
   if (!confirmed) return false;
+  // A bulk delete is one request per person: say it is under way until the result replaces this.
+  if (targets.length > 1 && context.mounted) OmiFeedback.progress(context, l10n.deleting);
   final deleted = await provider.deletePeople(targets.map((p) => p.id).toList(), allowPinned: single?.pinned == true);
   final ok = deleted == targets.length;
   ok ? OmiHaptics.success() : OmiHaptics.error();
   if (!context.mounted) return ok;
   if (!ok) {
-    OmiFeedback.error(context, l10n.somethingWentWrongTryAgain);
+    OmiFeedback.error(
+      context,
+      deleted > 0 ? l10n.peopleDeletePartial(deleted, targets.length) : l10n.somethingWentWrongTryAgain,
+    );
   } else if (targets.length > 1) {
     OmiFeedback.confirm(context, l10n.peopleDeletedToast(deleted));
   }
