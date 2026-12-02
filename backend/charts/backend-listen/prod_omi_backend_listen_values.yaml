@@ -161,6 +161,8 @@ env:
       configMapKeyRef: {name: prod-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
   - name: BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED
     value: "false"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
@@ -471,8 +473,6 @@ env:
     value: "off"
   - name: SPEAKER_GROUPING_SHADOW_PERCENT
     value: "0"
-  - name: SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST
-    value: ""
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: DREAM_AGENT_ENABLED

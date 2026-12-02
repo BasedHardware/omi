@@ -247,13 +247,54 @@ class AccessorySetup {
     }
   }
 
+  /// Every device the session holds for this app and has finished authorizing, as connectable
+  /// devices (the same mapping a pick uses). An accessory whose descriptor maps to no device type is
+  /// left out rather than guessed.
+  Future<List<BtDevice>> authorizedDevices() async {
+    if (!await isActive()) return const [];
+    try {
+      final status = await _invoke('status');
+      final accessories = status is Map ? status['accessories'] : null;
+      if (accessories is! List) return const [];
+      final devices = <BtDevice>[];
+      final seen = <String>{};
+      for (final accessory in accessories) {
+        if (accessory is! Map || accessory['state'] != 'authorized') continue;
+        final pick = AccessoryPick.fromNative({...accessory, 'outcome': 'picked', 'known': true});
+        final device = pick.device;
+        if (device != null && seen.add(device.id)) devices.add(device);
+      }
+      return devices;
+    } catch (e) {
+      Logger.debug('AccessorySetup.status failed: $e');
+      return const [];
+    }
+  }
+
+  /// Which of [ids] are near the phone, with their signal strength (0 when the phone already holds a
+  /// link to it, which stops it advertising). Takes about [seconds]; empty when Bluetooth is off.
+  Future<Map<String, int>> nearby(List<String> ids, {double seconds = 3}) async {
+    if (ids.isEmpty || !await isActive()) return const {};
+    try {
+      final result = await _invoke('nearby', {'ids': ids, 'seconds': seconds});
+      if (result is! Map) return const {};
+      return {
+        for (final entry in result.entries)
+          if (entry.key is String && entry.value is num)
+            (entry.key as String).toUpperCase(): (entry.value as num).toInt(),
+      };
+    } catch (e) {
+      Logger.debug('AccessorySetup.nearby failed: $e');
+      return const {};
+    }
+  }
+
   /// Shows Apple's picker with every device type in [AccessoryCatalog].
   ///
   /// With [preferKnownExcluding], an authorized device already set up for this app and not in that
   /// list is handed back without the picker (the picker would hide it).
   ///
-  /// The first pick of an app run offers only devices right next to the phone, so the one the person
-  /// holds comes first among several identical pendants; a second pick widens to the normal range.
+  /// Every matching device in normal Bluetooth range is offered, not only the one touching the phone.
   Future<AccessoryPick> pick({List<String>? preferKnownExcluding}) async {
     if (!await isActive()) return const AccessoryPick(AccessoryPickOutcome.unavailable);
     try {

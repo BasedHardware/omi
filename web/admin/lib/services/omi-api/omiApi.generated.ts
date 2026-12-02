@@ -3025,6 +3025,13 @@ export interface FrameRequestStateUpdate {
   terminal_reason?: string | null;
 }
 
+export interface FreeMinutesWarning {
+  as_of: number;
+  limit_seconds: number;
+  period_end: number;
+  used_seconds: number;
+}
+
 export interface FullConversation {
   apps_results?: Array<AppResult>;
   calendar_event_id?: string | null;
@@ -4356,6 +4363,7 @@ export interface PlanIdentityUserSubscriptionResponse {
   chat_quota_used?: number;
   cloud_screen_vectors?: boolean | null;
   desktop_grandfather_until?: number | null;
+  free_minutes_warning?: FreeMinutesWarning | null;
   held_audio?: HeldAudioSummary | null;
   insights_gained_limit: number;
   insights_gained_used: number;
@@ -6597,6 +6605,7 @@ export interface UserSubscriptionResponse {
   chat_quota_used?: number;
   cloud_screen_vectors?: boolean | null;
   desktop_grandfather_until?: number | null;
+  free_minutes_warning?: FreeMinutesWarning | null;
   held_audio?: HeldAudioSummary | null;
   insights_gained_limit: number;
   insights_gained_used: number;
@@ -7246,6 +7255,7 @@ export interface OmiApiSchemas {
   "FrameRequestPromotion": FrameRequestPromotion;
   "FrameRequestState": FrameRequestState;
   "FrameRequestStateUpdate": FrameRequestStateUpdate;
+  "FreeMinutesWarning": FreeMinutesWarning;
   "FullConversation": FullConversation;
   "GenerateAppIconRequest": GenerateAppIconRequest;
   "GenerateAppRequest": GenerateAppRequest;

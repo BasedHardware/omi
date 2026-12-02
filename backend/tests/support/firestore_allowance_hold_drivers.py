@@ -66,6 +66,17 @@ def entries():
             trials=2,
             setup=seed_checkpoint,
         ),
+        DriverEntry(
+            'utils.batch_pipeline.allowance_legacy_release.firestore_held_page',
+            domains={'store': stores, 'after': [None, [1.0, 'previous']]},
+            base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'limit': (100, 'page bound only')},
+        ),
+        DriverEntry(
+            'utils.batch_pipeline.allowance_legacy_release.firestore_owner_page',
+            domains={'store': stores, 'after': [None, 'previous-owner']},
+            neutrals={'limit': (20, 'page bound only')},
+        ),
         CoveredByEntry(
             'database.batch_pipeline_allowance_migration.candidates',
             covered_by=(

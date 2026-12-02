@@ -100,7 +100,7 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get connectedDevice => null;
 
-  /// A paired wearable by default, so Home's connect-a-device prompt stays out of other layouts.
+  /// A paired wearable by default, so other layouts render with a device.
   BtDevice? paired = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
   @override
@@ -1927,7 +1927,7 @@ void main() {
     });
   });
 
-  group('connect-a-device prompt', () {
+  group('no connect-a-device banner (the header Connect pill pairs)', () {
     const prompt = 'Pair your Omi and it captures your conversations hands-free, all day.';
     Future<void> pumpWith(WidgetTester tester, void Function(_StubDeviceProvider device) setUp) async {
       final home = await _pumpHome(tester, v3: true, prepare: (home) => setUp(home.device));
@@ -1937,7 +1937,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    testWidgets('a cold start with a remembered pendant that is off shows no prompt', (tester) async {
+    testWidgets('a cold start with a remembered pendant that is off shows no banner', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         await pumpWith(tester, (device) {
           device.paired = null;
@@ -1947,10 +1947,10 @@ void main() {
       });
     });
 
-    testWidgets('a forgotten device (empty pairing) shows the prompt', (tester) async {
+    testWidgets('a forgotten device (empty pairing) shows no banner either', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         await pumpWith(tester, (device) => device.paired = BtDevice.empty());
-        expect(find.text(prompt), findsOneWidget);
+        expect(find.text(prompt), findsNothing);
       });
     });
   });
@@ -1982,7 +1982,7 @@ void main() {
       );
     }
 
-    testWidgets('Home explains that conversations require a recording device', (tester) async {
+    testWidgets('Home with no recording device shows no pairing banner', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final palette = OmiColors.active;
         addTearDown(() => OmiColors.active = palette);
@@ -2000,8 +2000,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.text('Pair your Omi and it captures your conversations hands-free, all day.'), findsOneWidget);
-        expect(find.text('Connect Device'), findsOneWidget);
+        // No banner: pairing starts from the header's Connect pill.
+        expect(find.text('Pair your Omi and it captures your conversations hands-free, all day.'), findsNothing);
         expect(find.bySemanticsLabel('Start Recording'), findsNothing);
         await shoot(tester, '001-mobile-ios-connect-recording-device');
         await _dispose(tester, home);

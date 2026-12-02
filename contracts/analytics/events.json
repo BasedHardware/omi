@@ -3967,7 +3967,8 @@
             "free_cap",
             "on_phone_banner",
             "held_recording",
-            "held_recording_detail"
+            "held_recording_detail",
+            "free_minutes_warning"
           ]
         },
         "currentPlan": {
@@ -4073,7 +4074,8 @@
             "free_cap",
             "on_phone_banner",
             "held_recording",
-            "held_recording_detail"
+            "held_recording_detail",
+            "free_minutes_warning"
           ]
         }
       },
@@ -4757,7 +4759,8 @@
             "free_cap",
             "on_phone_banner",
             "held_recording",
-            "held_recording_detail"
+            "held_recording_detail",
+            "free_minutes_warning"
           ]
         }
       },
@@ -4854,6 +4857,24 @@
         "trial": {
           "type": "bool",
           "wire_name": "trial"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallProofShown",
+      "wire_name": "Paywall Proof Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "quotes": {
+          "type": "int",
+          "wire_name": "quotes"
         }
       },
       "consumers": [
@@ -5495,6 +5516,60 @@
       "properties": {},
       "consumers": [
         "subscription-quiet-row"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "planMinutesWarningShown",
+      "wire_name": "Plan Minutes Warning Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "threshold": {
+          "type": "int",
+          "wire_name": "threshold"
+        }
+      },
+      "consumers": [
+        "plan-minutes-warning"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "planMinutesWarningTapped",
+      "wire_name": "Plan Minutes Warning Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "threshold": {
+          "type": "int",
+          "wire_name": "threshold"
+        }
+      },
+      "consumers": [
+        "plan-minutes-warning"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "planMinutesWarningDismissed",
+      "wire_name": "Plan Minutes Warning Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "threshold": {
+          "type": "int",
+          "wire_name": "threshold"
+        }
+      },
+      "consumers": [
+        "plan-minutes-warning"
       ],
       "correlation": null
     },

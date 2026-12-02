@@ -11779,12 +11779,6 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Izberi ljudi';
-
-  @override
-  String get cleanUpEllipsis => 'Počisti…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -13317,6 +13311,9 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get paywallTrialFeatureModels => 'Najnovejši modeli umetne inteligence';
+
+  @override
+  String get paywallTrialProofLabel => 'Kaj pravijo ljudje';
 
   @override
   String get paywallTrialFeatureAsk => 'Neomejeno Ask Omi';
@@ -15361,6 +15358,27 @@ class AppLocalizationsSl extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString brezplačnih minut',
+      one: '$limitString brezplačne minute',
+    );
+    return 'Porabljenih $usedString od $_temp0';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Ponastavitev $date';
+  }
+
+  @override
   String freeCapTitle(int minutes) {
     return 'Porabili ste $minutes minut tega meseca';
   }
@@ -16291,4 +16309,309 @@ class AppLocalizationsSl extends AppLocalizations {
   String storageDeleteOmiTitle(String duration) {
     return 'Izbriši $duration z vašega Omi?';
   }
+
+  @override
+  String get pairingYourDevices => 'Vaše naprave';
+
+  @override
+  String get pairingYourDevicesHint => 'Tapnite napravo, ki jo želite povezati.';
+
+  @override
+  String get pairingDeviceNearby => 'V bližini';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ni v bližini';
+
+  @override
+  String get pairingDeviceChecking => 'Preverjanje…';
+
+  @override
+  String get pairingDeviceCurrent => 'Trenutna naprava';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Povezava ni uspela';
+
+  @override
+  String get pairingDeviceOptions => 'Možnosti naprave';
+
+  @override
+  String get pairingRemoveDevice => 'Odstrani iz Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Te naprave ni bilo mogoče odstraniti. Poskusite znova ali jo odstranite v Nastavitve > Omi > Dodatki.';
+
+  @override
+  String get pairingPairNewDevice => 'Seznani novo napravo';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Ni na seznamu? Vklopite jo, pridržite blizu telefona in jo nato seznanite kot novo napravo.';
+
+  @override
+  String get voiceSetupTitle => 'Naučite Omi prepoznavati glasove';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total končano';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Prepoznavanje glasu je vklopljeno';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Glasovi, ki jih Omi prepozna: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Vaš glas';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi prepozna vaš glas';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Tako vas Omi nikoli ne bo zamenjal za koga drugega';
+
+  @override
+  String get voiceSetupCloudAudio => 'Zvok v oblaku';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Posnetki se shranjujejo, da se Omi lahko uči iz njih';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi se glasove uči iz shranjenih posnetkov';
+
+  @override
+  String get voiceSetupRemember => 'Zapomnite si glasove oseb, ki jih označite';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi shrani kratek vzorec glasu vsake osebe, ki jo označite';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi shrani kratek vzorec glasu, ko nekoga označite';
+
+  @override
+  String get voiceSetupTurnOn => 'Vklopite';
+
+  @override
+  String get voiceSetupTeach => 'Naučite Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Vklopite shranjevanje glasov, da bo Omi naslednjič prepoznal osebo $name.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Zvok v oblaku je izklopljen';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi se glasove uči iz shranjenih posnetkov. Vklopite zvok v oblaku, da bo Omi prepoznal osebo $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Glas ni shranjen';
+
+  @override
+  String get personVoiceSection => 'Glas';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi prepozna glas osebe $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi se uči glasu osebe $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Še ni vzorca glasu';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Označite osebo $name v pogovoru in Omi bo shranil kratek vzorec njenega glasu.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Še približno $seconds s razločnega govora od $name bo dovolj.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi potrebuje tudi vzorec glasu osebe $name. Najprej dokončajte nastavitev glasu na strani Osebe.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi potrebuje tudi vzorec glasu osebe $name. Označite jo v pogovoru.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Vseh ni bilo mogoče izbrisati: izbrisanih $deleted/$total. Poskusite znova izbrisati preostale.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi trenutno snema pogovor. Končajte ga in Omi ga bo kot običajno shranil, nato pa prisluhnil vašemu glasu.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Končajte pogovor in naučite Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Pogovora ni bilo mogoče končati. Poskusite znova.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'V pogovoru izgovorite ime nekoga in Omi se bo naučil prepoznati glas te osebe';
+
+  @override
+  String get storageOnThisPhone => 'Na tem telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Na tem telefonu $phone · Na vašem Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Izbriši $duration zvoka?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration v telefonu';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Prekoračena je mesečna omejitev minut v oblaku. Telefon brezplačno prepiše posnetke med polnjenjem.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Prepisovanje v tem telefonu…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Pripravljanje prepisa v telefonu';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Povežite se z Wi-Fi, da nastavite prepisovanje v telefonu';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Ta telefon ne more prepisati posnetka. Uporabite minute za ta mesec ali nadgradite paket.';
+
+  @override
+  String get processOnPhoneNow => 'Obdelaj zdaj v telefonu';
+
+  @override
+  String get useThisMonthsMinutes => 'Uporabi minute za ta mesec';
+
+  @override
+  String get phoneKeptUploadStarted => 'Nalaganje z uporabo minut za ta mesec';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration čaka';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Obdelava zdaj porabi minute za ta mesec, najprej najnovejše posnetke.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Obdelava';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Obdelava $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Obdelava $processed. Za $left je zmanjkalo minut za ta mesec.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Za ta mesec ni več minut';
+
+  @override
+  String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Čakanje na obnovitev minut';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Brezplačna obdelava po obnovitvi minut $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Brezplačna obdelava po $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Brezplačna obdelava po obnovitvi minut $date. Posnetek obdelaj zdaj z minutami za ta mesec ali nadgradi paket.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Brezplačna obdelava po $date ali nadgradi paket za takojšnjo obdelavo';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Prenesi samo med polnjenjem';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Vsak model podpira različne jezike. Prenese se samo model, ki ga uporabljaš.';
+
+  @override
+  String get onDeviceModelAuto => 'Samodejno';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Samodejno ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Izbere model za jezik tvoje transkripcije. Uporabljaš $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 evropskih jezikov, vključno z angleščino, španščino, francoščino, nemščino, italijanščino, portugalščino, poljščino, nizozemščino, ruščino in ukrajinščino.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kitajščina, kantonščina, japonščina, korejščina in angleščina.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Skoraj 100 jezikov. Uporabi ta model, če drugi ne podpirajo tvojega jezika.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Skoraj 100 jezikov. Manjši in hitrejši, vendar manj natančen.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Ta telefon ima manj kot 6 GB pomnilnika, zato uporablja Whisper base namesto večjih modelov.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Zamenjam govorni model?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Trenutni model bo izbrisan s tega telefona, prenesen pa bo $model ($size).';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Zamenjaj';
 }

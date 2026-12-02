@@ -1076,6 +1076,14 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     await syncWals();
   }
 
+  /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
+  /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
+  Future<int> uploadPhoneKeptAudio() async {
+    final released = await _walService.getSyncs().phone.releaseKeptAudioForUpload();
+    if (released > 0) await syncWals();
+    return released;
+  }
+
   Future<void> syncWals({WakeTrigger trigger = WakeTrigger.userRetry}) async {
     if (_deviceSyncs?.transfersHeldForClear == true) return;
     if (trigger == WakeTrigger.userRetry) _deviceSyncs?.prepareLegacySdRetry();

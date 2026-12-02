@@ -24,6 +24,9 @@ environments:
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'true'
             category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
+            category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
@@ -480,6 +483,9 @@ environments:
             category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
@@ -992,6 +998,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1046,6 +1055,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -1399,6 +1411,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1433,6 +1448,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -1795,6 +1813,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1838,6 +1859,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -2181,6 +2205,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2214,6 +2241,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -2562,6 +2592,7 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -2814,6 +2845,9 @@ environments:
             category: ops_kill
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
             value: 'false'
+            category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
             category: ops_kill
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
@@ -3297,7 +3331,6 @@ environments:
           MENTOR_PIPELINE: {value: cohort, category: rollout}
           SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
           SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
-          SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: {value: '', category: rollout}
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS:
             value: '12'
@@ -3396,6 +3429,9 @@ environments:
             category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
+            category: ops_kill
+          BPP_FENCE_PRECONDITION_EXEMPT:
+            value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
@@ -3967,6 +4003,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4021,6 +4060,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -4266,6 +4308,7 @@ environments:
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -4597,6 +4640,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4631,6 +4677,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -5211,6 +5260,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5254,6 +5306,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -5807,6 +5862,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5840,6 +5898,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -6350,6 +6411,9 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
+            BPP_FENCE_PRECONDITION_EXEMPT:
+              value: 'true'
+              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6383,6 +6447,9 @@ environments:
               category: ops_kill
             BATCH_ALLOWANCE_INTAKE_PARK_ENABLED:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_INPUT_EXPIRING_ENABLED:
               value: 'true'
@@ -6918,6 +6985,7 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill

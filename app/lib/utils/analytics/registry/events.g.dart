@@ -2601,7 +2601,8 @@ enum PaywallOpenedSource {
   freeCap("free_cap"),
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
-  heldRecordingDetail("held_recording_detail");
+  heldRecordingDetail("held_recording_detail"),
+  freeMinutesWarning("free_minutes_warning");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2693,7 +2694,8 @@ enum UpgradePlanSelectedSource {
   freeCap("free_cap"),
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
-  heldRecordingDetail("held_recording_detail");
+  heldRecordingDetail("held_recording_detail"),
+  freeMinutesWarning("free_minutes_warning");
   const UpgradePlanSelectedSource(this.wireName);
   final String wireName;
 }
@@ -3206,7 +3208,8 @@ enum PaywallVariantShownSource {
   freeCap("free_cap"),
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
-  heldRecordingDetail("held_recording_detail");
+  heldRecordingDetail("held_recording_detail"),
+  freeMinutesWarning("free_minutes_warning");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }
@@ -3281,6 +3284,15 @@ final class PaywallMonthlyFallbackDismissed extends RegisteredEvent {
   String get wireName => "Paywall Monthly Fallback Dismissed";
   @override
   Map<String, Object> get properties => {"trial": trial};
+}
+
+final class PaywallProofShown extends RegisteredEvent {
+  const PaywallProofShown({required this.quotes});
+  final int quotes;
+  @override
+  String get wireName => "Paywall Proof Shown";
+  @override
+  Map<String, Object> get properties => {"quotes": quotes};
 }
 
 final class OnboardingWebviewShown extends RegisteredEvent {
@@ -3712,6 +3724,33 @@ final class SubscriptionQuietRowTapped extends RegisteredEvent {
   String get wireName => "Subscription Quiet Row Tapped";
   @override
   Map<String, Object> get properties => {};
+}
+
+final class PlanMinutesWarningShown extends RegisteredEvent {
+  const PlanMinutesWarningShown({required this.threshold});
+  final int threshold;
+  @override
+  String get wireName => "Plan Minutes Warning Shown";
+  @override
+  Map<String, Object> get properties => {"threshold": threshold};
+}
+
+final class PlanMinutesWarningTapped extends RegisteredEvent {
+  const PlanMinutesWarningTapped({required this.threshold});
+  final int threshold;
+  @override
+  String get wireName => "Plan Minutes Warning Tapped";
+  @override
+  Map<String, Object> get properties => {"threshold": threshold};
+}
+
+final class PlanMinutesWarningDismissed extends RegisteredEvent {
+  const PlanMinutesWarningDismissed({required this.threshold});
+  final int threshold;
+  @override
+  String get wireName => "Plan Minutes Warning Dismissed";
+  @override
+  Map<String, Object> get properties => {"threshold": threshold};
 }
 
 final class MobileDeviceHealthDailyRingRead extends RegisteredEvent {

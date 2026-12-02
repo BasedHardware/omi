@@ -236,9 +236,6 @@ overlay:
         SPEAKER_GROUPING_SHADOW_PERCENT:
           value: '0'
           category: rollout
-        SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST:
-          value: ''
-          category: rollout
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
@@ -664,6 +661,7 @@ overlay:
           # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
+          OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}

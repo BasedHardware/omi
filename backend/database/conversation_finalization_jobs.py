@@ -83,6 +83,7 @@ from utils.conversations.recovery import (
 )
 
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
+from database import native_finish_transcript
 
 CONVERSATIONS_COLLECTION = 'conversations'
 # This projection starts at the first release that writes terminal outcomes.
@@ -1212,13 +1213,23 @@ def _complete_server_batch_capture_txn(
         stamp = finalization_finish_stamp(job.get('created_at'), now)
         if stamp is not None:
             manual_end_update[FINISH_STAMP_FIELD] = stamp
+    native_stop = manual_stop_patch(current, job, job_ref.id, revision)
+    finish_coverage = (
+        {
+            native_finish_transcript.FIELD: native_finish_transcript.pending(
+                manual_end_update.get(FINISH_STAMP_FIELD, current.get(FINISH_STAMP_FIELD)), now
+            )
+        }
+        if native_stop
+        else {}
+    )
     # Capture close settles the row before transcription or notes: the stamp means settled, not summarized.
     transaction.update(
         conversation_ref,
         {
             'status': 'completed',
             'finalization_status': 'completed',
-            **manual_stop_patch(current, job, job_ref.id, revision),
+            **native_stop,
             'relevance_decision': terminal['relevance_decision'],
             'home_transcription_pending_at': now,
             'home_transcription_deadline_at': now + timedelta(seconds=home_transcription_deadline_seconds()),
@@ -1233,6 +1244,7 @@ def _complete_server_batch_capture_txn(
             'completed_at': now,
             'terminal_outcome': 'success',
             'finalization_outcome': 'server_batch_capture',
+            **finish_coverage,
             'fanout_key': _fanout_key(job),
             'fanout_status': 'completed',
             'fanout_lease_epoch': lease_epoch,
