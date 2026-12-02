@@ -15,11 +15,11 @@ from database.announcements import (
     get_announcement_by_id,
     get_app_changelogs,
     get_app_features,
-    get_dismissed_announcement_ids,
     get_firmware_features,
     get_general_announcements,
     get_pending_announcements,
     get_recent_changelogs,
+    is_announcement_dismissed,
     update_announcement,
 )
 from models.announcement import Announcement, AnnouncementType, Display, Targeting
@@ -165,7 +165,7 @@ def get_pending_announcements_endpoint(
     # Not stored in `announcements`: the switch is the Omi flag store rule, which a write freeze or a
     # move of the customer database does not touch (utils/maintenance_notice.py).
     notice = maintenance_notice.notice_for_uid(uid)
-    if notice is not None and notice.id not in get_dismissed_announcement_ids(uid):
+    if notice is not None and not is_announcement_dismissed(uid, notice.id):
         announcements = [maintenance_notice.as_announcement(notice), *announcements]
     return announcements
 

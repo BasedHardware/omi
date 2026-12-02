@@ -1207,7 +1207,7 @@ def get_desktop_update_policy_endpoint(
         )
         policy = default_desktop_update_policy()
     # The maintenance notice does not depend on the customer database (utils/maintenance_notice.py).
-    return overlay_desktop_policy(policy)
+    return overlay_desktop_policy(policy, platform)
 
 
 @router.post("/v2/desktop/clear-cache", response_model=ClearCacheResponse)

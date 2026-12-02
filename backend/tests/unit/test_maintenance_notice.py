@@ -24,6 +24,14 @@ from utils.other import endpoints as auth_endpoints
 UID = 'user-1'
 NOTICE_ID = 'maintenance-2026-12-05'
 BEFORE_STOP = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+_FULL = json.dumps(
+    {
+        'id': 'maintenance-2026-12-12',
+        'title': 'Scheduled maintenance Saturday Dec 12, 3–5 AM ET',
+        'body': 'Back soon.',
+        'show_until': '2026-12-13T10:00:00Z',
+    }
+)
 
 
 def _rules(**fields) -> Snapshot:
@@ -36,7 +44,9 @@ def store(monkeypatch):
     """Serve a flag snapshot; the default is the shipped state, no rule."""
     state = {'snapshot': Snapshot(version=1, rules={})}
     monkeypatch.setattr(omi_flags, 'snapshot', lambda: state['snapshot'])
-    return state
+    maintenance_notice._parsed.cache_clear()
+    yield state
+    maintenance_notice._parsed.cache_clear()
 
 
 @pytest.fixture
@@ -58,7 +68,7 @@ def mobile_client():
     app.dependency_overrides[auth_endpoints.get_current_user_uid] = lambda: UID
     with (
         patch.object(announcements_router, 'get_pending_announcements', return_value=[]),
-        patch.object(announcements_router, 'get_dismissed_announcement_ids', return_value=set()) as dismissed,
+        patch.object(announcements_router, 'is_announcement_dismissed', return_value=False) as dismissed,
     ):
         yield TestClient(app), dismissed
 
@@ -126,9 +136,9 @@ def test_mobile_allow_list_shows_one_account_only(store, before_stop, mobile_cli
 def test_mobile_skips_a_dismissed_notice(store, before_stop, mobile_client):
     store['snapshot'] = _rules(active=True, rollout_percentage=100)
     client, dismissed = mobile_client
-    dismissed.return_value = {NOTICE_ID}
+    dismissed.return_value = True
     assert _pending(client).json() == []
-    dismissed.assert_called_once_with(UID)
+    dismissed.assert_called_once_with(UID, NOTICE_ID)
 
 
 def test_dismiss_accepts_the_notice_id_without_an_announcements_doc(store, mobile_client):
@@ -163,6 +173,12 @@ def test_desktop_gets_banner_when_rule_admits_everyone(store, before_stop, deskt
 def test_desktop_stays_off_for_an_allow_list_only_rule(store, before_stop, desktop_client):
     store['snapshot'] = _rules(active=True, rollout_percentage=0, allow_uids=frozenset({UID}))
     assert desktop_client.get('/v2/desktop/update-policy?platform=macos').json()['active'] is False
+
+
+@pytest.mark.parametrize('platform', ['windows', 'linux'])
+def test_desktop_banner_is_macos_only(store, before_stop, desktop_client, platform):
+    store['snapshot'] = _rules(active=True, rollout_percentage=100)
+    assert desktop_client.get(f'/v2/desktop/update-policy?platform={platform}').json()['active'] is False
 
 
 def test_desktop_required_update_keeps_precedence(store, before_stop, desktop_client):
@@ -203,15 +219,19 @@ def test_payload_replaces_the_copy_and_dismiss_accepts_its_id(store, mobile_clie
     [
         'not json',
         '[]',
-        '{"title": ""}',
-        '{"show_until": "2026-12-13T10:00:00"}',
-        '{"cta_url": "http://example.com"}',
+        _FULL.replace('"Back soon."', '""'),
+        _FULL.replace('2026-12-13T10:00:00Z', '2026-12-13T10:00:00'),
+        _FULL[:-1] + ', "cta_url": "http://example.com"}',
+        # A moved notice must not inherit the shipped stop time.
+        '{"id": "maintenance-2026-12-12", "title": "Dec 12", "body": "Back soon."}',
     ],
 )
-def test_malformed_payload_is_off_and_counted(store, payload):
+def test_malformed_payload_is_off_and_counted_once(store, payload):
     store['snapshot'] = _rules(active=True, rollout_percentage=100, payload=payload)
     with patch.object(maintenance_notice, 'record_fallback') as fallback:
-        assert maintenance_notice.notice_for_uid(UID, now=BEFORE_STOP) is None
+        for _ in range(3):
+            assert maintenance_notice.notice_for_uid(UID, now=BEFORE_STOP) is None
+    fallback.assert_called_once()
     assert fallback.call_args.kwargs['to_mode'] == 'disabled'
 
 

@@ -13,9 +13,10 @@ The rule lives in the flag store (``OMI_FLAGS_FIRESTORE_DATABASE``, ``omi-flags`
 the customer ``(default)`` database, so a write freeze or a move of ``(default)`` does not change
 it. Each process keeps its last good flag snapshot when the store is unreadable.
 
-The rule's optional ``payload`` (JSON text) replaces the default copy when the date moves:
-``{"id", "title", "body", "show_until", "cta_text", "cta_url"}``. A malformed payload turns the
-notice off rather than showing the wrong date.
+The rule's optional ``payload`` (JSON text) replaces the default copy when the date moves. It must
+carry ``id``, ``title``, ``body`` and ``show_until`` (so a moved notice never inherits the old stop);
+``cta_text`` and ``cta_url`` are optional. A malformed payload turns the notice off rather than
+showing the wrong date, and is counted once per process.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Any
 
@@ -61,6 +63,9 @@ class InvalidNoticePayload(ValueError):
     pass
 
 
+REQUIRED_PAYLOAD_FIELDS = ('id', 'title', 'body', 'show_until')
+
+
 def _text(data: dict[str, Any], field: str, default: str) -> str:
     if field not in data:
         return default
@@ -80,15 +85,16 @@ def parse_notice(payload: str | None) -> MaintenanceNotice:
         raise InvalidNoticePayload('json') from exc
     if not isinstance(data, dict):
         raise InvalidNoticePayload('json')
-    show_until = DEFAULT_NOTICE.show_until
-    if 'show_until' in data:
-        raw = _text(data, 'show_until', '')
-        try:
-            show_until = datetime.fromisoformat(raw.replace('Z', '+00:00'))
-        except ValueError as exc:
-            raise InvalidNoticePayload('show_until') from exc
-        if show_until.tzinfo is None:
-            raise InvalidNoticePayload('show_until')
+    missing = [field for field in REQUIRED_PAYLOAD_FIELDS if field not in data]
+    if missing:
+        raise InvalidNoticePayload(missing[0])
+    raw = _text(data, 'show_until', '')
+    try:
+        show_until = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+    except ValueError as exc:
+        raise InvalidNoticePayload('show_until') from exc
+    if show_until.tzinfo is None:
+        raise InvalidNoticePayload('show_until')
     cta_url = _text(data, 'cta_url', DEFAULT_NOTICE.cta_url)
     if not cta_url.startswith('https://'):
         raise InvalidNoticePayload('cta_url')
@@ -102,10 +108,13 @@ def parse_notice(payload: str | None) -> MaintenanceNotice:
     )
 
 
-def _notice_from_payload(payload: str | None, now: datetime) -> MaintenanceNotice | None:
+@lru_cache(maxsize=8)
+def _parsed(payload: str | None) -> MaintenanceNotice | None:
+    """Parse once per stored payload, so a bad payload is logged and counted once per process."""
     try:
-        notice = parse_notice(payload)
+        return parse_notice(payload)
     except InvalidNoticePayload as exc:
+        logger.warning('maintenance_notice invalid payload field=%s', exc)
         record_fallback(
             component='feature_flags',
             from_mode='maintenance_notice',
@@ -113,10 +122,13 @@ def _notice_from_payload(payload: str | None, now: datetime) -> MaintenanceNotic
             reason='other',
             outcome='degraded',
             log=logger,
-            failure_subtype=f'invalid_payload_{exc}'[:64],
         )
         return None
-    return notice if now < notice.show_until else None
+
+
+def _notice_from_payload(payload: str | None, now: datetime) -> MaintenanceNotice | None:
+    notice = _parsed(payload)
+    return notice if notice is not None and now < notice.show_until else None
 
 
 def notice_for_uid(uid: str, *, now: datetime | None = None) -> MaintenanceNotice | None:
@@ -139,11 +151,9 @@ def notice_ids() -> set[str]:
     """Ids the dismiss route accepts without an ``announcements`` doc: the default and the current payload's."""
     ids = {DEFAULT_NOTICE.id}
     rule = omi_flags.snapshot().rules.get(MAINTENANCE_NOTICE_FLAG_KEY)
-    if rule is not None and rule.payload:
-        try:
-            ids.add(parse_notice(rule.payload).id)
-        except InvalidNoticePayload:
-            pass
+    notice = _parsed(rule.payload) if rule is not None and rule.payload else None
+    if notice is not None:
+        ids.add(notice.id)
     return ids
 
 
@@ -177,9 +187,9 @@ def as_desktop_policy(notice: MaintenanceNotice) -> dict[str, Any]:
     }
 
 
-def overlay_desktop_policy(policy: dict[str, Any]) -> dict[str, Any]:
-    """A required update prompt wins; otherwise an active notice replaces the stored banner or none."""
-    if policy.get('active') and policy.get('severity') == 'required':
+def overlay_desktop_policy(policy: dict[str, Any], platform: str) -> dict[str, Any]:
+    """macOS only. A required update prompt wins; otherwise an active notice replaces the stored banner or none."""
+    if platform != 'macos' or (policy.get('active') and policy.get('severity') == 'required'):
         return policy
     notice = notice_for_everyone()
     return as_desktop_policy(notice) if notice is not None else policy
