@@ -34,8 +34,11 @@ _PERIOD = re.compile(r'(\d{4})-(\d{2})')
 
 
 def enabled() -> bool:
-    """On unless ``off``; off restores the current-month allowance check for every unit."""
-    return kill_switch(SWITCH, log=False)
+    """On unless ``off``; off restores the current-month allowance check for every unit.
+
+    The literal key (not ``SWITCH``) lets the cross-service deploy contract see this reader.
+    """
+    return kill_switch('BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED', log=False)
 
 
 def _epoch(value: Any) -> float | None:

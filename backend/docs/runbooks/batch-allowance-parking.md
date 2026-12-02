@@ -294,9 +294,15 @@ is the UTC month of `capture_at`, never later than the enqueue month.
 
 **Kill switch:** `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED`, on unless `off`
 (`false`/`0`/`no` keep it on and log a warning). Off restores the current-month
-allowance check for every unit. Read per decision, so set it on every reader:
-backend-integration (GPU admission RPC, quarantine recovery, speech redrive) and
-the provider-STT workers.
+allowance check for every unit. It is read per decision on these roles:
+
+- backend-sync: the GPU admission RPC (`/v2/batch-pipeline/authorize-compute`, the workers' `BATCH_PIPELINE_API_URL`).
+- backend-integration: provider STT (`PROVIDER_STT_TASKS_HANDLER_URL`), quarantine recovery, the allowance-hold release and projection.
+- backend-projection-pump: derives integration's env.
+
+backend and backend-sync-backfill mount the same routers. The GPU workers, record-seal jobs and listen never call a reader. Operator scripts (speech redrive, projection repair, held disposition, terminal-empty, the release below) read their own process env.
+
+**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. While dark, export `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=off` in an operator shell before running any of the scripts above.
 
 | Allowance check site | Legacy handling |
 | --- | --- |
@@ -320,10 +326,9 @@ admitted audio never moves onto the current month. Audio already projected
 between the rollover and this deploy stays billed to December. Correcting it
 would be a separate usage repair.
 
-**Deploy order:** backend-integration (admission RPC, projection, recovery)
-first, then the provider-STT workers. GPU workers need no change: they act on
-the admission receipt. backend-sync needs nothing for this change. Projection
-and admission run in the same image, so stamps and billing arrive together.
+**Deploy order:** the code ships dark with the next backend deploy, with no ordering constraint, because
+every reading role is pinned `off`. Activation then flips the four roles in one runtime-env change.
+Recorded stamps bill on any build that has this code, whatever the switch reads.
 
 ### One-time release of re-parked legacy rows
 
@@ -331,8 +336,8 @@ Rows re-parked before the deploy stay in `allowance_held` with
 `allowance_held_at` after the acknowledged generation's cutoff. The controller
 would not offer them again until the owner's entitlement changes.
 `scripts/batch_pipeline_allowance_legacy_release.py` returns them to `ready`.
-Run it only after the legacy build serves on backend-integration; before that,
-admission would re-park every released row.
+Run it only after activation serves on backend-sync and backend-integration;
+before that, admission would re-park every released row.
 
 It walks `allowance_holds` owners in document order (pages of 20, projection
 `active`/`held_count`, inactive owners skipped). For each owner it walks the
