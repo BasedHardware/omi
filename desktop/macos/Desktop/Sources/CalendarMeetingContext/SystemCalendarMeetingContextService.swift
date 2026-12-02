@@ -247,6 +247,8 @@ actor SystemCalendarMeetingContextService {
   static let searchTolerance: TimeInterval = 30 * 60
   static let maximumEventsPerSync = 20
   static let maximumTriggerEvents = 32
+  private static let activeEventCacheInterval: TimeInterval = 15
+  private static let activeEventLookahead: TimeInterval = 15
 
   private let provider: any SystemCalendarEventProviding
   private let uploader: any DesktopMeetingUploading
@@ -312,11 +314,15 @@ actor SystemCalendarMeetingContextService {
       return []
     }
     let events: [SystemCalendarEventSnapshot]
-    if let cache = activeEventsCache, now >= cache.at, now.timeIntervalSince(cache.at) < 15 {
+    if let cache = activeEventsCache, now >= cache.at,
+      now.timeIntervalSince(cache.at) < Self.activeEventCacheInterval
+    {
       events = cache.events
     } else {
       events = await provider.events(
-        in: DateInterval(start: now.addingTimeInterval(-1), end: now.addingTimeInterval(1)))
+        in: DateInterval(
+          start: now.addingTimeInterval(-1),
+          end: now.addingTimeInterval(Self.activeEventLookahead)))
       activeEventsCache = (now, events)
     }
     return events.filter { event in

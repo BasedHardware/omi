@@ -38,12 +38,12 @@ enum MeetingCalendarScreenConfirmation {
     -> [CallAudioBrowserWindow]
   {
     guard let code = meetCode(in: meeting.meetingLink) else { return [] }
-    let eventTitle = normalized(meeting.title)
     return windows.filter { window in
-      let title = normalized(window.title)
-      if title.contains(code) { return true }
-      return !eventTitle.isEmpty && title.contains(eventTitle)
-        && window.title.range(of: ConferencingApps.browserMeetTabTitlePattern, options: .regularExpression) != nil
+      if containsWholeMeetCode(code, in: window.title) { return true }
+      guard !normalized(meeting.title).isEmpty,
+        window.title.range(of: ConferencingApps.browserMeetTabTitlePattern, options: .regularExpression) != nil
+      else { return false }
+      return containsWholePhrase(meeting.title, in: window.title)
     }
   }
 
@@ -58,6 +58,14 @@ enum MeetingCalendarScreenConfirmation {
         .compactMap { MeetingCallObservation.browserFamily($0.bundleID) })
   }
 
+  /// Output continuity is required to sustain a hidden call. Browser microphone activity alone
+  /// can continue after a user leaves the meeting.
+  static func audioOutputBrowserFamilies(_ snapshot: CallAudioSnapshot) -> Set<String> {
+    Set(
+      snapshot.processes.filter(\.isRunningOutput)
+        .compactMap { MeetingCallObservation.browserFamily($0.bundleID) })
+  }
+
   /// `abc-defg-hij` from `https://meet.google.com/abc-defg-hij`, lowercased.
   static func meetCode(in link: URL) -> String? {
     guard link.host?.lowercased() == "meet.google.com",
@@ -69,5 +77,47 @@ enum MeetingCalendarScreenConfirmation {
 
   private static func normalized(_ value: String) -> String {
     value.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  private static func containsWholePhrase(_ phrase: String, in value: String) -> Bool {
+    let phrase = normalized(phrase)
+    let value = normalized(value)
+    guard !phrase.isEmpty else { return false }
+    var searchStart = value.startIndex
+    while let range = value.range(of: phrase, range: searchStart..<value.endIndex) {
+      let hasLeftBoundary =
+        range.lowerBound == value.startIndex
+        || !isAlphanumeric(value[value.index(before: range.lowerBound)])
+      let hasRightBoundary =
+        range.upperBound == value.endIndex
+        || !isAlphanumeric(value[range.upperBound])
+      if hasLeftBoundary && hasRightBoundary { return true }
+      searchStart = range.upperBound
+    }
+    return false
+  }
+
+  private static func containsWholeMeetCode(_ code: String, in value: String) -> Bool {
+    let value = normalized(value)
+    var searchStart = value.startIndex
+    while let range = value.range(of: code, range: searchStart..<value.endIndex) {
+      let hasLeftBoundary =
+        range.lowerBound == value.startIndex
+        || !isMeetCodeCharacter(value[value.index(before: range.lowerBound)])
+      let hasRightBoundary =
+        range.upperBound == value.endIndex
+        || !isMeetCodeCharacter(value[range.upperBound])
+      if hasLeftBoundary && hasRightBoundary { return true }
+      searchStart = range.upperBound
+    }
+    return false
+  }
+
+  private static func isAlphanumeric(_ character: Character) -> Bool {
+    character.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+  }
+
+  private static func isMeetCodeCharacter(_ character: Character) -> Bool {
+    character == "-" || character == "_" || isAlphanumeric(character)
   }
 }

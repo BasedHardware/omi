@@ -15,7 +15,7 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
   private var evidence: [MeetingDetectionEvidence] = []
 
   private func meeting(
-    id: String = "gcp-omi-sync", title: String = "GCP // Omi Sync",
+    id: String = "weekly-sync", title: String = "Weekly sync",
     link: String = "https://meet.google.com/abc-defg-hij", platform: String = "Google Meet",
     startOffset: TimeInterval = -60, duration: TimeInterval = 1_800
   ) -> ActiveCalendarMeeting {
@@ -27,7 +27,7 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
   }
 
   /// Chrome windows; `audio` is a muted user in a live call (Chrome plays the call, mic idle).
-  private func screen(_ titles: [String] = ["Meet - GCP // Omi Sync"], audio: Bool = true) -> CallAudioSnapshot {
+  private func screen(_ titles: [String] = ["Meet - Weekly sync"], audio: Bool = true) -> CallAudioSnapshot {
     CallAudioSnapshot(
       processes: audio
         ? [.init(bundleID: "com.google.chrome.helper", pid: 2, isRunningInput: false, isRunningOutput: true)] : [],
@@ -87,14 +87,16 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
     let meet = meeting()
     XCTAssertEqual(MeetingCalendarScreenConfirmation.meetCode(in: meet.meetingLink), "abc-defg-hij")
     for title in [
-      "Meet - abc-defg-hij", "Meet - GCP // Omi Sync",
-      "Meet – GCP  //  Omi Sync - Camera and microphone recording",
+      "Meet - abc-defg-hij", "Meet - Weekly sync",
+      "Meet – Weekly  sync - Camera and microphone recording",
     ] {
       XCTAssertTrue(MeetingCalendarScreenConfirmation.isOnScreen(meet, windows: screen([title]).browserWindows), title)
     }
     for title in [
-      "GCP // Omi Sync - Meet notes - Google Docs", "GCP // Omi Sync notes - Google Docs",
+      "Weekly sync - Meet notes - Google Docs", "Weekly sync notes - Google Docs",
       "Meet - another-meet-xyz", "Meet - Weekly Update", "Inbox - Gmail",
+      "Meet - Async - Google Docs", "Meet - Weekly syncing",
+      "Meet - notes for abc-defg-hij-extra",
     ] {
       XCTAssertFalse(MeetingCalendarScreenConfirmation.isOnScreen(meet, windows: screen([title]).browserWindows), title)
     }
@@ -114,9 +116,73 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
     XCTAssertTrue(confirmedEdges.isEmpty)
   }
 
+  func testAQuietedCallCannotResumeFromUnrelatedBrowserAudio() {
+    let event = meeting()
+    let detector = detector()
+    confirm(detector, [event])
+
+    // Leaving the call closes capture and breaks audio continuity while the event remains active.
+    apply(detector, screen(["Inbox - Gmail"], audio: false), [event])
+    now += 8
+    apply(detector, screen(["Inbox - Gmail"], audio: false), [event])
+    XCTAssertFalse(detector.isMeetingActive)
+
+    // Unrelated audio in the same browser is not enough to reopen it without the call on screen.
+    now += 20
+    apply(detector, screen(["Inbox - Gmail"]), [event])
+    XCTAssertFalse(detector.isMeetingActive)
+    XCTAssertTrue(detector.isMeetingConfirmed, "the ordinary resume hold remains available")
+
+    // A fresh visible call match can resume the same calendar-backed conversation.
+    apply(detector, screen(), [event])
+    XCTAssertTrue(detector.isMeetingActive)
+    XCTAssertTrue(detector.isMeetingConfirmed)
+    XCTAssertEqual(confirmedEdges, [true])
+  }
+
+  func testCalendarCallIdentitySurvivesEventEndForVisibleCallResume() {
+    let event = meeting(startOffset: -60, duration: 120)
+    let detector = detector()
+    confirm(detector, [event])
+    now = event.endTime.addingTimeInterval(1)
+
+    // With the event ended and the tab away, the retained calendar context alone cannot resume.
+    apply(detector, screen(["Inbox - Gmail"]), [])
+    now += 8
+    apply(detector, screen(["Inbox - Gmail"]), [])
+    XCTAssertFalse(detector.isMeetingActive)
+
+    // Returning to the same visible call provides fresh evidence and retains its stable identity.
+    now += 20
+    apply(detector, screen(), [])
+    XCTAssertTrue(detector.isMeetingActive)
+    XCTAssertTrue(detector.isMeetingConfirmed)
+    XCTAssertEqual(confirmedEdges, [true])
+  }
+
+  func testCalendarEditsAreReflectedWhileCallTabIsHidden() {
+    let event = meeting(startOffset: -60, duration: 300)
+    let detector = detector()
+    confirm(detector, [event])
+
+    // An extended event remains active from the refreshed calendar snapshot.
+    let extended = meeting(startOffset: -60, duration: 900)
+    now += 120
+    apply(detector, screen(["Inbox - Gmail"]), [extended])
+    XCTAssertTrue(detector.isMeetingActive)
+
+    // A shortened or canceled event no longer sustains a hidden call.
+    let shortened = meeting(startOffset: -60, duration: 60)
+    now += 1
+    apply(detector, screen(["Inbox - Gmail"]), [shortened])
+    now += 8
+    apply(detector, screen(["Inbox - Gmail"]), [shortened])
+    XCTAssertFalse(detector.isMeetingActive)
+  }
+
   func testInProgressEventWithoutTheCallOnScreenDoesNotConfirm() {
     let detector = detector()
-    for titles in [[], ["Inbox - Gmail"], ["GCP // Omi Sync - Meet notes - Google Docs"]] {
+    for titles in [[], ["Inbox - Gmail"], ["Weekly sync - Meet notes - Google Docs"]] {
       confirm(detector, [meeting()], screen(titles))
       XCTAssertFalse(detector.isMeetingActive, "\(titles)")
       XCTAssertFalse(detector.isMeetingConfirmed, "\(titles)")
@@ -134,7 +200,7 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
     XCTAssertTrue(confirmedEdges.isEmpty)
 
     // A catalog title with browser audio confirms exactly as before, calendar or not.
-    confirm(detector, [])
+    confirm(detector, [], screen(["Meet - abc-defg-hij"]))
     XCTAssertTrue(detector.isMeetingConfirmed)
     XCTAssertEqual(evidence.map(\.calendarScreenMatched), [false])
   }
@@ -187,7 +253,7 @@ final class MeetingCalendarScreenConfirmationTests: XCTestCase {
     confirm(detector, [meeting()], screen(["Call abc-defg-hij - Google Chrome"]))
     XCTAssertFalse(detector.isMeetingActive)
 
-    confirm(detector, [meeting()])
+    confirm(detector, [meeting()], screen(["Meet - abc-defg-hij"]))
     XCTAssertTrue(detector.isMeetingConfirmed, "the catalog title still confirms")
     XCTAssertEqual(evidence.map(\.calendarScreenMatched), [false])
     apply(detector, screen(["Inbox - Gmail"]), [meeting()])
@@ -251,6 +317,19 @@ final class SystemCalendarActiveMeetingsTests: XCTestCase {
     func events(in interval: DateInterval) -> [SystemCalendarEventSnapshot] { snapshots }
   }
 
+  private actor WindowedProvider: SystemCalendarEventProviding {
+    let snapshots: [SystemCalendarEventSnapshot]
+    private(set) var reads = 0
+
+    init(_ snapshots: [SystemCalendarEventSnapshot]) { self.snapshots = snapshots }
+    func authorizationState() -> SystemCalendarAuthorizationState { .allowed }
+    func requestAccess() -> Bool { false }
+    func events(in interval: DateInterval) -> [SystemCalendarEventSnapshot] {
+      reads += 1
+      return snapshots.filter { $0.startTime < interval.end && $0.endTime > interval.start }
+    }
+  }
+
   private struct NoUpload: DesktopMeetingUploading {
     func upload(_ payload: DesktopMeetingPayload) async throws {
       XCTFail("active meeting reads never upload")
@@ -279,5 +358,22 @@ final class SystemCalendarActiveMeetingsTests: XCTestCase {
     XCTAssertEqual(meetings.map(\.calendarEventID), ["meet"])
     XCTAssertEqual(meetings.first?.platform, "Google Meet")
     XCTAssertEqual(meetings.first?.meetingLink.absoluteString, link)
+  }
+
+  func testActiveEventCacheIncludesEventsStartingWithinItsRefreshWindow() async {
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    let soon = SystemCalendarEventSnapshot(
+      calendarEventID: "soon", title: "Starting soon", startTime: now.addingTimeInterval(10),
+      endTime: now.addingTimeInterval(600), isAllDay: false, isCanceled: false,
+      participants: [], urlCandidates: [])
+    let provider = WindowedProvider([soon])
+    let service = SystemCalendarMeetingContextService(provider: provider, uploader: NoUpload())
+
+    let beforeStart = await service.activeEventIDs(now: now)
+    let afterStart = await service.activeEventIDs(now: now.addingTimeInterval(10))
+    let reads = await provider.reads
+    XCTAssertEqual(beforeStart, [])
+    XCTAssertEqual(afterStart, ["soon"])
+    XCTAssertEqual(reads, 1, "the lookahead keeps a near-start event in the shared cache")
   }
 }

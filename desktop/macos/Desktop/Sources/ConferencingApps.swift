@@ -80,21 +80,21 @@ enum ConferencingApps {
   /// A joined Google Meet tab is titled with the bare meeting code ("Meet - amc-iajq-asx"),
   /// which contains none of `browserCallKeywords`. Kept here rather than in a caller so this
   /// stays the single conferencing catalog — the divergence #11832 consolidated.
-  static let browserCallTitlePattern = "(?i)^meet\\s*[-\u{2013}]\\s*[a-z]{3}-[a-z]{4}-[a-z]{3}\\b"
+  static let browserCallTitlePattern = "(?i)^meet\\s*[-\u{2013}\u{2014}]\\s*[a-z]{3}-[a-z]{4}-[a-z]{3}\\b"
 
   /// A joined Google Meet that belongs to a calendar event is titled with the event name instead
-  /// ("Meet - Omi feedback call: David / Tristan", incident 449565eb), and Chrome may append
-  /// " - Camera and microphone recording". The bare-code pattern above misses it, so Only Meetings
-  /// never saw such a Chrome call (SCA-6159). Any "Meet - <text>" tab title is the call itself.
+  /// ("Meet - Weekly sync"), and Chrome may append " - Camera and microphone recording". Calendar
+  /// confirmation uses this title shape only after matching it to an active event; arbitrary
+  /// "Meet - <text>" pages are not call evidence.
   static let browserMeetTabTitlePattern = "(?i)^meet\\s*[-\u{2013}\u{2014}]\\s*\\S"
 
-  /// Whether a window title names a browser-hosted call, by keyword or by a Meet tab title.
+  /// Whether a window title names a browser-hosted call, by keyword or a bare-code Meet title.
   static func isBrowserCallTitle(_ title: String) -> Bool {
     let lower = title.lowercased()
     for keyword in browserCallKeywords where lower.contains(keyword.lowercased()) {
       return true
     }
-    return title.range(of: browserMeetTabTitlePattern, options: .regularExpression) != nil
+    return title.range(of: browserCallTitlePattern, options: .regularExpression) != nil
   }
 
   /// The meeting code a joined Google Meet tab is titled with ("Meet - amc-iajq-asx" gives

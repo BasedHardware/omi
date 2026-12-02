@@ -6,7 +6,6 @@ app: non-prod
 covers:
   - desktop/macos/Desktop/Sources/MeetingDetector.swift
   - desktop/macos/Desktop/Sources/Audio/MeetingCallObservation.swift
-  - desktop/macos/Desktop/Sources/Audio/MeetingCalendarScreenConfirmation.swift
   - desktop/macos/Desktop/Sources/Audio/CaptureAudioTimeline.swift
   - desktop/macos/Desktop/Sources/LocalTranscriptionService.swift
   - desktop/macos/Desktop/Sources/TranscriptionService.swift
