@@ -58,9 +58,16 @@ const patchChanges = f => typeof f.patch === 'string' && ['modified','added','re
 // outside the hunk. evidence() releases it only after reading both sides.
 const commentOnlyPatch = f => /\.(dart|swift)$/.test(f.filename)
   && patchChanges(f).length > 0 && patchChanges(f).every(line => !line.slice(1).trim() || /^.\s*\/\//.test(line));
-// Changes nothing a user sees: comment-only edits to Dart or Swift whose sources
-// hold no multi-line string at either side, or canary env inputs added. JSX/TSX,
-// renames and patchless files stay UI.
+// A single hunk anchored at line one proves a header edit when every line
+// through the last change is a line comment or blank on both sides.
+function commentHeaderPatch(patch) {
+  const [header, ...lines] = patch.split('\n');
+  if (!/^@@ -1(?:,\d+)? \+1(?:,\d+)? @@/.test(header) || lines.some(line => line.startsWith('@@'))) return false;
+  const lastChange = lines.findLastIndex(line => /^[+-]/.test(line));
+  return lines.slice(0, lastChange + 1).every(line => /^[ +\-](?:[ \t]*|[ \t]*\/\/.*)$/.test(line));
+}
+// Changes nothing a user sees: verified Dart or Swift comment-only edits and
+// additions to the canary env inputs. JSX/TSX, renames and patchless files stay UI.
 function inertChange(f) {
   if (BUILD_CANARIES.has(f.filename)) {
     const changes = patchChanges(f);
@@ -146,13 +153,14 @@ async function evidence(github, repo, pr) {
         if (source !== null) file.ui ||= swiftUI(source);
       }
     }
-    // A comment-only patch is released only when neither side of the file holds a
-    // multi-line string, so no changed `//` line can be string content.
+    // Read both sides before releasing a comment-only patch. A proven header
+    // edit stays outside any later multi-line string.
     if (commentOnlyPatch(file)) {
       const sides = [file.status === 'added' ? null : pr.base.sha, file.status === 'removed' ? null : pr.head.sha];
       const sources = [];
       for (const ref of sides.filter(Boolean)) sources.push(await immutableSource(github,repo,file.filename,ref));
-      file.commentsOnly = sources.every(source => source !== null && !/'''|"""/.test(source));
+      file.commentsOnly = sources.every(source => source !== null)
+        && (commentHeaderPatch(file.patch) || sources.every(source => !/'''|"""/.test(source)));
     }
   }
   return {files:first.files,commits,status:first.status};

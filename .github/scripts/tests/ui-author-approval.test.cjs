@@ -1032,3 +1032,27 @@ test('a comment-only edit between approved heads keeps the approval', async () =
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
 });
+
+test('a leading header is inert even when a multiline string occurs later in the file', async () => {
+  for (const [filename, delimiter] of [
+    ['app/lib/pages/home/page.dart', "'".repeat(3)],
+    ['desktop/macos/Desktop/Sources/FileIndexing/FileIndexingView.swift', '"'.repeat(3)],
+  ]) {
+    const opening = 'let copy = ' + delimiter;
+    const before = ['// Original header.', opening, 'Line of copy.', delimiter, ''].join('\n');
+    const after = before.replace('Original header.', 'Updated header.');
+    const patch = '@@ -1,2 +1,2 @@\n-// Original header.\n+// Updated header.\n ' + opening;
+    const f = sourceFixture(patch, [before, after], filename);
+    await run(f);
+    assert.equal(f.statuses.at(-1).state, 'success');
+  }
+});
+test('a line-one hunk that reaches into a multiline string still requires approval', async () => {
+  const opening = "let copy = '''";
+  const before = [opening, '// First line.', "'''", ''].join('\n');
+  const after = before.replace('First line.', 'Edited line.');
+  const patch = ["@@ -1,3 +1,3 @@", ' ' + opening, '-// First line.', '+// Edited line.', " '''"].join('\n');
+  const f = sourceFixture(patch, [before, after], 'app/lib/pages/home/page.dart');
+  await run(f);
+  assert.equal(f.statuses.at(-1).state, 'failure');
+});
