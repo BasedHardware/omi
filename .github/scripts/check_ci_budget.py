@@ -218,30 +218,8 @@ def dependencies_narrowed(before, after) -> bool:
     return set(after) < set(before)
 
 
-def trigger_widened(before: dict, after: dict) -> bool:
-    """A conservative semantic comparison of GitHub event filters."""
-    if set(after) - set(before):
-        return True
-    for event in set(before) & set(after):
-        old = before[event] if isinstance(before[event], dict) else {}
-        new = after[event] if isinstance(after[event], dict) else {}
-        for field in ("branches", "paths", "types"):
-            old_values = old.get(field)
-            new_values = new.get(field)
-            old_set = set(old_values if isinstance(old_values, list) else [old_values]) if old_values is not None else None
-            new_set = set(new_values if isinstance(new_values, list) else [new_values]) if new_values is not None else None
-            if old_set is not None and (new_set is None or not new_set <= old_set):
-                return True
-        for field in ("branches-ignore", "paths-ignore"):
-            old_values = old.get(field)
-            new_values = new.get(field)
-            old_set = set(old_values if isinstance(old_values, list) else [old_values]) if old_values is not None else set()
-            new_set = set(new_values if isinstance(new_values, list) else [new_values]) if new_values is not None else set()
-            if not old_set <= new_set:
-                return True
-        if any(field not in ("branches", "paths", "types", "branches-ignore", "paths-ignore") and old.get(field) != new.get(field) for field in set(old) | set(new)):
-            return True
-    return False
+def is_push_only_job(job_if: str | None) -> bool:
+    return isinstance(job_if, str) and "github.event_name == 'push'" in job_if
 
 
 def normalize_narrowed_inventory(section: str, previous: dict, row: dict, generated: dict) -> dict:
@@ -268,6 +246,32 @@ def normalize_narrowed_inventory(section: str, previous: dict, row: dict, genera
         if "needs" in changed_fields:
             previous["needs"] = row.get("needs")
     return previous
+
+
+def trigger_widened(before: dict, after: dict) -> bool:
+    """A conservative semantic comparison of GitHub event filters."""
+    if set(after) - set(before):
+        return True
+    for event in set(before) & set(after):
+        old = before[event] if isinstance(before[event], dict) else {}
+        new = after[event] if isinstance(after[event], dict) else {}
+        for field in ("branches", "paths", "types"):
+            old_values = old.get(field)
+            new_values = new.get(field)
+            old_set = set(old_values if isinstance(old_values, list) else [old_values]) if old_values is not None else None
+            new_set = set(new_values if isinstance(new_values, list) else [new_values]) if new_values is not None else None
+            if old_set is not None and (new_set is None or not new_set <= old_set):
+                return True
+        for field in ("branches-ignore", "paths-ignore"):
+            old_values = old.get(field)
+            new_values = new.get(field)
+            old_set = set(old_values if isinstance(old_values, list) else [old_values]) if old_values is not None else set()
+            new_set = set(new_values if isinstance(new_values, list) else [new_values]) if new_values is not None else set()
+            if not old_set <= new_set:
+                return True
+        if any(field not in ("branches", "paths", "types", "branches-ignore", "paths-ignore") and old.get(field) != new.get(field) for field in set(old) | set(new)):
+            return True
+    return False
 
 
 def totals(data: dict) -> tuple[dict, float]:
@@ -337,7 +341,9 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         if not job.get("expected_runs_class"):
             errors.append(f"{key}: expected runs/day class required")
         workflow = key.split("/", 1)[0]
-        if PR_EVENTS.intersection(actual["workflows"].get(workflow, {}).get("triggers", {})) and job.get("expected_runs_per_day", 0) == 0:
+        triggers = actual["workflows"].get(workflow, {}).get("triggers", {})
+        dormant_push_only = is_push_only_job(job.get("if")) and "push" not in triggers
+        if PR_EVENTS.intersection(triggers) and job.get("expected_runs_per_day", 0) == 0 and not dormant_push_only:
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
         if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
             group_runs = job.get("expected_merge_group_runs_per_day")

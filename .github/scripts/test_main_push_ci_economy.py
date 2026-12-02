@@ -65,15 +65,6 @@ TRIMMED_MAIN_PUSH_WORKFLOWS = {
     "backend-emulator-proofs.yml": {"workflow_call", "pull_request"},
 }
 
-RETIRED_PUSH_ONLY_JOBS = {"backend-go-checks.yml": {"port-tasks"}}
-
-
-def remove_retired_push_only_jobs(exemptions):
-    """Drop draft-guard exemptions for push-only jobs retired with their trigger."""
-    for workflow, jobs in RETIRED_PUSH_ONLY_JOBS.items():
-        exemptions.get(workflow, set()).difference_update(jobs)
-    return exemptions
-
 # Workflows whose push-event runs are consumed as per-SHA release evidence;
 # a pending push run replaced by a newer event leaves a cancelled check that
 # release admission treats as absent (skipped and absent never qualify).
@@ -241,25 +232,12 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 self.assertIn(group, concurrency.get("group", ""), f"{name}: concurrency group changed")
                 self.assertEqual(cancel, str(concurrency.get("cancel-in-progress")).lower(), f"{name}: cancel-in-progress changed")
 
-    def test_retired_push_only_job_is_removed_from_draft_exemptions(self):
-        exemptions = {"backend-go-checks.yml": {"port-tasks", "other-job"}}
-        self.assertEqual(
-            {"backend-go-checks.yml": {"other-job"}},
-            remove_retired_push_only_jobs(exemptions),
-        )
-
     def test_trimmed_workflows_keep_their_non_push_triggers(self):
         for name, expected_triggers in TRIMMED_MAIN_PUSH_WORKFLOWS.items():
             with self.subTest(workflow=name):
                 on = load_workflow(name).get("on") or {}
                 self.assertNotIn("push", on, f"{name}: main-push trigger still runs")
                 self.assertEqual(expected_triggers, set(on), f"{name}: non-push triggers changed")
-
-
-# PR #27033 adds a draft-guard exemption map for jobs that only run on pushes.
-# Keep the two PRs mergeable in either order when one of those jobs is retired.
-if "PUSH_ONLY_JOBS" in globals():
-    remove_retired_push_only_jobs(PUSH_ONLY_JOBS)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,10 @@ INTENTIONAL_BUDGET_CHANGES = {
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "25",
+    # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
+    # the pinned nightly, and its PR and main-push budget is fixed here.
+    ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
+    ("backend-go-checks.yml", "port-tasks", "timeout-minutes"): "90",
     ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
     ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "15",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
@@ -166,7 +170,7 @@ class WorkflowTests(unittest.TestCase):
                 name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
                 if workflow == filename and field == "runs-on"
             }
-            self.assertEqual(set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs, set(after), filename)
+            self.assertEqual(set(before) | approved_jobs, set(after), filename)
             for name in after:
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"
@@ -176,13 +180,6 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual([f"    {field}: {pinned}"], after_values, (filename, name, field))
                         continue
                     self.assertEqual(re.findall(pattern, before.get(name, "")), after_values, (filename, name, field))
-
-
-# PR #27033 adds a Repo Checks job removal to this map. Appending the Go job
-# here lets the same expected-job assertion pass regardless of which PR lands
-# first, without changing the PR's independent removal entry.
-REMOVED_NIGHTLY_JOBS = globals().get("REMOVED_NIGHTLY_JOBS", {})
-REMOVED_NIGHTLY_JOBS.setdefault("backend-go-checks.yml", set()).add("port-tasks")
 
 
 if __name__ == "__main__":

@@ -190,6 +190,27 @@ class BudgetTests(unittest.TestCase):
         refresh(self.root)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_dormant_push_only_job_can_have_zero_frequency_after_trigger_removal(self):
+        push_only = WORKFLOW.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: main\n",
+        ).replace(
+            "  test:\n    runs-on:",
+            "  test:\n    if: github.event_name == 'push'\n    runs-on:",
+        )
+        self.path.write_text(push_only)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(push_only.replace("  push:\n    branches: main\n", ""))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_runs_per_day"] = 0
+        row["expected_runs_class"] = "disabled-push-trigger"
+        row["rationale"] = "The workflow no longer triggers on push, so this push-only job is dormant"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
     def test_removed_push_job_condition_is_a_narrowing(self):
         before = WORKFLOW.replace(
             "    runs-on: ubuntu-latest\n",

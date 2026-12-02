@@ -88,14 +88,15 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 7,
-      "if": "${{ !cancelled() && (\n  github.event_name == 'workflow_call' ||\n  (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')\n) }}",
+      "if": "${{ !cancelled() && (\n  github.event_name == 'workflow_call' ||\n  (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||\n  (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')\n) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
+        "port-tasks",
         "port-task-tests"
       ],
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: retain the pinned nightly and run Go checks for Go sources and every port-map Python source. The separate port-task test job scopes PR paths before make check and replay. Main-push issue publication was retired with the workflow trigger. Forecast one additional daily check invocation for the widened Go and mapped Python PR paths at the existing 5-minute p50; frequency and timing remain provisional pending CI measurements.",
+      "rationale": "SCA-3180: retain the pinned nightly and run Go checks for Go sources and every port-map Python source. Main pushes inspect each first-parent merged PR; the separate port-task test job scopes PR paths before make check and replay. Forecast one additional daily check invocation for the widened Go and mapped Python PR paths at the existing 5-minute p50; frequency and timing remain provisional pending CI measurements.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -114,6 +115,24 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "SCA-3180: a read-only, short PR job checks changed paths against port-map.yaml and runs the task generator's unit tests. It has no issue-write token and does not enter the nightly graph.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "backend-go-checks.yml/port-tasks": {
+      "budget_p50_minutes": 15,
+      "display_name": "port-tasks",
+      "expected_runs_class": "disabled-push-trigger",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'push' && inputs.nightly_main_sha == ''",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "The workflow no longer triggers on push, so this push-only publisher is dormant and has zero expected runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4027,7 +4046,7 @@
     "backend-go-checks.yml": {
       "name": "Backend Go Checks",
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: validate Go changes and port-map Python behavior in PR CI, run the replay oracle, and keep the nightly check pinned to one immutable fresh-main SHA. The main-push-only task publisher for value-free drift or corpus follow-ups was retired with its trigger.",
+      "rationale": "SCA-3180: validate Go changes and port-map Python behavior, run the replay oracle in PR/main CI, and use a main-only task job to open value-free drift or corpus follow-ups. Nightly stays pinned to one immutable fresh-main SHA.",
       "triggers": {
         "pull_request": {
           "paths": [
