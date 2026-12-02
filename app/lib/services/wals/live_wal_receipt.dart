@@ -439,10 +439,6 @@ class LiveWalReceipt {
           !await backupFile.exists()) {
         return false;
       }
-      final main = await _readIndexBindings(primaryFile);
-      final backup = await _readIndexBindings(backupFile);
-      if (main.isEmpty || backup.isEmpty) return false;
-
       final cursor = await _readRetirementCursor(pending);
       final after = cursor.after;
       final candidates = SplayTreeMap<String, ({File file, String name})>();
@@ -455,6 +451,13 @@ class LiveWalReceipt {
 
       final hasMore = candidates.length > _maxEntries;
       final page = candidates.entries.take(_maxEntries).toList();
+      // No cursor file and nothing pending: there is nothing to retire or reset,
+      // so neither index is read. Every other path reads both first, as before,
+      // so unusable indexes still leave any cursor file (even a malformed one) as is.
+      if (page.isEmpty && !await File(path.join(pending.path, _retirementCursorName)).exists()) return false;
+      final main = await _readIndexBindings(primaryFile);
+      final backup = await _readIndexBindings(backupFile);
+      if (main.isEmpty || backup.isEmpty) return false;
       if (page.isEmpty) {
         if (cursor.wrapping) {
           await _writeRetirementCursor(pending, after: null, wrapping: false);

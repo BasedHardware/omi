@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:omi/services/wals/wal.dart';
 
 /// Owns serialized index state and all whole-index work off the UI isolate.
@@ -102,6 +104,12 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
   final (path, seedPath, events, beforeWrite) = args;
   final requests = ReceivePort();
   final rows = <int, Map<String, dynamic>>{};
+  // Each save rewrites the whole index; re-encode only rows that changed.
+  final encodedRows = <int, String>{};
+  // Digest of the exact bytes this worker last wrote as the main index (jsonEncode
+  // output, so valid JSON). A main still holding them needs no re-decode before
+  // backup. A digest, not a copy: the index can be tens of megabytes.
+  Digest? written;
   final file = File(path);
   final backup = File('${file.parent.path}/wals_backup.json');
   if (seedPath != null) {
@@ -124,8 +132,10 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
     // Keep admitted state on write failure: a later retry overwrites these same
     // tokens. No failed delta may silently vanish from a subsequent save.
     rows.addAll(changed);
+    changed.keys.forEach(encodedRows.remove);
     for (final token in removed) {
       rows.remove(token);
+      encodedRows.remove(token);
     }
     try {
       if (beforeWrite != null) {
@@ -138,7 +148,8 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       // copying also stay on this isolate, including first save after restart.
       try {
         if (await file.exists()) {
-          jsonDecode(await file.readAsString());
+          final current = await file.readAsBytes();
+          if (written == null || sha256.convert(current) != written) jsonDecode(utf8.decode(current));
           final tmp = File('${backup.path}.tmp');
           await file.copy(tmp.path);
           await tmp.rename(backup.path);
@@ -152,14 +163,15 @@ void _runIndexWorker((String, String?, SendPort, SendPort?) args) async {
       // Tokens retain admission order; map insertion order would reorder ties
       // after restart and change the upload queue's stable tie-breaker.
       final orderedTokens = rows.keys.toList()..sort();
-      final content = jsonEncode({
-        'version': 1,
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-        'wals': [for (final token in orderedTokens) rows[token]],
-      });
+      // Byte-identical to jsonEncode({'version': 1, 'timestamp': ..., 'wals': [...]}).
+      final wals = [for (final token in orderedTokens) encodedRows[token] ??= jsonEncode(rows[token])];
+      final content = '{"version":1,"timestamp":${DateTime.now().millisecondsSinceEpoch},"wals":[${wals.join(',')}]}';
       final tmp = File('$path.tmp');
-      await tmp.writeAsString(content, flush: true);
+      written = null;
+      final bytes = utf8.encode(content);
+      await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(path);
+      written = sha256.convert(bytes);
       events.send((id, null));
     } catch (error) {
       events.send((id, error.toString()));
