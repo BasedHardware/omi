@@ -37,7 +37,7 @@ from config.record_latency import record_notes_eager_enabled
 from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_enabled
 from database import record_notes_hold
 from database import users as users_db
-from models.finalization_owner import ENGINE_FIELD
+from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
 from utils.observability.fallback import record_fallback
 
 if TYPE_CHECKING:
@@ -488,7 +488,13 @@ class FirestoreEnrichmentOutbox:
             if source and row.get('sync_hold') and not row.get('effects_only') and not row.get('summary_repair'):
                 from utils.sync.go_finalization import eligible_held_source
 
-                if eligible_held_source(source):
+                if eligible_held_source(source) or (
+                    source.get(ENGINE_FIELD) == 'pending'
+                    and source.get(CUSTODY_FIELD) is None
+                    and not source.get('deleted')
+                    and not source.get('is_deleted')
+                    and not source.get('sync_merged_into')
+                ):
                     held_source = source_snapshot
             row.update(lease_until=now + lease_seconds, owner=owner)
             return row, (None, row)

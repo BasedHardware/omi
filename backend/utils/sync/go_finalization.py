@@ -176,6 +176,17 @@ def callback_source(uid: str, conversation_id: str, *, force: bool) -> tuple[dic
 
     context = PROCESS_CONTEXT.get()
     snapshot = context.pop('held_source_snapshot', None) if context is not None else None
+    if snapshot is not None:
+        try:
+            engine = snapshot.get(ENGINE_FIELD)
+        except KeyError:
+            engine = None
+        if engine == 'pending':
+            # The claim already verified privacy for this source. Workerd
+            # checks the live pin before taking custody. A definitive refusal
+            # still needs a fresh read before Python can process anything.
+            release_for_python(uid, conversation_id, snapshot.to_dict())
+            snapshot = None
     kwargs = {'source_snapshot': snapshot} if snapshot is not None else {}
     row = conversations.get_conversation(uid, conversation_id, include_transcript_decode_status=True, **kwargs)
     if row is None or python_owns_finalization(row):

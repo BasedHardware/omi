@@ -686,6 +686,75 @@ def test_verified_go_hold_settles_or_parks_without_callback(outbox, monkeypatch,
         assert latest is None
 
 
+@pytest.mark.parametrize('result', ['timeout', 'refusal', 'bound_during_retry'])
+def test_pending_go_retry_reuses_live_claim_source(outbox, monkeypatch, result):
+    import httpx
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    from database.outbox import Claim
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+    from utils.enrichment.retry_reason import FirstSummaryCallbackPending
+    from utils.sync import go_finalization
+
+    client, uid, _ = outbox
+    source = client.collection('users').document(uid).collection('conversations').document('c')
+    source.set(
+        {
+            'id': 'c',
+            'owner_uid': uid,
+            'finalization_engine': 'pending',
+            'finalization_owner_epoch': 1,
+            'sync_content_revision': 2,
+        }
+    )
+    reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
+    original = row(client, uid, 'c')
+    store = FirestoreEnrichmentOutbox(client)
+    claim = store.claim_key(reprocess.key(uid, 'c'), original['task_token'], 120, now=original['due_at'])
+    assert isinstance(claim, Claim)
+    assert claim.held_source is not None
+
+    get = DocumentReference.get
+    source_reads = []
+
+    def count_get(ref, *args, **kwargs):
+        if ref == source:
+            source_reads.append(ref)
+        return get(ref, *args, **kwargs)
+
+    def respond(*_args):
+        if result == 'timeout':
+            raise httpx.ReadTimeout('request outcome unknown')
+        if result == 'bound_during_retry':
+            source.update({'finalization_engine': 'go', 'finalization_owner_epoch': 2})
+        return 204
+
+    post = Mock(side_effect=respond)
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
+    monkeypatch.setattr(go_finalization, '_post', post)
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.invalid', 'fixture'))
+    monkeypatch.setattr(go_finalization, 'get_data_plane_firestore_client', lambda: client)
+    token = PROCESS_CONTEXT.set({'held_source_snapshot': claim.held_source})
+    try:
+        if result != 'refusal':
+            with pytest.raises(FirstSummaryCallbackPending):
+                go_finalization.callback_source(uid, 'c', force=False)
+            assert len(source_reads) == (0 if result == 'timeout' else 1)
+            assert get(source).get('finalization_engine') == ('pending' if result == 'timeout' else 'go')
+        else:
+            current, completed = go_finalization.callback_source(uid, 'c', force=False)
+            assert not completed and current['finalization_engine'] == 'python'
+            assert current['finalization_owner_epoch'] == 2
+            assert len(source_reads) == 2  # Live pin CAS, then the new Python epoch.
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    post.assert_called_once_with(
+        'https://worker.invalid',
+        'fixture',
+        {'owner': uid, 'conversation': 'c', 'pending_epoch': 1, 'source_revision': 2},
+    )
+
+
 @pytest.mark.parametrize('row_change', ['none', 'rotated', 'deleted'])
 def test_retry_release_reuses_claim_write_version(outbox, monkeypatch, row_change):
     from google.cloud.firestore_v1.document import DocumentReference
