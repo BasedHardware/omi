@@ -46,7 +46,7 @@ from utils.batch_pipeline.recovery_disposition import (
     independent_silence_payload,
     WordsWithoutVad,
 )
-from utils.batch_pipeline.admission import admitted_as_byok, legacy_admitted
+from utils.batch_pipeline.admission import LegacyWaiver, admitted_as_byok
 from utils.stt_cap_dispatch import sync_allowed, funded_allowance
 from utils.observability.fallback import record_fallback
 from utils.observability.stt_cap_dispatch import record_audio
@@ -73,7 +73,7 @@ def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now,
         return 'provider_held', None
     if admitted_as_byok(job) and not independent and not repair:
         record_decision(DispatchPath.SPEECH_REDRIVE, True, DispatchReason.BYOK)
-    elif legacy_admitted(job, DispatchPath.SPEECH_REDRIVE):
+    elif LegacyWaiver(job, DispatchPath.SPEECH_REDRIVE)():
         pass  # Pre-rollover stock bills its capture month (SCA-6157).
     elif not sync_allowed(
         uid,
@@ -476,7 +476,7 @@ def prepared_independent_one(
     # The allowance is rechecked against the independent provider, exactly as
     # the runtime independent route does; the take-over never bypasses it.
     # Pre-rollover stock skips it on every batch route alike (SCA-6157).
-    if not legacy_admitted(job, DispatchPath.QUARANTINE) and not sync_allowed(
+    if not LegacyWaiver(job, DispatchPath.QUARANTINE)() and not sync_allowed(
         uid, item.duration_seconds, 'soniox', lane='batch', path=DispatchPath.QUARANTINE
     ):
         return 'allowance_held'

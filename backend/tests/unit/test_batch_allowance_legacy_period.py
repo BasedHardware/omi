@@ -99,13 +99,17 @@ def test_binding_period_needs_every_unit_legacy_and_honors_a_stamp_after_off(mon
     assert binding_period([stamped]) == '2026-09'
 
 
-def test_legacy_admitted_records_only_for_legacy_stock(monkeypatch):
+def test_legacy_waiver_counts_once_per_pass(monkeypatch):
+    """F7: every waived check in one pass shares a single legacy_period decision."""
     recorded = []
     monkeypatch.setattr(admission, 'record_decision', lambda *args: recorded.append(args) or True)
-    assert admission.legacy_admitted({'enqueued_at': NOV_ENQUEUE}, DispatchPath.QUARANTINE)
-    assert not admission.legacy_admitted({'enqueued_at': DEC_ENQUEUE}, DispatchPath.QUARANTINE)
-    assert not admission.legacy_admitted(None, DispatchPath.QUARANTINE)
+    waiver = admission.LegacyWaiver({'enqueued_at': NOV_ENQUEUE, 'capture_at': OCT_CAPTURE}, DispatchPath.QUARANTINE)
+    assert waiver() and waiver() and waiver()
+    assert waiver.period == '2026-10'
     assert [reason.value for _, _, reason in recorded] == ['legacy_period']
+    assert not admission.LegacyWaiver({'enqueued_at': DEC_ENQUEUE}, DispatchPath.QUARANTINE)()
+    assert not admission.LegacyWaiver(None, DispatchPath.QUARANTINE)()
+    assert len(recorded) == 1
 
 
 # --- GPU compute admission ------------------------------------------------------------------------

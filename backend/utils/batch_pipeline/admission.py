@@ -42,16 +42,28 @@ def admitted_as_byok(job: object) -> bool:
     return isinstance(policy, dict) and policy.get('provider_reason') == 'byok'
 
 
-def legacy_admitted(job: object, path: DispatchPath) -> bool:
-    """Pre-rollover stock skips the current month's allowance re-check (SCA-6157); recorded when it does.
+class LegacyWaiver:
+    """Pre-rollover stock skips the current month's allowance re-check (SCA-6157).
 
-    Call it only where the allowance check would otherwise run: the decision is
-    counted under ``legacy_period``. Fair-use, privacy and vendor gates are separate.
+    Create one per recovery pass and call it only where the allowance check would
+    otherwise run. The first waived check counts ``legacy_period`` once; later
+    checks in the same pass waive without counting again. ``period`` is the
+    billing month the pass's paid intent records. Fair-use, privacy and vendor
+    gates are separate.
     """
-    if legacy_period(job) is None:
-        return False
-    record_decision(path, True, DispatchReason.LEGACY_PERIOD)
-    return True
+
+    def __init__(self, job: object, path: DispatchPath):
+        self.period = legacy_period(job)
+        self.path = path
+        self.counted = False
+
+    def __call__(self) -> bool:
+        if self.period is None:
+            return False
+        if not self.counted:
+            record_decision(self.path, True, DispatchReason.LEGACY_PERIOD)
+            self.counted = True
+        return True
 
 
 def deadline_seconds(requested: str | float | None) -> float:
