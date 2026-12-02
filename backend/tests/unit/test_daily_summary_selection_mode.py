@@ -240,7 +240,7 @@ def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
         assert 'redis down' in caplog.text
 
 
-def test_silent_device_pass_runs_under_the_run_lock_and_its_failure_keeps_the_recap(caplog) -> None:
+def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
     with _loaded_notifications() as (notifications, _db, _redis):
         calls = _install_send_spies(notifications)
 
@@ -255,6 +255,24 @@ def test_silent_device_pass_runs_under_the_run_lock_and_its_failure_keeps_the_re
 
         assert calls == ['daily', 'silent_device', 'summary']
         assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
+
+
+def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def hanging_pass() -> None:
+            calls.append('silent_device')
+            await asyncio.sleep(3600)
+
+        notifications.run_silent_device_push = hanging_pass
+        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.01
+
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'silent_device', 'summary']
+        assert 'silent_device_push pass failed error_type=TimeoutError' in caplog.text
 
 
 def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:

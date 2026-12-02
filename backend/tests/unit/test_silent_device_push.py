@@ -434,11 +434,17 @@ def test_a_redis_failure_sends_nothing(world: World, monkeypatch: pytest.MonkeyP
 
 
 def test_it_only_ever_goes_out_in_the_10_oclock_hour_never_in_quiet_hours():
-    """Every common time zone, every 15-minute tick of two days (one across a DST change)."""
+    """Every common time zone, every half hour of one day and every hour of a DST-change day.
+
+    The quarter-hour zones are covered tick by tick in the test below.
+    """
     zones = [pytz.timezone(name) for name in pytz.common_timezones]
-    for day in (datetime(2026, 12, 2, tzinfo=timezone.utc), datetime(2026, 3, 8, tzinfo=timezone.utc)):
-        for quarter in range(96):
-            tick = day + timedelta(minutes=15 * quarter)
+    for day, step in (
+        (datetime(2026, 12, 2, tzinfo=timezone.utc), 30),
+        (datetime(2026, 3, 8, tzinfo=timezone.utc), 60),
+    ):
+        for minutes in range(0, 24 * 60, step):
+            tick = day + timedelta(minutes=minutes)
             for zone in zones:
                 user = _user(time_zone=zone.zone, subscription={'current_period_end': int(tick.timestamp()) + 86400})
                 local_hour = tick.astimezone(zone).hour

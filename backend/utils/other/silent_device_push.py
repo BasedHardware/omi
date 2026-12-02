@@ -77,8 +77,11 @@ PUSH_BODY = 'Tap to check it.'
 # the Home quiet row's Check opens. No `push_type`: the app routes an unknown one nowhere.
 PUSH_DATA = {'type': 'silent_device', 'navigate_to': '/settings/device'}
 
-# The job's task timeout is shared with the daily recap; this pass never takes more than this.
+# The job's task timeout is shared with the daily recap. No batch starts after the budget, and
+# the job gives up on a pass still running at the timeout (a read that hangs), so the recap that
+# runs after it is never held longer than that.
 PASS_BUDGET_SECONDS = 60.0
+PASS_TIMEOUT_SECONDS = PASS_BUDGET_SECONDS + 30.0
 _BATCH_SIZE = 8
 
 SENT, WOULD_SEND, NOT_DELIVERED, DAILY_CAP = 'sent', 'would_send', 'not_delivered', 'daily_cap'

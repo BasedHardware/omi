@@ -33,6 +33,7 @@ from utils.memory.learned_today import memories_learned_payload, memory_review_c
 from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
+from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
 from utils.other.silent_device_push import run_silent_device_push
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
@@ -514,9 +515,9 @@ async def start_cron_job() -> None:
 
 
 async def _run_silent_device_push() -> None:
-    """The 48 h silent-device push pass; off by env, and its failure never costs the recap."""
+    """The 48 h silent-device push pass; off by env, and neither its failure nor a hang costs the recap."""
     try:
-        await run_silent_device_push()
+        await asyncio.wait_for(run_silent_device_push(), timeout=SILENT_DEVICE_PASS_TIMEOUT_SECONDS)
     except Exception as error:
         logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
 
