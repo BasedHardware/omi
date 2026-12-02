@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Omi даје резиме твог дана: најважнији тренуци, одлуке и задаци. Укључи обавештења да би добио сваки резиме чим буде спреман.",
     "recapNotifyAllow": "Укључи обавештења",
     "livePreviewLiveTextReason": "Гледајте како се ваше речи појављују док говорите.",
-    "paywallTrialFirstChargeOn": "Ако почнете данас, прва наплата око {date}"
+    "paywallTrialFirstChargeOn": "Ако почнете данас, прва наплата око {date}",
+    "pairingYourDevices": "Ваши уређаји",
+    "pairingYourDevicesHint": "Додирните уређај који желите да повежете.",
+    "pairingDeviceNearby": "У близини",
+    "pairingDeviceNotNearby": "Није у близини",
+    "pairingDeviceChecking": "Провера…",
+    "pairingDeviceCurrent": "Тренутни уређај",
+    "pairingDeviceCouldNotConnect": "Повезивање није успело",
+    "pairingDeviceOptions": "Опције уређаја",
+    "pairingRemoveDevice": "Уклони из Omi",
+    "pairingRemoveDeviceFailed": "Није могуће уклонити овај уређај. Покушајте поново или га уклоните у Подешавања > Omi > Додатна опрема.",
+    "pairingPairNewDevice": "Упари нови уређај",
+    "pairingNewDeviceHint": "Није на списку? Укључите га, држите га близу телефона, па га упарите као нови уређај."
 }

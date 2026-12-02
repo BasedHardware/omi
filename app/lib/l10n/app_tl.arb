@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Binubuod ni Omi ang araw mo: mahahalagang pangyayari, desisyon, at gawain. I-on ang mga notification para matanggap ang bawat buod kapag handa na ito.",
     "recapNotifyAllow": "I-on ang mga Notification",
     "livePreviewLiveTextReason": "Kitang-kita ang iyong mga salita habang nagsasalita ka.",
-    "paywallTrialFirstChargeOn": "Kung magsisimula ka ngayon, unang singil bandang {date}"
+    "paywallTrialFirstChargeOn": "Kung magsisimula ka ngayon, unang singil bandang {date}",
+    "pairingYourDevices": "Mga Device Mo",
+    "pairingYourDevicesHint": "I-tap ang device na gusto mong ikonekta.",
+    "pairingDeviceNearby": "Malapit",
+    "pairingDeviceNotNearby": "Hindi malapit",
+    "pairingDeviceChecking": "Sinusuri…",
+    "pairingDeviceCurrent": "Kasalukuyang device",
+    "pairingDeviceCouldNotConnect": "Hindi makakonekta",
+    "pairingDeviceOptions": "Mga opsyon sa device",
+    "pairingRemoveDevice": "Alisin sa Omi",
+    "pairingRemoveDeviceFailed": "Hindi maalis ang device na ito. Subukan ulit, o alisin ito sa Mga Setting > Omi > Mga Accessory.",
+    "pairingPairNewDevice": "Magpares ng Bagong Device",
+    "pairingNewDeviceHint": "Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device."
 }

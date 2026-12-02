@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Omi ನಿಮ್ಮ ದಿನದ ಮುಖ್ಯಾಂಶಗಳು, ನಿರ್ಧಾರಗಳು ಮತ್ತು ಕಾರ್ಯಗಳನ್ನು ಸಂಕ್ಷಿಪ್ತವಾಗಿ ನೀಡುತ್ತದೆ. ಪ್ರತಿ ಸಾರಾಂಶ ಸಿದ್ಧವಾದ ತಕ್ಷಣ ಪಡೆಯಲು ಅಧಿಸೂಚನೆಗಳನ್ನು ಆನ್ ಮಾಡಿ.",
     "recapNotifyAllow": "ಅಧಿಸೂಚನೆಗಳನ್ನು ಆನ್ ಮಾಡಿ",
     "livePreviewLiveTextReason": "ನೀವು ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಪದಗಳು ಕಾಣಿಸಿಕೊಳ್ಳುವುದನ್ನು ನೋಡಿ.",
-    "paywallTrialFirstChargeOn": "ಇಂದು ಪ್ರಾರಂಭಿಸಿದರೆ, ಮೊದಲ ಶುಲ್ಕ ಸುಮಾರು {date}"
+    "paywallTrialFirstChargeOn": "ಇಂದು ಪ್ರಾರಂಭಿಸಿದರೆ, ಮೊದಲ ಶುಲ್ಕ ಸುಮಾರು {date}",
+    "pairingYourDevices": "ನಿಮ್ಮ ಸಾಧನಗಳು",
+    "pairingYourDevicesHint": "ಸಂಪರ್ಕಿಸಲು ಬಯಸುವ ಸಾಧನವನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ.",
+    "pairingDeviceNearby": "ಹತ್ತಿರದಲ್ಲಿದೆ",
+    "pairingDeviceNotNearby": "ಹತ್ತಿರದಲ್ಲಿಲ್ಲ",
+    "pairingDeviceChecking": "ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
+    "pairingDeviceCurrent": "ಪ್ರಸ್ತುತ ಸಾಧನ",
+    "pairingDeviceCouldNotConnect": "ಸಂಪರ್ಕಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
+    "pairingDeviceOptions": "ಸಾಧನದ ಆಯ್ಕೆಗಳು",
+    "pairingRemoveDevice": "Omi ಯಿಂದ ತೆಗೆದುಹಾಕಿ",
+    "pairingRemoveDeviceFailed": "ಈ ಸಾಧನವನ್ನು ತೆಗೆದುಹಾಕಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಸೆಟ್ಟಿಂಗ್‌ಗಳು > Omi > ಪರಿಕರಗಳಲ್ಲಿ ತೆಗೆದುಹಾಕಿ.",
+    "pairingPairNewDevice": "ಹೊಸ ಸಾಧನವನ್ನು ಜೋಡಿಸಿ",
+    "pairingNewDeviceHint": "ಪಟ್ಟಿಯಲ್ಲಿ ಕಾಣಿಸದಿದ್ದರೆ, ಸಾಧನವನ್ನು ಆನ್ ಮಾಡಿ, ನಿಮ್ಮ ಫೋನ್‌ನ ಹತ್ತಿರ ಹಿಡಿದು, ಹೊಸ ಸಾಧನವಾಗಿ ಜೋಡಿಸಿ."
 }

@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Omi तुमच्या दिवसाचा आढावा घेते: ठळक गोष्टी, निर्णय आणि कार्ये. प्रत्येक आढावा तयार होताच मिळवण्यासाठी सूचना सुरू करा.",
     "recapNotifyAllow": "सूचना सुरू करा",
     "livePreviewLiveTextReason": "तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा.",
-    "paywallTrialFirstChargeOn": "आज सुरू केल्यास, पहिले शुल्क सुमारे {date} रोजी"
+    "paywallTrialFirstChargeOn": "आज सुरू केल्यास, पहिले शुल्क सुमारे {date} रोजी",
+    "pairingYourDevices": "तुमची डिव्हाइस",
+    "pairingYourDevicesHint": "कनेक्ट करायचे डिव्हाइस टॅप करा.",
+    "pairingDeviceNearby": "जवळपास",
+    "pairingDeviceNotNearby": "जवळपास नाही",
+    "pairingDeviceChecking": "तपासत आहे…",
+    "pairingDeviceCurrent": "सध्याचे डिव्हाइस",
+    "pairingDeviceCouldNotConnect": "कनेक्ट होऊ शकले नाही",
+    "pairingDeviceOptions": "डिव्हाइसचे पर्याय",
+    "pairingRemoveDevice": "Omi मधून काढा",
+    "pairingRemoveDeviceFailed": "हे डिव्हाइस काढता आले नाही. पुन्हा प्रयत्न करा किंवा सेटिंग्ज > Omi > अ‍ॅक्सेसरीज मधून काढा.",
+    "pairingPairNewDevice": "नवीन डिव्हाइस पेअर करा",
+    "pairingNewDeviceHint": "यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा."
 }

@@ -4943,5 +4943,17 @@
     "recapNotifyBody": "Omi opsummerer din dag: højdepunkterne, beslutningerne og opgaverne. Slå notifikationer til, så du får hver opsummering, så snart den er klar.",
     "recapNotifyAllow": "Slå notifikationer til",
     "livePreviewLiveTextReason": "Se dine ord dukke op, mens du taler.",
-    "paywallTrialFirstChargeOn": "Starter du i dag, første betaling omkring {date}"
+    "paywallTrialFirstChargeOn": "Starter du i dag, første betaling omkring {date}",
+    "pairingYourDevices": "Dine enheder",
+    "pairingYourDevicesHint": "Tryk på den enhed, du vil tilslutte.",
+    "pairingDeviceNearby": "I nærheden",
+    "pairingDeviceNotNearby": "Ikke i nærheden",
+    "pairingDeviceChecking": "Kontrollerer…",
+    "pairingDeviceCurrent": "Aktuel enhed",
+    "pairingDeviceCouldNotConnect": "Kunne ikke tilslutte",
+    "pairingDeviceOptions": "Enhedsindstillinger",
+    "pairingRemoveDevice": "Fjern fra Omi",
+    "pairingRemoveDeviceFailed": "Denne enhed kunne ikke fjernes. Prøv igen, eller fjern den under Indstillinger > Omi > Tilbehør.",
+    "pairingPairNewDevice": "Par en ny enhed",
+    "pairingNewDeviceHint": "Ikke på listen? Tænd den, hold den tæt på din telefon, og par den derefter som en ny enhed."
 }

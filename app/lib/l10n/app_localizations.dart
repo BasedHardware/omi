@@ -28598,6 +28598,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'If you start today, first charge around {date}'**
   String paywallTrialFirstChargeOn(String date);
+
+  /// Connect page: heading over the list of devices already set up for this app
+  ///
+  /// In en, this message translates to:
+  /// **'Your devices'**
+  String get pairingYourDevices;
+
+  /// Connect page: line under 'Your devices'
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the device you want to connect.'**
+  String get pairingYourDevicesHint;
+
+  /// Connect page device row: the device is close to the phone right now
+  ///
+  /// In en, this message translates to:
+  /// **'Nearby'**
+  String get pairingDeviceNearby;
+
+  /// Connect page device row: the device was not found close to the phone
+  ///
+  /// In en, this message translates to:
+  /// **'Not nearby'**
+  String get pairingDeviceNotNearby;
+
+  /// Connect page device row: still checking whether the device is nearby
+  ///
+  /// In en, this message translates to:
+  /// **'Checking…'**
+  String get pairingDeviceChecking;
+
+  /// Connect page device row: this is the device the app is set to use
+  ///
+  /// In en, this message translates to:
+  /// **'Current device'**
+  String get pairingDeviceCurrent;
+
+  /// Connect page device row: the last connection attempt to this device failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect'**
+  String get pairingDeviceCouldNotConnect;
+
+  /// Accessibility label for the more button on a device row
+  ///
+  /// In en, this message translates to:
+  /// **'Device options'**
+  String get pairingDeviceOptions;
+
+  /// Menu action (Title Case verb): remove this device from the app's accessories
+  ///
+  /// In en, this message translates to:
+  /// **'Remove From Omi'**
+  String get pairingRemoveDevice;
+
+  /// Error toast when removing a device fails
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t remove this device. Try again, or remove it in Settings > Omi > Accessories.'**
+  String get pairingRemoveDeviceFailed;
+
+  /// Button: open Apple's accessory picker for a device not set up yet
+  ///
+  /// In en, this message translates to:
+  /// **'Pair a New Device'**
+  String get pairingPairNewDevice;
+
+  /// Connect page: hint under the Pair a New Device button
+  ///
+  /// In en, this message translates to:
+  /// **'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.'**
+  String get pairingNewDeviceHint;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

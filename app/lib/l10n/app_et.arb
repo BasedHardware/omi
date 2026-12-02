@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi teeb sinu päevast kokkuvõtte: olulisemad hetked, otsused ja ülesanded. Lülita teavitused sisse, et saada iga kokkuvõte kohe, kui see on valmis.",
     "recapNotifyAllow": "Lülita märguanded sisse",
     "livePreviewLiveTextReason": "Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.",
-    "paywallTrialFirstChargeOn": "Kui alustad täna, esimene makse umbes {date}"
+    "paywallTrialFirstChargeOn": "Kui alustad täna, esimene makse umbes {date}",
+    "pairingYourDevices": "Teie seadmed",
+    "pairingYourDevicesHint": "Puudutage seadet, mille soovite ühendada.",
+    "pairingDeviceNearby": "Läheduses",
+    "pairingDeviceNotNearby": "Pole läheduses",
+    "pairingDeviceChecking": "Kontrollimine…",
+    "pairingDeviceCurrent": "Praegune seade",
+    "pairingDeviceCouldNotConnect": "Ühendamine ebaõnnestus",
+    "pairingDeviceOptions": "Seadme valikud",
+    "pairingRemoveDevice": "Eemalda Omi rakendusest",
+    "pairingRemoveDeviceFailed": "Seda seadet ei õnnestunud eemaldada. Proovige uuesti või eemaldage see menüüst Seaded > Omi > Tarvikud.",
+    "pairingPairNewDevice": "Seo uus seade",
+    "pairingNewDeviceHint": "Seadet pole loendis? Lülitage see sisse, hoidke telefoni lähedal ja siduge see uue seadmena."
 }

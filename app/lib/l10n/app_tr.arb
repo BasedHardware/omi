@@ -4936,5 +4936,17 @@
     "recapNotifyBody": "Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.",
     "recapNotifyAllow": "Bildirimleri Aç",
     "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin.",
-    "paywallTrialFirstChargeOn": "Bugün başlarsan ilk ödeme {date} civarı"
+    "paywallTrialFirstChargeOn": "Bugün başlarsan ilk ödeme {date} civarı",
+    "pairingYourDevices": "Cihazlarınız",
+    "pairingYourDevicesHint": "Bağlamak istediğiniz cihaza dokunun.",
+    "pairingDeviceNearby": "Yakında",
+    "pairingDeviceNotNearby": "Yakında değil",
+    "pairingDeviceChecking": "Kontrol ediliyor…",
+    "pairingDeviceCurrent": "Mevcut cihaz",
+    "pairingDeviceCouldNotConnect": "Bağlanamadı",
+    "pairingDeviceOptions": "Cihaz seçenekleri",
+    "pairingRemoveDevice": "Omi'den Kaldır",
+    "pairingRemoveDeviceFailed": "Bu cihaz kaldırılamadı. Tekrar deneyin veya Ayarlar > Omi > Aksesuarlar bölümünden kaldırın.",
+    "pairingPairNewDevice": "Yeni Cihaz Eşleştir",
+    "pairingNewDeviceHint": "Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin."
 }

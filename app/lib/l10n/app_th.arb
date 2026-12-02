@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi สรุปเรื่องราวในแต่ละวันของคุณ ทั้งไฮไลต์ การตัดสินใจ และงานต่าง ๆ เปิดการแจ้งเตือนเพื่อรับสรุปแต่ละครั้งทันทีที่พร้อม",
     "recapNotifyAllow": "เปิดการแจ้งเตือน",
     "livePreviewLiveTextReason": "เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด",
-    "paywallTrialFirstChargeOn": "หากเริ่มวันนี้ เรียกเก็บเงินครั้งแรกราว {date}"
+    "paywallTrialFirstChargeOn": "หากเริ่มวันนี้ เรียกเก็บเงินครั้งแรกราว {date}",
+    "pairingYourDevices": "อุปกรณ์ของคุณ",
+    "pairingYourDevicesHint": "แตะอุปกรณ์ที่ต้องการเชื่อมต่อ",
+    "pairingDeviceNearby": "อยู่ใกล้",
+    "pairingDeviceNotNearby": "ไม่ได้อยู่ใกล้",
+    "pairingDeviceChecking": "กำลังตรวจสอบ…",
+    "pairingDeviceCurrent": "อุปกรณ์ปัจจุบัน",
+    "pairingDeviceCouldNotConnect": "เชื่อมต่อไม่สำเร็จ",
+    "pairingDeviceOptions": "ตัวเลือกอุปกรณ์",
+    "pairingRemoveDevice": "นำออกจาก Omi",
+    "pairingRemoveDeviceFailed": "นำอุปกรณ์นี้ออกไม่สำเร็จ ลองอีกครั้ง หรือนำออกในการตั้งค่า > Omi > อุปกรณ์เสริม",
+    "pairingPairNewDevice": "จับคู่อุปกรณ์ใหม่",
+    "pairingNewDeviceHint": "ไม่เห็นในรายการใช่ไหม เปิดอุปกรณ์ วางไว้ใกล้โทรศัพท์ แล้วจับคู่เป็นอุปกรณ์ใหม่"
 }

@@ -16256,4 +16256,42 @@ class AppLocalizationsBs extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Ako počnete danas, prva naplata oko $date';
   }
+
+  @override
+  String get pairingYourDevices => 'Vaši uređaji';
+
+  @override
+  String get pairingYourDevicesHint => 'Dodirnite uređaj koji želite povezati.';
+
+  @override
+  String get pairingDeviceNearby => 'U blizini';
+
+  @override
+  String get pairingDeviceNotNearby => 'Nije u blizini';
+
+  @override
+  String get pairingDeviceChecking => 'Provjera…';
+
+  @override
+  String get pairingDeviceCurrent => 'Trenutni uređaj';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Povezivanje nije uspjelo';
+
+  @override
+  String get pairingDeviceOptions => 'Opcije uređaja';
+
+  @override
+  String get pairingRemoveDevice => 'Ukloni iz Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Ovaj uređaj nije moguće ukloniti. Pokušajte ponovo ili ga uklonite u Postavke > Omi > Dodaci.';
+
+  @override
+  String get pairingPairNewDevice => 'Upari novi uređaj';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Nije na listi? Uključite ga, držite blizu telefona, pa ga uparite kao novi uređaj.';
 }

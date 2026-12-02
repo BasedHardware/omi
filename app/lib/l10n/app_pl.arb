@@ -4936,5 +4936,17 @@
     "recapNotifyBody": "Omi podsumowuje Twój dzień: najważniejsze wydarzenia, decyzje i zadania. Włącz powiadomienia, aby otrzymywać każde podsumowanie, gdy tylko będzie gotowe.",
     "recapNotifyAllow": "Włącz powiadomienia",
     "livePreviewLiveTextReason": "Zobacz, jak Twoje słowa pojawiają się, gdy mówisz.",
-    "paywallTrialFirstChargeOn": "Jeśli zaczniesz dziś, pierwsze obciążenie około {date}"
+    "paywallTrialFirstChargeOn": "Jeśli zaczniesz dziś, pierwsze obciążenie około {date}",
+    "pairingYourDevices": "Twoje urządzenia",
+    "pairingYourDevicesHint": "Dotknij urządzenia, które chcesz połączyć.",
+    "pairingDeviceNearby": "W pobliżu",
+    "pairingDeviceNotNearby": "Poza zasięgiem",
+    "pairingDeviceChecking": "Sprawdzanie…",
+    "pairingDeviceCurrent": "Bieżące urządzenie",
+    "pairingDeviceCouldNotConnect": "Nie udało się połączyć",
+    "pairingDeviceOptions": "Opcje urządzenia",
+    "pairingRemoveDevice": "Usuń z Omi",
+    "pairingRemoveDeviceFailed": "Nie udało się usunąć tego urządzenia. Spróbuj ponownie lub usuń je w Ustawienia > Omi > Akcesoria.",
+    "pairingPairNewDevice": "Sparuj nowe urządzenie",
+    "pairingNewDeviceHint": "Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj jako nowe urządzenie."
 }

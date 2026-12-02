@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi merumuskan hari anda: sorotan, keputusan dan tugasan. Hidupkan pemberitahuan untuk menerima setiap ringkasan sebaik sahaja ia sedia.",
     "recapNotifyAllow": "Hidupkan Pemberitahuan",
     "livePreviewLiveTextReason": "Lihat perkataan anda muncul semasa anda bercakap.",
-    "paywallTrialFirstChargeOn": "Jika mula hari ini, caj pertama sekitar {date}"
+    "paywallTrialFirstChargeOn": "Jika mula hari ini, caj pertama sekitar {date}",
+    "pairingYourDevices": "Peranti anda",
+    "pairingYourDevicesHint": "Ketik peranti yang ingin anda sambungkan.",
+    "pairingDeviceNearby": "Berdekatan",
+    "pairingDeviceNotNearby": "Tidak berdekatan",
+    "pairingDeviceChecking": "Menyemak…",
+    "pairingDeviceCurrent": "Peranti semasa",
+    "pairingDeviceCouldNotConnect": "Tidak dapat disambungkan",
+    "pairingDeviceOptions": "Pilihan peranti",
+    "pairingRemoveDevice": "Alih Keluar daripada Omi",
+    "pairingRemoveDeviceFailed": "Tidak dapat mengalih keluar peranti ini. Cuba lagi atau alih keluarnya melalui Tetapan > Omi > Aksesori.",
+    "pairingPairNewDevice": "Padankan Peranti Baharu",
+    "pairingNewDeviceHint": "Tiada dalam senarai? Hidupkan peranti, dekatkannya dengan telefon anda, kemudian padankan sebagai peranti baharu."
 }

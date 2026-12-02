@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Omi మీ రోజును సంగ్రహిస్తుంది: ముఖ్యాంశాలు, నిర్ణయాలు, పనులు. ప్రతి సంగ్రహం సిద్ధమైన వెంటనే పొందడానికి నోటిఫికేషన్‌లను ఆన్ చేయండి.",
     "recapNotifyAllow": "నోటిఫికేషన్‌లను ఆన్ చేయండి",
     "livePreviewLiveTextReason": "మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి.",
-    "paywallTrialFirstChargeOn": "ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు {date}"
+    "paywallTrialFirstChargeOn": "ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు {date}",
+    "pairingYourDevices": "మీ పరికరాలు",
+    "pairingYourDevicesHint": "కనెక్ట్ చేయాలనుకునే పరికరాన్ని నొక్కండి.",
+    "pairingDeviceNearby": "దగ్గరలో ఉంది",
+    "pairingDeviceNotNearby": "దగ్గరలో లేదు",
+    "pairingDeviceChecking": "తనిఖీ చేస్తోంది…",
+    "pairingDeviceCurrent": "ప్రస్తుత పరికరం",
+    "pairingDeviceCouldNotConnect": "కనెక్ట్ కాలేదు",
+    "pairingDeviceOptions": "పరికర ఎంపికలు",
+    "pairingRemoveDevice": "Omi నుంచి తీసివేయండి",
+    "pairingRemoveDeviceFailed": "ఈ పరికరాన్ని తీసివేయడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి లేదా సెట్టింగ్‌లు > Omi > యాక్సెసరీస్‌లో తీసివేయండి.",
+    "pairingPairNewDevice": "కొత్త పరికరాన్ని జత చేయండి",
+    "pairingNewDeviceHint": "జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర ఉంచి, కొత్త పరికరంగా జత చేయండి."
 }

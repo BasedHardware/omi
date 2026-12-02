@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi riassume la tua giornata: momenti salienti, decisioni e attività. Attiva le notifiche per ricevere ogni riepilogo appena è pronto.",
     "recapNotifyAllow": "Attiva notifiche",
     "livePreviewLiveTextReason": "Guarda le tue parole apparire mentre parli.",
-    "paywallTrialFirstChargeOn": "Se inizi oggi, primo addebito intorno al {date}"
+    "paywallTrialFirstChargeOn": "Se inizi oggi, primo addebito intorno al {date}",
+    "pairingYourDevices": "I tuoi dispositivi",
+    "pairingYourDevicesHint": "Tocca il dispositivo che vuoi connettere.",
+    "pairingDeviceNearby": "Nelle vicinanze",
+    "pairingDeviceNotNearby": "Non nelle vicinanze",
+    "pairingDeviceChecking": "Verifica in corso…",
+    "pairingDeviceCurrent": "Dispositivo attuale",
+    "pairingDeviceCouldNotConnect": "Impossibile connettersi",
+    "pairingDeviceOptions": "Opzioni dispositivo",
+    "pairingRemoveDevice": "Rimuovi da Omi",
+    "pairingRemoveDeviceFailed": "Impossibile rimuovere questo dispositivo. Riprova oppure rimuovilo in Impostazioni > Omi > Accessori.",
+    "pairingPairNewDevice": "Abbina un nuovo dispositivo",
+    "pairingNewDeviceHint": "Non lo vedi nell’elenco? Accendilo, avvicinalo al telefono e abbinalo come nuovo dispositivo."
 }

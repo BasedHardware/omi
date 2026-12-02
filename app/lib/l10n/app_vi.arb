@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi tóm tắt ngày của bạn: những điểm nổi bật, quyết định và nhiệm vụ. Bật thông báo để nhận từng bản tóm tắt ngay khi sẵn sàng.",
     "recapNotifyAllow": "Bật thông báo",
     "livePreviewLiveTextReason": "Xem các từ của bạn xuất hiện khi bạn nói.",
-    "paywallTrialFirstChargeOn": "Nếu bắt đầu hôm nay, thu phí lần đầu khoảng {date}"
+    "paywallTrialFirstChargeOn": "Nếu bắt đầu hôm nay, thu phí lần đầu khoảng {date}",
+    "pairingYourDevices": "Thiết bị của bạn",
+    "pairingYourDevicesHint": "Chạm vào thiết bị bạn muốn kết nối.",
+    "pairingDeviceNearby": "Ở gần",
+    "pairingDeviceNotNearby": "Không ở gần",
+    "pairingDeviceChecking": "Đang kiểm tra…",
+    "pairingDeviceCurrent": "Thiết bị hiện tại",
+    "pairingDeviceCouldNotConnect": "Không thể kết nối",
+    "pairingDeviceOptions": "Tùy chọn thiết bị",
+    "pairingRemoveDevice": "Gỡ khỏi Omi",
+    "pairingRemoveDeviceFailed": "Không thể gỡ thiết bị này. Hãy thử lại hoặc gỡ thiết bị trong Cài đặt > Omi > Phụ kiện.",
+    "pairingPairNewDevice": "Ghép nối thiết bị mới",
+    "pairingNewDeviceHint": "Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới."
 }

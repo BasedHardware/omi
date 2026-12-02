@@ -16213,4 +16213,42 @@ class AppLocalizationsHi extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'आज शुरू करने पर, पहला शुल्क लगभग $date को';
   }
+
+  @override
+  String get pairingYourDevices => 'आपके डिवाइस';
+
+  @override
+  String get pairingYourDevicesHint => 'जिस डिवाइस को कनेक्ट करना है, उस पर टैप करें।';
+
+  @override
+  String get pairingDeviceNearby => 'पास में';
+
+  @override
+  String get pairingDeviceNotNearby => 'पास में नहीं';
+
+  @override
+  String get pairingDeviceChecking => 'जाँच हो रही है…';
+
+  @override
+  String get pairingDeviceCurrent => 'वर्तमान डिवाइस';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'कनेक्ट नहीं हो सका';
+
+  @override
+  String get pairingDeviceOptions => 'डिवाइस के विकल्प';
+
+  @override
+  String get pairingRemoveDevice => 'Omi से हटाएँ';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'यह डिवाइस नहीं हटाया जा सका। फिर से कोशिश करें या इसे सेटिंग्स > Omi > एक्सेसरीज़ में जाकर हटाएँ।';
+
+  @override
+  String get pairingPairNewDevice => 'नया डिवाइस पेयर करें';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'सूची में नहीं है? इसे चालू करें, फ़ोन के पास रखें, फिर नए डिवाइस के रूप में पेयर करें।';
 }

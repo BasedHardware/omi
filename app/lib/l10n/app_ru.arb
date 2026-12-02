@@ -4936,5 +4936,17 @@
     "recapNotifyBody": "Omi подводит итоги дня: главное, решения и задачи. Включите уведомления, чтобы получать каждую сводку сразу после её готовности.",
     "recapNotifyAllow": "Включить уведомления",
     "livePreviewLiveTextReason": "Смотрите, как ваши слова появляются во время разговора.",
-    "paywallTrialFirstChargeOn": "Если начать сегодня, первое списание около {date}"
+    "paywallTrialFirstChargeOn": "Если начать сегодня, первое списание около {date}",
+    "pairingYourDevices": "Ваши устройства",
+    "pairingYourDevicesHint": "Нажмите на устройство, которое хотите подключить.",
+    "pairingDeviceNearby": "Рядом",
+    "pairingDeviceNotNearby": "Не рядом",
+    "pairingDeviceChecking": "Проверка…",
+    "pairingDeviceCurrent": "Текущее устройство",
+    "pairingDeviceCouldNotConnect": "Не удалось подключиться",
+    "pairingDeviceOptions": "Параметры устройства",
+    "pairingRemoveDevice": "Удалить из Omi",
+    "pairingRemoveDeviceFailed": "Не удалось удалить это устройство. Попробуйте ещё раз или удалите его в разделе «Настройки» > Omi > «Аксессуары».",
+    "pairingPairNewDevice": "Подключить новое устройство",
+    "pairingNewDeviceHint": "Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство."
 }

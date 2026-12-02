@@ -16226,4 +16226,42 @@ class AppLocalizationsEt extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Kui alustad täna, esimene makse umbes $date';
   }
+
+  @override
+  String get pairingYourDevices => 'Teie seadmed';
+
+  @override
+  String get pairingYourDevicesHint => 'Puudutage seadet, mille soovite ühendada.';
+
+  @override
+  String get pairingDeviceNearby => 'Läheduses';
+
+  @override
+  String get pairingDeviceNotNearby => 'Pole läheduses';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrollimine…';
+
+  @override
+  String get pairingDeviceCurrent => 'Praegune seade';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Ühendamine ebaõnnestus';
+
+  @override
+  String get pairingDeviceOptions => 'Seadme valikud';
+
+  @override
+  String get pairingRemoveDevice => 'Eemalda Omi rakendusest';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Seda seadet ei õnnestunud eemaldada. Proovige uuesti või eemaldage see menüüst Seaded > Omi > Tarvikud.';
+
+  @override
+  String get pairingPairNewDevice => 'Seo uus seade';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Seadet pole loendis? Lülitage see sisse, hoidke telefoni lähedal ja siduge see uue seadmena.';
 }

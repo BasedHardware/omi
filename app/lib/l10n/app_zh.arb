@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi 为你回顾一天：精彩时刻、决定和任务。开启通知，在每份回顾准备好时立即收到。",
     "recapNotifyAllow": "开启通知",
     "livePreviewLiveTextReason": "说话时即可看到您的文字实时显示。",
-    "paywallTrialFirstChargeOn": "如果今天开始，首次扣款约在{date}"
+    "paywallTrialFirstChargeOn": "如果今天开始，首次扣款约在{date}",
+    "pairingYourDevices": "您的设备",
+    "pairingYourDevicesHint": "点按要连接的设备。",
+    "pairingDeviceNearby": "附近",
+    "pairingDeviceNotNearby": "不在附近",
+    "pairingDeviceChecking": "正在检查…",
+    "pairingDeviceCurrent": "当前设备",
+    "pairingDeviceCouldNotConnect": "无法连接",
+    "pairingDeviceOptions": "设备选项",
+    "pairingRemoveDevice": "从 Omi 中移除",
+    "pairingRemoveDeviceFailed": "无法移除此设备。请重试，或前往设置 > Omi > 配件中移除。",
+    "pairingPairNewDevice": "配对新设备",
+    "pairingNewDeviceHint": "列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。"
 }

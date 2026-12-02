@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "يلخّص Omi يومك: أبرز اللحظات والقرارات والمهام. فعّل الإشعارات لتصلك كل خلاصة بمجرد أن تصبح جاهزة.",
     "recapNotifyAllow": "تفعيل الإشعارات",
     "livePreviewLiveTextReason": "شاهد كلماتك تظهر أثناء حديثك.",
-    "paywallTrialFirstChargeOn": "إذا بدأت اليوم، فأول دفعة نحو {date}"
+    "paywallTrialFirstChargeOn": "إذا بدأت اليوم، فأول دفعة نحو {date}",
+    "pairingYourDevices": "أجهزتك",
+    "pairingYourDevicesHint": "اضغط على الجهاز الذي تريد توصيله.",
+    "pairingDeviceNearby": "بالقرب",
+    "pairingDeviceNotNearby": "ليس بالقرب",
+    "pairingDeviceChecking": "جارٍ التحقق…",
+    "pairingDeviceCurrent": "الجهاز الحالي",
+    "pairingDeviceCouldNotConnect": "تعذّر الاتصال",
+    "pairingDeviceOptions": "خيارات الجهاز",
+    "pairingRemoveDevice": "إزالة من Omi",
+    "pairingRemoveDeviceFailed": "تعذّرت إزالة هذا الجهاز. حاول مرة أخرى، أو أزله من الإعدادات > Omi > الملحقات.",
+    "pairingPairNewDevice": "إقران جهاز جديد",
+    "pairingNewDeviceHint": "غير مدرج؟ شغّله، وأبقِه قريبًا من هاتفك، ثم أقرنه كجهاز جديد."
 }

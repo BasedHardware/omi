@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi sammanfattar din dag: höjdpunkterna, beslut och uppgifter. Slå på notiser för att få varje sammanfattning så snart den är klar.",
     "recapNotifyAllow": "Aktivera aviseringar",
     "livePreviewLiveTextReason": "Se dina ord visas medan du pratar.",
-    "paywallTrialFirstChargeOn": "Börjar du i dag, första debitering runt {date}"
+    "paywallTrialFirstChargeOn": "Börjar du i dag, första debitering runt {date}",
+    "pairingYourDevices": "Dina enheter",
+    "pairingYourDevicesHint": "Tryck på enheten du vill ansluta.",
+    "pairingDeviceNearby": "I närheten",
+    "pairingDeviceNotNearby": "Inte i närheten",
+    "pairingDeviceChecking": "Kontrollerar…",
+    "pairingDeviceCurrent": "Aktuell enhet",
+    "pairingDeviceCouldNotConnect": "Kunde inte ansluta",
+    "pairingDeviceOptions": "Enhetsalternativ",
+    "pairingRemoveDevice": "Ta bort från Omi",
+    "pairingRemoveDeviceFailed": "Det gick inte att ta bort den här enheten. Försök igen eller ta bort den under Inställningar > Omi > Tillbehör.",
+    "pairingPairNewDevice": "Parkoppla en ny enhet",
+    "pairingNewDeviceHint": "Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den sedan som en ny enhet."
 }

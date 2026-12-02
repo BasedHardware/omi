@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omiが1日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、まとめができ次第届きます。",
     "recapNotifyAllow": "通知をオンにする",
     "livePreviewLiveTextReason": "話すと、あなたの言葉がリアルタイムで表示されます。",
-    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求は{date}頃"
+    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求は{date}頃",
+    "pairingYourDevices": "お使いのデバイス",
+    "pairingYourDevicesHint": "接続するデバイスをタップしてください。",
+    "pairingDeviceNearby": "近くにあります",
+    "pairingDeviceNotNearby": "近くにありません",
+    "pairingDeviceChecking": "確認中…",
+    "pairingDeviceCurrent": "現在のデバイス",
+    "pairingDeviceCouldNotConnect": "接続できませんでした",
+    "pairingDeviceOptions": "デバイスのオプション",
+    "pairingRemoveDevice": "Omiから削除",
+    "pairingRemoveDeviceFailed": "このデバイスを削除できませんでした。もう一度お試しいただくか、「設定」>「Omi」>「アクセサリ」から削除してください。",
+    "pairingPairNewDevice": "新しいデバイスをペアリング",
+    "pairingNewDeviceHint": "一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。"
 }

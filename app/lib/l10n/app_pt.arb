@@ -4936,5 +4936,17 @@
     "recapNotifyBody": "Omi resume seu dia: os destaques, decisões e tarefas. Ative as notificações para receber cada resumo assim que estiver pronto.",
     "recapNotifyAllow": "Ativar notificações",
     "livePreviewLiveTextReason": "Veja suas palavras aparecerem enquanto você fala.",
-    "paywallTrialFirstChargeOn": "Se começar hoje, primeira cobrança por volta de {date}"
+    "paywallTrialFirstChargeOn": "Se começar hoje, primeira cobrança por volta de {date}",
+    "pairingYourDevices": "Seus dispositivos",
+    "pairingYourDevicesHint": "Toque no dispositivo que você quer conectar.",
+    "pairingDeviceNearby": "Perto",
+    "pairingDeviceNotNearby": "Não está por perto",
+    "pairingDeviceChecking": "Verificando…",
+    "pairingDeviceCurrent": "Dispositivo atual",
+    "pairingDeviceCouldNotConnect": "Não foi possível conectar",
+    "pairingDeviceOptions": "Opções do dispositivo",
+    "pairingRemoveDevice": "Remover do Omi",
+    "pairingRemoveDeviceFailed": "Não foi possível remover este dispositivo. Tente novamente ou remova-o em Configurações > Omi > Acessórios.",
+    "pairingPairNewDevice": "Emparelhar novo dispositivo",
+    "pairingNewDeviceHint": "Não está na lista? Ligue-o, mantenha-o perto do celular e emparelhe-o como um novo dispositivo."
 }

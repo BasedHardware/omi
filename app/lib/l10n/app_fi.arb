@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi kokoaa päivästäsi yhteenvedon: kohokohdat, päätökset ja tehtävät. Ota ilmoitukset käyttöön, niin saat jokaisen yhteenvedon heti, kun se on valmis.",
     "recapNotifyAllow": "Ota ilmoitukset käyttöön",
     "livePreviewLiveTextReason": "Katso sanasi ilmestyvän puhuessasi.",
-    "paywallTrialFirstChargeOn": "Jos aloitat tänään, ensimmäinen veloitus noin {date}"
+    "paywallTrialFirstChargeOn": "Jos aloitat tänään, ensimmäinen veloitus noin {date}",
+    "pairingYourDevices": "Laitteesi",
+    "pairingYourDevicesHint": "Napauta laitetta, jonka haluat yhdistää.",
+    "pairingDeviceNearby": "Lähellä",
+    "pairingDeviceNotNearby": "Ei lähellä",
+    "pairingDeviceChecking": "Tarkistetaan…",
+    "pairingDeviceCurrent": "Nykyinen laite",
+    "pairingDeviceCouldNotConnect": "Yhdistäminen epäonnistui",
+    "pairingDeviceOptions": "Laitteen valinnat",
+    "pairingRemoveDevice": "Poista Omi-sovelluksesta",
+    "pairingRemoveDeviceFailed": "Laitteen poistaminen epäonnistui. Yritä uudelleen tai poista se kohdassa Asetukset > Omi > Lisälaitteet.",
+    "pairingPairNewDevice": "Parita uusi laite",
+    "pairingNewDeviceHint": "Eikö laite näy luettelossa? Käynnistä se, pidä sitä lähellä puhelinta ja parita se uutena laitteena."
 }

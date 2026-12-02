@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi apibendrina jūsų dieną: svarbiausi įvykiai, sprendimai ir užduotys. Įjunkite pranešimus, kad kiekvieną suvestinę gautumėte iškart, kai ji paruošta.",
     "recapNotifyAllow": "Įjungti pranešimus",
     "livePreviewLiveTextReason": "Stebėkite, kaip jūsų žodžiai pasirodo kalbant.",
-    "paywallTrialFirstChargeOn": "Jei pradėsite šiandien, pirmas mokėjimas apie {date}"
+    "paywallTrialFirstChargeOn": "Jei pradėsite šiandien, pirmas mokėjimas apie {date}",
+    "pairingYourDevices": "Jūsų įrenginiai",
+    "pairingYourDevicesHint": "Palieskite įrenginį, kurį norite prijungti.",
+    "pairingDeviceNearby": "Netoliese",
+    "pairingDeviceNotNearby": "Ne netoliese",
+    "pairingDeviceChecking": "Tikrinama…",
+    "pairingDeviceCurrent": "Dabartinis įrenginys",
+    "pairingDeviceCouldNotConnect": "Nepavyko prisijungti",
+    "pairingDeviceOptions": "Įrenginio parinktys",
+    "pairingRemoveDevice": "Pašalinti iš Omi",
+    "pairingRemoveDeviceFailed": "Nepavyko pašalinti šio įrenginio. Bandykite dar kartą arba pašalinkite jį skiltyje Nustatymai > Omi > Priedai.",
+    "pairingPairNewDevice": "Susieti naują įrenginį",
+    "pairingNewDeviceHint": "Nerandate sąraše? Įjunkite įrenginį, laikykite jį šalia telefono ir susiekite kaip naują įrenginį."
 }

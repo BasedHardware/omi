@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi обобщава деня ви: най-важното, решенията и задачите. Включете известията, за да получавате всяко обобщение веднага щом е готово.",
     "recapNotifyAllow": "Включване на известията",
     "livePreviewLiveTextReason": "Вижте как думите ви се появяват, докато говорите.",
-    "paywallTrialFirstChargeOn": "Ако започнете днес, първо плащане около {date}"
+    "paywallTrialFirstChargeOn": "Ако започнете днес, първо плащане около {date}",
+    "pairingYourDevices": "Вашите устройства",
+    "pairingYourDevicesHint": "Докоснете устройството, което искате да свържете.",
+    "pairingDeviceNearby": "Наблизо",
+    "pairingDeviceNotNearby": "Не е наблизо",
+    "pairingDeviceChecking": "Проверка…",
+    "pairingDeviceCurrent": "Текущо устройство",
+    "pairingDeviceCouldNotConnect": "Неуспешно свързване",
+    "pairingDeviceOptions": "Опции на устройството",
+    "pairingRemoveDevice": "Премахни от Omi",
+    "pairingRemoveDeviceFailed": "Устройството не можа да бъде премахнато. Опитайте отново или го премахнете от Настройки > Omi > Аксесоари.",
+    "pairingPairNewDevice": "Сдвоете ново устройство",
+    "pairingNewDeviceHint": "Не е в списъка? Включете го, дръжте го близо до телефона си и го сдвоете като ново устройство."
 }

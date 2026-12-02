@@ -4997,5 +4997,17 @@
     "recapNotifyBody": "Az Omi összefoglalja a napodat: a legfontosabb eseményeket, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy minden összefoglalót azonnal megkapj, amint elkészült.",
     "recapNotifyAllow": "Értesítések bekapcsolása",
     "livePreviewLiveTextReason": "Nézd, ahogy a szavaid megjelennek beszéd közben.",
-    "paywallTrialFirstChargeOn": "Ha ma kezded, az első terhelés kb. {date}"
+    "paywallTrialFirstChargeOn": "Ha ma kezded, az első terhelés kb. {date}",
+    "pairingYourDevices": "Eszközeid",
+    "pairingYourDevicesHint": "Koppints arra az eszközre, amelyet csatlakoztatni szeretnél.",
+    "pairingDeviceNearby": "Közelben",
+    "pairingDeviceNotNearby": "Nincs a közelben",
+    "pairingDeviceChecking": "Ellenőrzés…",
+    "pairingDeviceCurrent": "Jelenlegi eszköz",
+    "pairingDeviceCouldNotConnect": "Nem sikerült csatlakozni",
+    "pairingDeviceOptions": "További eszközlehetőségek",
+    "pairingRemoveDevice": "Eltávolítás az Omiból",
+    "pairingRemoveDeviceFailed": "Nem sikerült eltávolítani ezt az eszközt. Próbáld újra, vagy távolítsd el itt: Beállítások > Omi > Kiegészítők.",
+    "pairingPairNewDevice": "Új eszköz párosítása",
+    "pairingNewDeviceHint": "Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként."
 }

@@ -16222,4 +16222,42 @@ class AppLocalizationsDa extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Starter du i dag, første betaling omkring $date';
   }
+
+  @override
+  String get pairingYourDevices => 'Dine enheder';
+
+  @override
+  String get pairingYourDevicesHint => 'Tryk på den enhed, du vil tilslutte.';
+
+  @override
+  String get pairingDeviceNearby => 'I nærheden';
+
+  @override
+  String get pairingDeviceNotNearby => 'Ikke i nærheden';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrollerer…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuel enhed';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Kunne ikke tilslutte';
+
+  @override
+  String get pairingDeviceOptions => 'Enhedsindstillinger';
+
+  @override
+  String get pairingRemoveDevice => 'Fjern fra Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Denne enhed kunne ikke fjernes. Prøv igen, eller fjern den under Indstillinger > Omi > Tilbehør.';
+
+  @override
+  String get pairingPairNewDevice => 'Par en ny enhed';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Ikke på listen? Tænd den, hold den tæt på din telefon, og par den derefter som en ny enhed.';
 }

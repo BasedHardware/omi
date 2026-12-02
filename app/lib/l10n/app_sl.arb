@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Omi povzame tvoj dan: najpomembnejše trenutke, odločitve in naloge. Vklopi obvestila, da boš vsak povzetek dobil takoj, ko bo pripravljen.",
     "recapNotifyAllow": "Vklopi obvestila",
     "livePreviewLiveTextReason": "Poglejte, kako se vaše besede prikazujejo, medtem ko govorite.",
-    "paywallTrialFirstChargeOn": "Če začnete danes, prva bremenitev okoli {date}"
+    "paywallTrialFirstChargeOn": "Če začnete danes, prva bremenitev okoli {date}",
+    "pairingYourDevices": "Vaše naprave",
+    "pairingYourDevicesHint": "Tapnite napravo, ki jo želite povezati.",
+    "pairingDeviceNearby": "V bližini",
+    "pairingDeviceNotNearby": "Ni v bližini",
+    "pairingDeviceChecking": "Preverjanje…",
+    "pairingDeviceCurrent": "Trenutna naprava",
+    "pairingDeviceCouldNotConnect": "Povezava ni uspela",
+    "pairingDeviceOptions": "Možnosti naprave",
+    "pairingRemoveDevice": "Odstrani iz Omi",
+    "pairingRemoveDeviceFailed": "Te naprave ni bilo mogoče odstraniti. Poskusite znova ali jo odstranite v Nastavitve > Omi > Dodatki.",
+    "pairingPairNewDevice": "Seznani novo napravo",
+    "pairingNewDeviceHint": "Ni na seznamu? Vklopite jo, pridržite blizu telefona in jo nato seznanite kot novo napravo."
 }

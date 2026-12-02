@@ -4936,5 +4936,17 @@
     "recapNotifyBody": "Omi résume votre journée : les moments forts, les décisions et les tâches. Activez les notifications pour recevoir chaque récap dès qu'il est prêt.",
     "recapNotifyAllow": "Activer les notifications",
     "livePreviewLiveTextReason": "Voyez vos mots apparaître pendant que vous parlez.",
-    "paywallTrialFirstChargeOn": "Si vous commencez aujourd'hui, premier prélèvement vers le {date}"
+    "paywallTrialFirstChargeOn": "Si vous commencez aujourd'hui, premier prélèvement vers le {date}",
+    "pairingYourDevices": "Vos appareils",
+    "pairingYourDevicesHint": "Touchez l'appareil que vous souhaitez connecter.",
+    "pairingDeviceNearby": "À proximité",
+    "pairingDeviceNotNearby": "Pas à proximité",
+    "pairingDeviceChecking": "Vérification…",
+    "pairingDeviceCurrent": "Appareil actuel",
+    "pairingDeviceCouldNotConnect": "Connexion impossible",
+    "pairingDeviceOptions": "Options de l'appareil",
+    "pairingRemoveDevice": "Supprimer d'Omi",
+    "pairingRemoveDeviceFailed": "Impossible de supprimer cet appareil. Réessayez ou supprimez-le dans Réglages > Omi > Accessoires.",
+    "pairingPairNewDevice": "Associer un nouvel appareil",
+    "pairingNewDeviceHint": "Il n'apparaît pas dans la liste ? Allumez-le, gardez-le près de votre téléphone, puis associez-le comme nouvel appareil."
 }

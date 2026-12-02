@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi आपके दिन का सार बताता है: खास बातें, फैसले और काम। हर सारांश तैयार होते ही पाने के लिए नोटिफ़िकेशन चालू करें।",
     "recapNotifyAllow": "नोटिफ़िकेशन चालू करें",
     "livePreviewLiveTextReason": "बात करते समय अपने शब्दों को सामने आते देखें।",
-    "paywallTrialFirstChargeOn": "आज शुरू करने पर, पहला शुल्क लगभग {date} को"
+    "paywallTrialFirstChargeOn": "आज शुरू करने पर, पहला शुल्क लगभग {date} को",
+    "pairingYourDevices": "आपके डिवाइस",
+    "pairingYourDevicesHint": "जिस डिवाइस को कनेक्ट करना है, उस पर टैप करें।",
+    "pairingDeviceNearby": "पास में",
+    "pairingDeviceNotNearby": "पास में नहीं",
+    "pairingDeviceChecking": "जाँच हो रही है…",
+    "pairingDeviceCurrent": "वर्तमान डिवाइस",
+    "pairingDeviceCouldNotConnect": "कनेक्ट नहीं हो सका",
+    "pairingDeviceOptions": "डिवाइस के विकल्प",
+    "pairingRemoveDevice": "Omi से हटाएँ",
+    "pairingRemoveDeviceFailed": "यह डिवाइस नहीं हटाया जा सका। फिर से कोशिश करें या इसे सेटिंग्स > Omi > एक्सेसरीज़ में जाकर हटाएँ।",
+    "pairingPairNewDevice": "नया डिवाइस पेयर करें",
+    "pairingNewDeviceHint": "सूची में नहीं है? इसे चालू करें, फ़ोन के पास रखें, फिर नए डिवाइस के रूप में पेयर करें।"
 }

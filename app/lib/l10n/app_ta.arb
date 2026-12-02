@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Omi உங்கள் நாளின் முக்கிய அம்சங்கள், முடிவுகள், பணிகளைச் சுருக்கமாகத் தரும். ஒவ்வொரு சுருக்கமும் தயாரானவுடன் பெற அறிவிப்புகளை இயக்குங்கள்.",
     "recapNotifyAllow": "அறிவிப்புகளை இயக்கவும்",
     "livePreviewLiveTextReason": "பேசும்போது உங்கள் சொற்கள் தோன்றுவதைப் பாருங்கள்.",
-    "paywallTrialFirstChargeOn": "இன்று தொடங்கினால், முதல் கட்டணம் சுமார் {date}"
+    "paywallTrialFirstChargeOn": "இன்று தொடங்கினால், முதல் கட்டணம் சுமார் {date}",
+    "pairingYourDevices": "உங்கள் சாதனங்கள்",
+    "pairingYourDevicesHint": "நீங்கள் இணைக்க விரும்பும் சாதனத்தைத் தட்டவும்.",
+    "pairingDeviceNearby": "அருகில்",
+    "pairingDeviceNotNearby": "அருகில் இல்லை",
+    "pairingDeviceChecking": "சரிபார்க்கிறது…",
+    "pairingDeviceCurrent": "தற்போதைய சாதனம்",
+    "pairingDeviceCouldNotConnect": "இணைக்க முடியவில்லை",
+    "pairingDeviceOptions": "சாதன விருப்பங்கள்",
+    "pairingRemoveDevice": "Omi-இலிருந்து அகற்று",
+    "pairingRemoveDeviceFailed": "இந்தச் சாதனத்தை அகற்ற முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது அமைப்புகள் > Omi > துணைக்கருவிகள் என்பதில் அகற்றுங்கள்.",
+    "pairingPairNewDevice": "புதிய சாதனத்தை இணைக்கவும்",
+    "pairingNewDeviceHint": "பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் தொலைபேசிக்கு அருகில் வைத்திருந்து, புதிய சாதனமாக இணைக்கவும்."
 }

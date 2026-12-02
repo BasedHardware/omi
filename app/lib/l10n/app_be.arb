@@ -12407,5 +12407,17 @@
     "recapNotifyBody": "Omi падсумоўвае ваш дзень: галоўныя моманты, рашэнні і задачы. Уключыце апавяшчэнні, каб атрымліваць кожную зводку адразу, як толькі яна будзе гатовая.",
     "recapNotifyAllow": "Уключыць апавяшчэнні",
     "livePreviewLiveTextReason": "Глядзіце, як вашы словы з'яўляюцца падчас размовы.",
-    "paywallTrialFirstChargeOn": "Калі пачаць сёння, першае спісанне каля {date}"
+    "paywallTrialFirstChargeOn": "Калі пачаць сёння, першае спісанне каля {date}",
+    "pairingYourDevices": "Вашы прылады",
+    "pairingYourDevicesHint": "Націсніце на прыладу, якую хочаце падключыць.",
+    "pairingDeviceNearby": "Паблізу",
+    "pairingDeviceNotNearby": "Не паблізу",
+    "pairingDeviceChecking": "Праверка…",
+    "pairingDeviceCurrent": "Бягучая прылада",
+    "pairingDeviceCouldNotConnect": "Не ўдалося падключыцца",
+    "pairingDeviceOptions": "Параметры прылады",
+    "pairingRemoveDevice": "Выдаліць з Omi",
+    "pairingRemoveDeviceFailed": "Не ўдалося выдаліць гэту прыладу. Паспрабуйце яшчэ раз або выдаліце яе ў Параметрах > Omi > Аксесуары.",
+    "pairingPairNewDevice": "Спалучыць новую прыладу",
+    "pairingNewDeviceHint": "Не бачыце ў спісе? Уключыце яе, паднясіце бліжэй да тэлефона, а потым спалучыце як новую прыладу."
 }

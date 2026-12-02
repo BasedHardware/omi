@@ -69,6 +69,13 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   void setIsConnected(bool value) => setIsConnectedCalls++;
 
+  final disconnectsMarked = <String>[];
+  @override
+  void markDisconnectIntentional(String deviceId) => disconnectsMarked.add(deviceId);
+
+  @override
+  void updateConnectingStatus(bool value) {}
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -110,7 +117,8 @@ void main() {
     final forget = find.byKey(const Key('forget_device_button'));
     await _scrollTo(tester, forget);
     expect(find.descendant(of: forget, matching: find.text('Forget Device')), findsOneWidget);
-    expect(find.text('Disconnect Device'), findsNothing);
+    // Disconnect is its own row: it keeps the device, Forget removes it.
+    expect(find.byKey(const Key('disconnect_device_button')), findsOneWidget);
 
     await tester.tap(forget);
     await tester.pumpAndSettle();
@@ -125,6 +133,42 @@ void main() {
     expect(find.text('Forget Device?'), findsNothing);
     expect(provider.setIsConnectedCalls, 0);
     expect(find.byType(DeviceSettings), findsOneWidget);
+  });
+
+  testWidgets('Disconnect Device drops the link without asking, and keeps the device', (tester) async {
+    final provider = _StubDeviceProvider(
+      connected: true,
+      lastDevice: BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -60),
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(_app(provider, const DeviceSettings()));
+    await tester.pump();
+
+    final disconnect = find.byKey(const Key('disconnect_device_button'));
+    await _scrollTo(tester, disconnect);
+    await tester.tap(disconnect);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Forget Device?'), findsNothing);
+    expect(provider.disconnectsMarked, ['pendant-1']);
+    expect(provider.setIsConnectedCalls, 1);
+    expect(find.byType(DeviceSettings), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  testWidgets('a disconnected device offers Connect Device, not Disconnect', (tester) async {
+    final provider = _StubDeviceProvider(connected: false);
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(_app(provider, const DeviceSettings()));
+    await tester.pump();
+
+    final connect = find.byKey(const Key('connect_device_button'));
+    await _scrollTo(tester, connect);
+    expect(connect, findsOneWidget);
+    expect(find.byKey(const Key('disconnect_device_button')), findsNothing);
   });
 
   testWidgets('the home alias shows the same page, with "Disconnected" and "Offline Sync"', (tester) async {

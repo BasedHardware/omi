@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Το Omi συνοψίζει την ημέρα σας: τα σημαντικότερα στιγμιότυπα, τις αποφάσεις και τις εργασίες. Ενεργοποιήστε τις ειδοποιήσεις για να λαμβάνετε κάθε σύνοψη μόλις είναι έτοιμη.",
     "recapNotifyAllow": "Ενεργοποίηση ειδοποιήσεων",
     "livePreviewLiveTextReason": "Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε.",
-    "paywallTrialFirstChargeOn": "Αν ξεκινήσετε σήμερα, πρώτη χρέωση περίπου {date}"
+    "paywallTrialFirstChargeOn": "Αν ξεκινήσετε σήμερα, πρώτη χρέωση περίπου {date}",
+    "pairingYourDevices": "Οι συσκευές σας",
+    "pairingYourDevicesHint": "Πατήστε τη συσκευή που θέλετε να συνδέσετε.",
+    "pairingDeviceNearby": "Κοντά",
+    "pairingDeviceNotNearby": "Δεν είναι κοντά",
+    "pairingDeviceChecking": "Έλεγχος…",
+    "pairingDeviceCurrent": "Τρέχουσα συσκευή",
+    "pairingDeviceCouldNotConnect": "Δεν ήταν δυνατή η σύνδεση",
+    "pairingDeviceOptions": "Επιλογές συσκευής",
+    "pairingRemoveDevice": "Αφαίρεση από το Omi",
+    "pairingRemoveDeviceFailed": "Δεν ήταν δυνατή η αφαίρεση αυτής της συσκευής. Δοκιμάστε ξανά ή αφαιρέστε την από τις Ρυθμίσεις > Omi > Αξεσουάρ.",
+    "pairingPairNewDevice": "Σύζευξη νέας συσκευής",
+    "pairingNewDeviceHint": "Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε την, κρατήστε την κοντά στο τηλέφωνό σας και, στη συνέχεια, συζεύξτε την ως νέα συσκευή."
 }

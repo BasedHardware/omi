@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi shrnuje váš den: nejdůležitější okamžiky, rozhodnutí a úkoly. Zapněte si oznámení, abyste měli každé shrnutí k dispozici hned, jakmile bude připravené.",
     "recapNotifyAllow": "Zapnout oznámení",
     "livePreviewLiveTextReason": "Sledujte, jak se vaše slova objevují, když mluvíte.",
-    "paywallTrialFirstChargeOn": "Pokud začnete dnes, první platba kolem {date}"
+    "paywallTrialFirstChargeOn": "Pokud začnete dnes, první platba kolem {date}",
+    "pairingYourDevices": "Vaše zařízení",
+    "pairingYourDevicesHint": "Klepněte na zařízení, které chcete připojit.",
+    "pairingDeviceNearby": "Nablízku",
+    "pairingDeviceNotNearby": "Není nablízku",
+    "pairingDeviceChecking": "Kontrola…",
+    "pairingDeviceCurrent": "Aktuální zařízení",
+    "pairingDeviceCouldNotConnect": "Nepodařilo se připojit",
+    "pairingDeviceOptions": "Možnosti zařízení",
+    "pairingRemoveDevice": "Odebrat z Omi",
+    "pairingRemoveDeviceFailed": "Toto zařízení se nepodařilo odebrat. Zkuste to znovu nebo ho odeberte v Nastavení > Omi > Příslušenství.",
+    "pairingPairNewDevice": "Spárovat nové zařízení",
+    "pairingNewDeviceHint": "Není v seznamu? Zapněte ho, přidržte ho blízko telefonu a spárujte ho jako nové zařízení."
 }

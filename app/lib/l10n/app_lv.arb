@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi apkopo jūsu dienu: svarīgākos notikumus, lēmumus un uzdevumus. Ieslēdziet paziņojumus, lai saņemtu katru kopsavilkumu, tiklīdz tas ir gatavs.",
     "recapNotifyAllow": "Ieslēgt paziņojumus",
     "livePreviewLiveTextReason": "Vērojiet, kā jūsu vārdi parādās, kamēr runājat.",
-    "paywallTrialFirstChargeOn": "Ja sāksiet šodien, pirmais maksājums ap {date}"
+    "paywallTrialFirstChargeOn": "Ja sāksiet šodien, pirmais maksājums ap {date}",
+    "pairingYourDevices": "Jūsu ierīces",
+    "pairingYourDevicesHint": "Pieskarieties ierīcei, kuru vēlaties savienot.",
+    "pairingDeviceNearby": "Tuvumā",
+    "pairingDeviceNotNearby": "Nav tuvumā",
+    "pairingDeviceChecking": "Pārbauda…",
+    "pairingDeviceCurrent": "Pašreizējā ierīce",
+    "pairingDeviceCouldNotConnect": "Neizdevās izveidot savienojumu",
+    "pairingDeviceOptions": "Ierīces opcijas",
+    "pairingRemoveDevice": "Noņemt no Omi",
+    "pairingRemoveDeviceFailed": "Neizdevās noņemt šo ierīci. Mēģiniet vēlreiz vai noņemiet to sadaļā Iestatījumi > Omi > Piederumi.",
+    "pairingPairNewDevice": "Savienot pārī jaunu ierīci",
+    "pairingNewDeviceHint": "Ierīce nav sarakstā? Ieslēdziet to, turiet tālruņa tuvumā un savienojiet pārī kā jaunu ierīci."
 }

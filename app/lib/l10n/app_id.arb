@@ -4936,5 +4936,17 @@
     "recapNotifyBody": "Omi merangkum harimu: hal-hal penting, keputusan, dan tugas. Aktifkan notifikasi agar Anda menerima setiap rangkuman begitu siap.",
     "recapNotifyAllow": "Aktifkan notifikasi",
     "livePreviewLiveTextReason": "Lihat kata-kata Anda muncul saat Anda berbicara.",
-    "paywallTrialFirstChargeOn": "Jika mulai hari ini, tagihan pertama sekitar {date}"
+    "paywallTrialFirstChargeOn": "Jika mulai hari ini, tagihan pertama sekitar {date}",
+    "pairingYourDevices": "Perangkat Anda",
+    "pairingYourDevicesHint": "Ketuk perangkat yang ingin Anda hubungkan.",
+    "pairingDeviceNearby": "Dekat",
+    "pairingDeviceNotNearby": "Tidak dekat",
+    "pairingDeviceChecking": "Memeriksa…",
+    "pairingDeviceCurrent": "Perangkat saat ini",
+    "pairingDeviceCouldNotConnect": "Tidak dapat terhubung",
+    "pairingDeviceOptions": "Opsi perangkat",
+    "pairingRemoveDevice": "Hapus dari Omi",
+    "pairingRemoveDeviceFailed": "Tidak dapat menghapus perangkat ini. Coba lagi, atau hapus melalui Setelan > Omi > Aksesori.",
+    "pairingPairNewDevice": "Pasangkan Perangkat Baru",
+    "pairingNewDeviceHint": "Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru."
 }

@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi підсумовує ваш день: найважливіші моменти, рішення та завдання. Увімкніть сповіщення, щоб отримувати кожен підсумок одразу, щойно він буде готовий.",
     "recapNotifyAllow": "Увімкнути сповіщення",
     "livePreviewLiveTextReason": "Дивіться, як ваші слова з'являються під час розмови.",
-    "paywallTrialFirstChargeOn": "Якщо почати сьогодні, перше списання близько {date}"
+    "paywallTrialFirstChargeOn": "Якщо почати сьогодні, перше списання близько {date}",
+    "pairingYourDevices": "Ваші пристрої",
+    "pairingYourDevicesHint": "Торкніться пристрою, який хочете підключити.",
+    "pairingDeviceNearby": "Поруч",
+    "pairingDeviceNotNearby": "Не поруч",
+    "pairingDeviceChecking": "Перевірка…",
+    "pairingDeviceCurrent": "Поточний пристрій",
+    "pairingDeviceCouldNotConnect": "Не вдалося підключитися",
+    "pairingDeviceOptions": "Параметри пристрою",
+    "pairingRemoveDevice": "Видалити з Omi",
+    "pairingRemoveDeviceFailed": "Не вдалося видалити цей пристрій. Спробуйте ще раз або видаліть його в Налаштуваннях > Omi > Аксесуари.",
+    "pairingPairNewDevice": "Підключити новий пристрій",
+    "pairingNewDeviceHint": "Не бачите у списку? Увімкніть пристрій, піднесіть його до телефона, а потім підключіть як новий."
 }

@@ -4901,5 +4901,17 @@
     "recapNotifyBody": "Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre cada resum tan bon punt estigui llest.",
     "recapNotifyAllow": "Activa les notificacions",
     "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles.",
-    "paywallTrialFirstChargeOn": "Si comences avui, primer càrrec cap al {date}"
+    "paywallTrialFirstChargeOn": "Si comences avui, primer càrrec cap al {date}",
+    "pairingYourDevices": "Els teus dispositius",
+    "pairingYourDevicesHint": "Toca el dispositiu que vols connectar.",
+    "pairingDeviceNearby": "A prop",
+    "pairingDeviceNotNearby": "No és a prop",
+    "pairingDeviceChecking": "Comprovant…",
+    "pairingDeviceCurrent": "Dispositiu actual",
+    "pairingDeviceCouldNotConnect": "No s'ha pogut connectar",
+    "pairingDeviceOptions": "Opcions del dispositiu",
+    "pairingRemoveDevice": "Elimina d'Omi",
+    "pairingRemoveDeviceFailed": "No s'ha pogut eliminar aquest dispositiu. Torna-ho a provar o elimina'l a Configuració > Omi > Accessoris.",
+    "pairingPairNewDevice": "Vincula un dispositiu nou",
+    "pairingNewDeviceHint": "No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula'l com a dispositiu nou."
 }
