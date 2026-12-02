@@ -27,7 +27,15 @@ combinations had ever run together.
     `{"replaces": "<OLD>"}`, and the old name's `retired` entry records
     `"replaced_by": "<NEW>"` (the budget holds); or
   - the entry carries an `owner` and a `review_by` date (an explicit exception).
-    It fails again once `review_by` passes: renew it with a reason or delete the flag.
+    When `review_by` passes, the owner renews it with a reason or deletes the flag.
+- A passed `review_by` is reported, not failed (amended 2026-12-02). The unit test
+  no longer reads the clock: a date lapses at midnight UTC on `main` and on every
+  open branch at once, so the failure blocked changes that did not touch the row,
+  and rows were renewed in bulk without an owner review to clear it (1 and 2
+  December 2026). The daily `Feature Flag Deadlines` workflow
+  (`scripts/check_feature_flag_registry.py`: `FLAG_BUDGET_DUE_SOON` from three
+  days ahead, `FLAG_BUDGET_PAST_DUE` after) lists those rows with their owners on
+  the deadline tracking issue. The test still requires an owner and a valid date.
 - Removing a name moves it to the append-only `retired` ledger
   (`{"on": date, "replaced_by": null}`) and lowers `budget` in the same change.
   A slot given up that way cannot be reclaimed by a later `replaces`.
@@ -56,7 +64,8 @@ combinations had ever run together.
 ## Implemented in
 
 `backend/config/flag_budget.json`, `backend/tests/unit/test_flag_budget.py`,
-`backend/scripts/select_backend_unit_tests.py`, `backend/config/policy/guard.py:env_reads`.
+`backend/scripts/select_backend_unit_tests.py`, `backend/config/policy/guard.py:env_reads`,
+`scripts/check_feature_flag_registry.py:budget_deadlines`, `scripts/report_feature_flag_deadlines.py`.
 Residual: the ledger is append-only by convention; rewriting a dated `retired`
 entry is visible in review but not machine-checked (that would need the base
 branch's copy of the file).
