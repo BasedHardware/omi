@@ -53,6 +53,10 @@ REST_FINALIZATION_RACE_ENV = (
 )
 RECORDING_LIFECYCLE_FAULT_ENV = 'OMI_STACK_RECORDING_LIFECYCLE_FAULT'
 RECORDING_LIFECYCLE_FAULT_KEYS = frozenset({'uid', 'recording_session_id', 'conversation_id', 'phase'})
+# Client budget for the concurrent REST finalization burst: four parties race
+# one deliberately contended Firestore transaction through the bounded retry
+# chain (5 attempts, 0.2-1s backoff), which measured 4-13s on an idle machine.
+REST_FINALIZATION_RACE_TIMEOUT_SECONDS = 60.0
 
 
 class StackFailure(AssertionError):
@@ -869,18 +873,30 @@ async def _request_rest_finalization(
     if requests < 1:
         raise ValueError('REST finalization requires at least one request')
     limits = httpx.Limits(max_connections=requests, max_keepalive_connections=requests)
-    async with httpx.AsyncClient(timeout=15.0, trust_env=False, limits=limits) as client:
-        return list(
-            await asyncio.gather(
-                *(
-                    client.post(
-                        f'http://127.0.0.1:{stack.backend_port}/v1/conversations/{conversation_id}/finalize',
-                        headers={'Authorization': f'Bearer {ADMIN_KEY}{uid}'},
+    async with httpx.AsyncClient(
+        timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS, trust_env=False, limits=limits
+    ) as client:
+        try:
+            return list(
+                await asyncio.gather(
+                    *(
+                        client.post(
+                            f'http://127.0.0.1:{stack.backend_port}/v1/conversations/{conversation_id}/finalize',
+                            headers={'Authorization': f'Bearer {ADMIN_KEY}{uid}'},
+                        )
+                        for _ in range(requests)
                     )
-                    for _ in range(requests)
                 )
             )
-        )
+        except httpx.TimeoutException as error:
+            # Keep a stall this scenario's own failure: the emulator supervisor
+            # retries a raw httpx timeout as a transport fault and burns its
+            # wall-clock budget re-running a gauntlet that already reached this
+            # point.
+            raise StackFailure(
+                f'REST finalization burst of {requests} parties did not answer within '
+                f'{REST_FINALIZATION_RACE_TIMEOUT_SECONDS:.0f}s'
+            ) from error
 
 
 def _wait_for_job(
