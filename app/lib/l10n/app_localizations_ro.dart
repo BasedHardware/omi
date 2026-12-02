@@ -16206,81 +16206,83 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String phoneKeptAudioTitle(String duration) {
-    return '$duration on your phone';
+    return '$duration pe telefonul tău';
   }
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.';
+      'Peste limita de minute în cloud pentru luna aceasta. Telefonul transcrie gratuit înregistrările când se încarcă.';
 
   @override
-  String get phoneKeptAudioTranscribing => 'Transcribing on this phone…';
+  String get phoneKeptAudioTranscribing => 'Se transcrie pe acest telefon…';
 
   @override
-  String get phoneKeptAudioSettingUp => 'Getting on-phone transcription ready';
+  String get phoneKeptAudioSettingUp => 'Se pregătește transcrierea pe telefon';
 
   @override
-  String get phoneKeptAudioWaitingForWifi => 'Connect to Wi-Fi to set up on-phone transcription';
+  String get phoneKeptAudioWaitingForWifi => 'Conectează-te la Wi-Fi pentru a configura transcrierea pe telefon';
 
   @override
-  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.';
+  String get phoneKeptAudioUnsupported =>
+      'Acest telefon nu poate transcrie înregistrarea. Folosește minutele din această lună sau fă upgrade.';
 
   @override
-  String get processOnPhoneNow => 'Process on Phone Now';
+  String get processOnPhoneNow => 'Procesează acum pe telefon';
 
   @override
-  String get useThisMonthsMinutes => 'Use This Month\'s Minutes';
+  String get useThisMonthsMinutes => 'Folosește minutele din această lună';
 
   @override
-  String get phoneKeptUploadStarted => 'Uploading with this month\'s minutes';
+  String get phoneKeptUploadStarted => 'Se încarcă folosind minutele din această lună';
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration waiting';
+    return '$duration în așteptare';
   }
 
   @override
-  String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
+  String get cloudHeldAudioBody =>
+      'Procesarea acum folosește minutele din această lună, începând cu cele mai noi înregistrări.';
 
   @override
-  String get cloudHeldAudioProcessing => 'Processing';
+  String get cloudHeldAudioProcessing => 'Se procesează';
 
   @override
   String heldProcessStarted(String duration) {
-    return 'Processing $duration';
+    return 'Se procesează $duration';
   }
 
   @override
   String heldProcessPartial(String processed, String left) {
-    return 'Processing $processed. $left didn\'t fit this month\'s minutes.';
+    return 'Se procesează $processed. $left nu s-au încadrat în minutele acestei luni.';
   }
 
   @override
-  String get heldProcessNoMinutes => 'No minutes left this month';
+  String get heldProcessNoMinutes => 'Nu mai ai minute luna aceasta';
 
   @override
-  String get heldProcessNothingWaiting => 'Nothing is waiting to process';
+  String get heldProcessNothingWaiting => 'Nu există nimic în așteptare pentru procesare';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
+  String get onTheWayCloudHeldTitle => 'Se așteaptă reînnoirea minutelor';
 
   @override
   String cloudHeldAudioStatus(String date) {
-    return 'Processes free after your minutes renew on $date';
+    return 'Se procesează gratuit după reînnoirea minutelor pe $date';
   }
 
   @override
   String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
+    return 'Procesare gratuită după $date';
   }
 
   @override
   String heldConversationBody(String date) {
-    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
+    return 'Se procesează gratuit după reînnoirea minutelor pe $date. Procesează acum folosind minutele din această lună sau fă upgrade.';
   }
 
   @override
   String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processes free after $date, or upgrade to process it now';
+    return 'Procesare gratuită după $date sau fă upgrade pentru a procesa acum';
   }
 }

@@ -16261,81 +16261,84 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String phoneKeptAudioTitle(String duration) {
-    return '$duration on your phone';
+    return '$duration auf deinem Smartphone';
   }
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.';
+      'Diese Aufnahme überschreitet deine Cloud-Minuten für diesen Monat. Dein Smartphone transkribiert sie kostenlos, während es lädt.';
 
   @override
-  String get phoneKeptAudioTranscribing => 'Transcribing on this phone…';
+  String get phoneKeptAudioTranscribing => 'Wird auf diesem Smartphone transkribiert…';
 
   @override
-  String get phoneKeptAudioSettingUp => 'Getting on-phone transcription ready';
+  String get phoneKeptAudioSettingUp => 'Transkription auf dem Smartphone wird vorbereitet';
 
   @override
-  String get phoneKeptAudioWaitingForWifi => 'Connect to Wi-Fi to set up on-phone transcription';
+  String get phoneKeptAudioWaitingForWifi =>
+      'Verbinde dich mit WLAN, um die Transkription auf dem Smartphone einzurichten';
 
   @override
-  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.';
+  String get phoneKeptAudioUnsupported =>
+      'Dieses Smartphone kann die Aufnahme nicht transkribieren. Nutze die Minuten für diesen Monat oder upgrade.';
 
   @override
-  String get processOnPhoneNow => 'Process on Phone Now';
+  String get processOnPhoneNow => 'Jetzt auf dem Smartphone verarbeiten';
 
   @override
-  String get useThisMonthsMinutes => 'Use This Month\'s Minutes';
+  String get useThisMonthsMinutes => 'Minuten dieses Monats nutzen';
 
   @override
-  String get phoneKeptUploadStarted => 'Uploading with this month\'s minutes';
+  String get phoneKeptUploadStarted => 'Wird mit den Minuten dieses Monats hochgeladen';
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration waiting';
+    return '$duration wartet';
   }
 
   @override
-  String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
+  String get cloudHeldAudioBody =>
+      '„Jetzt verarbeiten“ nutzt die Minuten dieses Monats, beginnend mit den neuesten Aufnahmen.';
 
   @override
-  String get cloudHeldAudioProcessing => 'Processing';
+  String get cloudHeldAudioProcessing => 'Wird verarbeitet';
 
   @override
   String heldProcessStarted(String duration) {
-    return 'Processing $duration';
+    return '$duration wird verarbeitet';
   }
 
   @override
   String heldProcessPartial(String processed, String left) {
-    return 'Processing $processed. $left didn\'t fit this month\'s minutes.';
+    return '$processed wird verarbeitet. Die Minuten dieses Monats reichen nicht für $left.';
   }
 
   @override
-  String get heldProcessNoMinutes => 'No minutes left this month';
+  String get heldProcessNoMinutes => 'Keine Minuten mehr für diesen Monat';
 
   @override
-  String get heldProcessNothingWaiting => 'Nothing is waiting to process';
+  String get heldProcessNothingWaiting => 'Nichts wartet auf die Verarbeitung';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
+  String get onTheWayCloudHeldTitle => 'Wartet auf die Erneuerung deiner Minuten';
 
   @override
   String cloudHeldAudioStatus(String date) {
-    return 'Processes free after your minutes renew on $date';
+    return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden';
   }
 
   @override
   String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
+    return 'Wird nach dem $date kostenlos verarbeitet';
   }
 
   @override
   String heldConversationBody(String date) {
-    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
+    return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden. Verarbeite sie jetzt mit den Minuten dieses Monats oder upgrade.';
   }
 
   @override
   String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processes free after $date, or upgrade to process it now';
+    return 'Wird nach dem $date kostenlos verarbeitet oder upgrade, um sie jetzt zu verarbeiten';
   }
 }

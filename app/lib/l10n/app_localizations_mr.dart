@@ -16142,81 +16142,83 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String phoneKeptAudioTitle(String duration) {
-    return '$duration on your phone';
+    return 'फोनवर $duration';
   }
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.';
+      'या महिन्याच्या क्लाउड मिनिटांची मर्यादा ओलांडली आहे. फोन चार्ज होत असताना ऑडिओचे मोफत लिप्यंतरण करेल.';
 
   @override
-  String get phoneKeptAudioTranscribing => 'Transcribing on this phone…';
+  String get phoneKeptAudioTranscribing => 'या फोनवर लिप्यंतरण सुरू आहे…';
 
   @override
-  String get phoneKeptAudioSettingUp => 'Getting on-phone transcription ready';
+  String get phoneKeptAudioSettingUp => 'फोनवरील लिप्यंतरण तयार करत आहे';
 
   @override
-  String get phoneKeptAudioWaitingForWifi => 'Connect to Wi-Fi to set up on-phone transcription';
+  String get phoneKeptAudioWaitingForWifi => 'फोनवरील लिप्यंतरण सेट करण्यासाठी Wi-Fi शी कनेक्ट करा';
 
   @override
-  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.';
+  String get phoneKeptAudioUnsupported =>
+      'या फोनवर याचे लिप्यंतरण होऊ शकत नाही. या महिन्याची मिनिटे वापरा किंवा अपग्रेड करा.';
 
   @override
-  String get processOnPhoneNow => 'Process on Phone Now';
+  String get processOnPhoneNow => 'आत्ताच फोनवर लिप्यंतरण करा';
 
   @override
-  String get useThisMonthsMinutes => 'Use This Month\'s Minutes';
+  String get useThisMonthsMinutes => 'या महिन्याची मिनिटे वापरा';
 
   @override
-  String get phoneKeptUploadStarted => 'Uploading with this month\'s minutes';
+  String get phoneKeptUploadStarted => 'या महिन्याच्या मिनिटांचा वापर करून अपलोड करत आहे';
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration waiting';
+    return '$duration प्रतीक्षेत';
   }
 
   @override
-  String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
+  String get cloudHeldAudioBody =>
+      'आत्ताच प्रक्रिया केल्यास या महिन्याची मिनिटे वापरली जातील; सर्वात नवीन रेकॉर्डिंग आधी.';
 
   @override
-  String get cloudHeldAudioProcessing => 'Processing';
+  String get cloudHeldAudioProcessing => 'प्रक्रिया सुरू आहे';
 
   @override
   String heldProcessStarted(String duration) {
-    return 'Processing $duration';
+    return '$duration ची प्रक्रिया सुरू आहे';
   }
 
   @override
   String heldProcessPartial(String processed, String left) {
-    return 'Processing $processed. $left didn\'t fit this month\'s minutes.';
+    return '$processed ची प्रक्रिया सुरू आहे. $left या महिन्याच्या मिनिटांमध्ये बसले नाही.';
   }
 
   @override
-  String get heldProcessNoMinutes => 'No minutes left this month';
+  String get heldProcessNoMinutes => 'या महिन्यासाठी मिनिटे शिल्लक नाहीत';
 
   @override
-  String get heldProcessNothingWaiting => 'Nothing is waiting to process';
+  String get heldProcessNothingWaiting => 'प्रक्रियेसाठी काहीही प्रतीक्षेत नाही';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
+  String get onTheWayCloudHeldTitle => 'मिनिटे रीसेट होण्याची प्रतीक्षा';
 
   @override
   String cloudHeldAudioStatus(String date) {
-    return 'Processes free after your minutes renew on $date';
+    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल';
   }
 
   @override
   String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
+    return '$date नंतर मोफत प्रक्रिया होईल';
   }
 
   @override
   String heldConversationBody(String date) {
-    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
+    return '$date रोजी मिनिटे रीसेट झाल्यावर मोफत प्रक्रिया होईल. या महिन्याची मिनिटे वापरून आत्ताच प्रक्रिया करा किंवा अपग्रेड करा.';
   }
 
   @override
   String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processes free after $date, or upgrade to process it now';
+    return '$date नंतर मोफत प्रक्रिया होईल, किंवा आत्ताच प्रक्रिया करण्यासाठी अपग्रेड करा';
   }
 }

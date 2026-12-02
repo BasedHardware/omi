@@ -16117,81 +16117,82 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String phoneKeptAudioTitle(String duration) {
-    return '$duration on your phone';
+    return 'आपके फ़ोन पर $duration';
   }
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.';
+      'इस महीने के क्लाउड मिनटों से अधिक। चार्ज होते समय आपका फ़ोन इसे मुफ़्त में ट्रांसक्राइब करेगा।';
 
   @override
-  String get phoneKeptAudioTranscribing => 'Transcribing on this phone…';
+  String get phoneKeptAudioTranscribing => 'इस फ़ोन पर ट्रांसक्राइब हो रहा है…';
 
   @override
-  String get phoneKeptAudioSettingUp => 'Getting on-phone transcription ready';
+  String get phoneKeptAudioSettingUp => 'फ़ोन पर ट्रांसक्रिप्शन तैयार हो रहा है';
 
   @override
-  String get phoneKeptAudioWaitingForWifi => 'Connect to Wi-Fi to set up on-phone transcription';
+  String get phoneKeptAudioWaitingForWifi => 'फ़ोन पर ट्रांसक्रिप्शन सेट अप करने के लिए Wi-Fi से कनेक्ट करें';
 
   @override
-  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.';
+  String get phoneKeptAudioUnsupported =>
+      'यह फ़ोन इसे ट्रांसक्राइब नहीं कर सकता। इस महीने के मिनट इस्तेमाल करें या अपग्रेड करें।';
 
   @override
-  String get processOnPhoneNow => 'Process on Phone Now';
+  String get processOnPhoneNow => 'अभी फ़ोन पर ट्रांसक्राइब करें';
 
   @override
-  String get useThisMonthsMinutes => 'Use This Month\'s Minutes';
+  String get useThisMonthsMinutes => 'इस महीने के मिनट इस्तेमाल करें';
 
   @override
-  String get phoneKeptUploadStarted => 'Uploading with this month\'s minutes';
+  String get phoneKeptUploadStarted => 'इस महीने के मिनटों से अपलोड हो रहा है';
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration waiting';
+    return '$duration इंतज़ार में';
   }
 
   @override
-  String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
+  String get cloudHeldAudioBody => 'अभी प्रोसेस करने पर इस महीने के मिनट इस्तेमाल होंगे, सबसे नई रिकॉर्डिंग पहले।';
 
   @override
-  String get cloudHeldAudioProcessing => 'Processing';
+  String get cloudHeldAudioProcessing => 'प्रोसेस हो रहा है';
 
   @override
   String heldProcessStarted(String duration) {
-    return 'Processing $duration';
+    return '$duration प्रोसेस हो रहा है';
   }
 
   @override
   String heldProcessPartial(String processed, String left) {
-    return 'Processing $processed. $left didn\'t fit this month\'s minutes.';
+    return '$processed प्रोसेस हो रहा है। $left इस महीने के मिनटों में नहीं समा पाया।';
   }
 
   @override
-  String get heldProcessNoMinutes => 'No minutes left this month';
+  String get heldProcessNoMinutes => 'इस महीने के मिनट बाकी नहीं हैं';
 
   @override
-  String get heldProcessNothingWaiting => 'Nothing is waiting to process';
+  String get heldProcessNothingWaiting => 'प्रोसेस करने के लिए कुछ भी इंतज़ार में नहीं है';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
+  String get onTheWayCloudHeldTitle => 'आपके मिनट रीसेट होने का इंतज़ार है';
 
   @override
   String cloudHeldAudioStatus(String date) {
-    return 'Processes free after your minutes renew on $date';
+    return '$date को आपके मिनट रीसेट होने के बाद मुफ़्त में प्रोसेस होगा';
   }
 
   @override
   String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
+    return '$date के बाद मुफ़्त में प्रोसेस होगा';
   }
 
   @override
   String heldConversationBody(String date) {
-    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
+    return '$date को आपके मिनट रीसेट होने के बाद मुफ़्त में प्रोसेस होगा। इसे अभी इस महीने के मिनटों से प्रोसेस करें या अपग्रेड करें।';
   }
 
   @override
   String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processes free after $date, or upgrade to process it now';
+    return '$date के बाद मुफ़्त में प्रोसेस होगा, या अभी प्रोसेस करने के लिए अपग्रेड करें';
   }
 }

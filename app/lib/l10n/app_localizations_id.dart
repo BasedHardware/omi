@@ -16154,81 +16154,82 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String phoneKeptAudioTitle(String duration) {
-    return '$duration on your phone';
+    return '$duration di ponsel Anda';
   }
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.';
+      'Melebihi menit cloud bulan ini. Ponsel Anda akan mentranskripsikannya gratis saat mengisi daya.';
 
   @override
-  String get phoneKeptAudioTranscribing => 'Transcribing on this phone…';
+  String get phoneKeptAudioTranscribing => 'Mentranskripsikan di ponsel ini…';
 
   @override
-  String get phoneKeptAudioSettingUp => 'Getting on-phone transcription ready';
+  String get phoneKeptAudioSettingUp => 'Menyiapkan transkripsi di ponsel';
 
   @override
-  String get phoneKeptAudioWaitingForWifi => 'Connect to Wi-Fi to set up on-phone transcription';
+  String get phoneKeptAudioWaitingForWifi => 'Hubungkan ke Wi-Fi untuk menyiapkan transkripsi di ponsel';
 
   @override
-  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.';
+  String get phoneKeptAudioUnsupported =>
+      'Ponsel ini tidak bisa mentranskripsikannya. Gunakan menit bulan ini atau tingkatkan paket.';
 
   @override
-  String get processOnPhoneNow => 'Process on Phone Now';
+  String get processOnPhoneNow => 'Transkripsikan Sekarang di Ponsel';
 
   @override
-  String get useThisMonthsMinutes => 'Use This Month\'s Minutes';
+  String get useThisMonthsMinutes => 'Gunakan Menit Bulan Ini';
 
   @override
-  String get phoneKeptUploadStarted => 'Uploading with this month\'s minutes';
+  String get phoneKeptUploadStarted => 'Mengunggah dengan menit bulan ini';
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration waiting';
+    return '$duration menunggu';
   }
 
   @override
-  String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
+  String get cloudHeldAudioBody => 'Proses Sekarang menggunakan menit bulan ini, dimulai dari rekaman terbaru.';
 
   @override
-  String get cloudHeldAudioProcessing => 'Processing';
+  String get cloudHeldAudioProcessing => 'Memproses';
 
   @override
   String heldProcessStarted(String duration) {
-    return 'Processing $duration';
+    return 'Memproses $duration';
   }
 
   @override
   String heldProcessPartial(String processed, String left) {
-    return 'Processing $processed. $left didn\'t fit this month\'s minutes.';
+    return 'Memproses $processed. $left tidak tercakup oleh menit bulan ini.';
   }
 
   @override
-  String get heldProcessNoMinutes => 'No minutes left this month';
+  String get heldProcessNoMinutes => 'Tidak ada menit tersisa bulan ini';
 
   @override
-  String get heldProcessNothingWaiting => 'Nothing is waiting to process';
+  String get heldProcessNothingWaiting => 'Tidak ada yang menunggu untuk diproses';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
+  String get onTheWayCloudHeldTitle => 'Menunggu menit Anda diperbarui';
 
   @override
   String cloudHeldAudioStatus(String date) {
-    return 'Processes free after your minutes renew on $date';
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date';
   }
 
   @override
   String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
+    return 'Diproses gratis setelah $date';
   }
 
   @override
   String heldConversationBody(String date) {
-    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
+    return 'Diproses gratis setelah menit Anda diperbarui pada $date. Proses sekarang dengan menit bulan ini, atau tingkatkan paket.';
   }
 
   @override
   String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processes free after $date, or upgrade to process it now';
+    return 'Diproses gratis setelah $date, atau tingkatkan paket untuk memprosesnya sekarang';
   }
 }

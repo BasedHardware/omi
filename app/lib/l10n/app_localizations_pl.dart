@@ -16186,81 +16186,83 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String phoneKeptAudioTitle(String duration) {
-    return '$duration on your phone';
+    return '$duration na telefonie';
   }
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.';
+      'Po przekroczeniu miesięcznego limitu minut w chmurze. Telefon bezpłatnie transkrybuje nagrania podczas ładowania.';
 
   @override
-  String get phoneKeptAudioTranscribing => 'Transcribing on this phone…';
+  String get phoneKeptAudioTranscribing => 'Transkrypcja na tym telefonie…';
 
   @override
-  String get phoneKeptAudioSettingUp => 'Getting on-phone transcription ready';
+  String get phoneKeptAudioSettingUp => 'Przygotowywanie transkrypcji na telefonie';
 
   @override
-  String get phoneKeptAudioWaitingForWifi => 'Connect to Wi-Fi to set up on-phone transcription';
+  String get phoneKeptAudioWaitingForWifi => 'Połącz się z Wi-Fi, aby skonfigurować transkrypcję na telefonie';
 
   @override
-  String get phoneKeptAudioUnsupported => 'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.';
+  String get phoneKeptAudioUnsupported =>
+      'Ten telefon nie może tego transkrybować. Użyj minut z tego miesiąca lub zmień plan.';
 
   @override
-  String get processOnPhoneNow => 'Process on Phone Now';
+  String get processOnPhoneNow => 'Przetwórz teraz na telefonie';
 
   @override
-  String get useThisMonthsMinutes => 'Use This Month\'s Minutes';
+  String get useThisMonthsMinutes => 'Wykorzystaj minuty z tego miesiąca';
 
   @override
-  String get phoneKeptUploadStarted => 'Uploading with this month\'s minutes';
+  String get phoneKeptUploadStarted => 'Przesyłanie z użyciem minut z tego miesiąca';
 
   @override
   String cloudHeldAudioTitle(String duration) {
-    return '$duration waiting';
+    return '$duration oczekuje';
   }
 
   @override
-  String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
+  String get cloudHeldAudioBody =>
+      'Przetwarzanie teraz zużyje minuty z tego miesiąca, zaczynając od najnowszych nagrań.';
 
   @override
-  String get cloudHeldAudioProcessing => 'Processing';
+  String get cloudHeldAudioProcessing => 'Przetwarzanie';
 
   @override
   String heldProcessStarted(String duration) {
-    return 'Processing $duration';
+    return 'Przetwarzanie $duration';
   }
 
   @override
   String heldProcessPartial(String processed, String left) {
-    return 'Processing $processed. $left didn\'t fit this month\'s minutes.';
+    return 'Przetwarzanie $processed. $left nie mieści się w limicie minut na ten miesiąc.';
   }
 
   @override
-  String get heldProcessNoMinutes => 'No minutes left this month';
+  String get heldProcessNoMinutes => 'Brak minut na ten miesiąc';
 
   @override
-  String get heldProcessNothingWaiting => 'Nothing is waiting to process';
+  String get heldProcessNothingWaiting => 'Nie ma nic do przetworzenia';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
+  String get onTheWayCloudHeldTitle => 'Oczekiwanie na odnowienie minut';
 
   @override
   String cloudHeldAudioStatus(String date) {
-    return 'Processes free after your minutes renew on $date';
+    return 'Bezpłatne przetwarzanie po odnowieniu minut $date';
   }
 
   @override
   String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
+    return 'Bezpłatne przetwarzanie po $date';
   }
 
   @override
   String heldConversationBody(String date) {
-    return 'Processes free after your minutes renew on $date. Process it now with this month\'s minutes, or upgrade.';
+    return 'Bezpłatne przetwarzanie po odnowieniu minut $date. Przetwórz teraz, używając minut z tego miesiąca, lub zmień plan.';
   }
 
   @override
   String onTheWayCloudHeldSubtitle(String date) {
-    return 'Processes free after $date, or upgrade to process it now';
+    return 'Bezpłatne przetwarzanie po $date lub zmień plan, aby przetworzyć teraz';
   }
 }
