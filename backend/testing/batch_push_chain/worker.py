@@ -122,6 +122,23 @@ def lease(queue: Scheduler, wanted: list[str]) -> dict:
     raise RuntimeError('seeded unit was not leased')
 
 
+def wait_parked(env, sid: str, head_wait: float, seconds: float = 60.0) -> None:
+    """Hold admission of the unit after ``sid`` until ``sid`` is parked beyond the head wait.
+
+    The ``held`` class has a follower behind a unit refused by a policy hold: the row is ``retry`` with
+    ``available_at`` past the head wait, which is what makes it gone for the skip. Admitting the follower
+    1.5 s after the head is a race with the head's first flight on a loaded runner; the follower then
+    correctly keeps its head wait, and the class no longer measures what its name says."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        job = env.client.collection(f'{NAMESPACE}_jobs').document(sid).get().to_dict() or {}
+        due = job.get('available_at')
+        if job.get('state') == 'retry' and isinstance(due, (int, float)) and due - time.time() > head_wait:
+            return
+        time.sleep(0.05)
+    logger.warning('unit ahead %s did not park within %.0f s', sid, seconds)
+
+
 def seed(env, queue: Scheduler, plan: dict) -> dict:
     """Accounts and their old stock: units admitted days ago that will never get a result."""
     jobs = env.client.collection(f'{NAMESPACE}_jobs')
@@ -283,11 +300,26 @@ async def main(config: dict) -> None:
             await asyncio.sleep(0.05)
         started_wall, started = time.time(), time.monotonic()
         progress['load_started'] = progress['load_started'] or started_wall
+        head_wait = float(os.environ.get('BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS') or 60.0)
+
+        async def admitted(unit: dict) -> None:
+            if unit.get('behind'):
+                await asyncio.to_thread(wait_parked, env, unit['behind'], head_wait)
+            await asyncio.to_thread(admit_one, unit, started_wall)
+
+        # A unit behind another waits on its own task: holding the whole load loop for it would push every
+        # unit scheduled after it, and the arms are compared on when their load is admitted.
+        waiting = []
         for unit in sorted(batch, key=lambda unit: unit['at']):
             pause = started + float(unit['at']) - time.monotonic()
             if pause > 0:
                 await asyncio.sleep(pause)
-            await asyncio.to_thread(admit_one, unit, started_wall)
+            if unit.get('behind'):
+                waiting.append(asyncio.create_task(admitted(unit)))
+            else:
+                await asyncio.to_thread(admit_one, unit, started_wall)
+        if waiting:
+            await asyncio.gather(*waiting)
         progress['load_done'] = time.time()
 
     parent = os.getppid()

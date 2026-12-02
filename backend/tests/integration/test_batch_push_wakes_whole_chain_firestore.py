@@ -95,8 +95,11 @@ EMULATOR_LOCK_SECONDS = 2.0
 # A scenario that starts only once another one's world has stopped. Every world is a handful of processes
 # on one machine and the arms are compared on their timings, so a scenario added later takes a finished
 # one's place instead of adding to the peak load (a CI runner had none to spare: a harness call of another
-# scenario timed out when scenario 7 first ran beside all the others).
-STARTS_AFTER = {'closing_fails': 'unreachable'}
+# scenario timed out when scenario 7 first ran beside all the others). The arms are the suite's only timed
+# comparison, so every scenario waits for them: beside the seven scenario worlds a class median moved by
+# more than the tolerance between two runs of the same commit (a contended transaction and a wake's
+# busy-claim retries cost seconds each on a loaded runner), which measured the machine, not the rules.
+STARTS_AFTER = {**{name: 'arms' for name in SCENARIOS}, 'closing_fails': 'unreachable'}
 
 
 @pytest.fixture(scope='module')
@@ -406,9 +409,15 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
         before = report.cell(arms['baseline']['rows']['units'], kind, True)
         after = report.cell(arms[arm]['rows']['units'], kind, True)
         stages = [
-            ('committed to written', 'committed_at', 'written_at'),
             ('written to closed', 'written_at', 'closed_at'),
         ]
+        if kind != 'held':
+            # ``held``: the arms put the commit at different instants by design — baseline waits out the
+            # head wait, the cohort skips it — and the cohort's write is then a wake, which may meet a busy
+            # owner claim and retry on the coalescer's schedule (up to SETTLE_SECONDS + the busy delays).
+            # The span from commit to write therefore measures those two instants, not the class's cost; its
+            # cost is the end-to-end span from ready to written, below.
+            stages.append(('committed to written', 'committed_at', 'written_at'))
         if kind != 'slow' or TIMING is PRODUCTION:
             # Compressed, the order wait of the slow class is the scripted retry (5 s) against a 10 s head
             # wait on a loaded machine, in either arm: it is reported, not compared.
@@ -421,6 +430,7 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
             if now > was + TOLERANCE:
                 problems.append(f'{kind}: {label}, median {now:.2f} s in the {arm} arm, {was:.2f} s in baseline')
     # Where the unit ahead cannot arrive in time, the wait is gone for the cohort and unchanged without the rules.
+    # The cohort's follower still pays the emulator's lock, contended on a loaded runner: allow three of those.
     for kind in ('dead', 'aged', 'held'):
         was = report.median(
             report.cell(arms['baseline']['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
@@ -428,7 +438,7 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
         now = report.median(
             report.cell(arms[arm]['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
         )
-        if was < TIMING.head_wait - 1 or now > max(3.0, TIMING.head_wait / 10):
+        if was < TIMING.head_wait - 1 or now > max(3.0, 3 * EMULATOR_LOCK_SECONDS):
             problems.append(f'{kind}: order wait {was:.2f} s in baseline, {now:.2f} s for the cohort')
     assert not problems, '\n'.join(problems)
 
