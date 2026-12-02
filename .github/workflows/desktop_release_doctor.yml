@@ -1,8 +1,8 @@
 name: Desktop Release Doctor
 
 on:
-  schedule:
-    - cron: '23 * * * *'
+  # Hourly monitoring is paused while the stale Beta candidate in issue #26838 is recovered.
+  # Manual dispatch remains available for a freshness check.
   workflow_dispatch:
 
 permissions:
