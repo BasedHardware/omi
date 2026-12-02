@@ -3335,9 +3335,9 @@ def _reacquire_deferred_processing_txn(
     if not deferred_reacquirable(data):
         return False
     updates = {'status': 'processing', 'deferred': False, 'processing_admitted_at': now}
+    if idle_first_open != idle_open_available(data, conversation_ref.id):
+        return False
     if idle_first_open:
-        if not idle_open_available(data, conversation_ref.id):
-            return False
         updates['idle_backlog.opened_at'] = now
     transaction.update(conversation_ref, updates)
     return True

@@ -2663,6 +2663,9 @@ def test_idle_first_open_receipt_is_bound_to_the_stored_row_and_once_only():
     tx = _Transaction()
     marker = dict(mode='title_emoji_full_on_open', opened_at=None, conversation_id='idle')
     row = dict(status='completed', deferred=True, idle_backlog=marker)
+    # A background read can race with the idle marker being written.
+    assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, False)
+    assert not tx.updates
     assert jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, True)
     assert tx.updates[-1][1]['idle_backlog.opened_at'] == now
     for bad in [

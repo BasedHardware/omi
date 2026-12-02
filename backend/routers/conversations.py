@@ -1717,10 +1717,10 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
-    # A desktop conversation stored raw (deferred) for a freemium/Neo user is
-    # enriched on first detail read except for explicit status polling.
     polling = request is not None and request.query_params.get('status_poll') == '1'
-    if not polling and conversation.get('deferred') and not conversation.get('processing_deferred'):
+    explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
+    may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
+    if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
         if source is not None and conversation.get('source') != source:
             raise HTTPException(status_code=404, detail="Conversation not found")
