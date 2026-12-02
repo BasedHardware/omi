@@ -7,6 +7,7 @@ from contextlib import redirect_stderr
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -990,18 +991,36 @@ class SelectionTests(unittest.TestCase):
         Backend Checks (Static Contracts, run 46847538971) and the OpenAPI
         contract job (run 45882901728). 7.4 is the last release that resolves an
         exact version from the manifest bundled in the action itself, so every
-        use stays on that commit.
+        use stays on that commit, and every step pins the version the backend
+        image runs — a step without `version` resolves "latest" over the wire.
         """
         pinned = "astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a"
-        workflow_files = (*REPO_ROOT.glob(".github/workflows/*.yml"), *REPO_ROOT.glob(".github/actions/*/action.yml"))
-        for path in workflow_files:
-            text = path.read_text(encoding="utf-8")
-            for fragment in text.split("astral-sh/setup-uv@")[1:]:
-                reference = "astral-sh/setup-uv@" + fragment.split()[0].strip("\"'")
+        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text(encoding="utf-8")
+        uv_version = re.search(r"^ARG UV_VERSION=(\S+)$", dockerfile, re.MULTILINE).group(1)
+        manifests = (*REPO_ROOT.glob(".github/workflows/*.yml"), *REPO_ROOT.glob(".github/actions/*/action.y*ml"))
+        for path in manifests:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for index, line in enumerate(lines):
+                if "astral-sh/setup-uv@" not in line:
+                    continue
+                reference = "astral-sh/setup-uv@" + line.split("astral-sh/setup-uv@", 1)[1].split()[0].strip("\"'")
                 self.assertEqual(
                     reference,
                     pinned,
                     f"{path}: setup-uv must stay on the v7.4 pin that resolves exact versions offline",
+                )
+                uses_indent = len(line) - len(line.lstrip())
+                step: list[str] = []
+                for following in lines[index + 1 :]:
+                    stripped = following.lstrip()
+                    indent = len(following) - len(stripped)
+                    if stripped and (indent < uses_indent or (indent == uses_indent and stripped.startswith("- "))):
+                        break
+                    step.append(following)
+                self.assertIn(
+                    f'version: "{uv_version}"',
+                    "\n".join(step),
+                    f"{path}: the uv step must pin backend/Dockerfile's UV_VERSION ({uv_version})",
                 )
 
 
