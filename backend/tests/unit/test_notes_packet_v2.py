@@ -566,15 +566,18 @@ def test_real_one_shot_path_uses_one_model_call_and_only_cohort_gets_v2_repairs(
     monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **_kwargs: None)
     monkeypatch.setattr(notes, 'isolated_notes_model', isolated)
     source = prefix(shaped_context='FULL TRANSCRIPT\n' + FIXTURES['contact_spelling']['transcript'])
-    output = notes._get_shaped_conversation_notes(source, uid='synthetic-account', **inputs())
+    output = notes._get_shaped_conversation_notes(source, uid='synthetic-account', **inputs(output_language_code='es'))
     assert len(requests) == 1
+    instructions = requests[0][0]['content'][0]['text']
+    assert 'Use the supplied response_language for the title' in instructions
     packets = [
         json.loads(message['content'])
         for message in requests[0]
         if isinstance(message, dict) and message.get('role') == 'user' and isinstance(message.get('content'), str)
     ]
+    assert packets[0]['response_language'] == 'es'
     if mode == 'serve':
-        assert packets[0]['version'] == 2 and packets[0]['output_language'] == 'en'
+        assert packets[0]['version'] == 2 and packets[0]['output_language'] == 'es'
         assert 'Nik Shevchenko' in packets[0]['contact_name_spellings']
         assert len(output.title) <= 70 and output.sections[0].body_markdown.startswith('- ')
     else:
