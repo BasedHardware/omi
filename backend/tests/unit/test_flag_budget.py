@@ -80,6 +80,7 @@ HELPER_KILL_SWITCHES = {
     'PROJECTION_PRIVACY_REFUSAL_RESUME',
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
+    'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
@@ -339,6 +340,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
+        elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-01-15'
         elif name in {
             'SUMMARY_PROJECTION_DEBT_ENABLED',
             'HOME_EMPTY_OUTPUT_NOISE',

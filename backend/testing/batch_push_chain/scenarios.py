@@ -1,4 +1,4 @@
-"""The runs of the push-wakes whole-chain test: two arms and six delivery scenarios, as plain functions.
+"""The runs of the push-wakes whole-chain test: three arms and seven delivery scenarios, as plain functions.
 
 Each function drives one or two worlds from start to stop and returns what it observed (no assertions:
 the test module judges). They are independent of each other and run side by side, one thread each.
@@ -29,14 +29,21 @@ def boot(
     wake: str = 'random',
     faults: tuple[dict | None, ...] = (None, None),
     wake_ports=None,
+    pace_seconds: float | None = None,
 ) -> World:
-    """A world with its writing instances listening and its worker seeded and pumping; nothing admitted yet."""
+    """A world with its writing instances listening and its worker seeded and pumping; nothing admitted yet.
+
+    One writing instance per entry of ``faults``. ``pace_seconds`` names the scan pace on the rule's
+    payload; left out, a compressed world names its timing's and a production world names none (the
+    product's default applies)."""
     assert timing.stock_interval == timing.followup_interval  # one pace for both scans, as in the product
+    if pace_seconds is None and timing.tick:
+        pace_seconds = timing.stock_interval
     world = stack.world(
         name,
         rules=rules,
         pace=paced,
-        pace_seconds=timing.stock_interval if timing.tick else None,
+        pace_seconds=pace_seconds,
         settings=timing.settings(),
         tick=timing.tick,
     )
@@ -107,6 +114,7 @@ QUIET = (
     'followups_running',
     'followups_queued',
     'followups_owed_by_walks',
+    'closing_retries',
     'drain_requests',
     'draining',
 )
@@ -435,6 +443,30 @@ def run_instances_down(stack: Stack, timing: Timing) -> dict:
     return finish(world, plan, timing, progress=seen, started=started, committed=committed, restarted=restarted)
 
 
+# Scenario 7 in production timing: the pace an operator would start rule batch_scan_pace at.
+STARTING_PACE_SECONDS = 120.0
+# The follow-up scan's first backoff step: the product's, and the compressed world's.
+BACKOFF_SECONDS = 60.0
+COMPRESSED_BACKOFF_SECONDS = 6.0
+
+
+def run_closing_fails(stack: Stack, timing: Timing) -> dict:
+    """Scenario 7: the closing step of every upload fails once while both scans are paced.
+
+    One writing instance, so that nothing but its own next attempt can close an upload: the in-process
+    retry for the accounts rule commit_wake admits, and for the others the paced follow-up discovery
+    read, as before. The pace is carried by the rule's payload."""
+    cells = [('clean', True, 2), ('clean', True, 2), ('clean', False, 2), ('clean', False, 2)]
+    plan = small_plan(stack.run, timing, cells, spacing=3.0)
+    pace = timing.stock_interval if timing.tick else STARTING_PACE_SECONDS
+    backoff = COMPRESSED_BACKOFF_SECONDS if timing.tick else BACKOFF_SECONDS
+    fault = {'fail_first_close': True, **({'backoff_base': backoff} if timing.tick else {})}
+    world = boot(stack, 'closingfails', timing, plan, faults=(fault,), pace_seconds=pace)
+    started = world.go()
+    seen = wait_units(world, plan, scenario_budget(timing), every=poll_every(timing))
+    return finish(world, plan, timing, progress=seen, started=started, pace_seconds=pace, backoff_seconds=backoff)
+
+
 SCENARIOS = {
     'unreachable': run_unreachable,
     'instance_killed': run_instance_killed,
@@ -442,4 +474,5 @@ SCENARIOS = {
     'instances_down': run_instances_down,
     'newest_fails': run_newest_fails,
     'duplicates': run_duplicates,
+    'closing_fails': run_closing_fails,
 }

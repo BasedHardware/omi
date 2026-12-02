@@ -290,7 +290,9 @@ final class OmiBleManager: NSObject {
     }
 
     private func updateReconnectScan() {
-        guard centralManager?.state == .poweredOn, !isScanning else { return }
+        // A presence probe owns the scan until it ends; it scans the same services, so saved
+        // reconnects still see their targets meanwhile.
+        guard centralManager?.state == .poweredOn, !isScanning, presenceProbe == nil else { return }
         if savedScanTargets.subtracting(pausedSavedScanTargets).isEmpty && diagnosticScanTargets.isEmpty {
             centralManager?.stopScan()
         } else {
@@ -344,6 +346,10 @@ final class OmiBleManager: NSObject {
     private var scanTimer: Timer?
     /// Queued scan request if Bluetooth wasn't ready when startScan was called.
     private var pendingScan: (timeout: Int, serviceUuids: [String])?
+
+    /// A running [probePresence]: the identifiers asked about and the RSSI each was seen at.
+    private var presenceProbe: (ids: Set<String>, seen: [String: Int])?
+    private var presenceProbeWaiters: [([String: Int]) -> Void] = []
 
     /// Last battery point written during this process, used to avoid rewriting
     /// the complete UserDefaults history for every notification.
@@ -450,12 +456,63 @@ final class OmiBleManager: NSObject {
         }
     }
 
+    /// Which of [ids] are near the phone now, with their RSSI: a peripheral the system already holds a
+    /// link to counts at once (it does not advertise while connected), the rest must advertise during a
+    /// scan of [duration] seconds. On iOS 18+ the scan only returns accessories this app was authorized
+    /// for, which is exactly what the pairing chooser lists. Calls [completion] on the main queue with
+    /// an empty map when Bluetooth is not on. Concurrent probes share one scan.
+    func probePresence(ids: Set<String>, duration: TimeInterval, completion: @escaping ([String: Int]) -> Void) {
+        let wanted = Set(ids.map { $0.uppercased() })
+        guard let central = centralManager, central.state == .poweredOn, !wanted.isEmpty else {
+            NSLog("[OmiBle] presence probe skipped: state=\(getBluetoothState()) ids=\(wanted.count)")
+            completion([:])
+            return
+        }
+        var seen: [String: Int] = [:]
+        let services = Self.reconnectServices.map { CBUUID(string: $0) }
+        for peripheral in central.retrieveConnectedPeripherals(withServices: services) {
+            let uuid = peripheralUuidString(peripheral)
+            if wanted.contains(uuid) { seen[uuid] = 0 }
+        }
+        if var probe = presenceProbe {
+            probe.ids.formUnion(wanted)
+            probe.seen.merge(seen) { max($0, $1) }
+            presenceProbe = probe
+            presenceProbeWaiters.append { all in completion(all.filter { wanted.contains($0.key) }) }
+            return
+        }
+        presenceProbe = (wanted, seen)
+        presenceProbeWaiters = [{ all in completion(all.filter { wanted.contains($0.key) }) }]
+        NSLog("[OmiBle] presence probe start: ids=\(wanted.count) connected=\(seen.count) duration=\(duration)")
+        if !isScanning {
+            central.scanForPeripherals(withServices: services, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            guard let self, let probe = self.presenceProbe else { return }
+            self.presenceProbe = nil
+            let waiters = self.presenceProbeWaiters
+            self.presenceProbeWaiters = []
+            NSLog("[OmiBle] presence probe end: seen=\(probe.seen.count)/\(probe.ids.count)")
+            if !self.isScanning {
+                self.centralManager?.stopScan()
+                self.updateReconnectScan()
+            }
+            waiters.forEach { $0(probe.seen) }
+        }
+    }
+
     func stopScan() {
         pendingScan = nil
         guard isScanning else { return }
         isScanning = false
         scanTimer?.invalidate()
         scanTimer = nil
+        if presenceProbe != nil {
+            // A presence probe is still listening; keep its scan (same services) running.
+            centralManager?.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            return
+        }
         centralManager?.stopScan()
         updateReconnectScan() // UI timeout cannot revoke a saved cache-miss scan.
     }
@@ -1846,6 +1903,10 @@ extension OmiBleManager: CBCentralManagerDelegate {
         let uuid = peripheralUuidString(peripheral)
         peripheral.delegate = self
         peripherals[uuid] = peripheral
+        if var probe = presenceProbe, probe.ids.contains(uuid) {
+            probe.seen[uuid] = max(probe.seen[uuid] ?? Int.min, RSSI.intValue)
+            presenceProbe = probe
+        }
         for target in savedScanTargets.union(diagnosticScanTargets) {
             scanObservations[target, default: 0] += 1
             if scanObservations[target] == 1 || target == uuid {

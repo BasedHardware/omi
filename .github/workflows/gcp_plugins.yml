@@ -65,7 +65,7 @@ jobs:
       - name: Delete huge unnecessary tools folder
         run: rm -rf /opt/hostedtoolcache
 
-      # Stage the notification actions from the dispatch's actual workflow SHA
+      # Stage the notification actions and digest resolver from the actual workflow SHA
       # before pin validation so an invalid production request still reports failure.
       - name: Checkout production workflow helpers
         id: workflow-helpers
@@ -74,7 +74,9 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-          sparse-checkout: .github/actions
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
 
       - name: Validate production pins
         id: production-pins
@@ -198,6 +200,10 @@ jobs:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
           IMAGE: ${{ steps.plugins-image.outputs.image }}
         run: |
+          registry_digest="${IMAGE##*@}"
+          platform_digest="$(python3 .github/scripts/resolve_plugins_platform_digest.py "$IMAGE")"
+          printf 'Pushed registry digest: %s\nExpected Cloud Run platform digest: %s\n' "$registry_digest" "$platform_digest"
+
           suffix="${SOURCE_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           revision="$SERVICE-$suffix"
           gcloud run deploy "$SERVICE" --project "$GCP_PROJECT_ID" --region "$REGION" \
@@ -205,11 +211,16 @@ jobs:
             --update-labels "commit-sha=$SOURCE_SHA,workflow-sha=$WORKFLOW_SHA"
 
           gcloud run revisions describe "$revision" --project "$GCP_PROJECT_ID" --region "$REGION" --format=json |
-            jq -e --arg source "$SOURCE_SHA" --arg workflow "$WORKFLOW_SHA" --arg digest "${IMAGE##*@}" '
-              .metadata.labels["commit-sha"] == $source and
-              .metadata.labels["workflow-sha"] == $workflow and
-              ((.status.imageDigest // "" | split("@") | last) == $digest) and
-              any(.status.conditions[]; .type == "Ready" and .status == "True")
+            jq -e --arg source "$SOURCE_SHA" --arg workflow "$WORKFLOW_SHA" \
+              --arg digest "$platform_digest" --arg image "${IMAGE%@*}@$platform_digest" '
+              .status.imageDigest as $observed |
+              if $observed != $digest and $observed != $image then
+                error("Cloud Run image digest mismatch: expected \($image), observed \($observed)")
+              else
+                .metadata.labels["commit-sha"] == $source and
+                .metadata.labels["workflow-sha"] == $workflow and
+                any(.status.conditions[]; .type == "Ready" and .status == "True")
+              end
             '
           gcloud run services describe "$SERVICE" --project "$GCP_PROJECT_ID" --region "$REGION" --format=json |
             jq -e --arg revision "$revision" '
@@ -221,6 +232,8 @@ jobs:
             printf '%s\n' '### Production plugins candidate (0% traffic)'
             printf -- '- Workflow SHA: %s\n- Source SHA: %s\n- Image: %s\n- Revision: %s\n' \
               "$WORKFLOW_SHA" "$SOURCE_SHA" "$IMAGE" "$revision"
+            printf -- '- Pushed registry digest (index or direct manifest): %s\n- Verified Cloud Run platform digest: %s\n' \
+              "$registry_digest" "$platform_digest"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate deployment summary

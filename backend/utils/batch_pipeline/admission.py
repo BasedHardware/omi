@@ -17,6 +17,7 @@ from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
@@ -41,6 +42,30 @@ def admitted_as_byok(job: object) -> bool:
     return isinstance(policy, dict) and policy.get('provider_reason') == 'byok'
 
 
+class LegacyWaiver:
+    """Pre-rollover stock skips the current month's allowance re-check (SCA-6157).
+
+    Create one per recovery pass and call it only where the allowance check would
+    otherwise run. The first waived check counts ``legacy_period`` once; later
+    checks in the same pass waive without counting again. ``period`` is the
+    billing month the pass's paid intent records. Fair-use, privacy and vendor
+    gates are separate.
+    """
+
+    def __init__(self, job: object, path: DispatchPath):
+        self.period = legacy_period(job)
+        self.path = path
+        self.counted = False
+
+    def __call__(self) -> bool:
+        if self.period is None:
+            return False
+        if not self.counted:
+            record_decision(self.path, True, DispatchReason.LEGACY_PERIOD)
+            self.counted = True
+        return True
+
+
 def deadline_seconds(requested: str | float | None) -> float:
     """One call's deadline: the worker's advertised budget clamped to [AUTHORIZE_SECONDS, MAX_AUTHORIZE_SECONDS]."""
     try:
@@ -56,6 +81,10 @@ def batch_admission(job: dict, seconds: float, provider: str, *, path: DispatchP
     """Spend gate with its bounded DispatchReason surfaced for the durable per-unit record."""
     if admitted_as_byok(job):
         return record_decision(path, True, DispatchReason.BYOK), DispatchReason.BYOK.value
+    if legacy_period(job) is not None:
+        # Pre-rollover stock is billed to its (already closed) capture month, so the
+        # current month's allowance is not the budget it spends (SCA-6157).
+        return record_decision(path, True, DispatchReason.LEGACY_PERIOD), DispatchReason.LEGACY_PERIOD.value
     return sync_admission(job['owner_id'], seconds, provider, lane='batch', path=path)
 
 
@@ -111,13 +140,15 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 )
                 binding = job.get('projection_binding') or {}
                 intake = tx.get('intakes', binding.get('job_id', 'missing'))
-                return job, binding, intake
+                # Clock check plus a switch read, off the event loop; the seal records it
+                # so projection bills the same month. A recorded month bills the reservation.
+                return job, binding, intake, legacy_period(job), stamped_period(job)
 
             snapshot = await stage('read', store.run, read)
             if snapshot is None:
                 retries[segment] = 30
                 continue
-            job, binding, intake = snapshot
+            job, binding, intake, legacy, stamped = snapshot
             # Latest admission decision, not a sticky last denial: the same
             # transaction that seals (or defers) the unit records {reason,
             # outcome, at} so an outside reader can tell an exhausted-owner
@@ -196,6 +227,9 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     return False
                 latest['compute_admission_token'] = token
                 latest['compute_decision'] = {'reason': allow_reason, 'outcome': 'allowed', 'at': current}
+                if legacy is not None:
+                    # Never cleared once recorded: audio admitted as legacy stays on its capture month.
+                    latest[LEGACY_PERIOD_FIELD] = legacy
                 latest.pop('last_policy_hold', None)  # an allow ends the parked hold
                 if time.monotonic() >= deadline:
                     return False
@@ -206,7 +240,12 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 allowed.append(segment)
                 retries.pop(segment, None)
                 observations.append(
-                    (job['owner_id'], segment, job.get('duration_seconds', 0), intake.get('usage_period'))
+                    (
+                        job['owner_id'],
+                        segment,
+                        job.get('duration_seconds', 0),
+                        legacy or stamped or intake.get('usage_period'),
+                    )
                 )
             else:
                 retries[segment] = 30

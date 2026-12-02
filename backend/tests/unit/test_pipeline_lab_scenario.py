@@ -205,6 +205,48 @@ def test_malformed_scenarios_are_refused(mutate, message):
         parse_scenario(raw)
 
 
+def test_a_sync_fragment_can_land_on_an_earlier_fragments_recording():
+    later = {'id': 'F2', 'origin': 'O', 'audio': [2, 3], 'arrives_at': 52, 'appends_to': 'F'}
+    later['speech'] = [{'at': 2, 'end': 3, 'text': 'More.'}]
+    parsed = scenario(sync=[*BASE['sync'], later])
+    assert parsed.recording('F2').doc_id == parsed.recording('F').doc_id
+    assert parsed.label_of(parsed.recording('F2').doc_id) == 'F'
+    for bad in ({'appends_to': 'A'}, {'appends_to': 'F2'}, {'appends_to': 'Nope'}, {'arrives_at': 49}):
+        with pytest.raises(ScenarioError, match='appends_to'):
+            scenario(sync=[*BASE['sync'], {**later, **bad}])
+
+
+def test_an_appended_fragment_needs_its_target_to_land_first():
+    # At the same instant the declared order decides which lands first: declared first, the append updated a
+    # recording that did not exist yet, and the recording was named after it.
+    later = {'id': 'F2', 'origin': 'O', 'audio': [2, 3], 'arrives_at': 50, 'appends_to': 'F'}
+    later['speech'] = [{'at': 2, 'end': 3, 'text': 'More.'}]
+    for sync in ([later, *BASE['sync']], [*BASE['sync'], later]):
+        with pytest.raises(ScenarioError, match='arrives earlier'):
+            scenario(sync=sync)
+    # Declared first but landing later is fine, and the recording keeps the name of the fragment that made it.
+    parsed = scenario(sync=[{**later, 'arrives_at': 51}, *BASE['sync']])
+    assert parsed.label_of(parsed.recording('F2').doc_id) == 'F'
+
+
+def test_every_file_appended_to_a_recording_stays_on_it():
+    from testing.pipeline_lab.scenario.ops import appended_transcript
+
+    # F2 and F3 both land on F's recording. Each append rebuilt it from F plus the landing file alone, so F3 dropped
+    # F2's lines (60 of 90 in the emulator) and a file ending earlier moved the recording's end back.
+    second = {'id': 'F2', 'origin': 'O', 'audio': [2, 9], 'arrives_at': 52, 'appends_to': 'F'}
+    second['speech'] = [{'at': 2, 'end': 3, 'text': 'More.'}]
+    third = {'id': 'F3', 'origin': 'O', 'audio': [4, 6], 'arrives_at': 52, 'appends_to': 'F'}
+    third['speech'] = [{'at': 4, 'end': 5, 'text': 'Most.'}]
+    parsed = scenario(sync=[*BASE['sync'], second, third])
+    segments, end = appended_transcript(parsed, parsed.recording('F2'))
+    assert [segment['text'] for segment in segments] == ['Hi.', 'More.'] and end == 9
+    segments, end = appended_transcript(parsed, parsed.recording('F3'))
+    assert [segment['text'] for segment in segments] == ['Hi.', 'More.', 'Most.'] and end == 9
+    assert [segment['start'] for segment in segments] == [0, 1, 3]
+    assert len({segment['id'] for segment in segments}) == 3
+
+
 def test_finish_alias_needs_a_finish():
     raw = copy.deepcopy(BASE)
     raw.pop('finish')
