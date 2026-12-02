@@ -188,16 +188,23 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 ))
                 self.assertIn("|| format('run-{0}', github.run_id)", group, f"{name}: non-push events must keep per-run groups")
 
-    def test_backend_go_publisher_keeps_filtered_main_pushes_without_running_checks(self):
+    def test_backend_go_publisher_keeps_main_pushes_without_running_checks(self):
         workflow = load_workflow("backend-go-checks.yml")
         triggers = workflow["on"]
-        self.assertEqual(["main"], triggers["push"]["branches"])
-        self.assertEqual(triggers["pull_request"]["paths"], triggers["push"]["paths"])
+        self.assertEqual({"branches": ["main"]}, triggers["push"])
 
         jobs = workflow["jobs"]
         self.assertIn("github.event_name == 'push'", jobs["port-tasks"]["if"])
-        self.assertEqual("github.event_name == 'pull_request'", jobs["port-task-tests"]["if"])
-        self.assertNotIn("github.event_name == 'push'", jobs["check"]["if"])
+        self.assertIn("github.event_name == 'pull_request'", jobs["port-task-tests"]["if"])
+        self.assertNotIn("github.event_name == 'push'", jobs["port-task-tests"]["if"])
+        self.assertEqual(
+            "${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}",
+            jobs["port-tasks"]["outputs"]["go_changed"],
+        )
+        self.assertIn(
+            "github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true'",
+            jobs["check"]["if"],
+        )
 
     def test_backend_go_main_pushes_keep_distinct_publisher_ranges(self):
         for name, expected_group in PUSH_RANGE_WORKFLOW_GROUPS.items():

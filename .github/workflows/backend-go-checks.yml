@@ -4,6 +4,8 @@ name: Backend Go Checks
 # with the race detector against Postgres 16 and the Firestore emulator. Also
 # refuses edits to migrations already applied on the base branch.
 on:
+  push:
+    branches: [main]
   # Nightly calls run the same check job against one immutable main snapshot.
   workflow_call:
     inputs:
@@ -13,16 +15,6 @@ on:
         required: false
         default: ''
   pull_request:
-    paths:
-      - "backend-go/**"
-      - "backend/**/*.py"
-      - "backend/testing/finalization_replay/**"
-      - ".github/scripts/go_port_tasks.py"
-      - ".github/scripts/test_go_port_tasks.py"
-      - ".github/workflows/backend-go-checks.yml"
-  # Run only the publisher on relevant main changes; the Go checks stay PR/nightly-only.
-  push:
-    branches: [main]
     paths:
       - "backend-go/**"
       - "backend/**/*.py"
@@ -69,7 +61,8 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     outputs:
-      go_changed: ${{ steps.scope.outputs.go_changed }}
+      # Main pushes publish tasks; keep their Go-check gate closed.
+      go_changed: ${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}
       has_candidates: ${{ steps.scope.outputs.has_candidates }}
     steps:
       - uses: actions/checkout@v7
@@ -277,6 +270,7 @@ jobs:
     if: >-
       ${{ !cancelled() && (
         github.event_name == 'workflow_call' ||
+        (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
         (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
       ) }}
     runs-on: ubuntu-latest

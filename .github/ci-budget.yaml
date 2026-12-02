@@ -88,7 +88,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 7,
-      "if": "${{ !cancelled() && (\n  github.event_name == 'workflow_call' ||\n  (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')\n) }}",
+      "if": "${{ !cancelled() && (\n  github.event_name == 'workflow_call' ||\n  (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||\n  (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')\n) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -96,7 +96,7 @@
         "port-task-tests"
       ],
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: retain the pinned nightly and run Go checks for Go sources and every port-map Python source on PRs and nightly calls only. Main pushes run only the port-task publisher; the separate port-task test job scopes PR paths before make check and replay. Forecast one additional daily check invocation for the widened Go and mapped Python PR paths at the existing 5-minute p50; frequency and timing remain provisional pending CI measurements.",
+      "rationale": "SCA-3180: retain the pinned nightly and run Go checks for Go sources and every port-map Python source. Main pushes inspect each first-parent merged PR; the separate port-task test job scopes PR paths before make check and replay. Forecast one additional daily check invocation for the widened Go and mapped Python PR paths at the existing 5-minute p50; frequency and timing remain provisional pending CI measurements.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4046,7 +4046,7 @@
     "backend-go-checks.yml": {
       "name": "Backend Go Checks",
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: validate Go changes and port-map Python behavior on PRs and the pinned nightly; run the value-free drift and corpus follow-up publisher on filtered main pushes.",
+      "rationale": "SCA-3180: validate Go changes and port-map Python behavior, run the replay oracle in PR/main CI, and use a main-only task job to open value-free drift or corpus follow-ups. Nightly stays pinned to one immutable fresh-main SHA.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -4061,14 +4061,6 @@
         "push": {
           "branches": [
             "main"
-          ],
-          "paths": [
-            "backend-go/**",
-            "backend/**/*.py",
-            "backend/testing/finalization_replay/**",
-            ".github/scripts/go_port_tasks.py",
-            ".github/scripts/test_go_port_tasks.py",
-            ".github/workflows/backend-go-checks.yml"
           ]
         },
         "workflow_call": {
