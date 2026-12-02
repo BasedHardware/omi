@@ -1,3 +1,5 @@
+// Android on-device transcription: the speech model chooser (Auto by transcription language, or one
+// specific sherpa-onnx model) and the labels the settings and setup rows show for that choice.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -88,7 +90,7 @@ class _OnDeviceModelChoicePageState extends State<OnDeviceModelChoicePage> {
             final model = _controller.model;
             final device = model is SherpaOnDeviceModel ? model.device : null;
             if (model is! SherpaOnDeviceModel || device == null) {
-              return const Center(child: CircularProgressIndicator.adaptive());
+              return const Center(child: OmiSpinner());
             }
             final picked = _controller.settings.asrModel;
             final language = model.choice?.language ?? '';
