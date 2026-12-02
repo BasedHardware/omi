@@ -278,7 +278,6 @@ def main():
     })
     (ios / "Info.plist").write_bytes(plistlib.dumps(plist))
     defines = {
-        "FLUTTER_APP_FLAVOR": "dev",
         "OMI_PHYSICAL_QUALIFICATION": "true", "OMI_APP_PROFILE": "local_dev",
         "OMI_API_BASE_URL": args.api_url,
         "OMI_FIREBASE_AUTH_EMULATOR_HOST": args.auth_host,
@@ -294,6 +293,7 @@ def main():
     shutil.copy(app / "ios" / "Flutter" / "AppFrameworkInfo.plist", flutter)
     settings = {
         "FLUTTER_ROOT": str(args.flutter_root.resolve()), "FLUTTER_APPLICATION_PATH": str(app),
+        "FLAVOR": "dev",
         "FLUTTER_TARGET": "integration_test/physical_capture_main.dart",
         "FLUTTER_BUILD_DIR": str(output / "flutter-build"), "FLUTTER_BUILD_MODE": "profile",
         "FLUTTER_BUILD_NAME": "1.0.0", "FLUTTER_BUILD_NUMBER": "1",
