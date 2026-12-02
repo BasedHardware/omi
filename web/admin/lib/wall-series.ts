@@ -1,3 +1,11 @@
+import {
+  readRollup,
+  preferRollup,
+  rollupStatus,
+  RollupRead,
+  RollupStatus,
+} from "./wall-rollup";
+import { RollupRequest } from "./wall-rollup-sql";
 import { PRODUCT_SAMPLING_FIRST_DAY } from "./posthog-sampling";
 /** Omi TV v3 chart series. Same definitions as the v2 snapshot (`wall-metrics`):
  * the snapshot's own complete periods are reused verbatim and win on every date
@@ -177,6 +185,8 @@ type Billing = {
 } | null;
 export interface SeriesSources {
   query: Query;
+  rollup?: RollupRead;
+  rollupStatus?: () => Promise<RollupStatus>;
   shopify: typeof fetchShopifyWeek;
   billing: () => Promise<Billing>;
   finops: (today: string) => Promise<FinopsHistory>;
@@ -206,6 +216,8 @@ export interface SeriesSources {
 }
 export const defaultSeriesSources: SeriesSources = {
   query: queryPosthog,
+  rollup: readRollup,
+  rollupStatus,
   shopify: fetchShopifyWeek,
   billing: async () => {
     const { computeBillingInfraCosts } = await import(
@@ -366,17 +378,28 @@ export function legJobs(
   now: Date
 ): Record<LegName, () => Promise<unknown>> {
   const end = utcDay(now);
-  const read = (sql: string) => sources.query(sql);
+  const read = (request: RollupRequest, sql: string) =>
+    preferRollup(sources.rollup, request, () => sources.query(sql));
   const back = (weeks: number) => shiftDay(end, -7 * weeks);
   // Snapshot periods 0–5 come from the wall payload; read only 6–11.
-  const history = (build: (stop: Date, n: number) => string, stop: Date) =>
-    periodQueries(
-      read,
-      build,
+  const history = (
+    build: (stop: Date, n: number) => string,
+    stop: Date,
+    request: (stop: Date, n: number) => RollupRequest
+  ) => {
+    const requests = new Map<string, RollupRequest>();
+    return periodQueries(
+      (sql) => read(requests.get(sql)!, sql),
+      (stop, n) => {
+        const sql = build(stop, n);
+        requests.set(sql, request(stop, n));
+        return sql;
+      },
       shiftDay(stop, -7 * SNAPSHOT_PERIODS),
       7,
       COHORT_WEEKS - SNAPSHOT_PERIODS
     ).then((rows) => offsetRows(rows, SNAPSHOT_PERIODS));
+  };
   // 30-day MAU for every day the unit-economics chart draws: one read per
   // week of seven daily offsets (one scan of 36 days, about the cost of one).
   // Day 0 is the snapshot's own MAU; cost/MAU (settled D−2) uses day + 1.
@@ -385,7 +408,10 @@ export function legJobs(
     let failure: string | null = null;
     for (const week of weeks) {
       try {
-        const rows = await read(mauOffsetsQuery(back(week), WEEK_OFFSETS));
+        const rows = await read(
+          { kind: "mau", end: back(week), offsets: WEEK_OFFSETS },
+          mauOffsetsQuery(back(week), WEEK_OFFSETS)
+        );
         for (const r of rows) out[7 * week + Number(r[0])] = Number(r[1]);
       } catch (error) {
         failure ||= wallFailure("PostHog", error);
@@ -396,9 +422,20 @@ export function legJobs(
   };
   return {
     growth: () =>
-      periods(GROWTH_WEEKS, (p) => read(weeklyGrowthQuery(back(p), 1))),
-    activationHistory: () => history((stop, n) => cohortQuery(stop, 7, n), end),
-    captureSource: () => read(captureSourceQuery(end)),
+      periods(GROWTH_WEEKS, (p) =>
+        read(
+          { kind: "growth", end: back(p), periods: 1 },
+          weeklyGrowthQuery(back(p), 1)
+        )
+      ),
+    activationHistory: () =>
+      history(
+        (stop, n) => cohortQuery(stop, 7, n),
+        end,
+        (end, periods) => ({ kind: "cohort", end, periods, maturity: 7 })
+      ),
+    captureSource: () =>
+      read({ kind: "capture", end }, captureSourceQuery(end)),
     // One cohort per read; partial cohorts are kept and only the missing retried.
     deviceFunnel: () =>
       periods(FUNNEL_WEEKS, async (p) =>
@@ -410,12 +447,30 @@ export function legJobs(
           { sourceRefreshedAt: null }
         )
       ),
-    retainedHistory: () => history((stop, n) => cohortQuery(stop, 37, n), end),
-    establishedHistory: () => history(establishedQuery, completeWeek(now).end),
+    retainedHistory: () =>
+      history(
+        (stop, n) => cohortQuery(stop, 37, n),
+        end,
+        (end, periods) => ({ kind: "cohort", end, periods, maturity: 37 })
+      ),
+    establishedHistory: () =>
+      history(establishedQuery, completeWeek(now).end, (end, periods) => ({
+        kind: "established",
+        end,
+        periods,
+      })),
     // One cohort per read; partial cohorts are kept and only the missing retried.
     curve: () =>
       periods(CURVE_COHORTS, (p) =>
-        read(retentionCurveQuery(shiftDay(end, -7 * (p + 1)), 1, end))
+        read(
+          {
+            kind: "curve",
+            end: shiftDay(end, -7 * (p + 1)),
+            periods: 1,
+            observedEnd: end,
+          },
+          retentionCurveQuery(shiftDay(end, -7 * (p + 1)), 1, end)
+        )
       ),
     mauPrior: () => mauWeeks([1]),
     mauDaily: () =>
@@ -2369,7 +2424,8 @@ export async function seriesPayload(
             usable: usableLedger(ledgerValue) !== undefined,
           }
     );
-    // The TV's one freshness line (no diagnostics table on the wall).
+    // The TV's one freshness line (no diagnostics table on the wall); the
+    // rollup detail below stays in the API's status and gaps.
     // A headline stat the cache kept from an earlier read is not current.
     const retained = (wall?.metrics || []).filter(
       (m) => m.retainedSince && HEADLINE_IDS.has(m.id)
@@ -2381,6 +2437,13 @@ export async function seriesPayload(
         }`,
       },
     ];
+    const rollup = await sources
+      .rollupStatus?.()
+      .catch(() => ({ through: null, reason: "unavailable" }));
+    if (rollup)
+      status.text += ` · rollup ${
+        rollup.through || rollup.reason || "unavailable"
+      }`;
     frames.gaps = [
       { metric: "Data through", missing: status.text, reason: "" },
       ...(frames.gaps || []),

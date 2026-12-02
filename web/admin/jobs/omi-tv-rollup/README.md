@@ -1,13 +1,5 @@
 # Omi TV daily PostHog rollup
 
-**Status 2026-12-01: the admin reader is gone.** The job, its Cloud Scheduler entry
-and the `omi_tv` dataset were never created in production, and `OMI_TV_ROLLUP_ENABLED`
-was never set on the admin. The reader (`lib/wall-rollup.ts`, `lib/wall-rollup-sql.ts`)
-and the flag were removed, so every Omi TV leg reads HogQL. This writer has no
-consumer. Reviving the rollup needs a new reader. Deleting this job directory and
-its planned scheduler entry is the owner's call. Sections below that describe the
-reader are kept as design history.
-
 Option A, approved 2026-10-16. No production deployment or new workflow is part
 of this change. **David must name/authorize a public GitHub Actions workflow
 before a new production image is built/shipped.** No `.github/` files change.
@@ -199,7 +191,8 @@ idempotent desired bindings, not claims that every grant is currently missing.
    or granted here. The existing Scheduler service agent must retain its normal
    `roles/cloudscheduler.serviceAgent` grant; no new scheduler identity is used.
 
-4. Backfill in small batches:
+4. Deploy the reviewed admin source through its existing Actions path; keep
+   `OMI_TV_ROLLUP_ENABLED=0` until data validation. Backfill in small batches:
 
    ```sh
    python3 web/admin/jobs/omi-tv-rollup/backfill.py                 # print 180 commands
@@ -219,12 +212,13 @@ idempotent desired bindings, not claims that every grant is currently missing.
 
    ```sh
    cd web/admin
-   OMI_TV_ROLLUP_EXTRACT_CHECK=1 npx vitest run lib/__tests__/wall-rollup-extract-live.test.ts --maxWorkers=1 --environment=node --pool=threads
+   OMI_TV_ROLLUP_SQL_CHECK=1 npx vitest run lib/__tests__/wall-rollup-sql-live.test.ts --maxWorkers=1 --environment=node --pool=threads
+   OMI_TV_ROLLUP_ENABLED=1 OMI_TV_ROLLUP_LIVE_CHECK=1 npx vitest run lib/__tests__/wall-rollup-live.test.ts --maxWorkers=1 --environment=node --pool=threads
    ```
 
-   The reader-side SQL and live count comparison were removed with the reader on
-   2026-12-01; a new reader must bring its own parity check. Identity changes and
-   late ingestion require day reruns.
+   Live comparison checks WAU and MAU and every platform at the last completed UTC week cutoff, serially. Missing coverage is a failure, not skip
+   inside an opted-in run. It logs counts/timings only. Investigate mismatches
+   before enabling; identity changes/late ingestion require day reruns.
 
 6. Create the **paused, planned** scheduler explicitly (ordinary reconciles skip
    planned jobs). Existing scheduler-as-code, OAuth to Run Jobs API, daily 02:15 UTC:
@@ -233,9 +227,13 @@ idempotent desired bindings, not claims that every grant is currently missing.
    python3 backend/scripts/scheduler_reconcile.py --environment prod --apply --jobs omi-tv-rollup-daily
    ```
 
-   After backfill, and only once a reader exists, resume the schedule:
+   After backfill/comparison, enable `OMI_TV_ROLLUP_ENABLED=1` on the admin through
+   its runtime configuration (the existing Actions deploy uses merge semantics
+   for environment variables); resume the schedule:
 
    ```sh
+   gcloud run services update omi-admin-dashboard --project=based-hardware --region=us-central1 \
+     --update-env-vars=OMI_TV_ROLLUP_ENABLED=1
    gcloud scheduler jobs resume omi-tv-rollup-daily --project=based-hardware --location=us-central1
    ```
 
@@ -243,7 +241,7 @@ idempotent desired bindings, not claims that every grant is currently missing.
    authorized, otherwise a later explicit reconcile restores PAUSED. Verify
    completed executions, `coverage` dates, source-selection events, the actual
    Data & coverage row and equality of final chart points to snapshot stats.
-   Rollback: pause the scheduler. Do not delete historical data.
+   Rollback: disable the reader, pause scheduler. Do not delete historical data.
 
 BigQuery IAM reference: https://cloud.google.com/bigquery/docs/control-access-to-resources-iam
 PostHog SQL/query API: https://posthog.com/docs/sql

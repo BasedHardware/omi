@@ -8,6 +8,8 @@ import {
   keyId,
   PAGE_SIZE,
 } from "../wall-rollup-extract";
+import { preferRollup, readRollup } from "../wall-rollup";
+import { rollupSql, RollupRequest } from "../wall-rollup-sql";
 import { assembleSeries, legJobs, SeriesSources } from "../wall-series";
 import { datesForRun, writeDay } from "../../jobs/omi-tv-rollup/writer";
 import type { WallPayload } from "../wall-metrics";
@@ -70,6 +72,15 @@ it("keeps profileless identity observations instead of aborting the day", () => 
   const epoch = feature("e", "identity");
   epoch[3] = "1970-01-01 00:00:00";
   expect(anonymize(day, epoch, key).anchor).toBeNull();
+});
+it("growth freshness derives only from app activity anchors, never identity rows", () => {
+  const growth = rollupSql({ kind: "growth", end, periods: 1 });
+  expect(growth.query).toContain(
+    "anchors AS (SELECT actor,MIN(anchor) anchor FROM data WHERE kind='activity' GROUP BY actor)"
+  );
+  expect(growth.query).not.toContain(
+    "kind='identity' GROUP BY actor),\n      labelled"
+  );
 });
 it("extracts closed days with a one-day MCP probe and keyset pages, never OFFSET", () => {
   const sql = dailyExtractQuery(day, "a'\\b");
@@ -150,8 +161,131 @@ it("excludes sampled days from scheduled repairs and explicit coverage writes", 
   expect(dataset).not.toHaveBeenCalled();
 });
 
-it("all PostHog legs read HogQL; v2 snapshot wins the last point and split", async () => {
-  const query = vi.fn().mockResolvedValue(
+it("requires every receipt for the exact version and key epoch, otherwise uses existing HogQL", async () => {
+  vi.stubEnv("OMI_TV_ROLLUP_ENABLED", "1");
+  vi.stubEnv("CRON_SECRET", key);
+  const request: RollupRequest = { kind: "activity", end, days: 7, periods: 1 };
+  const query = vi
+    .fn()
+    .mockResolvedValue([
+      [{ covered: 30, rows: ['[0,"ios",12]'], refreshed: end.toISOString() }],
+    ]);
+  const got = await readRollup(request, { query });
+  expect(got?.[0]).toEqual([0, "ios", 12]);
+  expect(query.mock.calls[0][0].params.keyId).toBe(keyId(key));
+  query.mockResolvedValueOnce([[{ covered: 29, rows: ['[0,"ios",12]'] }]]);
+  const fallback = vi.fn().mockResolvedValue([[0, "ios", 99]]);
+  expect(
+    await preferRollup((r) => readRollup(r, { query }), request, fallback)
+  ).toEqual([[0, "ios", 99]]);
+  expect(fallback).toHaveBeenCalledOnce();
+  const noFallback = vi.fn();
+  await preferRollup(async () => got, request, noFallback);
+  expect(noFallback).not.toHaveBeenCalled();
+});
+it("uses HogQL for windows touching capture sampling even with BigQuery enabled", async () => {
+  vi.stubEnv("OMI_TV_ROLLUP_ENABLED", "1");
+  const query = vi.fn();
+  const fallback = vi.fn().mockResolvedValue([[0, "ios", 51]]);
+  const request: RollupRequest = {
+    kind: "growth",
+    end: new Date("2026-11-24T00:00Z"),
+    periods: 1,
+  };
+  expect(
+    await preferRollup((r) => readRollup(r, { query }), request, fallback)
+  ).toEqual([[0, "ios", 51]]);
+  // Retention can observe activity past the cohort end.
+  expect(
+    await readRollup(
+      {
+        kind: "curve",
+        end,
+        periods: 1,
+        observedEnd: request.end,
+      },
+      { query }
+    )
+  ).toBeNull();
+  expect(query).not.toHaveBeenCalled();
+
+  // The cutoff is exclusive on reads. A window ending at midnight is historical.
+  vi.stubEnv("CRON_SECRET", key);
+  query.mockResolvedValueOnce([[{ covered: 14, rows: ['[0,"ios",12]'] }]]);
+  const lastHistorical = await readRollup(
+    { ...request, end: new Date("2026-11-23T00:00Z") },
+    { query }
+  );
+  expect(lastHistorical?.[0]).toEqual([0, "ios", 12]);
+  expect(query).toHaveBeenCalledOnce();
+});
+
+it("caps the rollup status lookup at one second and keeps filling the cache", async () => {
+  vi.stubEnv("OMI_TV_ROLLUP_ENABLED", "1");
+  vi.stubEnv("CRON_SECRET", key);
+  const { rollupStatus } = await import("../wall-rollup");
+  let release: ((rows: unknown) => void) | undefined;
+  const slow = {
+    query: () =>
+      new Promise<[Record<string, unknown>[]]>((resolve) => {
+        release = (rows) => resolve([rows as Record<string, unknown>[]]);
+      }),
+  } as unknown as import("../wall-rollup").RollupDb;
+  const started = Date.now();
+  const first = await rollupStatus(slow);
+  expect(Date.now() - started).toBeLessThan(2_000);
+  expect(first.through).toBeNull();
+  expect(["slow", "unavailable", "no completed days"]).toContain(first.reason);
+  // The background lookup still populates the cache once it finishes.
+  release?.([{ through: "2026-10-11" }]);
+  await new Promise((r) => setTimeout(r, 20));
+  const second = await rollupStatus(slow);
+  expect(second.through).toBe("2026-10-11");
+  expect(second.reason).toBeNull();
+});
+it("coalesces concurrent status cache misses into one shared lookup", async () => {
+  vi.stubEnv("OMI_TV_ROLLUP_ENABLED", "1");
+  vi.stubEnv("CRON_SECRET", key);
+  vi.resetModules();
+  const { rollupStatus: fresh } = await import("../wall-rollup");
+  let queries = 0;
+  let release: ((rows: unknown) => void) | undefined;
+  const slow = {
+    query: () =>
+      new Promise<[Record<string, unknown>[]]>((resolve) => {
+        queries++;
+        release = (rows) => resolve([rows as Record<string, unknown>[]]);
+      }),
+  } as unknown as import("../wall-rollup").RollupDb;
+  // Five concurrent misses during a >1s slowdown must share one BigQuery query.
+  const calls = Array.from({ length: 5 }, () => fresh(slow));
+  await new Promise((r) => setTimeout(r, 1_100));
+  expect(queries).toBe(1);
+  release?.([{ through: "2026-10-11" }]);
+  for (const r of await Promise.all(calls)) expect(r.reason).toBe("slow");
+  await new Promise((r) => setTimeout(r, 20));
+  // Once the shared flight settles, the cache serves everyone without querying.
+  const settled = await fresh(slow);
+  expect(settled.through).toBe("2026-10-11");
+  expect(settled.reason).toBeNull();
+  expect(queries).toBe(1);
+});
+it("guards cohort lookback, exact signup-relative bins, entry platform, and frozen retention platform", () => {
+  const cohort = rollupSql({ kind: "cohort", end, maturity: 37, periods: 6 });
+  expect(+cohort.start).toBe(+end - (37 + 42 + 180) * 86400000);
+  expect(cohort.query).toContain("first_event>=a");
+  expect(cohort.query).toContain("age_day BETWEEN 0 AND 6");
+  expect(cohort.query).toContain("age_day BETWEEN 7 AND 36");
+  expect(cohort.query).toContain("first_at,p");
+  const established = rollupSql({ kind: "established", end, periods: 6 });
+  expect(established.query).toContain("ORDER BY prior_days DESC");
+  expect(established.query).toContain("LOGICAL_OR(w1) AND LOGICAL_OR(w2)");
+});
+it("all PostHog legs can choose rollups; v2 snapshot wins the last point and split", async () => {
+  const query = vi
+    .fn()
+    .mockRejectedValue(new Error("HogQL should not run with coverage"));
+  const rollup = vi.fn().mockResolvedValue(
     Object.assign(
       [
         [0, "ios", 100, 300, 50, 10],
@@ -160,7 +294,7 @@ it("all PostHog legs read HogQL; v2 snapshot wins the last point and split", asy
       { sourceRefreshedAt: end.toISOString() }
     )
   );
-  const sources = { query } as unknown as SeriesSources;
+  const sources = { query, rollup } as unknown as SeriesSources;
   const jobs = legJobs(sources, end);
   for (const leg of [
     "growth",
@@ -173,7 +307,7 @@ it("all PostHog legs read HogQL; v2 snapshot wins the last point and split", asy
     "mauDaily",
   ] as const)
     await jobs[leg]();
-  expect(query).toHaveBeenCalled();
+  expect(query).not.toHaveBeenCalled();
   const snapshot = {
     metrics: [
       {
@@ -188,7 +322,7 @@ it("all PostHog legs read HogQL; v2 snapshot wins the last point and split", asy
   } as unknown as WallPayload;
   const frames = assembleSeries(
     "growth",
-    { growth: await query() },
+    { growth: await rollup() },
     snapshot,
     end
   );
