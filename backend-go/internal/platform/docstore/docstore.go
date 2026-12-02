@@ -166,6 +166,38 @@ func classifyMarkerRead(err error) error {
 	return classify(err)
 }
 
+// ReadGuarded reads one document for an active tenant guard. It does not check
+// deletion authority and must never authorize a write or an external effect.
+func (s *Store) ReadGuarded(ctx context.Context, live Live, owner, collection, id string, dst any) (bool, error) {
+	if live.Tenant() != owner {
+		return false, ErrOwnerMismatch
+	}
+	if err := live.Err(); err != nil {
+		return false, err
+	}
+	ref, err := Doc("users", owner, collection, id)
+	if err != nil {
+		return false, err
+	}
+	snapshots, err := s.client.GetAll(ctx, []*firestore.DocumentRef{s.client.Doc(ref.path)})
+	if err != nil {
+		return false, classifyMarkerRead(err)
+	}
+	if err := live.Err(); err != nil {
+		return false, err
+	}
+	if len(snapshots) != 1 || snapshots[0] == nil {
+		return false, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
+	}
+	if !snapshots[0].Exists() {
+		return false, nil
+	}
+	if err := snapshots[0].DataTo(dst); err != nil {
+		return false, &CallError{Kind: KindRejected, Code: "Undecodable"}
+	}
+	return true, nil
+}
+
 // Tx is one fenced transaction. Its methods are valid only inside the callback.
 type Tx struct {
 	store *Store
@@ -180,17 +212,30 @@ type Tx struct {
 // live is checked before the transaction starts and again after fn returns, immediately
 // before the commit: a caller whose guard ended while fn ran commits nothing.
 func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error) error {
+	_, err := s.fenced(ctx, live, owner, fn)
+	return err
+}
+
+// FencedLimited preserves both live checks and the deletion fence and caps
+// transaction attempts, including the initial attempt.
+func (s *Store) FencedLimited(ctx context.Context, live Live, owner string, attempts int, fn func(*Tx) error) (int, error) {
+	return s.fenced(ctx, live, owner, fn, firestore.MaxAttempts(attempts))
+}
+
+func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error, options ...firestore.TransactionOption) (int, error) {
 	if err := live.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	if live.Tenant() != owner {
-		return ErrOwnerMismatch
+		return 0, ErrOwnerMismatch
 	}
 	marker, err := Doc(MarkerCollection, owner)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	attempts := 0
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
+		attempts++
 		fenced := &Tx{store: s, tx: tx}
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
@@ -204,8 +249,8 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 			return fnErr
 		}
 		return live.Err()
-	})
-	return classify(err)
+	}, options...)
+	return attempts, classify(err)
 }
 
 // Get reads a document into dst, a pointer to a struct or map. It reports false when the
@@ -224,6 +269,14 @@ func (t *Tx) Create(ref Ref, value any) error {
 func (t *Tx) Set(ref Ref, value any) error {
 	return t.tx.Set(t.store.client.Doc(ref.path), value)
 }
+
+// Merge writes the supplied fields, creating the document if absent.
+func (t *Tx) Merge(ref Ref, fields map[string]any) error {
+	return t.tx.Set(t.store.client.Doc(ref.path), fields, firestore.MergeAll)
+}
+
+// DeleteField removes the named field when passed as a value to Update.
+const DeleteField = firestore.Delete
 
 // Update changes the named fields of an existing document. The transaction fails with
 // ErrMissing if there is none, so an update can never bring back a deleted document.

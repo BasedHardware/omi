@@ -50,7 +50,7 @@ func newServer(port int, handler http.Handler) *http.Server {
 }
 
 // serve owns the workers and their store after startup.
-func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), extra ...*http.Server) error {
+func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), status http.Handler, extra ...*http.Server) error {
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var maintenanceGroup sync.WaitGroup
@@ -58,6 +58,9 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 		maintenanceGroup.Go(func() { maintenance(lifetime) })
 	}
 	mux := healthHandler(lifetime.Done(), store.Ready)
+	if status != nil {
+		mux.Handle("POST "+finalizationStatusPath, status)
+	}
 	health := newServer(cfg.healthPort, mux)
 	metrics := newServer(cfg.metricsPort, metricsHandler(registry))
 	ended := make(chan error, 2+len(extra))
