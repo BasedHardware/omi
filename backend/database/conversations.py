@@ -6163,6 +6163,7 @@ def complete_sync_processing_hold(
     automatic: bool = True,
     firestore_client: Any = None,
     go_hold: dict | None = None,
+    go_source: Mapping[str, Any] | None = None,
 ) -> bool:
     """Finish a hold after Python processing or transfer the owed work to Go.
 
@@ -6176,8 +6177,8 @@ def complete_sync_processing_hold(
     deletion = client.collection('account_deletions').document(uid)
 
     @firestore.transactional
-    def finish(transaction):
-        existing = ref.get(transaction=transaction).to_dict() or {}
+    def finish(transaction, observed=None):
+        existing = observed if observed is not None else ref.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(existing):
             return False
         deleting = deletion.get(transaction=transaction)
@@ -6225,7 +6226,25 @@ def complete_sync_processing_hold(
                 updates['summary_due_at'] = existing.get(
                     'summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing)
                 )
-        transaction.update(ref, updates)
+        if observed is None:
+            transaction.update(ref, updates)
+        else:
+            transaction.update(ref, updates, option=firestore.LastUpdateOption(observed['updated_at']))
         return True
 
+    if (
+        go_hold is not None
+        and go_source is not None
+        and go_source.get('id') == conversation_id
+        and go_source.get('owner_uid', uid) == uid
+        and isinstance(go_source.get('updated_at'), datetime)
+    ):
+        # The callback already read this exact source. Enroll both deletion
+        # authorities live and use the source's server version at commit.
+        try:
+            return run_transactional(client, finish, go_source)
+        except (FailedPrecondition, NotFound):
+            # A concurrent metadata update can be compatible with the same
+            # hold. Re-evaluate the normal predicates against the current row.
+            pass
     return run_transactional(client, finish)

@@ -583,6 +583,64 @@ def test_verified_go_hold_settles_or_parks_without_callback(outbox, monkeypatch,
         assert latest is None
 
 
+@pytest.mark.parametrize('change', ['none', 'clock', 'revision', 'account_deletion', 'tombstone'])
+def test_go_hold_transfer_reuses_versioned_source(outbox, monkeypatch, change):
+    from google.cloud.firestore_v1.document import DocumentReference
+
+    from database import conversations
+    from utils.sync import processing_hold
+
+    client, uid, _ = outbox
+    user = client.collection('users').document(uid)
+    source = user.collection('conversations').document('c')
+    hold = {'held': True, 'pending_since': 120, processing_hold.GO_CANDIDATE: True}
+    source.set(
+        {
+            'id': 'c',
+            'source': 'omi',
+            'status': 'completed',
+            'data_protection_level': 'standard',
+            'sync_content_revision': 1,
+            processing_hold.FIELD: hold,
+        }
+    )
+    observed = conversations.document_data_with_revision(source.get())
+    deletion = client.collection('account_deletions').document(uid)
+    tombstone = user.collection('deleted_conversations').document('c')
+    if change == 'clock':
+        source.update({'summary_first_pending_at': 75})
+    elif change == 'revision':
+        source.update({'sync_content_revision': 2})
+    elif change == 'account_deletion':
+        deletion.set({'wipe_status': 'deletion_started'})
+    elif change == 'tombstone':
+        tombstone.set({'deleted': True})
+    reads = []
+    get = DocumentReference.get
+
+    def count_get(ref, *args, **kwargs):
+        if ref.path == source.path:
+            reads.append(ref.path)
+        return get(ref, *args, **kwargs)
+
+    monkeypatch.setattr(DocumentReference, 'get', count_get)
+    try:
+        transferred = conversations.complete_sync_processing_hold(
+            uid, 'c', 1, None, firestore_client=client, go_hold=hold, go_source=observed
+        )
+        assert transferred == (change in ('none', 'clock'))
+        assert len(reads) == int(change in ('clock', 'revision'))
+        saved = source.get().to_dict()
+        assert saved.get('finalization_engine') == ('pending' if transferred else None)
+        if change == 'clock':
+            assert saved['summary_first_pending_at'] == 75
+    finally:
+        if change == 'account_deletion':
+            deletion.delete()
+        elif change == 'tombstone':
+            tombstone.delete()
+
+
 @pytest.mark.parametrize('delete_after_scan', [False, True])
 def test_ownership_sweep_reuses_scan_and_fences_erasure(outbox, monkeypatch, delete_after_scan):
     from google.cloud.firestore_v1.document import DocumentReference

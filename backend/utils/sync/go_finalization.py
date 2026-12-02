@@ -135,6 +135,7 @@ def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
         row.get('sync_content_revision'),
         processing_hold.content_snapshot(row),
         go_hold=row[processing_hold.FIELD],
+        go_source=row,
     ):
         raise FirstSummaryCallbackPending('Go hold completion snapshot changed')
     record_admission('go', 'admitted')
