@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 159,
+  "budget": 156,
   "names": {
     "ENRICHMENT_AGE_GATE_UNPARK_ENABLED": {
       "owner": "refactor-lead",
@@ -738,15 +738,6 @@
       "seeded": "2026-10-25"
     },
     "DEEPGRAM_SELF_HOSTED_URL": {
-      "seeded": "2026-10-25"
-    },
-    "EDGE_SHADOW_PERCENT": {
-      "seeded": "2026-10-25"
-    },
-    "EDGE_SHADOW_TOKEN": {
-      "seeded": "2026-10-25"
-    },
-    "EDGE_SHADOW_URL": {
       "seeded": "2026-10-25"
     },
     "ENCRYPTION_SECRET": {
