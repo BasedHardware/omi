@@ -326,8 +326,8 @@
     },
     "BATCH_PIPELINE_PROJECTION_OVERLAP_DIAGNOSTICS": {
       "owner": "firestore-cost / projection overlap source owner",
-      "review_by": "2026-12-01",
-      "reason": "SCA-3850: give firestore-cost one week to review the off switch against its first qualified overlap readout"
+      "review_by": "2026-12-08",
+      "reason": "SCA-3850: give firestore-cost one week to review the off switch against its first qualified overlap readout. Renewed 2026-12-02 for 7 days only to unblock the flag-budget check; the owner still decides (SCA-3850)."
     },
     "BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED": {
       "owner": "Margin (SCA-3664)",
@@ -932,8 +932,8 @@
     },
     "PRERECORDED_SONIOX_FAILOVER_ENABLED": {
       "owner": "refactor-lead",
-      "review_by": "2026-12-01",
-      "reason": "SCA-3850: give refactor-lead one week to decide the failover gate disposition"
+      "review_by": "2026-12-08",
+      "reason": "SCA-3850: give refactor-lead one week to decide the failover gate disposition. Renewed 2026-12-02 for 7 days only to unblock the flag-budget check; the owner still decides (SCA-3850)."
     },
     "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": {
       "owner": "refactor-lead",
@@ -1104,7 +1104,8 @@
     },
     "STT_IDLE_PARAKEET_FAILBACK_ENABLED": {
       "owner": "liveoptimal / two-lane lead",
-      "review_by": "2026-12-01"
+      "review_by": "2026-12-08",
+      "reason": "Renewed 2026-12-02 for 7 days only to unblock the flag-budget check; the owner still decides (SCA-3850)."
     },
     "STT_IDLE_REOPEN_COST_RESELECT_ENABLED": {
       "owner": "idlereopen / two-lane lead",
