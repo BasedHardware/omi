@@ -13,7 +13,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Otprilike svakih 12 sati pošaljite podršci za Omi točna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvješća su povezana s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora.';
+      'Otprilike svakih 12 sati pošaljite podršci za Omi točna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvješća su povezana s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora. Izvješće se šalje i pri otvaranju ovog zaslona, najviše jednom u minuti.';
 
   @override
   String get sessionExpiredSignInAgain => 'Sesija je istekla — prijavite se ponovno.';

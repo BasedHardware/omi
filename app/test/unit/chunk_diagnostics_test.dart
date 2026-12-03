@@ -60,6 +60,28 @@ void main() {
     expect(row(w), isNot(contains('phone_confirmed_ms')));
   });
 
+  test('screen opens bypass the schedule and debounce across restarts at the one-minute boundary', () {
+    const consent = 3600000;
+    const visit = consent + 1000;
+    ChunkDiagnosticsCadence cadence(int now, {int lastOpen = 0, int scheduled = 0}) =>
+        ChunkDiagnosticsCadence(now: now, consent: consent, lastScheduled: scheduled, lastOpenAttempt: lastOpen);
+    expect(cadence(visit).screen, isTrue);
+    expect(cadence(visit).scheduled, isFalse);
+    expect(cadence(visit + 59999, lastOpen: visit).screen, isFalse);
+    expect(cadence(visit + 60000, lastOpen: visit).screen, isTrue);
+    const next = consent + 12 * 3600000;
+    expect(cadence(next, lastOpen: next - 2).scheduled, isTrue);
+    // A full screen snapshot includes rows already seen in the last scheduled snapshot.
+    final afterSchedule = cadence(next + 2000, scheduled: next);
+    expect(afterSchedule.screen, isTrue);
+    expect(afterSchedule.scheduled, isFalse);
+    expect(afterSchedule.since(full: true), consent);
+    expect(afterSchedule.since(full: false), next);
+    final later = cadence(next + 35 * 86400000);
+    expect(later.since(full: true), later.now - 30 * 86400000);
+    expect(const ChunkDiagnosticsCadence(now: next, consent: 0, lastScheduled: 0, lastOpenAttempt: 0).screen, isFalse);
+  });
+
   test('only consenting owner cloud recordings enter the report', () {
     expect(row(example()..ownerUid = null), isNull);
     expect(row(example()..ownerUid = 'another'), isNull);

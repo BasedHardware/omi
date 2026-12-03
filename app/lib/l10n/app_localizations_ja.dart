@@ -13,7 +13,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      '約12時間ごとに、各区間の正確な録音時刻、アップロードと確認の状況、デバイスの状態をOmiサポートに送信します。レポートはアカウントに紐づけて30日間保存されます。音声や会話のテキストは含まれません。';
+      '約12時間ごとに、各区間の正確な録音時刻、アップロードと確認の状況、デバイスの状態をOmiサポートに送信します。レポートはアカウントに紐づけて30日間保存されます。音声や会話のテキストは含まれません。この画面を開いたときにもレポートが送信されます（1分につき最大1回）。';
 
   @override
   String get sessionExpiredSignInAgain => 'セッションの有効期限が切れました。もう一度サインインしてください。';

@@ -62,7 +62,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     PlatformManager.instance.analytics.track('Diagnostics Opened');
     _loadAll();
     _startRssiStreaming();
-    unawaited(ChunkDiagnostics.instance.sendIfDue());
+    ChunkDiagnostics.instance.screenOpened();
   }
 
   @override
@@ -444,6 +444,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
   Future<void> _setTimelineConsent(String uid, bool enabled) async {
     final saved = await ChunkDiagnostics.instance.setEnabled(uid, enabled);
     if (!mounted) return;
+    if (saved && enabled) ChunkDiagnostics.instance.screenOpened();
     if (!saved) {
       OmiFeedback.error(context, context.l10n.somethingWentWrong,
           actionLabel: context.l10n.tryAgain, onAction: () => _setTimelineConsent(uid, enabled));

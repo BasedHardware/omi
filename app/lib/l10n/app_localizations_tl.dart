@@ -13,7 +13,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Humigit-kumulang bawat 12 oras, ibahagi sa Omi support ang eksaktong oras ng pag-record ng bawat bahagi, katayuan ng pag-upload at pagkumpirma, at kondisyon ng device. Nakaugnay sa account mo ang mga ulat at itinatago nang 30 araw. Walang kasamang audio o teksto ng usapan.';
+      'Humigit-kumulang bawat 12 oras, ibahagi sa Omi support ang eksaktong oras ng pag-record ng bawat bahagi, katayuan ng pag-upload at pagkumpirma, at kondisyon ng device. Nakaugnay sa account mo ang mga ulat at itinatago nang 30 araw. Walang kasamang audio o teksto ng usapan. Nagpapadala rin ng ulat kapag binuksan mo ang screen na ito, hanggang isang beses kada minuto.';
 
   @override
   String get sessionExpiredSignInAgain => 'Nag-expire ang session — mag-sign in ulit.';

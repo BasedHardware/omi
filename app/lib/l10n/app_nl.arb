@@ -1,6 +1,6 @@
 {
     "chunkTimelineSharing": "Rapporten over opnamebetrouwbaarheid delen",
-    "chunkTimelineSharingDescription": "Deel ongeveer elke 12 uur de exacte opnametijden van segmenten, de upload- en bevestigingsstatus en de toestand van het apparaat met Omi-support. De rapporten zijn gekoppeld aan je account, worden 30 dagen bewaard en bevatten geen audio of gesprekstekst.",
+    "chunkTimelineSharingDescription": "Deel ongeveer elke 12 uur de exacte opnametijden van segmenten, de upload- en bevestigingsstatus en de toestand van het apparaat met Omi-support. De rapporten zijn gekoppeld aan je account, worden 30 dagen bewaard en bevatten geen audio of gesprekstekst. Bij het openen van dit scherm wordt ook een rapport verzonden, maximaal één keer per minuut.",
     "@@locale": "nl",
     "sessionExpiredSignInAgain": "De sessie is verlopen — log opnieuw in.",
     "appTitle": "Omi",

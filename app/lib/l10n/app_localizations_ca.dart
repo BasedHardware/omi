@@ -13,7 +13,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Aproximadament cada 12 hores, envia al suport d’Omi les hores exactes de gravació dels fragments, l’estat de la pujada i la confirmació, i l’estat del dispositiu. Els informes es vinculen al teu compte, es conserven durant 30 dies i no inclouen àudio ni text de les converses.';
+      'Aproximadament cada 12 hores, envia al suport d’Omi les hores exactes de gravació dels fragments, l’estat de la pujada i la confirmació, i l’estat del dispositiu. Els informes es vinculen al teu compte, es conserven durant 30 dies i no inclouen àudio ni text de les converses. En obrir aquesta pantalla també s’envia un informe, com a màxim un cop per minut.';
 
   @override
   String get sessionExpiredSignInAgain => 'La sessió ha caducat — torna a iniciar la sessió.';

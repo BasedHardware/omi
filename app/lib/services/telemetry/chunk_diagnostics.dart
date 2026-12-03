@@ -59,14 +59,32 @@ Map<String, Object>? chunkDiagnosticRow(Wal wal,
   };
 }
 
+/// The foreground cooldown is independent of the scheduled upload watermark.
+class ChunkDiagnosticsCadence {
+  final int now;
+  final int consent;
+  final int lastScheduled;
+  final int lastOpenAttempt;
+
+  const ChunkDiagnosticsCadence(
+      {required this.now, required this.consent, required this.lastScheduled, required this.lastOpenAttempt});
+
+  bool get scheduled => consent > 0 && now - max(lastScheduled, consent) >= _period.inMilliseconds;
+  bool get screen =>
+      consent > 0 && (lastOpenAttempt < consent || now - lastOpenAttempt >= const Duration(minutes: 1).inMilliseconds);
+  int get floor => max(consent, now - const Duration(days: 30).inMilliseconds);
+  int since({required bool full}) => full ? floor : max(lastScheduled, floor);
+}
+
 class _PendingReport {
   final String owner;
   final int consent;
   final int observed;
+  final bool coversSchedule;
   final List<String> pages;
   int next = 0;
 
-  _PendingReport(this.owner, this.consent, this.observed, this.pages);
+  _PendingReport(this.owner, this.consent, this.observed, this.coversSchedule, this.pages);
 }
 
 class ChunkDiagnostics with WidgetsBindingObserver {
@@ -76,6 +94,8 @@ class ChunkDiagnostics with WidgetsBindingObserver {
   Timer? _timer;
   http.Client? _client;
   bool _busy = false;
+  bool _runAgain = false;
+  String? _openOwner;
   _PendingReport? _pending;
   int _revision = 0;
   DateTime? _nextAttempt;
@@ -107,12 +127,35 @@ class ChunkDiagnostics with WidgetsBindingObserver {
     _phone = phone;
     WidgetsBinding.instance.addObserver(this);
     AnalyticsManager.trackingConsent.addListener(_cancel);
-    AnalyticsManager.settledIdentity.addListener(_cancel);
+    AnalyticsManager.settledIdentity.addListener(_identityChanged);
     _timer = Timer.periodic(const Duration(minutes: 10), (_) => unawaited(sendIfDue()));
     unawaited(sendIfDue());
   }
 
+  void _identityChanged() {
+    final owner = _openOwner;
+    _cancel();
+    if (owner != null && AnalyticsManager.settledIdentity.value == owner) {
+      _openOwner = owner;
+      unawaited(sendIfDue());
+    }
+  }
+
+  void screenOpened() {
+    if (!Platform.isIOS && !Platform.isAndroid || !AnalyticsManager.trackingEnabled) return;
+    final uid = AuthService.instance.captureSessionSnapshot()?.ownerUid;
+    if (uid == null || enabledSince(uid) <= 0) return;
+    _openOwner = uid;
+    if (_busy) {
+      _runAgain = true;
+    } else {
+      unawaited(sendIfDue());
+    }
+  }
+
   void _cancel() {
+    _runAgain = false;
+    _openOwner = null;
     _revision++;
     _pending = null;
     _client?.close();
@@ -125,7 +168,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
     _timer = null;
     WidgetsBinding.instance.removeObserver(this);
     AnalyticsManager.trackingConsent.removeListener(_cancel);
-    AnalyticsManager.settledIdentity.removeListener(_cancel);
+    AnalyticsManager.settledIdentity.removeListener(_identityChanged);
     _phone = null;
     _cancel();
   }
@@ -156,11 +199,13 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       final last = _prefs.getInt('${prefix}_last');
       final now = DateTime.now().toUtc();
       final observed = now.millisecondsSinceEpoch;
-      if (enabled <= 0 ||
-          now.isBefore(_nextAttempt ?? DateTime(1970)) ||
-          observed - max(last, enabled) < _period.inMilliseconds) {
-        return;
-      }
+      final cadence = ChunkDiagnosticsCadence(
+          now: observed, consent: enabled, lastScheduled: last, lastOpenAttempt: _prefs.getInt('${prefix}_opened'));
+      final requested = _openOwner == uid;
+      final open = requested && cadence.screen;
+      if (requested && !open) _openOwner = null;
+      if (!open && (!cadence.scheduled && _pending == null || now.isBefore(_nextAttempt ?? DateTime(1970)))) return;
+      if (enabled <= 0) return;
       final generation = phone.sessionGeneration;
       final revision = _revision;
       bool current() =>
@@ -175,6 +220,11 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       if (!current()) return;
       final device = _prefs.btDevice;
       if (device.id.isEmpty) return;
+      if (open) {
+        _openOwner = null;
+        // Reserve the minute before any network call, including failed attempts and across app restarts.
+        if (!await _prefs.saveInt('${prefix}_opened', observed) || !current()) return;
+      }
       _nextAttempt = now.add(const Duration(minutes: 10));
       final admitted = await ChunkDiagnosticsGate.refresh();
       if (!current()) return;
@@ -185,7 +235,8 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       final token = await auth.getIdToken();
       if (!current() || token == null || token.isEmpty) return;
       var pending = _pending;
-      if (pending == null ||
+      if (open ||
+          pending == null ||
           pending.owner != uid ||
           pending.consent != enabled ||
           observed - pending.observed >= const Duration(days: 1).inMilliseconds) {
@@ -193,7 +244,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         if (salt.isEmpty) return;
         final key = Hmac(sha256, base64Decode(salt));
         final rows = await phone.getAllWals();
-        final since = max(enabled, max(last, observed - const Duration(days: 30).inMilliseconds));
+        final since = cadence.since(full: open);
         final chunks = <Map<String, Object>>[];
         var omitted = 0;
         for (var i = 0; i < rows.length; i++) {
@@ -202,11 +253,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
             if (!current()) return;
           }
           final row = chunkDiagnosticRow(rows[i],
-              uid: uid,
-              key: key,
-              consentMs: max(enabled, observed - const Duration(days: 30).inMilliseconds),
-              sinceMs: since,
-              observedMs: observed);
+              uid: uid, key: key, consentMs: cadence.floor, sinceMs: since, observedMs: observed);
           if (row == null) continue;
           if (chunks.length == 200 * 64) {
             omitted++;
@@ -241,7 +288,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
           }));
         }
         if (!current()) return;
-        pending = _pending = _PendingReport(uid, enabled, observed, bodies);
+        pending = _pending = _PendingReport(uid, enabled, observed, cadence.scheduled, bodies);
       }
       final client = _client = http.Client();
       final uri = Uri.parse('${base.endsWith('/') ? base : '$base/'}v1/mobile/chunk-diagnostics');
@@ -256,13 +303,19 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         if (response.statusCode != 201) return;
         pending.next++;
       }
-      if (current() && await _prefs.saveInt('${prefix}_last', pending.observed)) _pending = null;
+      if (current() && (!pending.coversSchedule || await _prefs.saveInt('${prefix}_last', pending.observed))) {
+        _pending = null;
+      }
     } catch (_) {
       // A later app wake retries; telemetry cannot fail a recording or show a dialog.
     } finally {
       _client?.close();
       _client = null;
       _busy = false;
+      if (_runAgain) {
+        _runAgain = false;
+        unawaited(sendIfDue());
+      }
     }
   }
 

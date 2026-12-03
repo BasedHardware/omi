@@ -198,7 +198,7 @@ abstract class AppLocalizations {
   /// No description provided for @chunkTimelineSharingDescription.
   ///
   /// In en, this message translates to:
-  /// **'About every 12 hours, share exact chunk recording times, upload and confirmation status, and device health with Omi support for 30 days. Reports are linked to your account and exclude audio and conversation text.'**
+  /// **'About every 12 hours, share exact chunk recording times, upload and confirmation status, and device health with Omi support for 30 days. Reports are linked to your account and exclude audio and conversation text. Opening this screen also sends a report, at most once per minute.'**
   String get chunkTimelineSharingDescription;
 
   /// Message shown after an expired authenticated session returns the user to sign-in

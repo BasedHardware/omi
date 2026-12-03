@@ -13,7 +13,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      'Aproximativ la fiecare 12 ore, trimite echipei de asistență Omi orele exacte de înregistrare a segmentelor, starea încărcării și confirmării și starea dispozitivului. Rapoartele sunt asociate contului tău, se păstrează 30 de zile și nu includ sunet sau text din conversații.';
+      'Aproximativ la fiecare 12 ore, trimite echipei de asistență Omi orele exacte de înregistrare a segmentelor, starea încărcării și confirmării și starea dispozitivului. Rapoartele sunt asociate contului tău, se păstrează 30 de zile și nu includ sunet sau text din conversații. Un raport este trimis și când deschizi acest ecran, cel mult o dată pe minut.';
 
   @override
   String get sessionExpiredSignInAgain => 'Sesiunea a expirat — autentifică-te din nou.';

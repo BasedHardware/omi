@@ -13,7 +13,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chunkTimelineSharingDescription =>
-      '约每 12 小时向 Omi 支持团队发送各片段的准确录音时间、上传和确认状态以及设备运行状况。报告与你的账号关联，保留 30 天，不含音频或对话文本。';
+      '约每 12 小时向 Omi 支持团队发送各片段的准确录音时间、上传和确认状态以及设备运行状况。报告与你的账号关联，保留 30 天，不含音频或对话文本。打开此页面时也会发送报告，每分钟最多一次。';
 
   @override
   String get sessionExpiredSignInAgain => '会话已过期，请重新登录。';
