@@ -414,6 +414,23 @@ def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass(
     assert live_receipt < final_alert < final_verify
     assert MANUAL.count("verify_pusher_live_alert_route.py") == 2
 
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    deploy = steps["Deploy Pusher to GKE cluster using Helm"]
+    alert = steps["Reverify live finalization alert route after production rollout"]
+    final = steps["Verify final production Pusher matches the canary-qualified candidate"]
+    marker = 'echo "pusher_helm_applied=true" >> "$GITHUB_OUTPUT"'
+    assert deploy["run"].index("upgrade --install") < deploy["run"].index(marker)
+    assert deploy["run"].index(marker) < deploy["run"].index("rollout status")
+    for step in (alert, final):
+        assert "!cancelled()" in step["if"]
+        assert f"steps.{deploy['id']}.outputs.pusher_helm_applied == 'true'" in step["if"]
+        assert "success()" not in step["if"]
+
+    command = final["run"].replace("${{ steps.pusher-prod-receipt.outcome }}", "failure")
+    result = subprocess.run(["bash", "-e", "-c", command], capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "::error::Pusher Helm upgrade applied, but the live receipt failed" in result.stdout
+
 
 def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_identical() -> None:
     proposed = MANUAL.index("Create isolated proposed production Pusher ConfigMap")
@@ -421,6 +438,7 @@ def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_iden
     shared = MANUAL.index("Apply non-secret pusher runtime config")
     final_receipt = MANUAL.index("Record exact live production Pusher deployment receipt")
     final_verify = MANUAL.index("Verify final production Pusher matches the canary-qualified candidate")
+    upload = MANUAL.index("Upload exact live production Pusher deployment receipt")
 
     assert proposed < canary < shared < final_receipt < final_verify
     assert 'backend/scripts/pusher_canary_from_live.py config-map' in MANUAL[proposed:canary]
@@ -434,11 +452,9 @@ def test_prod_qualifies_an_isolated_config_then_proves_the_shared_config_is_iden
     )
     assert 'if [[ "$CANARY_ONLY" == \'true\' ]]' in MANUAL[proposed:canary]
     assert '--config-map-name "$PUSHER_CANARY_CONFIG"' in MANUAL[canary:shared]
-    assert "--phase final" in MANUAL[final_verify : final_verify + 2000]
-    assert (
-        "--final-deployment-receipt pusher-prod-deployment-receipt.json" in MANUAL[final_verify : final_verify + 2000]
-    )
-    assert '--expected-canary-source-sha "$CHECKED_OUT_SHA"' in MANUAL[final_verify : final_verify + 2000]
+    assert "--phase final" in MANUAL[final_verify:upload]
+    assert "--final-deployment-receipt pusher-prod-deployment-receipt.json" in MANUAL[final_verify:upload]
+    assert '--expected-canary-source-sha "$CHECKED_OUT_SHA"' in MANUAL[final_verify:upload]
 
 
 def test_prod_pusher_compares_full_dockerfile_source_closure_not_subset() -> None:

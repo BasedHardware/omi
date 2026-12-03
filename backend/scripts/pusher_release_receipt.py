@@ -40,6 +40,8 @@ DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SHA_RE = re.compile(r"^[a-f0-9]{40}$")
 RECEIPT_SCHEMA_VERSION = 1
 QUALIFICATION_SCHEMA_VERSION = 2
+# Helm preserves these operator-owned entries in the shared production Deployment.
+PROD_PUSHER_OPERATOR_ENV = frozenset({"AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "NOTES_SHORT_CLIP_FLOOR"})
 
 
 class ReceiptError(ValueError):
@@ -450,12 +452,21 @@ def record_live_receipt(
     ]
     if len(expected_deployments) != 1:
         raise ReceiptError("rendered Pusher chart must contain exactly one expected Deployment")
-    expected_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
-    )
-    live_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
-    )
+    expected_template = pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
+    live_template = pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
+    if environment == "prod" and release == "prod-omi-pusher" and not isolated_canary and not derived_from_live:
+        # If the chart adopts either entry, its value becomes part of the receipt.
+        chart_env = {entry.get("name") for entry in expected_template["container"]["env"]}
+        operator_env = PROD_PUSHER_OPERATOR_ENV - chart_env
+        live_env = live_template["container"]["env"]
+        live_template["container"]["env"] = [entry for entry in live_env if entry.get("name") not in operator_env]
+        retained = sorted({entry.get("name") for entry in live_env} & operator_env)
+        if retained:
+            print(
+                f"Shared production Pusher receipt excludes operator-owned env: {', '.join(retained)}", file=sys.stderr
+            )
+    expected_template_sha = _canonical_sha256(expected_template)
+    live_template_sha = _canonical_sha256(live_template)
     if live_template_sha != expected_template_sha:
         raise ReceiptError("live Pusher PodTemplate semantics do not match the rendered candidate")
     return {
