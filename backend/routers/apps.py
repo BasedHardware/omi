@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 import httpx
 from typing import List, Mapping, Optional
 from urllib.parse import urlparse
-from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
 from fastapi.responses import HTMLResponse
@@ -160,6 +160,7 @@ from models.app import (
     AppBaseModel,
     AppReview,
     AppCatalogItem,
+    ChatTool,
     has_mcp_integration,
     redact_app_credentials,
 )
@@ -176,6 +177,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
 _MCP_PUBLICATION_REVIEW = {'approved': False, 'status': 'under-review'}
+_CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
 
 
 def _safe_app_from_dict(app: Optional[dict]) -> Optional[App]:
@@ -187,14 +189,29 @@ def _safe_app_from_dict(app: Optional[dict]) -> Optional[App]:
         return None
 
 
+def _chat_tools_changed(app: dict, updates: dict) -> bool:
+    if 'chat_tools' not in updates:
+        return False
+    try:
+        stored = _CHAT_TOOL_LIST.validate_python(app.get('chat_tools') or [])
+    except ValidationError:
+        return True
+    proposed = _CHAT_TOOL_LIST.validate_python(updates['chat_tools'] or [])
+    return json.dumps(_CHAT_TOOL_LIST.dump_python(stored, mode='json'), sort_keys=True) != json.dumps(
+        _CHAT_TOOL_LIST.dump_python(proposed, mode='json'), sort_keys=True
+    )
+
+
 def _prepare_owner_app_update(app: dict, updates: dict) -> None:
     if has_mcp_integration(app):
         # The MCP endpoints manage the registered connection. A catalog payload used
         # for a metadata edit cannot replace its stored integration or credentials.
         updates.pop('external_integration', None)
-        if updates.get('private') is None:
+        private = updates.get('private')
+        if private is None:
             updates.pop('private', None)
-        elif app.get('private') and updates['private'] is False:
+            private = app.get('private')
+        if not private and (app.get('private') or _chat_tools_changed(app, updates)):
             updates.update(_MCP_PUBLICATION_REVIEW)
     elif has_mcp_integration(updates):
         updates.update(_MCP_PUBLICATION_REVIEW)
@@ -1095,6 +1112,8 @@ async def update_persona(
 
     if persona['approved'] and (persona['private'] is None or persona['private'] is False):
         await run_blocking(db_executor, invalidate_approved_apps_cache)
+        if 'approved' in update_dict and persona.get('is_popular') and has_mcp_integration(persona):
+            await run_blocking(db_executor, invalidate_popular_apps_cache)
     await run_blocking(db_executor, delete_app_cache_by_id, persona_id)
     username = data.get('username', persona.get('username'))
     return {'status': 'ok', 'app_id': persona_id, 'username': username}
@@ -1246,7 +1265,7 @@ def update_app(
 
     if app['approved'] and (app['private'] is None or app['private'] is False):
         invalidate_approved_apps_cache()
-    if 'private' in update_dict and app.get('is_popular') and has_mcp_integration(app):
+    if ('private' in update_dict or 'approved' in update_dict) and app.get('is_popular') and has_mcp_integration(app):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}

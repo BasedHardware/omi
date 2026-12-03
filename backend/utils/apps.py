@@ -817,8 +817,15 @@ def upsert_app_payment_link(
         app.payment_link_id = payment_link.id
         app.payment_link = payment_link.url
 
-    # updates
-    update_app_in_db(app.model_dump())
+    update_app_in_db(
+        {
+            'id': app_id,
+            'payment_product_id': app.payment_product_id,
+            'payment_price_id': app.payment_price_id,
+            'payment_link_id': app.payment_link_id,
+            'payment_link': app.payment_link,
+        }
+    )
     return app
 
 

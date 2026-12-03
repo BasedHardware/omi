@@ -3,7 +3,7 @@
 import copy
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -194,6 +194,77 @@ def test_owner_app_edit_preserves_the_mcp_connection(marketplace, app_doc, monke
     assert app_doc['approved'] is False
     assert app_doc['status'] == 'under-review'
     assert app_doc['external_integration']['mcp_oauth_tokens'] == _CREDENTIALS
+
+
+def test_owner_price_change_updates_payment_fields_and_preserves_integration(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(price=5, payment_product_id='prod_calendar', payment_price_id='price_old')
+    original_integration = copy.deepcopy(app_doc['external_integration'])
+    payment_fields = {
+        'payment_product_id': 'prod_calendar',
+        'payment_price_id': 'price_new',
+        'payment_link_id': 'link_new',
+        'payment_link': 'https://checkout.example.test/calendar',
+    }
+    stripe = Mock()
+    stripe.create_app_monthly_recurring_price.return_value = SimpleNamespace(id=payment_fields['payment_price_id'])
+    stripe.create_app_payment_link.return_value = SimpleNamespace(
+        id=payment_fields['payment_link_id'], url=payment_fields['payment_link']
+    )
+    monkeypatch.setattr(apps_utils, 'stripe', stripe)
+    monkeypatch.setattr(apps_utils, 'get_stripe_connect_account_id', lambda uid: 'acct_calendar')
+    write_payment = Mock(side_effect=app_doc.update)
+    monkeypatch.setattr(apps_utils, 'update_app_in_db', write_payment)
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+
+    response = client.patch(
+        '/v1/apps/app-1',
+        data={'app_data': json.dumps({'is_paid': True, 'price': 8, 'payment_plan': 'monthly_recurring'})},
+    )
+
+    assert response.status_code == 200
+    assert app_doc['price'] == 8
+    assert app_doc['external_integration'] == original_integration
+    assert {field: app_doc[field] for field in payment_fields} == payment_fields
+    write_payment.assert_called_once_with({'id': 'app-1', **payment_fields})
+    stripe.create_app_monthly_recurring_price.assert_called_once_with('prod_calendar', 800)
+
+
+@pytest.mark.parametrize('tool_edit', ['omitted', 'unchanged', 'changed'])
+def test_owner_tool_definition_changes_require_review(marketplace, app_doc, monkeypatch, tool_edit):
+    client, _, _ = marketplace
+    app_doc.update(status='approved', is_popular=True)
+    schema = {'type': 'object', 'properties': {'days': {'type': 'integer'}}}
+    stored_tool = app_doc['chat_tools'][0]
+    stored_tool['parameters'] = json.dumps(schema)
+    updates = {'description': 'Tools for reading calendars'}
+    if tool_edit != 'omitted':
+        tool = {**stored_tool, 'parameters': schema, 'method': 'POST'}
+        if tool_edit == 'changed':
+            tool['description'] = 'Read upcoming events'
+        updates['chat_tools'] = [tool]
+    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    invalidate_popular = Mock()
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', invalidate_popular)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+
+    response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps(updates)})
+
+    assert response.status_code == 200
+    assert app_doc['private'] is False
+    assert app_doc['description'] == updates['description']
+    if tool_edit == 'changed':
+        assert app_doc['chat_tools'][0]['description'] == 'Read upcoming events'
+        assert app_doc['approved'] is False
+        assert app_doc['status'] == 'under-review'
+        invalidate_popular.assert_called_once_with()
+    else:
+        assert app_doc['approved'] is True
+        assert app_doc['status'] == 'approved'
+        invalidate_popular.assert_not_called()
 
 
 @pytest.mark.parametrize('requires_oauth', [False, True])
