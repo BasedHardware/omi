@@ -43,6 +43,7 @@ void main() {
       'no_live_player',
       'title_at_end',
       'live_words_cascade',
+      'one_capture_transport_v2',
     });
     expect(ReliabilityExperiments.registered.values.every((text) => text.trim().isNotEmpty), isTrue);
   });
@@ -100,6 +101,7 @@ void main() {
       'no_live_player',
       'title_at_end',
       'live_words_cascade',
+      'one_capture_transport_v2',
     });
     expect(ReliabilityFlags.keys.values.toSet().length, ReliabilityFlags.keys.length);
     expect(ReliabilityFlags.enabled('phone_recogniser_mute', readFlag: (_) => true), isFalse);

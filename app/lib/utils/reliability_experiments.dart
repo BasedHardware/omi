@@ -131,6 +131,10 @@ class ReliabilityExperiments {
         'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
         '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
         'End leaves the live words as they are, and the End request carries no words.',
+    'one_capture_transport_v2': 'On a batch-only connection the phone uploads pendant frames accepted by the '
+        'granted file journal. Before the first answer, on live connections, or if the journal refuses a frame, '
+        'the phone streams it and keeps its ordinary safety copy. File routing requires end_open_conversation, '
+        'Auto-Sync and Omi transcription. Old builds continue to read the retired one_capture_transport key.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};
