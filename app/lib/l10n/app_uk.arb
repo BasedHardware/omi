@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Змінити мовну модель?",
     "onDeviceModelSwitchMessage": "Поточну модель буде видалено з цього телефона, а {model} ({size}) завантажиться.",
     "onDeviceModelSwitch": "Змінити",
-    "firmwareBatteryNeedsCharger": "Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими."
+    "firmwareBatteryNeedsCharger": "Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими.",
+    "planRegularPriceWithCode": "Звичайна ціна. Знижку й суму покаже оплата."
 }

@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Да смените ли модела за разпознаване на реч?",
     "onDeviceModelSwitchMessage": "Текущият модел ще бъде изтрит от този телефон и ще се изтегли {model} ({size}).",
     "onDeviceModelSwitch": "Смяна",
-    "firmwareBatteryNeedsCharger": "Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло."
+    "firmwareBatteryNeedsCharger": "Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло.",
+    "planRegularPriceWithCode": "Редовна цена. Отстъпката и сумата се виждат при плащане."
 }

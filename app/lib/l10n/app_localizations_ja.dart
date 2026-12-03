@@ -16350,4 +16350,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。';
+
+  @override
+  String get planRegularPriceWithCode => '通常価格です。割引と合計はお支払い画面に表示されます。';
 }

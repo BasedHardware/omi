@@ -16603,4 +16603,7 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.';
+
+  @override
+  String get planRegularPriceWithCode => 'قیمت عادی. تخفیف و مبلغ کل در پرداخت نمایش داده می‌شود.';
 }

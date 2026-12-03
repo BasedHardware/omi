@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "切换语音模型？",
     "onDeviceModelSwitchMessage": "当前模型将从这部手机中删除，并下载 {model} ({size})。",
     "onDeviceModelSwitch": "切换",
-    "firmwareBatteryNeedsCharger": "请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。"
+    "firmwareBatteryNeedsCharger": "请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。",
+    "planRegularPriceWithCode": "原价。折扣和总额将在结账页面显示。"
 }

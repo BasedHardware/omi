@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "Да се смени моделот за говор?",
     "onDeviceModelSwitchMessage": "Тековниот модел ќе се избрише од телефонот, а ќе се преземе {model} ({size}).",
     "onDeviceModelSwitch": "Смени",
-    "firmwareBatteryNeedsCharger": "За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено."
+    "firmwareBatteryNeedsCharger": "За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено.",
+    "planRegularPriceWithCode": "Редовна цена. Попустот и вкупниот износ се гледаат при плаќање."
 }

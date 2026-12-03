@@ -16503,4 +16503,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'ضع Omi على شاحنته للتحديث. قد تكون قراءة البطارية قديمة.';
+
+  @override
+  String get planRegularPriceWithCode => 'السعر العادي. تعرض صفحة الدفع الخصم والإجمالي.';
 }

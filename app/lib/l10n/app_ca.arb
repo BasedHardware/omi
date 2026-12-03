@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Vols canviar el model de reconeixement de veu?",
     "onDeviceModelSwitchMessage": "S'eliminarà el model actual d'aquest telèfon i es baixarà {model} ({size}).",
     "onDeviceModelSwitch": "Canvia",
-    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada."
+    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.",
+    "planRegularPriceWithCode": "Preu habitual. El pagament mostra el descompte i el total."
 }

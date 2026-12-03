@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Přepnout model pro rozpoznávání řeči?",
     "onDeviceModelSwitchMessage": "Současný model bude z tohoto telefonu smazán a stáhne se {model} ({size}).",
     "onDeviceModelSwitch": "Přepnout",
-    "firmwareBatteryNeedsCharger": "Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý."
+    "firmwareBatteryNeedsCharger": "Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý.",
+    "planRegularPriceWithCode": "Běžná cena. Slevu a celkovou částku uvidíte při platbě."
 }

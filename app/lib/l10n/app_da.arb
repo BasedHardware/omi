@@ -5033,5 +5033,6 @@
     "onDeviceModelSwitchTitle": "Skift talegenkendelsesmodel?",
     "onDeviceModelSwitchMessage": "Den nuværende model slettes fra denne telefon, og {model} ({size}) downloades.",
     "onDeviceModelSwitch": "Skift",
-    "firmwareBatteryNeedsCharger": "Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet."
+    "firmwareBatteryNeedsCharger": "Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet.",
+    "planRegularPriceWithCode": "Normalpris. Rabat og total vises ved betaling."
 }

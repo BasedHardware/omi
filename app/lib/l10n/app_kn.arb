@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "ಧ್ವನಿ ಮಾದರಿಯನ್ನು ಬದಲಾಯಿಸಬೇಕೇ?",
     "onDeviceModelSwitchMessage": "ಪ್ರಸ್ತುತ ಮಾದರಿಯನ್ನು ಈ ಫೋನ್‌ನಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ ಮತ್ತು {model} ({size}) ಡೌನ್‌ಲೋಡ್ ಆಗುತ್ತದೆ.",
     "onDeviceModelSwitch": "ಬದಲಾಯಿಸಿ",
-    "firmwareBatteryNeedsCharger": "ನವೀಕರಿಸಲು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಇರಿಸಿ. ಬ್ಯಾಟರಿ ಮಾಹಿತಿ ಹಳೆಯದಾಗಿರಬಹುದು."
+    "firmwareBatteryNeedsCharger": "ನವೀಕರಿಸಲು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಇರಿಸಿ. ಬ್ಯಾಟರಿ ಮಾಹಿತಿ ಹಳೆಯದಾಗಿರಬಹುದು.",
+    "planRegularPriceWithCode": "ಸಾಮಾನ್ಯ ಬೆಲೆ. ರಿಯಾಯಿತಿ ಮತ್ತು ಒಟ್ಟು ಮೊತ್ತ ಪಾವತಿಯಲ್ಲಿ ಕಾಣುತ್ತದೆ."
 }

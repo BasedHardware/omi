@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "להחליף מודל דיבור?",
     "onDeviceModelSwitchMessage": "המודל הנוכחי יימחק מהמכשיר הזה, ו־{model} ({size}) יורד למכשיר.",
     "onDeviceModelSwitch": "החלפה",
-    "firmwareBatteryNeedsCharger": "כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית."
+    "firmwareBatteryNeedsCharger": "כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית.",
+    "planRegularPriceWithCode": "מחיר רגיל. ההנחה והסכום הכולל יוצגו בתשלום."
 }

@@ -16695,4 +16695,7 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Metti Omi sul caricatore per aggiornarlo. La lettura della batteria potrebbe non essere aggiornata.';
+
+  @override
+  String get planRegularPriceWithCode => 'Prezzo normale. Il pagamento mostra lo sconto e il totale.';
 }

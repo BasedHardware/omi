@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Kas vahetada kõnemudelit?",
     "onDeviceModelSwitchMessage": "Praegune mudel kustutatakse sellest telefonist ja alla laaditakse {model} ({size}).",
     "onDeviceModelSwitch": "Vaheta",
-    "firmwareBatteryNeedsCharger": "Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud."
+    "firmwareBatteryNeedsCharger": "Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud.",
+    "planRegularPriceWithCode": "Tavahind. Allahindlust ja kogusummat näed maksmisel."
 }

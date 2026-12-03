@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "भाषण मॉडेल बदलायचे?",
     "onDeviceModelSwitchMessage": "सध्याचे मॉडेल या फोनवरून हटवले जाईल आणि {model} ({size}) डाउनलोड होईल.",
     "onDeviceModelSwitch": "बदला",
-    "firmwareBatteryNeedsCharger": "अपडेटसाठी Omi चार्जरवर ठेवा. बॅटरीची माहिती जुनी असू शकते."
+    "firmwareBatteryNeedsCharger": "अपडेटसाठी Omi चार्जरवर ठेवा. बॅटरीची माहिती जुनी असू शकते.",
+    "planRegularPriceWithCode": "नियमित किंमत. सवलत आणि एकूण रक्कम चेकआउटवर दिसेल."
 }

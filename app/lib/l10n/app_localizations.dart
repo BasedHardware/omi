@@ -29198,6 +29198,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Put Omi on its charger to update. Its battery reading may be out of date.'**
   String get firmwareBatteryNeedsCharger;
+
+  /// Under the plan price above Upgrade when a promo code is entered: the shown price is the regular rate; Stripe Checkout shows the discount and the amount charged.
+  ///
+  /// In en, this message translates to:
+  /// **'Regular price. Checkout shows your discount and total.'**
+  String get planRegularPriceWithCode;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

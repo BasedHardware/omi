@@ -16621,4 +16621,7 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'اپڈیٹ کے لیے Omi کو اس کے چارجر پر رکھیں۔ اس کی بیٹری کی ریڈنگ پرانی ہو سکتی ہے۔';
+
+  @override
+  String get planRegularPriceWithCode => 'عام قیمت۔ رعایت اور کل رقم ادائیگی پر نظر آئے گی۔';
 }

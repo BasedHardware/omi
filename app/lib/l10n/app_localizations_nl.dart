@@ -16654,4 +16654,7 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd.';
+
+  @override
+  String get planRegularPriceWithCode => 'Normale prijs. Je korting en totaal zie je bij het afrekenen.';
 }

@@ -16634,4 +16634,7 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.';
+
+  @override
+  String get planRegularPriceWithCode => 'Įprasta kaina. Nuolaidą ir sumą matysite mokėdami.';
 }

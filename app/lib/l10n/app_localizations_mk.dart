@@ -16679,4 +16679,7 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено.';
+
+  @override
+  String get planRegularPriceWithCode => 'Редовна цена. Попустот и вкупниот износ се гледаат при плаќање.';
 }

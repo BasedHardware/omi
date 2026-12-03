@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Tukar model pertuturan?",
     "onDeviceModelSwitchMessage": "Model semasa akan dipadamkan daripada telefon ini dan {model} ({size}) akan dimuat turun.",
     "onDeviceModelSwitch": "Tukar",
-    "firmwareBatteryNeedsCharger": "Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini."
+    "firmwareBatteryNeedsCharger": "Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini.",
+    "planRegularPriceWithCode": "Harga biasa. Diskaun dan jumlah dipaparkan semasa pembayaran."
 }

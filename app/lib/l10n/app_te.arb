@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "స్పీచ్ మోడల్‌ను మార్చాలా?",
     "onDeviceModelSwitchMessage": "ప్రస్తుత మోడల్ ఈ ఫోన్ నుంచి తొలగించబడుతుంది, ఆపై {model} ({size}) డౌన్‌లోడ్ అవుతుంది.",
     "onDeviceModelSwitch": "మార్చు",
-    "firmwareBatteryNeedsCharger": "నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు."
+    "firmwareBatteryNeedsCharger": "నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.",
+    "planRegularPriceWithCode": "సాధారణ ధర. తగ్గింపు, మొత్తం చెల్లింపులో కనిపిస్తాయి."
 }

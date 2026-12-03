@@ -5026,5 +5026,6 @@
     "onDeviceModelSwitchTitle": "Сменить модель распознавания речи?",
     "onDeviceModelSwitchMessage": "Текущая модель будет удалена с этого телефона, а {model} ({size}) будет загружена.",
     "onDeviceModelSwitch": "Сменить",
-    "firmwareBatteryNeedsCharger": "Положите Omi на зарядное устройство для обновления. Показание батареи может быть устаревшим."
+    "firmwareBatteryNeedsCharger": "Положите Omi на зарядное устройство для обновления. Показание батареи может быть устаревшим.",
+    "planRegularPriceWithCode": "Обычная цена. Скидку и итог покажет оплата."
 }

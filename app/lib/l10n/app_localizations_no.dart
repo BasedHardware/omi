@@ -16612,4 +16612,7 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Legg Omi på laderen for å oppdatere. Batteriavlesningen kan være utdatert.';
+
+  @override
+  String get planRegularPriceWithCode => 'Ordinær pris. Rabatt og total vises ved betaling.';
 }

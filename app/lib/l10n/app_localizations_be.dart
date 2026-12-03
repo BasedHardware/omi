@@ -16648,4 +16648,7 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным.';
+
+  @override
+  String get planRegularPriceWithCode => 'Звычайная цана. Зніжку і суму пакажа аплата.';
 }

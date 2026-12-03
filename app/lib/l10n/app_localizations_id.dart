@@ -16627,4 +16627,7 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.';
+
+  @override
+  String get planRegularPriceWithCode => 'Harga normal. Diskon dan total tampil saat checkout.';
 }

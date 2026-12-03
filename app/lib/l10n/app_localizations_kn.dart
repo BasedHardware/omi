@@ -16660,4 +16660,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'ನವೀಕರಿಸಲು Omi ಅನ್ನು ಚಾರ್ಜರ್‌ನಲ್ಲಿ ಇರಿಸಿ. ಬ್ಯಾಟರಿ ಮಾಹಿತಿ ಹಳೆಯದಾಗಿರಬಹುದು.';
+
+  @override
+  String get planRegularPriceWithCode => 'ಸಾಮಾನ್ಯ ಬೆಲೆ. ರಿಯಾಯಿತಿ ಮತ್ತು ಒಟ್ಟು ಮೊತ್ತ ಪಾವತಿಯಲ್ಲಿ ಕಾಣುತ್ತದೆ.';
 }

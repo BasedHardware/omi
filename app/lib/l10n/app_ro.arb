@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Schimbi modelul vocal?",
     "onDeviceModelSwitchMessage": "Modelul actual va fi șters de pe acest telefon, iar {model} ({size}) va fi descărcat.",
     "onDeviceModelSwitch": "Schimbă",
-    "firmwareBatteryNeedsCharger": "Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit."
+    "firmwareBatteryNeedsCharger": "Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.",
+    "planRegularPriceWithCode": "Preț obișnuit. Reducerea și totalul apar la plată."
 }

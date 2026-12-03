@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "音声モデルを切り替えますか？",
     "onDeviceModelSwitchMessage": "現在のモデルはこのスマートフォンから削除され、{model}（{size}）がダウンロードされます。",
     "onDeviceModelSwitch": "切り替える",
-    "firmwareBatteryNeedsCharger": "更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。"
+    "firmwareBatteryNeedsCharger": "更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。",
+    "planRegularPriceWithCode": "通常価格です。割引と合計はお支払い画面に表示されます。"
 }

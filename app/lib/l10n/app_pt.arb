@@ -5026,5 +5026,6 @@
     "onDeviceModelSwitchTitle": "Trocar o modelo de fala?",
     "onDeviceModelSwitchMessage": "O modelo atual será excluído deste celular, e {model} ({size}) será baixado.",
     "onDeviceModelSwitch": "Trocar",
-    "firmwareBatteryNeedsCharger": "Coloque o Omi no carregador para atualizar. A leitura da bateria pode estar desatualizada."
+    "firmwareBatteryNeedsCharger": "Coloque o Omi no carregador para atualizar. A leitura da bateria pode estar desatualizada.",
+    "planRegularPriceWithCode": "Preço normal. O pagamento mostra o desconto e o total."
 }

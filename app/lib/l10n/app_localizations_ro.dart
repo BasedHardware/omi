@@ -16683,4 +16683,7 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Puneți Omi pe încărcător pentru actualizare. Nivelul bateriei afișat poate fi învechit.';
+
+  @override
+  String get planRegularPriceWithCode => 'Preț obișnuit. Reducerea și totalul apar la plată.';
 }

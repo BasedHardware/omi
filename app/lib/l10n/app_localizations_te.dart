@@ -16673,4 +16673,7 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.';
+
+  @override
+  String get planRegularPriceWithCode => 'సాధారణ ధర. తగ్గింపు, మొత్తం చెల్లింపులో కనిపిస్తాయి.';
 }

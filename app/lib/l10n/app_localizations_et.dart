@@ -16599,4 +16599,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Pane Omi uuendamiseks laadijale. Aku näit võib olla aegunud.';
+
+  @override
+  String get planRegularPriceWithCode => 'Tavahind. Allahindlust ja kogusummat näed maksmisel.';
 }

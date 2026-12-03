@@ -16693,4 +16693,7 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.';
+
+  @override
+  String get planRegularPriceWithCode => 'Preu habitual. El pagament mostra el descompte i el total.';
 }

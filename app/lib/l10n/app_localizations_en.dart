@@ -16583,4 +16583,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Put Omi on its charger to update. Its battery reading may be out of date.';
+
+  @override
+  String get planRegularPriceWithCode => 'Regular price. Checkout shows your discount and total.';
 }

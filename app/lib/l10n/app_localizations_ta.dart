@@ -16736,4 +16736,7 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'புதுப்பிப்பதற்கு Omi ஐ அதன் சார்ஜரில் வைக்கவும். பேட்டரி அளவீடு பழையதாக இருக்கலாம்.';
+
+  @override
+  String get planRegularPriceWithCode => 'வழக்கமான விலை. தள்ளுபடியும் மொத்தமும் கட்டணப் பக்கத்தில் தெரியும்.';
 }

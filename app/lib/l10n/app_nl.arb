@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Spraakmodel wijzigen?",
     "onDeviceModelSwitchMessage": "Het huidige model wordt van deze telefoon verwijderd en {model} ({size}) wordt gedownload.",
     "onDeviceModelSwitch": "Wijzigen",
-    "firmwareBatteryNeedsCharger": "Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd."
+    "firmwareBatteryNeedsCharger": "Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd.",
+    "planRegularPriceWithCode": "Normale prijs. Je korting en totaal zie je bij het afrekenen."
 }

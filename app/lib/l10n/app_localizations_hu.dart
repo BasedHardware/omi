@@ -16670,4 +16670,7 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'A frissítéshez helyezze az Omi eszközt a töltőjére. Az akkumulátor kijelzett értéke elavult lehet.';
+
+  @override
+  String get planRegularPriceWithCode => 'Normál ár. A kedvezményt és a végösszeget a fizetésnél látod.';
 }

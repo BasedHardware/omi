@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Prepnúť rečový model?",
     "onDeviceModelSwitchMessage": "Aktuálny model sa z tohto telefónu odstráni a stiahne sa {model} ({size}).",
     "onDeviceModelSwitch": "Prepnúť",
-    "firmwareBatteryNeedsCharger": "Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny."
+    "firmwareBatteryNeedsCharger": "Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny.",
+    "planRegularPriceWithCode": "Bežná cena. Zľavu a celkovú sumu uvidíte pri platbe."
 }

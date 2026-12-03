@@ -16612,4 +16612,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.';
+
+  @override
+  String get planRegularPriceWithCode => 'Normaalihinta. Alennus ja loppusumma näkyvät maksaessa.';
 }

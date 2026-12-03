@@ -16613,4 +16613,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'अपडेटसाठी Omi चार्जरवर ठेवा. बॅटरीची माहिती जुनी असू शकते.';
+
+  @override
+  String get planRegularPriceWithCode => 'नियमित किंमत. सवलत आणि एकूण रक्कम चेकआउटवर दिसेल.';
 }

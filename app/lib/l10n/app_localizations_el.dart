@@ -16727,4 +16727,7 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Τοποθετήστε το Omi στον φορτιστή του για να ενημερωθεί. Η ένδειξη μπαταρίας μπορεί να μην είναι ενημερωμένη.';
+
+  @override
+  String get planRegularPriceWithCode => 'Κανονική τιμή. Η έκπτωση και το σύνολο φαίνονται στην πληρωμή.';
 }

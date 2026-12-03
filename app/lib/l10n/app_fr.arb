@@ -5026,5 +5026,6 @@
     "onDeviceModelSwitchTitle": "Changer de modèle vocal ?",
     "onDeviceModelSwitchMessage": "Le modèle actuel sera supprimé de ce téléphone et {model} ({size}) sera téléchargé.",
     "onDeviceModelSwitch": "Changer",
-    "firmwareBatteryNeedsCharger": "Placez Omi sur son chargeur pour le mettre à jour. Le niveau de batterie indiqué peut être obsolète."
+    "firmwareBatteryNeedsCharger": "Placez Omi sur son chargeur pour le mettre à jour. Le niveau de batterie indiqué peut être obsolète.",
+    "planRegularPriceWithCode": "Prix normal. Le paiement affiche la remise et le total."
 }

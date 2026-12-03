@@ -16620,4 +16620,7 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Güncellemek için Omi\'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir.';
+
+  @override
+  String get planRegularPriceWithCode => 'Normal fiyat. İndirim ve toplam ödeme ekranında görünür.';
 }

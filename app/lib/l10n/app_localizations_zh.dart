@@ -16324,4 +16324,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '请将 Omi 放到充电器上进行更新。其电量读数可能不是最新。';
+
+  @override
+  String get planRegularPriceWithCode => '原价。折扣和总额将在结账页面显示。';
 }

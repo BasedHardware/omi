@@ -107,22 +107,32 @@ class PlanOptionCard extends StatelessWidget {
                       children: [titleBlock, const SizedBox(height: OmiSpacing.xs), priceBlock],
                     )
                   else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [Expanded(child: titleBlock), const SizedBox(width: OmiSpacing.sm), priceBlock],
+                    // The price goes under the title when both do not fit on one line (long translations).
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: OmiSpacing.sm,
+                        runSpacing: OmiSpacing.xs,
+                        children: [titleBlock, priceBlock],
+                      ),
                     ),
                 ],
               ),
             ),
             // Plan details are visible, so they must be part of the same tap target.
-            if (featureSummary != null || desktopAccess == false || features.isNotEmpty) ...[
+            if (featureSummary != null || desktopAccess != null || features.isNotEmpty) ...[
               const SizedBox(height: 10),
               if (featureSummary != null)
                 Text(featureSummary!, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-              if (featureSummary != null && (desktopAccess == false || features.isNotEmpty))
+              if (featureSummary != null && (desktopAccess != null || features.isNotEmpty))
                 const SizedBox(height: OmiSpacing.xs),
-              // A mobile-only plan says so; desktop access is in the sheet's "Available on Mac, mobile, and web".
-              if (desktopAccess == false) _CheckLine(granted: false, text: context.l10n.noDesktopAccess),
+              // Desktop access — explicit ✓/✗ so mobile-only plans are clearly distinguished.
+              if (desktopAccess != null)
+                _CheckLine(
+                  granted: desktopAccess!,
+                  text: desktopAccess! ? context.l10n.worksOnDesktop : context.l10n.noDesktopAccess,
+                ),
               ...features.map((f) => _CheckLine(granted: true, text: f)),
             ],
           ],
@@ -169,7 +179,8 @@ class _CheckLine extends StatelessWidget {
   }
 }
 
-/// Terms of Use and Privacy Policy links under a Stripe purchase button.
+/// Terms of Service and Privacy Policy links under a Stripe purchase button. The Terms of Service page holds
+/// Omi's subscription terms; it is the same page the trial paywall and Google Play plans link.
 class PlanLegalLinks extends StatelessWidget {
   const PlanLegalLinks({super.key});
 
@@ -177,6 +188,7 @@ class PlanLegalLinks extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final style = OmiType.footnote.copyWith(color: OmiColors.textSecondary);
+    final linkStyle = OmiType.footnote.copyWith(color: OmiColors.textPrimary, decoration: TextDecoration.underline);
     Widget link(Key key, String label, String url) => Semantics(
           link: true,
           child: InkWell(
@@ -186,7 +198,7 @@ class PlanLegalLinks extends StatelessWidget {
               constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               child: Center(
                 widthFactor: 1,
-                child: Text(label, style: style.copyWith(decoration: TextDecoration.underline)),
+                child: Text(label, style: linkStyle),
               ),
             ),
           ),
@@ -195,7 +207,7 @@ class PlanLegalLinks extends StatelessWidget {
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        link(const Key('plans_sheet_terms'), l10n.termsOfUse, AuthenticationProvider.termsOfServiceUrl),
+        link(const Key('plans_sheet_terms'), l10n.termsOfService, AuthenticationProvider.termsOfServiceUrl),
         ExcludeSemantics(child: Text(' · ', style: style)),
         link(const Key('plans_sheet_privacy'), l10n.privacyPolicy, AuthenticationProvider.privacyPolicyUrl),
       ],

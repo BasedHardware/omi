@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Perjungti kalbos modelį?",
     "onDeviceModelSwitchMessage": "Dabartinis modelis bus ištrintas iš šio telefono, o {model} ({size}) bus atsisiųstas.",
     "onDeviceModelSwitch": "Perjungti",
-    "firmwareBatteryNeedsCharger": "Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs."
+    "firmwareBatteryNeedsCharger": "Norėdami atnaujinti, padėkite Omi ant įkroviklio. Baterijos rodmenys gali būti neaktualūs.",
+    "planRegularPriceWithCode": "Įprasta kaina. Nuolaidą ir sumą matysite mokėdami."
 }

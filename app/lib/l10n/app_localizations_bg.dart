@@ -16667,4 +16667,7 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло.';
+
+  @override
+  String get planRegularPriceWithCode => 'Редовна цена. Отстъпката и сумата се виждат при плащане.';
 }

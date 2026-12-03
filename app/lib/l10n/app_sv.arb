@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Byta talmodell?",
     "onDeviceModelSwitchMessage": "Den nuvarande modellen tas bort från den här telefonen och {model} ({size}) laddas ner.",
     "onDeviceModelSwitch": "Byt",
-    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell."
+    "firmwareBatteryNeedsCharger": "Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.",
+    "planRegularPriceWithCode": "Ordinarie pris. Rabatt och summa visas i kassan."
 }

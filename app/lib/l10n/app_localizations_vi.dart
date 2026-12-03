@@ -16611,4 +16611,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.';
+
+  @override
+  String get planRegularPriceWithCode => 'Giá thường. Thanh toán sẽ hiện giảm giá và tổng tiền.';
 }

@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "কথা শনাক্তকরণের মডেল বদলাবেন?",
     "onDeviceModelSwitchMessage": "বর্তমান মডেলটি এই ফোন থেকে মুছে যাবে এবং {model} ({size}) ডাউনলোড হবে।",
     "onDeviceModelSwitch": "বদলান",
-    "firmwareBatteryNeedsCharger": "আপডেট করার জন্য Omi-কে চার্জারে রাখুন। ব্যাটারির রিডিং পুরোনো হতে পারে।"
+    "firmwareBatteryNeedsCharger": "আপডেট করার জন্য Omi-কে চার্জারে রাখুন। ব্যাটারির রিডিং পুরোনো হতে পারে।",
+    "planRegularPriceWithCode": "নিয়মিত মূল্য। চেকআউটে আপনার ছাড় ও মোট দেখাবে।"
 }

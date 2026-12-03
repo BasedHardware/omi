@@ -16607,4 +16607,7 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny.';
+
+  @override
+  String get planRegularPriceWithCode => 'Bežná cena. Zľavu a celkovú sumu uvidíte pri platbe.';
 }

@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Chuyển mô hình nhận dạng giọng nói?",
     "onDeviceModelSwitchMessage": "Mô hình hiện tại sẽ bị xóa khỏi điện thoại này và {model} ({size}) sẽ được tải xuống.",
     "onDeviceModelSwitch": "Chuyển",
-    "firmwareBatteryNeedsCharger": "Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ."
+    "firmwareBatteryNeedsCharger": "Đặt Omi lên bộ sạc để cập nhật. Mức pin hiển thị có thể đã cũ.",
+    "planRegularPriceWithCode": "Giá thường. Thanh toán sẽ hiện giảm giá và tổng tiền."
 }

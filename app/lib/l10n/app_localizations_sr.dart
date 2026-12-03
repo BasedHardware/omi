@@ -16617,4 +16617,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Ставите Omi на пуњач за ажурирање. Очитавање батерије можда је застарело.';
+
+  @override
+  String get planRegularPriceWithCode => 'Редовна цена. Попуст и укупан износ видите при плаћању.';
 }

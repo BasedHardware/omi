@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "Vaihdetaanko puhemalli?",
     "onDeviceModelSwitchMessage": "Nykyinen malli poistetaan tästä puhelimesta, ja {model} ({size}) ladataan tilalle.",
     "onDeviceModelSwitch": "Vaihda",
-    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut."
+    "firmwareBatteryNeedsCharger": "Aseta Omi laturiin päivitystä varten. Akun lukema voi olla vanhentunut.",
+    "planRegularPriceWithCode": "Normaalihinta. Alennus ja loppusumma näkyvät maksaessa."
 }

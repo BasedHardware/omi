@@ -16649,4 +16649,7 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Letakkan Omi pada pengecasnya untuk mengemas kini. Bacaan bateri mungkin tidak terkini.';
+
+  @override
+  String get planRegularPriceWithCode => 'Harga biasa. Diskaun dan jumlah dipaparkan semasa pembayaran.';
 }

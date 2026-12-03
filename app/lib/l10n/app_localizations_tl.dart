@@ -16746,4 +16746,7 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito.';
+
+  @override
+  String get planRegularPriceWithCode => 'Regular na presyo. Makikita ang diskwento at kabuuan sa checkout.';
 }

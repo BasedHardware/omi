@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "Zamenjam govorni model?",
     "onDeviceModelSwitchMessage": "Trenutni model bo izbrisan s tega telefona, prenesen pa bo {model} ({size}).",
     "onDeviceModelSwitch": "Zamenjaj",
-    "firmwareBatteryNeedsCharger": "Za posodobitev postavite Omi na polnilnik. Podatek o bateriji je morda zastarel."
+    "firmwareBatteryNeedsCharger": "Za posodobitev postavite Omi na polnilnik. Podatek o bateriji je morda zastarel.",
+    "planRegularPriceWithCode": "Redna cena. Popust in skupni znesek vidite pri plačilu."
 }

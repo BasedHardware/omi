@@ -12497,5 +12497,6 @@
     "onDeviceModelSwitchTitle": "مدل گفتار عوض شود؟",
     "onDeviceModelSwitchMessage": "مدل فعلی از این تلفن حذف می‌شود و {model} ({size}) دانلود خواهد شد.",
     "onDeviceModelSwitch": "تعویض",
-    "firmwareBatteryNeedsCharger": "برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد."
+    "firmwareBatteryNeedsCharger": "برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.",
+    "planRegularPriceWithCode": "قیمت عادی. تخفیف و مبلغ کل در پرداخت نمایش داده می‌شود."
 }

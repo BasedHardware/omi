@@ -16645,4 +16645,7 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Lai atjauninātu, novietojiet Omi uz lādētāja. Akumulatora rādījums var būt novecojis.';
+
+  @override
+  String get planRegularPriceWithCode => 'Parastā cena. Atlaidi un kopsummu redzēsi maksājot.';
 }

@@ -16523,4 +16523,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'วาง Omi บนที่ชาร์จเพื่ออัปเดต ค่าแบตเตอรี่อาจไม่เป็นปัจจุบัน';
+
+  @override
+  String get planRegularPriceWithCode => 'ราคาปกติ ส่วนลดและยอดรวมจะแสดงตอนชำระเงิน';
 }

@@ -4991,5 +4991,6 @@
     "onDeviceModelSwitchTitle": "تبديل نموذج التعرّف على الكلام؟",
     "onDeviceModelSwitchMessage": "سيُحذف النموذج الحالي من هذا الهاتف، وسيتم تنزيل {model} ({size}).",
     "onDeviceModelSwitch": "تبديل",
-    "firmwareBatteryNeedsCharger": "ضع Omi على شاحنته للتحديث. قد تكون قراءة البطارية قديمة."
+    "firmwareBatteryNeedsCharger": "ضع Omi على شاحنته للتحديث. قد تكون قراءة البطارية قديمة.",
+    "planRegularPriceWithCode": "السعر العادي. تعرض صفحة الدفع الخصم والإجمالي."
 }
