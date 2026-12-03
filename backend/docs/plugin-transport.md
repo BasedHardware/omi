@@ -55,12 +55,29 @@ Per-app HS256 JWTs use issuer `omi-plugin-transport/v1`, audience = app ID,
 | `status` | 10 minutes, repeatable read | Connected-state boolean for that account |
 | `delivery` | 10 minutes | Account, POST path, canonical JSON SHA-256 |
 | `audio` | 7 days maximum | Account and one conversation; fresh access checked on HEAD/GET |
+| `zapier-connection` | Until disconnect or replacement | Account and current Zapier connection ID in Redis |
 
 Setup/status URL parameter: `omi_token`. Delivery header:
 `X-Omi-Plugin-Authorization` (raw JWT). Canonical JSON is UTF-8 encoding of
 `json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True,
 allow_nan=False)`. The signed payload includes `_omi_backup_audio_token`.
 Audio/access reads use `Authorization: Bearer <audio-scoped JWT>`.
+
+At connect time, Zapier exchanges the `setup` grant with the backend via
+`POST /v1/apps/{app_id}/zapier-connection`. The backend returns a credential
+for the grant subject. Zapier records its `jti` with the user's connection
+state and uses the returned token as `authData.token` in the API Bearer header.
+The status, setup and delivery credentials retain their original lifetimes.
+
+The Zapier plugin defaults to `OMI_ZAPIER_AUTH_MODE=transition`. This serves
+legacy requests and logs one `zapier_unsigned_request_count=1` event per
+unsigned fallback. A verified connection credential must match the current
+connection ID in either mode. Supplied delivery signatures are always checked.
+Release/David provision the matching transport registration on the backend and
+`OMI_PLUGIN_SIGNING_KEY` plus `OMI_ZAPIER_APP_ID` on the plugin. Set the mode
+to `enforce` after existing Zapier connections have updated their credentials
+and backend deliveries are signed. Enforce mode requires credentials and
+returns HTTP 503 when the plugin transport is unconfigured.
 
 The pCloud verifier is independently deployed and uses the same explicit wire
 contract, tested against the actual backend signer. The models-only plugin SDK

@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import jwt
 
 ISSUER = 'omi-plugin-transport/v1'
+ZAPIER_CONNECTION_SCOPE = 'zapier-connection'
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,14 @@ class PluginTransport:
         return self.base_url.rstrip('/') + '/health'
 
     def token(self, uid: str, scope: str, *, ttl: int = 600, **claims) -> str:
+        return self._encode(uid, scope, ttl, claims)
+
+    def zapier_connection_token(self, setup_token: str) -> str:
+        """Exchange a fresh setup grant for a token whose lifetime is managed by Zapier connection state."""
+        uid = self.decode(setup_token, 'setup')['sub']
+        return self._encode(uid, ZAPIER_CONNECTION_SCOPE, None, {})
+
+    def _encode(self, uid: str, scope: str, ttl: int | None, claims: dict) -> str:
         now = int(time.time())
         return jwt.encode(
             {
@@ -49,7 +58,7 @@ class PluginTransport:
                 'sub': uid,
                 'scope': scope,
                 'iat': now,
-                'exp': now + ttl,
+                **({'exp': now + ttl} if ttl is not None else {}),
                 'jti': secrets.token_urlsafe(24),
             },
             self.key,
@@ -57,13 +66,16 @@ class PluginTransport:
         )
 
     def decode(self, token: str, scope: str) -> dict:
+        required = ['iat', 'sub', 'jti', 'scope']
+        if scope != ZAPIER_CONNECTION_SCOPE:
+            required.append('exp')
         claims = jwt.decode(
             token,
             self.key,
             algorithms=['HS256'],
             audience=self.app_id,
             issuer=ISSUER,
-            options={'require': ['exp', 'iat', 'sub', 'jti', 'scope']},
+            options={'require': required},
         )
         if claims['scope'] != scope or not isinstance(claims['sub'], str) or not claims['sub']:
             raise ValueError('Invalid plugin token scope or subject')
