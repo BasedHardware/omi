@@ -83,7 +83,7 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
                 timeout=budget.timeout(),
                 retry=None,
             )
-            if not valid:
+            if not valid or not isinstance(uid, str) or not isinstance(cid, str):
                 counts['invalid'] += 1
                 continue
             result = rebuild(uid, cid)

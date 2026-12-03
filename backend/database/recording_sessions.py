@@ -354,7 +354,7 @@ def tombstone_and_delete_empty_conversation(
             ):
                 return False
 
-        if marker_version is not None:
+        if marker is not None and marker_version is not None:
             current_marker = marker.get(transaction=transaction)
             delete_marker = current_marker.exists and current_marker.update_time == marker_version
         else:
