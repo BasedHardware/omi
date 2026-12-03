@@ -47,8 +47,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     # path — main's healthy runs took 27-29.6 min (run 41736391155: 29:36 for
     # 8207 tests) — so run 41693050609 was cancelled at the cap with all 7842
     # executed tests passing and ~360 unexecuted, failing Mobile Release
-    # Eligibility downstream. 40 restores wedge headroom; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "40",
+    # Eligibility downstream. 40 restored wedge headroom; budget_p50 stays 17.
+    # 2026-12-02: the healthy path grew to 32:48-39:26 whole-job (suite alone
+    # 26:31-34:51 plus ~1 min far-timezone verification; runs 46847539169,
+    # 46850536550, 46883833443, 46948021123 attempt 2), so 40 sat at the
+    # observed maximum: four attempts were cancelled at 40:11-40:30 with
+    # "All tests passed!" already printed. 50 restores headroom above that
+    # path; budget_p50 stays 17.
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "50",
     # SCA-3899 splits the far-timezone pass into one job per zone so each suite
     # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
     # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and
