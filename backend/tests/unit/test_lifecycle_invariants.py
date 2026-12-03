@@ -31,6 +31,7 @@ from tests.support.lifecycle_ast import (
     entry_deadline_sites,
     function_node,
     parsed,
+    phase_metric_gauge_names,
 )
 from utils.conversations.phase import ConversationPhase
 
@@ -43,47 +44,6 @@ METRIC_MODULES = (
     'utils/observability/fair_use.py',
     'services/conversation_finalization.py',
 )
-
-
-def phase_metric_gauge_names(tree):
-    """Expand literal instances using only Gauge suffixes in the real factory."""
-    factory = ast.parse(function_source('utils/lifecycle_metrics.py:PhaseMetrics.__init__')).body[0]
-    assert isinstance(factory, ast.FunctionDef)
-    gauge_factories = {'Gauge'} | {
-        parameter.arg
-        for parameter, default in zip(factory.args.kwonlyargs, factory.args.kw_defaults)
-        if isinstance(default, ast.Name) and default.id == 'Gauge'
-    }
-    suffixes = set()
-    for node in ast.walk(factory):
-        if not (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in gauge_factories
-            and node.args
-        ):
-            continue
-        name = node.args[0]
-        if (
-            isinstance(name, ast.BinOp)
-            and isinstance(name.op, ast.Add)
-            and isinstance(name.left, ast.Name)
-            and name.left.id == 'prefix'
-            and isinstance(name.right, ast.Constant)
-            and isinstance(name.right.value, str)
-        ):
-            suffixes.add(name.right.value)
-    prefixes = {
-        node.args[0].value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == 'PhaseMetrics'
-        and node.args
-        and isinstance(node.args[0], ast.Constant)
-        and isinstance(node.args[0].value, str)
-    }
-    return {prefix + suffix for prefix in prefixes for suffix in suffixes}
 
 
 def literal_gauge_names(tree):
