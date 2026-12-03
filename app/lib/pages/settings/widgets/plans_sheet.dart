@@ -109,6 +109,9 @@ class _PlansSheetState extends State<PlansSheet> {
   bool _cancelSelectionTouched = false;
   String? _renewalConfirmation;
   String? _purchaseError;
+  // The offer a free reader's footer showed when Upgrade was tapped, until that checkout ends. While set,
+  // the plan and period cannot change and the footer keeps showing this price.
+  Map<String, dynamic>? _submittedOffer;
 
   Future<void> _initializeStorefront() async {
     final enabled = await (widget.readStorefrontGate ?? PlanStorefrontGate.sheetEnabled)();
@@ -332,6 +335,7 @@ class _PlansSheetState extends State<PlansSheet> {
   Future<void> _handleUpgradeWithSelectedPlan({
     StorefrontPrice? storefrontPrice,
     bool releaseUpgradingLock = true,
+    Map<String, dynamic>? shownOffer,
   }) async {
     if (_isRedeemingCode) return;
     final bool isYearly = selectedPlan == 'yearly';
@@ -370,7 +374,8 @@ class _PlansSheetState extends State<PlansSheet> {
       selectedTierId: tierId,
     );
 
-    if (selectedPlanData == null) {
+    // The free footer's Upgrade submits only the offer it showed when tapped.
+    if (selectedPlanData == null || (shownOffer != null && !_sameOffer(shownOffer, selectedPlanData))) {
       OmiFeedback.error(context, context.l10n.selectedPlanNotAvailable);
       return;
     }
@@ -876,8 +881,9 @@ class _PlansSheetState extends State<PlansSheet> {
     );
   }
 
-  /// The main action: Upgrade, Continue or Resubscribe.
-  Widget _primaryAction({Key? key, required String label}) {
+  /// The main action: Upgrade, Continue or Resubscribe. With [shownOffer] (the free footer), it submits
+  /// only that offer and holds the selection until the checkout ends.
+  Widget _primaryAction({Key? key, required String label, Map<String, dynamic>? shownOffer}) {
     return OmiButton(
       key: key,
       label: label,
@@ -885,9 +891,42 @@ class _PlansSheetState extends State<PlansSheet> {
       isLoading: _isUpgrading,
       onPressed: () {
         HapticFeedback.mediumImpact();
-        return _handleUpgradeWithSelectedPlan();
+        if (shownOffer == null) return _handleUpgradeWithSelectedPlan();
+        return _upgradeShownOffer(shownOffer);
       },
     );
+  }
+
+  Future<void> _upgradeShownOffer(Map<String, dynamic> shownOffer) async {
+    if (_isUpgrading || _isRedeemingCode || _submittedOffer != null) return;
+    setState(() => _submittedOffer = shownOffer);
+    try {
+      await _handleUpgradeWithSelectedPlan(shownOffer: shownOffer);
+    } finally {
+      if (mounted) setState(() => _submittedOffer = null);
+    }
+  }
+
+  /// The offer Upgrade would submit for the current selection, from the same resolver checkout uses.
+  Map<String, dynamic>? _selectedOffer(Map<String, dynamic>? availablePlans) {
+    final plans = (availablePlans?['plans'] as List?)?.cast<Map<String, dynamic>>();
+    if (plans == null) return null;
+    return planForCheckout(plans,
+        interval: selectedPlan == 'yearly' ? 'year' : 'month', selectedTierId: selectedTierId);
+  }
+
+  static bool _sameOffer(Map<String, dynamic> a, Map<String, dynamic> b) =>
+      a['id'] == b['id'] &&
+      a['plan_id'] == b['plan_id'] &&
+      a['interval'] == b['interval'] &&
+      a['unit_amount'] == b['unit_amount'] &&
+      (a['currency'] ?? 'usd') == (b['currency'] ?? 'usd');
+
+  /// Changes the plan or period unless a free checkout is pending for the offer the footer showed.
+  void _select(VoidCallback change) {
+    if (_submittedOffer != null) return;
+    _cancelSelectionTouched = true;
+    setState(change);
   }
 
   @override
@@ -982,267 +1021,327 @@ class _PlansSheetState extends State<PlansSheet> {
           );
         }
 
+        final showUpgrade = shouldShowPlanContinueButton(
+          isOnAnnualPlan: _getCurrentPlanDetails()?['interval'] == 'year',
+          hasScheduledUpgrade: hasScheduledUpgrade,
+          isCancelled: isCancelled,
+          plansLoaded: plansLoaded,
+          selectedTierId: selectedTierId,
+          currentTierId: sub?.plan.wireName,
+          currentGrantsDesktop: sub?.plan.grantsDesktop ?? false,
+          selectedPriceIsCurrent: _selectedPriceIsCurrent(provider.availablePlans),
+        );
+        // One code entry: "Have a code?" redeems a prepaid code; a discount code goes to today's
+        // promo field for checkout.
+        final codeEntry = provider.canRedeemPrepaidCode && !_showPromoField
+            ? PrepaidCodeEntry(
+                onDiscountCode: (code) {
+                  if (_submittedOffer != null) return;
+                  setState(() {
+                    _promoCodeController.text = code;
+                    _promoCodeError = null;
+                    _showPromoField = true;
+                  });
+                },
+              )
+            : _buildPromoCodeField();
+        // Free plan: the price Upgrade charges, the code entry, Upgrade and Terms/Privacy, pinned under
+        // the scrolling plans. At accessibility text sizes a pinned block would cover the page, so it
+        // scrolls with the body in the same place.
+        final freeCheckout = !isPaidPlan && !isCancelled;
+        final pinCheckout = freeCheckout && MediaQuery.textScalerOf(context).scale(1) < 1.6;
+        final shownOffer = _submittedOffer ?? (plansLoaded ? _selectedOffer(provider.availablePlans) : null);
+        final freeCheckoutChildren = <Widget>[
+          codeEntry,
+          const SizedBox(height: OmiSpacing.xs),
+          if (_purchaseError != null) ...[
+            Text(
+              _purchaseError!,
+              key: const ValueKey('plans_sheet_purchase_error'),
+              textAlign: TextAlign.center,
+              style: OmiType.subhead.copyWith(color: OmiColors.danger),
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+          ],
+          if (showUpgrade && shownOffer != null) ...[
+            Text(
+              l10n.billingRecurringPrice(planBillingTotal(shownOffer), shownOffer['interval'] as String),
+              key: const ValueKey('plans_sheet_checkout_price'),
+              textAlign: TextAlign.center,
+              style: OmiType.headline,
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+            _primaryAction(
+              key: const ValueKey('plans_sheet_upgrade_button'),
+              label: l10n.upgrade,
+              shownOffer: shownOffer,
+            ),
+          ],
+          const PlanLegalLinks(),
+        ];
+
+        final list = ListView(
+          padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+          children: [
+            const SizedBox(height: OmiSpacing.xs),
+            PlansHero(waveController: widget.waveController, notesController: widget.notesController),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
+              child: Column(
+                children: [
+                  const SizedBox(height: OmiSpacing.xl),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            hasScheduledUpgrade
+                                ? l10n.upgradeScheduled
+                                : (isUnlimited ? l10n.changePlan : l10n.upgradeYourPlan),
+                            style: OmiType.title3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: OmiSpacing.xs),
+                  Text(
+                    hasScheduledUpgrade
+                        ? l10n.upgradeAlreadyScheduled
+                        : (isUnlimited ? l10n.youAreOnAPaidPlan : l10n.planSheetChooseYourPlan),
+                    textAlign: TextAlign.center,
+                    style: secondary,
+                  ),
+                  if (isUnlimited && isCancelled) ...[
+                    const SizedBox(height: OmiSpacing.xs),
+                    Text(
+                      _renewalConfirmation ??
+                          (periodEnded
+                              ? l10n.planEndedOn(renewalDate)
+                              : knownFutureEnd
+                                  ? l10n.yourPlanEndsOn(
+                                      currentPlanDisplayName(context, provider.subscription), renewalDate)
+                                  : l10n.subscriptionSetToCancel),
+                      key: const ValueKey('plans_sheet_cancel_status'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.subhead.copyWith(
+                        color: _renewalConfirmation == null ? OmiColors.warning : OmiColors.success,
+                      ),
+                    ),
+                    if (_renewalConfirmation == null && knownFutureEnd) ...[
+                      const SizedBox(height: OmiSpacing.xxs),
+                      Text(
+                        l10n.resubscribeNowNoChargeUntil(renewalDate),
+                        key: const ValueKey('plans_sheet_cancel_reassurance'),
+                        textAlign: TextAlign.center,
+                        style: OmiType.subhead.copyWith(color: OmiColors.warning),
+                      ),
+                    ],
+                  ] else if (_renewalConfirmation != null) ...[
+                    const SizedBox(height: OmiSpacing.xs),
+                    Text(
+                      _renewalConfirmation!,
+                      key: const ValueKey('plans_sheet_renew_confirmation'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.subhead.copyWith(color: OmiColors.success),
+                    ),
+                  ] else if (isUnlimited && !isCancelled) ...[
+                    const SizedBox(height: OmiSpacing.xs),
+                    Text(
+                      hasScheduledUpgrade ? l10n.annualPlanStartsAutomatically : l10n.planRenewsOn(renewalDate),
+                      textAlign: TextAlign.center,
+                      style: secondary,
+                    ),
+                    if (!hasScheduledUpgrade) const YearlySwitchPlansRow(),
+                  ],
+                  const SizedBox(height: OmiSpacing.xl),
+                  // Features list - shown to all users
+                  PlanFeatureItem(icon: FontAwesomeIcons.infinity, text: l10n.unlimitedConversations),
+                  const SizedBox(height: OmiSpacing.md),
+                  PlanFeatureItem(icon: FontAwesomeIcons.solidComments, text: l10n.askOmiAnything),
+                  const SizedBox(height: OmiSpacing.md),
+                  PlanFeatureItem(icon: FontAwesomeIcons.brain, text: l10n.unlockOmiInfiniteMemory),
+                  const SizedBox(height: OmiSpacing.md),
+                  PlanFeatureItem(icon: FontAwesomeIcons.globe, text: l10n.availableOnMacMobileWeb),
+                  const SizedBox(height: OmiSpacing.xxl),
+
+                  // Training Data Opt-in Option - only show after plans are loaded
+                  if (_showTrainingDataOptIn && plansLoaded)
+                    Consumer<UserProvider>(
+                      builder: (context, userProvider, child) => Padding(
+                        padding: const EdgeInsets.only(top: OmiSpacing.xl, bottom: 18),
+                        child: TrainingDataOptionCard(
+                          optedIn: userProvider.trainingDataOptedIn,
+                          status: userProvider.trainingDataStatus,
+                          isLoading: userProvider.isLoading,
+                          onOptIn: _handleTrainingDataOptIn,
+                        ),
+                      ),
+                    ),
+
+                  if (isUnlimited && !isCancelled)
+                    Builder(
+                      builder: (context) {
+                        if (hasScheduledUpgrade) {
+                          return PlanStatusCard(
+                            icon: Icons.schedule,
+                            title: l10n.upgradeScheduled,
+                            message: l10n.annualPlanStartsAutomatically,
+                          );
+                        }
+                        if (_getCurrentPlanDetails()?['interval'] == 'year') {
+                          // Already on the annual plan - only the cancel option applies.
+                          return PlanStatusCard(
+                            icon: Icons.check_circle_outline,
+                            iconColor: OmiColors.success,
+                            title: l10n.youreOnAnnualPlan,
+                            message: l10n.alreadyBestValuePlan,
+                          );
+                        }
+                        return _plansOrPlaceholder(provider);
+                      },
+                    )
+                  else
+                    // Cancelled (resubscribe) or on the free plan (upgrade).
+                    _plansOrPlaceholder(provider),
+
+                  const SizedBox(height: OmiSpacing.xl),
+                  if (freeCheckout) ...[
+                    if (!pinCheckout) ...freeCheckoutChildren,
+                  ] else ...[
+                    codeEntry,
+                    const SizedBox(height: OmiSpacing.md),
+
+                    // Continue/Upgrade — hidden for same-tier annual (nothing to change) and for
+                    // desktop-plan → mobile-tier switches.
+                    if (showUpgrade)
+                      // For basic users, show "Upgrade". For paid users upgrading, show "Continue".
+                      _primaryAction(
+                        key: const ValueKey('plans_sheet_upgrade_button'),
+                        label: isUnlimited ? l10n.continueText : l10n.upgrade,
+                      ),
+                  ],
+
+                  // Freemium limitations and the downgrade option - basic users only
+                  if (!isUnlimited) ...[
+                    const SizedBox(height: OmiSpacing.xxl),
+                    Text(
+                      l10n.freemiumLimitsIntro,
+                      textAlign: TextAlign.center,
+                      style: secondary.copyWith(fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: OmiSpacing.md),
+                    PlanFeatureItem(
+                      icon: FontAwesomeIcons.carBattery,
+                      text: l10n.downgradeLimitBattery,
+                      isLimitation: true,
+                    ),
+                    const SizedBox(height: OmiSpacing.sm),
+                    PlanFeatureItem(
+                      icon: FontAwesomeIcons.triangleExclamation,
+                      text: l10n.downgradeLimitQuality,
+                      isLimitation: true,
+                    ),
+                    const SizedBox(height: OmiSpacing.sm),
+                    PlanFeatureItem(
+                      icon: FontAwesomeIcons.clock,
+                      text: l10n.downgradeLimitDelayNotRealTime,
+                      isLimitation: true,
+                    ),
+                    const SizedBox(height: OmiSpacing.sm),
+                    PlanFeatureItem(
+                      icon: FontAwesomeIcons.userSlash,
+                      text: l10n.downgradeLimitSpeakers,
+                      isLimitation: true,
+                    ),
+                    if (plansLoaded) ...[
+                      const SizedBox(height: OmiSpacing.sm),
+                      OmiButton.secondary(
+                        label: l10n.downgradeToFreemiumAction,
+                        expand: true,
+                        isLoading: _isSwitchingToFree,
+                        onPressed: _handleDowngradeToFreemium,
+                      ),
+                    ],
+                  ],
+
+                  if (isCancelled && plansLoaded && !_selectionMatchesCurrentPrice(provider)) ...[
+                    Text(
+                      l10n.resubscribeFirstToChangePlans,
+                      key: const ValueKey('plans_sheet_resubscribe_first'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.subhead.copyWith(color: OmiColors.warning),
+                    ),
+                    const SizedBox(height: OmiSpacing.sm),
+                  ],
+                  if (_purchaseError != null && !freeCheckout) ...[
+                    Text(
+                      _purchaseError!,
+                      key: const ValueKey('plans_sheet_purchase_error'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.subhead.copyWith(color: OmiColors.danger),
+                    ),
+                    const SizedBox(height: OmiSpacing.sm),
+                  ],
+
+                  // Resubscribe for cancelled subscriptions. Always the current price.
+                  if (isCancelled && plansLoaded)
+                    OmiButton(
+                      key: const ValueKey('plans_sheet_resubscribe_button'),
+                      label: l10n.resubscribe,
+                      expand: true,
+                      isLoading: _isUpgrading,
+                      onPressed: () {
+                        HapticFeedback.mediumImpact();
+                        return _resubscribeCurrent();
+                      },
+                    ),
+                  const SizedBox(height: OmiSpacing.md),
+                  if (isUnlimited || sub?.stripeSubscriptionId?.isNotEmpty == true) ...[
+                    OmiButton.secondary(
+                      label: l10n.managePaymentMethod,
+                      icon: Icons.credit_card,
+                      expand: true,
+                      onPressed: _openPaymentPortal,
+                    ),
+                    const SizedBox(height: OmiSpacing.sm),
+                    if (isUnlimited && !isCancelled)
+                      OmiButton.tertiary(
+                        label: l10n.cancelSubscription,
+                        expand: true,
+                        onPressed: _handleCancelSubscription,
+                      ),
+                    const SizedBox(height: OmiSpacing.xs),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+
         return DecoratedBox(
           // Paints the sheet surface itself too, for hosts that present it without showOmiSheet.
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.sheetTop),
           child: SizedBox(
             height: MediaQuery.sizeOf(context).height * 0.85,
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: OmiSpacing.md),
-              children: [
-                const SizedBox(height: OmiSpacing.xs),
-                PlansHero(waveController: widget.waveController, notesController: widget.notesController),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
-                  child: Column(
+            child: pinCheckout
+                ? Column(
                     children: [
-                      const SizedBox(height: OmiSpacing.xl),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Flexible(
-                            child: Semantics(
-                              header: true,
-                              child: Text(
-                                hasScheduledUpgrade
-                                    ? l10n.upgradeScheduled
-                                    : (isUnlimited ? l10n.changePlan : l10n.upgradeYourPlan),
-                                style: OmiType.title3,
-                              ),
-                            ),
-                          ),
-                        ],
+                      Expanded(child: list),
+                      DecoratedBox(
+                        key: const ValueKey('plans_sheet_checkout_footer'),
+                        decoration: BoxDecoration(border: Border(top: BorderSide(color: OmiColors.border, width: 0.5))),
+                        child: Padding(
+                          padding:
+                              const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xs, OmiSpacing.xl, OmiSpacing.xs),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: freeCheckoutChildren),
+                        ),
                       ),
-                      const SizedBox(height: OmiSpacing.xs),
-                      Text(
-                        hasScheduledUpgrade
-                            ? l10n.upgradeAlreadyScheduled
-                            : (isUnlimited ? l10n.youAreOnAPaidPlan : l10n.planSheetChooseYourPlan),
-                        textAlign: TextAlign.center,
-                        style: secondary,
-                      ),
-                      if (isUnlimited && isCancelled) ...[
-                        const SizedBox(height: OmiSpacing.xs),
-                        Text(
-                          _renewalConfirmation ??
-                              (periodEnded
-                                  ? l10n.planEndedOn(renewalDate)
-                                  : knownFutureEnd
-                                      ? l10n.yourPlanEndsOn(
-                                          currentPlanDisplayName(context, provider.subscription), renewalDate)
-                                      : l10n.subscriptionSetToCancel),
-                          key: const ValueKey('plans_sheet_cancel_status'),
-                          textAlign: TextAlign.center,
-                          style: OmiType.subhead.copyWith(
-                            color: _renewalConfirmation == null ? OmiColors.warning : OmiColors.success,
-                          ),
-                        ),
-                        if (_renewalConfirmation == null && knownFutureEnd) ...[
-                          const SizedBox(height: OmiSpacing.xxs),
-                          Text(
-                            l10n.resubscribeNowNoChargeUntil(renewalDate),
-                            key: const ValueKey('plans_sheet_cancel_reassurance'),
-                            textAlign: TextAlign.center,
-                            style: OmiType.subhead.copyWith(color: OmiColors.warning),
-                          ),
-                        ],
-                      ] else if (_renewalConfirmation != null) ...[
-                        const SizedBox(height: OmiSpacing.xs),
-                        Text(
-                          _renewalConfirmation!,
-                          key: const ValueKey('plans_sheet_renew_confirmation'),
-                          textAlign: TextAlign.center,
-                          style: OmiType.subhead.copyWith(color: OmiColors.success),
-                        ),
-                      ] else if (isUnlimited && !isCancelled) ...[
-                        const SizedBox(height: OmiSpacing.xs),
-                        Text(
-                          hasScheduledUpgrade ? l10n.annualPlanStartsAutomatically : l10n.planRenewsOn(renewalDate),
-                          textAlign: TextAlign.center,
-                          style: secondary,
-                        ),
-                        if (!hasScheduledUpgrade) const YearlySwitchPlansRow(),
-                      ],
-                      const SizedBox(height: OmiSpacing.xl),
-                      // Features list - shown to all users
-                      PlanFeatureItem(icon: FontAwesomeIcons.infinity, text: l10n.unlimitedConversations),
-                      const SizedBox(height: OmiSpacing.md),
-                      PlanFeatureItem(icon: FontAwesomeIcons.solidComments, text: l10n.askOmiAnything),
-                      const SizedBox(height: OmiSpacing.md),
-                      PlanFeatureItem(icon: FontAwesomeIcons.brain, text: l10n.unlockOmiInfiniteMemory),
-                      const SizedBox(height: OmiSpacing.md),
-                      PlanFeatureItem(icon: FontAwesomeIcons.globe, text: l10n.availableOnMacMobileWeb),
-                      const SizedBox(height: OmiSpacing.xxl),
-
-                      // Training Data Opt-in Option - only show after plans are loaded
-                      if (_showTrainingDataOptIn && plansLoaded)
-                        Consumer<UserProvider>(
-                          builder: (context, userProvider, child) => Padding(
-                            padding: const EdgeInsets.only(top: OmiSpacing.xl, bottom: 18),
-                            child: TrainingDataOptionCard(
-                              optedIn: userProvider.trainingDataOptedIn,
-                              status: userProvider.trainingDataStatus,
-                              isLoading: userProvider.isLoading,
-                              onOptIn: _handleTrainingDataOptIn,
-                            ),
-                          ),
-                        ),
-
-                      if (isUnlimited && !isCancelled)
-                        Builder(
-                          builder: (context) {
-                            if (hasScheduledUpgrade) {
-                              return PlanStatusCard(
-                                icon: Icons.schedule,
-                                title: l10n.upgradeScheduled,
-                                message: l10n.annualPlanStartsAutomatically,
-                              );
-                            }
-                            if (_getCurrentPlanDetails()?['interval'] == 'year') {
-                              // Already on the annual plan - only the cancel option applies.
-                              return PlanStatusCard(
-                                icon: Icons.check_circle_outline,
-                                iconColor: OmiColors.success,
-                                title: l10n.youreOnAnnualPlan,
-                                message: l10n.alreadyBestValuePlan,
-                              );
-                            }
-                            return _plansOrPlaceholder(provider);
-                          },
-                        )
-                      else
-                        // Cancelled (resubscribe) or on the free plan (upgrade).
-                        _plansOrPlaceholder(provider),
-
-                      const SizedBox(height: OmiSpacing.xl),
-                      // One code entry: "Have a code?" redeems a prepaid code; a discount code goes to today's
-                      // promo field for checkout.
-                      if (provider.canRedeemPrepaidCode && !_showPromoField)
-                        PrepaidCodeEntry(
-                          onDiscountCode: (code) => setState(() {
-                            _promoCodeController.text = code;
-                            _promoCodeError = null;
-                            _showPromoField = true;
-                          }),
-                        )
-                      else
-                        _buildPromoCodeField(),
-                      const SizedBox(height: OmiSpacing.md),
-
-                      // Continue/Upgrade — hidden for same-tier annual (nothing to change) and for
-                      // desktop-plan → mobile-tier switches.
-                      if (shouldShowPlanContinueButton(
-                        isOnAnnualPlan: _getCurrentPlanDetails()?['interval'] == 'year',
-                        hasScheduledUpgrade: hasScheduledUpgrade,
-                        isCancelled: isCancelled,
-                        plansLoaded: plansLoaded,
-                        selectedTierId: selectedTierId,
-                        currentTierId: sub?.plan.wireName,
-                        currentGrantsDesktop: sub?.plan.grantsDesktop ?? false,
-                        selectedPriceIsCurrent: _selectedPriceIsCurrent(provider.availablePlans),
-                      ))
-                        // For basic users, show "Upgrade". For paid users upgrading, show "Continue".
-                        _primaryAction(
-                          key: const ValueKey('plans_sheet_upgrade_button'),
-                          label: isUnlimited ? l10n.continueText : l10n.upgrade,
-                        ),
-
-                      // Freemium limitations and the downgrade option - basic users only
-                      if (!isUnlimited) ...[
-                        const SizedBox(height: OmiSpacing.xxl),
-                        Text(
-                          l10n.freemiumLimitsIntro,
-                          textAlign: TextAlign.center,
-                          style: secondary.copyWith(fontWeight: FontWeight.w500),
-                        ),
-                        const SizedBox(height: OmiSpacing.md),
-                        PlanFeatureItem(
-                          icon: FontAwesomeIcons.carBattery,
-                          text: l10n.downgradeLimitBattery,
-                          isLimitation: true,
-                        ),
-                        const SizedBox(height: OmiSpacing.sm),
-                        PlanFeatureItem(
-                          icon: FontAwesomeIcons.triangleExclamation,
-                          text: l10n.downgradeLimitQuality,
-                          isLimitation: true,
-                        ),
-                        const SizedBox(height: OmiSpacing.sm),
-                        PlanFeatureItem(
-                          icon: FontAwesomeIcons.clock,
-                          text: l10n.downgradeLimitDelayNotRealTime,
-                          isLimitation: true,
-                        ),
-                        const SizedBox(height: OmiSpacing.sm),
-                        PlanFeatureItem(
-                          icon: FontAwesomeIcons.userSlash,
-                          text: l10n.downgradeLimitSpeakers,
-                          isLimitation: true,
-                        ),
-                        if (plansLoaded) ...[
-                          const SizedBox(height: OmiSpacing.sm),
-                          OmiButton.secondary(
-                            label: l10n.downgradeToFreemiumAction,
-                            expand: true,
-                            isLoading: _isSwitchingToFree,
-                            onPressed: _handleDowngradeToFreemium,
-                          ),
-                        ],
-                      ],
-
-                      if (isCancelled && plansLoaded && !_selectionMatchesCurrentPrice(provider)) ...[
-                        Text(
-                          l10n.resubscribeFirstToChangePlans,
-                          key: const ValueKey('plans_sheet_resubscribe_first'),
-                          textAlign: TextAlign.center,
-                          style: OmiType.subhead.copyWith(color: OmiColors.warning),
-                        ),
-                        const SizedBox(height: OmiSpacing.sm),
-                      ],
-                      if (_purchaseError != null) ...[
-                        Text(
-                          _purchaseError!,
-                          key: const ValueKey('plans_sheet_purchase_error'),
-                          textAlign: TextAlign.center,
-                          style: OmiType.subhead.copyWith(color: OmiColors.danger),
-                        ),
-                        const SizedBox(height: OmiSpacing.sm),
-                      ],
-
-                      // Resubscribe for cancelled subscriptions. Always the current price.
-                      if (isCancelled && plansLoaded)
-                        OmiButton(
-                          key: const ValueKey('plans_sheet_resubscribe_button'),
-                          label: l10n.resubscribe,
-                          expand: true,
-                          isLoading: _isUpgrading,
-                          onPressed: () {
-                            HapticFeedback.mediumImpact();
-                            return _resubscribeCurrent();
-                          },
-                        ),
-                      const SizedBox(height: OmiSpacing.md),
-                      if (isUnlimited || sub?.stripeSubscriptionId?.isNotEmpty == true) ...[
-                        OmiButton.secondary(
-                          label: l10n.managePaymentMethod,
-                          icon: Icons.credit_card,
-                          expand: true,
-                          onPressed: _openPaymentPortal,
-                        ),
-                        const SizedBox(height: OmiSpacing.sm),
-                        if (isUnlimited && !isCancelled)
-                          OmiButton.tertiary(
-                            label: l10n.cancelSubscription,
-                            expand: true,
-                            onPressed: _handleCancelSubscription,
-                          ),
-                        const SizedBox(height: OmiSpacing.xs),
-                      ],
                     ],
-                  ),
-                ),
-              ],
-            ),
+                  )
+                : list,
           ),
         );
       },
@@ -1372,10 +1471,7 @@ class _PlansSheetState extends State<PlansSheet> {
         PlanBillingPeriodToggle(
           isYearly: isYearly,
           savePercent: bestAnnualDiscountPercent(grouped.values),
-          onChanged: (yearly) {
-            _cancelSelectionTouched = true;
-            setState(() => selectedPlan = yearly ? 'yearly' : 'monthly');
-          },
+          onChanged: (yearly) => _select(() => selectedPlan = yearly ? 'yearly' : 'monthly'),
         ),
         const SizedBox(height: 18),
         ...sortedTierIds.map((tierId) {
@@ -1399,8 +1495,7 @@ class _PlansSheetState extends State<PlansSheet> {
               desktopAccess: _tierGrantsDesktop(tierId),
               onTap: () {
                 HapticFeedback.lightImpact();
-                _cancelSelectionTouched = true;
-                setState(() => selectedTierId = tierId);
+                _select(() => selectedTierId = tierId);
               },
             ),
           );
@@ -1429,8 +1524,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
-            setState(() => selectedPlan = 'yearly');
+            _select(() => selectedPlan = 'yearly');
           },
         ),
         const SizedBox(height: 18),
@@ -1440,8 +1534,7 @@ class _PlansSheetState extends State<PlansSheet> {
           desktopAccess: desktopAccess,
           onTap: () {
             HapticFeedback.lightImpact();
-            _cancelSelectionTouched = true;
-            setState(() => selectedPlan = 'monthly');
+            _select(() => selectedPlan = 'monthly');
           },
         ),
       ],
@@ -1474,7 +1567,7 @@ class _PlansSheetState extends State<PlansSheet> {
       saveTag: saveTag,
       isPopular: isPopular,
       title: planData['title'] as String,
-      subtitle: interval == 'year' ? l10n.annualBillingSummary(12, planBillingTotal(planData)) : null,
+      subtitle: null,
       price: l10n.billingRecurringPrice(planBillingTotal(planData), interval),
       onTap: onTap,
       isActive: isActive && !isCancelled,

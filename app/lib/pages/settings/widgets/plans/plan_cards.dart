@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
@@ -113,18 +115,14 @@ class PlanOptionCard extends StatelessWidget {
               ),
             ),
             // Plan details are visible, so they must be part of the same tap target.
-            if (featureSummary != null || desktopAccess != null || features.isNotEmpty) ...[
+            if (featureSummary != null || desktopAccess == false || features.isNotEmpty) ...[
               const SizedBox(height: 10),
               if (featureSummary != null)
                 Text(featureSummary!, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-              if (featureSummary != null && (desktopAccess != null || features.isNotEmpty))
+              if (featureSummary != null && (desktopAccess == false || features.isNotEmpty))
                 const SizedBox(height: OmiSpacing.xs),
-              // Desktop access — explicit ✓/✗ so mobile-only plans are clearly distinguished.
-              if (desktopAccess != null)
-                _CheckLine(
-                  granted: desktopAccess!,
-                  text: desktopAccess! ? context.l10n.worksOnDesktop : context.l10n.noDesktopAccess,
-                ),
+              // A mobile-only plan says so; desktop access is in the sheet's "Available on Mac, mobile, and web".
+              if (desktopAccess == false) _CheckLine(granted: false, text: context.l10n.noDesktopAccess),
               ...features.map((f) => _CheckLine(granted: true, text: f)),
             ],
           ],
@@ -167,6 +165,40 @@ class _CheckLine extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Terms of Use and Privacy Policy links under a Stripe purchase button.
+class PlanLegalLinks extends StatelessWidget {
+  const PlanLegalLinks({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final style = OmiType.footnote.copyWith(color: OmiColors.textSecondary);
+    Widget link(Key key, String label, String url) => Semantics(
+          link: true,
+          child: InkWell(
+            key: key,
+            onTap: () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Center(
+                widthFactor: 1,
+                child: Text(label, style: style.copyWith(decoration: TextDecoration.underline)),
+              ),
+            ),
+          ),
+        );
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        link(const Key('plans_sheet_terms'), l10n.termsOfUse, AuthenticationProvider.termsOfServiceUrl),
+        ExcludeSemantics(child: Text(' · ', style: style)),
+        link(const Key('plans_sheet_privacy'), l10n.privacyPolicy, AuthenticationProvider.privacyPolicyUrl),
+      ],
     );
   }
 }

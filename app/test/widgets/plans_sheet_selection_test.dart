@@ -208,7 +208,7 @@ void main() {
       reason: 'one card per billing interval of the single tier, no empty tier slots',
     );
     expect(_selected(tester, 'Omi Pro · Yearly'), isTrue, reason: 'yearly stays the default selection');
-    expect(find.text('Works on Desktop'), findsNWidgets(2), reason: 'Omi Pro includes the desktop app');
+    expect(find.text('Works on Desktop'), findsNothing, reason: 'the feature list already says Mac, mobile and web');
 
     await _tapVisible(tester, find.widgetWithText(PlanOptionCard, 'Omi Pro · Monthly'));
     expect(_selected(tester, 'Omi Pro · Monthly'), isTrue);

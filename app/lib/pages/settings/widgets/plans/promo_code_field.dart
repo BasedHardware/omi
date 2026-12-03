@@ -51,7 +51,8 @@ class _PlanPromoCodeFieldState extends State<PlanPromoCodeField> {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   ExcludeSemantics(child: Icon(Icons.local_offer_outlined, color: OmiColors.textSecondary, size: 18)),
                   const SizedBox(width: OmiSpacing.xs),
-                  Text(l10n.promoCode, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  Flexible(
+                      child: Text(l10n.promoCode, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
                   const SizedBox(width: OmiSpacing.xxs),
                   ExcludeSemantics(
                       child: Icon(_expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
