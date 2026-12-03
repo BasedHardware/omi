@@ -256,7 +256,8 @@ export function PlansSheet({
     setIsCanceling(true);
     try {
       const result = await cancelSubscription();
-      if (result?.status === 'success' || result?.cancel_at_period_end) {
+      // The endpoint answers a recorded cancellation with status "ok".
+      if (result?.status === 'ok') {
         onSubscriptionUpdate();
         setShowCancelConfirm(false);
         onOpenChange(false);

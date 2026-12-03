@@ -1,16 +1,80 @@
-"""The stored document ``commit_projection`` writes for a planned v3 row.
+"""Decode stored v3 snapshots and encode the planned rows written by ``commit_projection``.
 
 One codec for the commit and the size check before it (``utils/conversations/v3/size_check``). A row that
 check sized carries its encoding in ``CHECKED_ENCODING``, and the commit writes exactly those bytes.
 """
 
-from database import conversations, home_visibility_index
+from typing import Any
+
+from database import (
+    conversations,
+    conversations_v3_collisions as collisions,
+    home_visibility_index,
+    transcript_multipart,
+)
+from utils.conversations.v3 import Conflict
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
 # Transient (``_v3_``): the encoded document a row was checked as, and the speaker-storage fallback outcomes its
 # quiet encode did not report (reported once its write lands, ``report_written``); never stored themselves.
 CHECKED_ENCODING = '_v3_checked_encoding'
 SUPPRESSED = '_v3_suppressed_outcomes'
+
+
+DEFERRED_PARTS = '_v3_deferred_multipart_snapshot'
+
+
+def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) -> dict[str, Any] | None:
+    data = (snapshot.to_dict() or {}) if data is None else data
+    if not snapshot.exists:
+        return None
+    data.setdefault('id', snapshot.id)
+    # One token per stored field, taken before decoding: a lost commit names the fields that changed.
+    loaded_fields = collisions.fingerprint(data)
+    raw_transcript = data.get('transcript_segments')
+    multipart = transcript_multipart.is_multipart(raw_transcript)
+    if multipart and replay is not None:
+        segments = replay
+        data = {**data, 'transcript_segments': replay}
+    elif multipart and defer_multipart:
+        # Keep the captured row revision. The planner first determines
+        # whether the stored transcript can participate in this pass.
+        data = {key: value for key, value in data.items() if key != 'transcript_segments'}
+        segments = []
+    elif (
+        raw_transcript
+        and data.get('transcript_segments_compressed')
+        and (
+            isinstance(raw_transcript, bytes)
+            or (isinstance(raw_transcript, str) and data.get('data_protection_level') == 'enhanced')
+        )
+    ):
+        # Keep the authenticated, unrevealed JSON for the normal reader. Its timed sidecar and privacy
+        # filters must still run on the original segment fields. A strict read also reports rejected sidecars.
+        from utils.conversations.speaker_grouping_storage import FIELD, reveal_segments
+
+        segments = conversations.decode_transcript_segments_blob(uid, raw_transcript, True, require_decryption=True)
+        if any(isinstance(segment, dict) and FIELD in segment for segment in segments):
+            reveal_segments([dict(segment) if isinstance(segment, dict) else segment for segment in segments], uid)
+        data = {**data, 'transcript_segments': segments}
+    else:
+        segments = conversations.decode_transcript_segments_verified(
+            uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
+        )
+    data = conversations.prepare_conversation_for_read(data, uid)
+    if data is None:
+        raise Conflict('recording_decode_unavailable')
+    # The strict decode only proves the stored transcript is readable. Projection reads the hydrated
+    # segments, which carry manual speaker corrections and the recurring-voice privacy filter.
+    if not isinstance(data.get('transcript_segments'), list):
+        data['transcript_segments'] = segments
+    if multipart:
+        data[transcript_multipart.PRIOR_FIELD] = raw_transcript
+        if defer_multipart:
+            data[DEFERRED_PARTS] = (snapshot, transcript_multipart.current_read_deadline())
+    data['_v3_revision'] = snapshot.update_time
+    data[collisions.FIELDS_KEY] = loaded_fields
+    return data
 
 
 def encode_row(uid, row, prior=None, *, allow_offload=True):

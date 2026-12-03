@@ -12,7 +12,7 @@ import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from database import conversations
+from database import conversations, transcript_multipart
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     HARD_DOCUMENT_LIMIT,
@@ -132,7 +132,7 @@ def prepare(uid, row, prior):
     return result
 
 
-def check(uid, rows, existing):
+def check(uid, rows, existing, *, multipart=False):
     """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
     storable and keep every speaker placement carries them."""
     over, hard = set(), set()
@@ -144,6 +144,13 @@ def check(uid, rows, existing):
         row.pop(SUPPRESSED, None)
         chosen, expected = row.pop(CHOICE, None) or ((), set())
         encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
+        if multipart and not kept and not failed:
+            row[transcript_multipart.EVIDENCE_OVERFLOW] = True
+        if multipart and encoded is not None and transcript_multipart.should_partition(row, prior, encoded):
+            # Part encoding verifies placement before commit. Inline rows
+            # still use the ordinary readback and fallback below.
+            row[CHECKED_ENCODING] = encoded
+            continue
         if chosen and encoded is not None and not failed and storable(field, document):
             if not expected <= (placed(uid, row, encoded) or set()):
                 # The bytes lost a placement the choice expected: the chosen evidence comes off, checked once more.

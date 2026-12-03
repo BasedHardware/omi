@@ -458,6 +458,7 @@ def mark(
     *,
     now: float | None = None,
     mutate: Callable | None = None,
+    end_tail: bool = False,
     effects_only: bool = False,
     snapshot_summary: bool = False,
     sync_hold: bool = False,
@@ -496,8 +497,8 @@ def mark(
         conversation_id,
         language,
         current=current,
-        settle_at=current + settle_seconds(),
-        coalesce='max',
+        settle_at=current + (10 if end_tail else settle_seconds()),
+        coalesce='end_tail' if end_tail else 'max',
         effects_only=effects_only,
         batch=mutate is not None,
         snapshot_summary=snapshot_summary,
@@ -525,7 +526,7 @@ def mark_update(
     *,
     current: float,
     settle_at: float,
-    coalesce: Literal['min', 'max'],
+    coalesce: Literal['min', 'max', 'end_tail'],
     effects_only: bool,
     batch: bool,
     policy_id: str | None = None,
@@ -651,6 +652,8 @@ def mark_update(
                 row['first_pending_at'] + processing_hold.MAX_HOLD_SECONDS,
             )
 
+        if coalesce == 'end_tail':
+            row['due_at'] = settle_at
         row.setdefault('summary_lane', 'batch' if batch else summary_delivery.lane({}))
         if first_week and not isinstance(row.get('first_week_summary'), dict):
             # Stored once on the row so the deadline, demotion and age-gate readers

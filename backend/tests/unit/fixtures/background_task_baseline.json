@@ -113,6 +113,13 @@
       "why": "reviewed recoverable: this is only a wakeup after the result receipt is persisted; process loss leaves the same receipt pending for the serving pass, and failed steps retry from that receipt. test_batch_pipeline_recovery_owner_only.py and test_batch_pipeline_projection_followup.py cover owner scope and retry custody"
     },
     {
+      "path": "utils/batch_pipeline/projection_followup.py",
+      "function": "ProjectionFollowups.start_retry_timer",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Timer of the in-process closing retry (rule commit_wake, 2026-12-02). It holds no obligation: the failed row is still persisted in the result log, and the timer only queues one more follow-up attempt for it after a few seconds (at most 15 s stretched by half). Losing it at SIGKILL leaves the row to the follow-up discovery read, which was the only path before this change. It belongs to the serving loop's scheduler, not to a request, so there is no request to await it in. test_batch_pipeline_closing_retry.py covers the bounds, close and shutdown."
+    },
+    {
       "path": "utils/batch_pipeline/projection_prefetch.py",
       "function": "ChainPrefetch._scout",
       "kind": "executor.submit",
@@ -160,6 +167,13 @@
       "kind": "threading.Thread",
       "count": 1,
       "why": "reviewed safe: refreshes only a cached health snapshot so allows() never blocks on Redis; no paid call, no unit state. Its one write is an atomic WATCH/MULTI breaker update that the next refresh or settle recomputes from the shared buckets; if killed, allows() answers from the process-local twin until a later refresh succeeds"
+    },
+    {
+      "path": "utils/batch_pipeline/merge_wait.py",
+      "function": "WaitTimers._start",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Head-wait retry timer of the ordered merge (rule commit_wake, 2026-12-01). It holds no obligation: the waiting result is already durable as result_ready, and the timer only asks the ordered merge to try the owner again when its head wait ends. Losing it at SIGKILL leaves the owner to its next unit or to ready discovery, which was the only path before this change. It runs in the GPU worker, which has no request to await it in; the sleep is the head wait itself (60 s), so a request-backed task would hold a queue slot for that long."
     },
     {
       "path": "utils/batch_pipeline/provider_drain.py",
@@ -251,6 +265,13 @@
       "kind": "threading.Thread",
       "count": 1,
       "why": "pre-existing; unreviewed"
+    },
+    {
+      "path": "utils/other/request_deadline.py",
+      "function": "call_from_segments_enrichment",
+      "kind": "executor.submit",
+      "count": 1,
+      "why": "The bounded pool lets the caller enforce the enrichment deadline around synchronous dependencies. The caller waits for the result and cancels queued work on exit. Running work is read-only, so SIGKILL discards only a result that a retry can recompute."
     },
     {
       "path": "utils/other/storage.py",
@@ -405,6 +426,13 @@
       "kind": "threading.Thread",
       "count": 1,
       "why": "Flag commit_wake: one daemon thread per worker posts owner ids to the serving backend. The wake is a hint held in memory; a wake lost at SIGKILL leaves the committed row where the serving sweep finds it, as without the flag."
+    },
+    {
+      "path": "utils/sync/staging_bytes.py",
+      "function": "start_staging_sampler",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Telemetry-only bounded local scan on the maintenance leader; the sample has no custody or rollout authority. SIGKILL may make the gauges absent or stale until another maintenance leader starts and its first bounded scan completes; scan_complete and sample_age keep that evidence unusable. No durable job, user write, billing, or production activation depends on this task."
     }
   ]
 }

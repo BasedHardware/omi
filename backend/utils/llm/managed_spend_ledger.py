@@ -166,7 +166,7 @@ def record_managed_attempt(attempt: ManagedAttempt, *, firestore_client: Any | N
 
         firestore_client = get_customer_firestore_client()
     event = build_managed_attempt_event(attempt)
-    return record_llm_gateway_attempt(event.as_dict(), firestore_client=firestore_client)
+    return record_llm_gateway_attempt(event.as_dict(), firestore_client=firestore_client, fence_account_deletion=True)
 
 
 def schedule_managed_attempt(attempt: ManagedAttempt) -> bool:

@@ -130,6 +130,12 @@ def is_staging(env: Mapping[str, str] | None = None) -> bool:
     return (env.get('OMI_DEPLOYMENT') or '').strip() == STAGING_DEPLOYMENT
 
 
+PROD_FIRESTORE_PROJECT = 'based-hardware'
+# Named production databases a prod process may select with FIRESTORE_DATABASE_ID. ``omi-uc1`` is the
+# us-central1 single-region target of the nam5 move (SCA-6184); ``(default)`` stays the nam5 database.
+PROD_NAMED_DATABASES = frozenset({'omi-uc1'})
+PROD_FIRESTORE_DATABASES = frozenset({'(default)'}) | PROD_NAMED_DATABASES
+
 PROD_JOBSTORE_NAMESPACE = 'batch_pipeline_prod'
 _PRODUCTION_MIRROR_CONTEXT = {
     'OMI_DEPLOYMENT': 'prod',
@@ -137,7 +143,6 @@ _PRODUCTION_MIRROR_CONTEXT = {
     'GOOGLE_CLOUD_PROJECT': 'based-hardware',
     'OMI_CUSTOMER_DATA_PROJECT': 'based-hardware',
     'OMI_FIRESTORE_DATA_PLANE_PROJECT': 'based-hardware',
-    'FIRESTORE_DATABASE_ID': '(default)',
 }
 _OWNER_KEY = re.compile(r'[0-9a-f]{64}')
 _MIRROR_SAMPLE_BPS = re.compile(r'(?:[1-9][0-9]{0,3}|10000)')
@@ -176,6 +181,7 @@ def jobstore_production_context_matches(env: Mapping[str, str] | None = None) ->
     env = os.environ if env is None else env
     return (
         all(env.get(name) == expected for name, expected in _PRODUCTION_MIRROR_CONTEXT.items())
+        and env.get('FIRESTORE_DATABASE_ID') in PROD_FIRESTORE_DATABASES
         and not any(env.get(name) and env[name] != 'based-hardware' for name in _OPTIONAL_PROJECT_ENV)
         and not env.get('FIRESTORE_EMULATOR_HOST')
     )

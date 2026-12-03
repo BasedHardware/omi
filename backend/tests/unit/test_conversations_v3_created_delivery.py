@@ -678,3 +678,46 @@ def test_recording_finish_counts_first_settlement_of_its_derived_window(strict, 
         strict.rows[path]['v3_process_pending'] = True
     counter.labels.assert_called_once_with('settled')
     counter.labels.return_value.inc.assert_called_once_with()
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_finish_to_visible_companion_carries_both_experiment_arms(strict, monkeypatch, enabled):
+    from config import reliability_experiments
+
+    monkeypatch.setenv(reliability_experiments.ENV, 'fast_end_feedback' if enabled else '')
+    requested = datetime.now(timezone.utc) - timedelta(seconds=42)
+    strict.rows[C] = derived(
+        manual_end=True, v3_process_pending=True, **{FINISH_STAMP_FIELD: {'at': requested, 'path': 'tail'}}
+    )
+    legacy = _finish_latency(monkeypatch)
+    by_arm = Mock()
+    monkeypatch.setattr(writers.metrics, 'FINISH_TO_VISIBLE_BY_ARM', by_arm)
+    settle(strict, notes=False)
+    assert [args for args, _ in by_arm.labels.call_args_list] == [
+        ('tail', 'fast_end_feedback', 'on' if enabled else 'off'),
+        ('tail', 'manual_end_landing_wake', 'off'),
+    ]
+    assert by_arm.labels.return_value.observe.call_args_list == [legacy.labels.return_value.observe.call_args] * 2
+
+
+def test_first_on_open_notes_observe_both_clocks_once_after_commit(strict, monkeypatch):
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(writers.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: {**row})
+    strict.rows[C] = derived(tile_state='failed', v3_process_failed=True, finished_at=AT, **{SPEECH_LANDED_FIELD: AT})
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    events = []
+
+    def observe(name):
+        assert strict.rows[C]['tile_state'] == 'done'
+        assert strict.rows[C]['v3_notes_written']
+        events.append(name)
+
+    monkeypatch.setattr(writers.metrics, 'observe_server_to_summary', lambda *_: observe('stored'))
+    monkeypatch.setattr(writers.metrics, 'observe_end_to_done', lambda _, path: observe(path))
+    for _ in range(2):
+        writers.store_summary(
+            'synthetic', 'c', token, 1, {'title': 'Plan', 'overview': 'Details'}, AT, firestore_client=strict
+        )
+    assert events == ['stored', 'on_open']

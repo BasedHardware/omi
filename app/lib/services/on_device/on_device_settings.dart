@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/on_device/asr_model_catalog.dart';
 
 /// When recordings waiting on the phone get transcribed.
 enum OnDeviceSchedule {
@@ -35,6 +36,8 @@ class OnDeviceSettings {
     this.schedule = OnDeviceSchedule.whileCharging,
     this.wifiOnlyDownload = true,
     this.keepEverythingOnDevice = false,
+    this.chargingOnlyDownload = true,
+    this.asrModel = asrModelAuto,
   });
 
   /// Transcribe on this phone once live hours run out.
@@ -51,12 +54,20 @@ class OnDeviceSettings {
   /// Transcripts only: nothing, not even transcript text, is sent to Omi Cloud for a summary.
   final bool keepEverythingOnDevice;
 
+  /// Android: download the speech model only while the phone charges.
+  final bool chargingOnlyDownload;
+
+  /// Android: [asrModelAuto] (chosen from the transcription language) or an [AsrModelId] name.
+  final String asrModel;
+
   OnDeviceSettings copyWith({
     bool? enabled,
     bool? saveLiveHours,
     OnDeviceSchedule? schedule,
     bool? wifiOnlyDownload,
     bool? keepEverythingOnDevice,
+    bool? chargingOnlyDownload,
+    String? asrModel,
   }) {
     return OnDeviceSettings(
       enabled: enabled ?? this.enabled,
@@ -64,6 +75,8 @@ class OnDeviceSettings {
       schedule: schedule ?? this.schedule,
       wifiOnlyDownload: wifiOnlyDownload ?? this.wifiOnlyDownload,
       keepEverythingOnDevice: keepEverythingOnDevice ?? this.keepEverythingOnDevice,
+      chargingOnlyDownload: chargingOnlyDownload ?? this.chargingOnlyDownload,
+      asrModel: asrModel ?? this.asrModel,
     );
   }
 
@@ -74,10 +87,13 @@ class OnDeviceSettings {
       other.saveLiveHours == saveLiveHours &&
       other.schedule == schedule &&
       other.wifiOnlyDownload == wifiOnlyDownload &&
-      other.keepEverythingOnDevice == keepEverythingOnDevice;
+      other.keepEverythingOnDevice == keepEverythingOnDevice &&
+      other.chargingOnlyDownload == chargingOnlyDownload &&
+      other.asrModel == asrModel;
 
   @override
-  int get hashCode => Object.hash(enabled, saveLiveHours, schedule, wifiOnlyDownload, keepEverythingOnDevice);
+  int get hashCode => Object.hash(
+      enabled, saveLiveHours, schedule, wifiOnlyDownload, keepEverythingOnDevice, chargingOnlyDownload, asrModel);
 }
 
 /// Reads and writes [OnDeviceSettings] through [SharedPreferencesUtil].
@@ -91,6 +107,8 @@ class OnDeviceSettingsStore {
   static const scheduleKey = 'onDeviceTranscription.schedule';
   static const wifiOnlyKey = 'onDeviceTranscription.wifiOnlyDownload';
   static const keepOnDeviceKey = 'onDeviceTranscription.keepEverythingOnDevice';
+  static const chargingOnlyKey = 'onDeviceTranscription.chargingOnlyDownload';
+  static const asrModelKey = 'onDeviceTranscription.asrModel';
 
   static const _defaults = OnDeviceSettings();
 
@@ -101,6 +119,8 @@ class OnDeviceSettingsStore {
       schedule: OnDeviceSchedule.fromStorage(_prefs.getString(scheduleKey)),
       wifiOnlyDownload: _prefs.getBool(wifiOnlyKey, defaultValue: _defaults.wifiOnlyDownload),
       keepEverythingOnDevice: _prefs.getBool(keepOnDeviceKey, defaultValue: _defaults.keepEverythingOnDevice),
+      chargingOnlyDownload: _prefs.getBool(chargingOnlyKey, defaultValue: _defaults.chargingOnlyDownload),
+      asrModel: _prefs.getString(asrModelKey, defaultValue: _defaults.asrModel),
     );
   }
 
@@ -111,6 +131,8 @@ class OnDeviceSettingsStore {
       _prefs.saveString(scheduleKey, settings.schedule.storageId),
       _prefs.saveBool(wifiOnlyKey, settings.wifiOnlyDownload),
       _prefs.saveBool(keepOnDeviceKey, settings.keepEverythingOnDevice),
+      _prefs.saveBool(chargingOnlyKey, settings.chargingOnlyDownload),
+      _prefs.saveString(asrModelKey, settings.asrModel),
     ]);
   }
 }

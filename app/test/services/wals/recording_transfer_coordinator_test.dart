@@ -372,6 +372,39 @@ void main() {
       }
     });
 
+    for (final foreground in [true, false]) {
+      test('durable live tails drain only phone audio with foreground=$foreground', () async {
+        var discoveries = 0;
+        var backlogDrains = 0;
+        var liveDrains = 0;
+        final coordinator = RecordingTransferCoordinator(
+          reconcile: () async {},
+          discover: () async {
+            discoveries++;
+          },
+          refreshPending: () async {},
+          drain: () async {
+            backlogDrains++;
+            return const RecordingTransferDrainResult.skipped();
+          },
+          drainLiveCapture: () async {
+            expect(SyncWakeScope.syncOnly, isFalse);
+            liveDrains++;
+            return const RecordingTransferDrainResult.skipped();
+          },
+          autoUploadEnabled: () => true,
+        );
+        addTearDown(coordinator.dispose);
+        coordinator.setForeground(foreground);
+
+        await coordinator.wake(WakeTrigger.liveTailDurable);
+
+        expect(discoveries, 0);
+        expect(backlogDrains, 0);
+        expect(liveDrains, 1);
+      });
+    }
+
     test('an in-flight drain finishes after the screen turns off (#5221)', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);

@@ -1,5 +1,88 @@
 # Listen canary ownership and image admission
 
+## Weighted deployment canary (SCA-5567)
+
+The weighted deployment canary uses separate backend services and stable
+slot identities. Reserve `track=canary` for the coordinator-owned STT
+experiment described below. Complete that experiment and drain its pods
+before a weighted deployment bake so that only the recorded incumbent
+revision feeds the control arm.
+
+The rollout guard consumes simultaneous observations for the two slots.
+Report `no_transcript` out of `no_transcript + transcribed` and the one-sided
+99% Newcombe bounds. The STT trip uses a one-sided Fisher exact test of
+the two concurrent arms. Trip at a tail probability of 1%
+or less when the candidate rate exceeds the incumbent by at least the
+smaller of 10 percentage points and half the incumbent's remaining
+headroom. The trip floor is the smallest sample in the smaller arm at
+which total candidate loss trips at the routed ratio. An incumbent at
+100% failure has no usable comparison.
+
+| Candidate share | Minimum bake | Trip floor at 60% incumbent | Trip floor at 77% incumbent |
+| ---: | ---: | ---: | ---: |
+| 10% | 30 min | 10 | 19 |
+| 25% | 20 min | 12 | 22 |
+| 50% | 20 min | 14 | 29 |
+| 75% | 20 min | 9 | 16 |
+| 90% | 20 min | 4 | 7 |
+
+At the 77% example, the first stage needs 19 sessions in the smaller arm and trips
+only on total candidate failure at that floor. With the measured median
+20-minute volume, 28 of 28 failures at 25% and 52 of 55 failures at 50%
+would trip.
+These examples illustrate detection limits. The November 26–29 baseline
+contains real provider-path failures and does not identify live dispatch
+or terminal branch on each session outcome. Keep the lane dark pending the
+Release desk investigation and an off-peak incumbent instrumentation run.
+
+The provisional socket-close ceiling uses the final five minutes of the
+same window. Exclude planned drain closes, require 25 remaining closes per
+arm, and trip when closes per observed socket-hour exceed three times the
+incumbent's rate. Normalizing by exposure lets the arms carry different
+weights without making a larger arm look less healthy solely from volume.
+Health or capacity failure trips immediately. Promotion requires a
+completed bake, complete telemetry, and at least 1,000 eligible observations
+per arm for each of STT, stream errors, and reconnects. The one-sided 99%
+upper bound on candidate minus incumbent must be at most 0.5 percentage
+points for STT and stream errors, and 1 percentage point for reconnects.
+Insufficient evidence or an upper bound above its margin holds the stage.
+At the documented 25% median volume of about 28 candidate STT sessions
+per 20 minutes, the stage holds on the observation floor alone.
+
+Supply `stream_errors` and `reconnects` on each receipt arm as
+`{"bad": count, "total": eligible_count}` using the exact rollout counters
+over the same window as STT. Older receipts without these populations
+can still trigger rollback and hold if evaluated for promotion.
+
+The read-only tools are `python3 -m scripts.listen_canary_preflight`,
+`python3 -m scripts.listen_canary_guard RECEIPT.json`, and
+`python3 -m scripts.listen_canary_routes SNAPSHOT.json --incumbent a
+--from-share 0 --to-share 10`, run from `backend/`. The route plan carries
+the snapshot fingerprint and preserves unrelated path matchers.
+
+The protected Listen workflow's `canary-permissions` mode runs only
+the readback job, with the pinned main SHA and existing prod WIF identity.
+It checks the named map, both backend services and both zonal NEG sets.
+Its receipt distinguishes a missing resource from an omitted permission
+and refuses all unresolved results. The release owner can dispatch it
+after workflow review and merge by setting `environment=prod` and
+`expected_sha` to the exact current main SHA. A successful readback only
+establishes the tested permissions.
+
+The zero-replica slot B overlay is
+`backend/deploy/listen-canary-slot-b.values.yaml`. Render the existing chart
+with the production values followed by this overlay and a pinned image,
+under release name `prod-omi-backend-listen-slot-b`. The distinct release
+selector and NEG keep it separate from the serving endpoints. It reuses
+the existing workload identity and starts with HPA disabled.
+
+Deployment still needs an authorized route writer, stage and drain
+orchestration, and a dispatch-recorded rollback target. Both slots must
+expose the exact reconnect and stream-error series after the off-peak
+instrumentation roll before peak activation.
+
+## Coordinator-owned STT experiment
+
 `backend/scripts/render_listen_canary.py` renders **only** the chart's Deployment,
 renames it `prod-omi-backend-listen-canary`, pins a registry digest and fixes
 replicas. Prod requires an explicit coordinator-captured main Deployment

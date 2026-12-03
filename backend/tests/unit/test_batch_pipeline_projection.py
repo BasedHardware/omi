@@ -1221,6 +1221,7 @@ def native_finish_completion(
     native_record=True,
     settle_allowance=None,
     admitted_binding=None,
+    run=None,
     namespace='synthetic',
     job=None,
 ):
@@ -1272,13 +1273,167 @@ def native_finish_completion(
     monkeypatch.setattr(store, 'session', lambda *a, **k: session)
     monkeypatch.setattr(store, '_observe_transcription', Mock())
     monkeypatch.setattr(store, '_settle_allowance', settle_allowance if settle_allowance is not None else Mock())
-    monkeypatch.setattr(store, 'run', lambda operation, **_: operation(db.transaction()))
+    monkeypatch.setattr(store, 'run', run or (lambda operation, **_: operation(db.transaction())))
     accounting = {'seconds': 0.0 if empty_outcome else float(unit_count), 'updates': {}}
 
     def complete(now):
         return store.complete(binding.segment_ids[0], binding, now, accounting)
 
     return complete, ledger.path, [db.rows[f'{namespace}_results', sid]['projection'] for sid in binding.segment_ids]
+
+
+@pytest.mark.parametrize(
+    'lane,partial,missing_stamp,lose_commit',
+    [
+        ('gpu', False, False, False),
+        ('soniox', False, False, False),
+        ('gpu', True, False, False),
+        ('soniox', False, True, False),
+        ('gpu', False, False, True),
+    ],
+)
+def test_native_finish_receipt_at_canonical_commit(monkeypatch, lane, partial, missing_stamp, lose_commit):
+    from database import native_finish_transcript as metric
+    from config.record_audio import record_identity
+    from prometheus_client import REGISTRY
+    from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setattr('utils.conversations.v3.triggers.wake_native_manual_ready', Mock())
+    uid, cid = 'synthetic-owner', 'native-capture'
+    content, sid = record_identity(uid, cid)
+    started = datetime.fromtimestamp(100, timezone.utc)
+    seal = 115.0
+    finish = {'job_id': 'finish-job', 'revision': 4}
+    stamp = None if missing_stamp else {'at': started, 'path': 'finalization_job'}
+    source_path = ('users', uid, 'conversations', cid)
+    job_path = ('conversation_finalization_jobs', finish['job_id'])
+    db = StrictFirestore(
+        {
+            source_path: {
+                'id': cid,
+                'recording': True,
+                'status': 'completed',
+                'finished_at': started,
+                'record_projection_revision': 2,
+                'private_cloud_sync_enabled': True,
+                'data_protection_level': 'standard',
+                'record_lane_owner': 'batch_live_v1',
+                'record_audio_closed': True,
+                'record_upload_revision': 7,
+                'record_sealed_at': seal,
+                'finalization_revision': 4,
+                'finalization_job_id': finish['job_id'],
+                'v3_native_manual_stop': {**finish, 'finished_at': started},
+                # Summary state does not affect the transcript milestone.
+                'summary_output_present': True,
+                FINISH_STAMP_FIELD: stamp,
+            },
+            job_path: {
+                'uid': uid,
+                'conversation_id': cid,
+                'finalization_revision': 4,
+                'finalization_outcome': 'server_batch_capture',
+                metric.FIELD: metric.pending(stamp, started),
+            },
+        }
+    )
+
+    def run(operation, **_):
+        # Model two callback executions with the first transaction rolled back.
+        # No observations may escape either callback before the final commit.
+        transaction = db.transaction()
+        snapshot = deepcopy(db.rows)
+        operation(transaction)
+        db.rows.clear()
+        db.rows.update(snapshot)
+        transaction = db.transaction()
+        transaction.commit_time = datetime.fromtimestamp(175, timezone.utc)
+        result = operation(transaction)
+        if lose_commit and result[1]:
+            raise RuntimeError('synthetic commit acknowledgement lost')
+        return result
+
+    binding = ProjectionBinding(
+        uid,
+        'bp_' + content,
+        content,
+        (sid, 'sibling'),
+        target_conversation_id=cid,
+        native_record=True,
+        record_origin=True,
+        partial_record=partial,
+    )
+    proof = {
+        'v3_native_manual_input_revision': 7,
+        'record_sealed_at': seal,
+        metric.UNIT_IDENTITY: finish,
+        'priority': 0,
+    }
+    complete, ledger, _ = native_finish_completion(
+        monkeypatch,
+        db,
+        uid,
+        cid,
+        2,
+        admitted_binding=binding,
+        job=proof,
+        run=run,
+    )
+    for segment in binding.segment_ids:
+        result = {'outcome': 'success'}
+        vendor = (
+            {'provider_intent': {'service': 'soniox', 'settled_at': 140}, 'provider_attempts': [{'outcome': 'ok'}]}
+            if lane == 'soniox'
+            else {}
+        )
+        db.rows['synthetic_jobs', segment].update(
+            {**proof, **vendor},
+            owner_id=uid,
+            privacy_generation=binding.privacy_generation,
+            result=result,
+            capture_at=101,
+        )
+        db.rows['synthetic_results', segment].update(
+            owner_key=owner_key(uid),
+            segment_id=segment,
+            capture_at=101,
+            projection_state='ready',
+        )
+
+    samples = 'omi_native_finish_to_durable_transcript_seconds'
+    labels = {'lane': lane, 'outcome': 'transcript', 'priority': 'fresh'}
+    expected_state = 'pending' if partial else 'missing_intent_stamp' if missing_stamp else 'transcript'
+    coverage = 'omi_native_finish_transcript_settlements_total'
+    coverage_labels = {'outcome': expected_state}
+
+    def value(name, sample_labels):
+        return REGISTRY.get_sample_value(name, sample_labels) or 0
+
+    count_before = value(samples + '_count', labels)
+    sum_before = value(samples + '_sum', labels)
+    coverage_before = value(coverage, coverage_labels)
+    # One unit has finished; whole-record proof is still pending.
+    db.rows['synthetic_results', 'sibling']['projection']['state'] = 'persisted'
+    assert complete(155) is None
+    assert value(samples + '_count', labels) == count_before
+    db.rows['synthetic_results', 'sibling']['projection']['state'] = 'ready'
+    if lose_commit:
+        with pytest.raises(RuntimeError, match='acknowledgement lost'):
+            complete(160)
+    else:
+        assert complete(160)['outcome'] == 'success'
+
+    assert db.rows[ledger]['status'] == 'completed'
+    assert db.rows[job_path][metric.FIELD]['state'] == expected_state
+    winner_receipt = deepcopy(db.rows[job_path][metric.FIELD])
+    assert complete(210)['outcome'] == 'success'
+    assert not db.transactions[-1].updates
+    assert db.rows[job_path][metric.FIELD]['state'] == winner_receipt['state']
+    sampled = expected_state == 'transcript' and not lose_commit
+    assert value(samples + '_count', labels) - count_before == int(sampled)
+    assert value(samples + '_sum', labels) - sum_before == (75 if sampled else 0)
+    assert value(coverage, coverage_labels) - coverage_before == int(not (partial or lose_commit))
 
 
 def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):

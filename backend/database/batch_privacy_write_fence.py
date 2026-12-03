@@ -38,6 +38,7 @@ from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
     USER_POLICY_FIELDS,
 )
+from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_privacy_write_cache import TOKENLESS, invalidate_tokenless
 from database.batch_privacy_late_intents import late_sweep_writes
 from database.privacy_check_metrics import ACCOUNT_AUTHORITY_WRITES
@@ -91,11 +92,21 @@ def _validate_authority_write(write: Any) -> None:
             raise ValueError('batch privacy authority generation must be nonnegative')
 
 
+def _proves_existence(write: Any) -> bool:
+    condition = Precondition.pb(write.current_document).WhichOneof('condition_type')
+    if condition == 'exists':
+        return bool(write.current_document.exists)
+    # Firestore rejects an update_time precondition on a missing document, so a
+    # CAS update cannot create one either (SCA-3508 step a; kill switch
+    # BPP_FENCE_PRECONDITION_EXEMPT restores the conservative fence).
+    return condition == 'update_time' and masked_writes_enabled()
+
+
 def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     # An upsert can change document existence even when its field mask is only
-    # metadata. Only a masked update with an exists=True precondition may be
-    # excluded. CAS update_time also proves existence, but conservatively fences.
-    if write.delete or not write.current_document.exists or not Write.pb(write).HasField('update_mask'):
+    # metadata. Only a masked update whose precondition proves existence may be
+    # excluded, and only when no mask or transform path is a privacy field.
+    if write.delete or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
     return any(path.split('.', 1)[0].strip('`') in fields for path in paths)
