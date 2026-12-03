@@ -163,6 +163,8 @@ env:
     value: "false"
   - name: BPP_FENCE_PRECONDITION_EXEMPT
     value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "shadow"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE

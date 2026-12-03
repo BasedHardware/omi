@@ -18,6 +18,7 @@ from typing import Any, Callable, Literal
 from google.cloud import firestore
 
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database._client import get_firestore_client
 from database.conversation_terminal_effects import (
     begin_terminal_transaction_attempt,
@@ -162,7 +163,9 @@ def complete_oversized_in_progress_conversation(
     if quiet_before.tzinfo is None:
         quiet_before = quiet_before.replace(tzinfo=timezone.utc)
     transactional = firestore.transactional(_complete_oversized_in_progress_conversation_txn)
-    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+    with terminal_title_drop_after_commit(publish_terminal_title_drops), bump_conversation_epoch(
+        uid, conversation_id, writer=EpochWriter.TERMINAL_REPAIR
+    ):
         outcome = transactional(
             client.transaction(),
             conversation_ref,

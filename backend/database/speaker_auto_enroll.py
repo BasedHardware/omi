@@ -8,6 +8,7 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.batch_account_authority_schema import ACCOUNT_FIELD_GROUPS, SPEAKER_PRIVACY_VERSION, USER_COLLECTION
 from database.people_generation import bump_people_generation
 from database._client import get_firestore_client
@@ -304,7 +305,8 @@ def retract_conversation(uid: str, conversation_id: str, *, firestore_client: An
             # Even a source without published contributions must fence in-flight work.
             transaction.update(source, {'deleted': True, OWNER_INDEX: []})
 
-    _client.run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
+        _client.run_transactional(client, commit)
 
 
 def revoke_person(uid: str, person_id: str, *, firestore_client: Any = None) -> None:

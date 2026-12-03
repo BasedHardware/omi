@@ -16,6 +16,7 @@ from google.cloud import firestore
 from config.refactor_modes import batch_live_orphan_repair_enabled
 from config.server_batch import owned, proven_empty
 from database._client import run_transactional
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreTransaction
@@ -397,7 +398,8 @@ def apply_repair(store, plan, approved_digest, storage_client, artifacts):
                     )
                     return 'registered'
 
-                result = run_transactional(store.client, commit, transient=True)
+                with bump_conversation_epoch(uid, cid, writer=EpochWriter.TERMINAL_REPAIR):
+                    result = run_transactional(store.client, commit, transient=True)
             outcomes[result] += 1
         except BatchPrivacyBlocked:
             outcomes['privacy_skipped'] += 1

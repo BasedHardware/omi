@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from models.finalization_owner import python_owns_finalization
 from database import transcript_pointer
+from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 
 import logging
 from dataclasses import dataclass, replace
@@ -584,7 +585,8 @@ def absorb_conversation(
             logger.warning('event=smart_merge_audit_restart reason=io_failed uid=%s', uid)
             return run_transactional(client, absorb, audit_unavailable=True)
 
-    result = run_with_size_limit_backstop(run_absorb, lambda: survivor_id)
+    with bump_conversation_epochs(uid, [survivor_id, donor_id], writer=EpochWriter.MERGE):
+        result = run_with_size_limit_backstop(run_absorb, lambda: survivor_id)
     if result.projected_size_bucket is not None:
         logger.log(
             logging.WARNING if result.reason == 'size_cap_stop' else logging.INFO,
