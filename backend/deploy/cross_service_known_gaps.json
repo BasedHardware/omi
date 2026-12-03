@@ -126,6 +126,14 @@
       "why": "Reviewed 2026-10-19: only QuarantineRecovery.sweep reads it, and only the integration serving loop (utils/batch_pipeline/serving.py) runs that sweep; the worker imports config transitively and never sweeps."
     },
     {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED",
+      "why": "2026-12-02, Goal: Pipeline (#27180). QuarantineRecovery._second_multilingual and held_result_allowed validate the guarded receipts on backend-integration. The GPU worker refuses the unsupported language before recovery and keeps the switch off."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED",
+      "why": "2026-12-02, Goal: Pipeline (#27180). terminal_empty_allowed selects two_recognizer_empty_close_enabled for unguarded recovery after the second recognizer answers on backend-integration. GPU dispatch does not run that settlement and keeps the switch off."
+    },
+    {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS",
       "why": "2026-12-01: only the recovery window pass reads it (QuarantineRecovery.plan_windows, started by Serving.dispatch_fresh_recovery on the integration maintenance leader); the worker imports config transitively and never runs that pass."
     },

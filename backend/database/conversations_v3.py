@@ -2085,6 +2085,8 @@ def commit_projection(
                 row = {**row, **retire[row['id']]}
             # Planned settles (failure patch, unavailable preview) close here; the planner row keeps any prior stamp.
             row = terminal_settled.stamp(observed.get(row['id']) or {}, dict(row), now=now, enabled=settle_enabled)
+            # Every account: when the row first got a valid title, set once by the write that brings it.
+            row.update(metrics.first_title_stamp(observed.get(row['id']) or {}, row, now))
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
@@ -3193,10 +3195,16 @@ def write_live_title_preview(uid, token, cid, revision, *, title=None, firestore
             tx.update(ref, {state: 'attempted'})
             return True
         if title and row.get(state) == 'attempted':
+            first = metrics.first_title_stamp(row, {'structured': {'title': title}}, datetime.now(timezone.utc))
             row['structured'] = {**(row.get('structured') or {}), 'title': title}
             tx.update(
                 ref,
-                {'structured': row['structured'], state: 'published', **stamp_home_display(uid, row, 'conversation')},
+                {
+                    'structured': row['structured'],
+                    state: 'published',
+                    **stamp_home_display(uid, row, 'conversation'),
+                    **first,
+                },
             )
             return True
         return False
