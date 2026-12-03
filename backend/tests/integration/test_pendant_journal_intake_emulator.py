@@ -186,3 +186,58 @@ def test_processing_claim_rehydrates_original_and_obeys_erasure_fence(world, tmp
     assert erase_versions(bucket, attempt)
     with pytest.raises(ValueError):
         store_pack(bucket, uid, attempt, key.source, (leaf,))
+
+
+@pytest.mark.parametrize("check_privacy", [False, True])
+def test_single_pack_firestore_operation_cost(world, monkeypatch, check_privacy):
+    """Count actual issued point reads and queued commit operations on a retry-free emulator path."""
+    from collections import Counter
+    from google.cloud.firestore_v1.document import DocumentReference
+    from google.cloud.firestore_v1.transaction import Transaction
+
+    new, key, (a, _, _, _), _ = world
+    if check_privacy:
+        from database.batch_pipeline_privacy import PRIVACY_COLLECTION, privacy_owner_key
+        from database.pendant_journal_privacy import require_private_archive
+
+        uid = 'synthetic-cost-' + uuid4().hex
+        client = new().client
+        key = replace(key, owner_key=privacy_owner_key(uid))
+        client.collection('users').document(uid).set(
+            {'private_cloud_sync_enabled': True, 'data_protection_level': 'enhanced'}
+        )
+        client.collection(PRIVACY_COLLECTION).document(key.owner_key).set(
+            {'generation': key.generation, 'blocked': False, 'purging': False}
+        )
+
+        def new():
+            return Intake(client, 'dev', lambda tx, key: require_private_archive(client, tx, uid, key))
+
+        owner = new()._owner(key)
+        owner.set({'state': 'open', 'generation': key.generation})
+        owner.collection('epochs').document(identity(key.payload[:-1])).set({'key': key.payload[:-1], 'frontier': 0})
+    auth_reads = 3 if check_privacy else 0
+    original_get = DocumentReference.get
+    original_commit = Transaction._commit
+    ops = Counter()
+
+    def get(ref, *args, **kwargs):
+        ops['reads'] += 1
+        return original_get(ref, *args, **kwargs)
+
+    def commit(tx, *args, **kwargs):
+        n = len(tx._write_pbs)
+        result = original_commit(tx, *args, **kwargs)
+        ops['writes'] += n
+        return result
+
+    monkeypatch.setattr(DocumentReference, 'get', get)
+    monkeypatch.setattr(Transaction, '_commit', commit)
+    _, intent = new().prepare(key, (a,), 123)
+    assert dict(ops) == {'reads': 5 + auth_reads, 'writes': 2}
+    ops.clear()
+    new().stored(key, (a,), Original(intent, 'demo', 1, 'aa' * 32))
+    assert dict(ops) == {'reads': 5 + auth_reads, 'writes': 5}
+    ops.clear()
+    assert new().offer(key, (a,)) == ['stored']
+    assert dict(ops) == {'reads': 3 + auth_reads, 'writes': 0}
