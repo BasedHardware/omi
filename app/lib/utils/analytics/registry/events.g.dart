@@ -2711,6 +2711,123 @@ final class UpgradePlanSelected extends RegisteredEvent {
   Map<String, Object> get properties => {"plan": plan.wireName, "billing_interval": billingInterval.wireName, "source": source.wireName};
 }
 
+enum CheckoutOpenedPlan {
+  basic("basic"),
+  plus("plus"),
+  unlimited("unlimited"),
+  unlimitedV2("unlimited_v2"),
+  operator("operator"),
+  architect("architect"),
+  unknown("unknown");
+  const CheckoutOpenedPlan(this.wireName);
+  final String wireName;
+}
+
+enum CheckoutOpenedBillingInterval {
+  month("month"),
+  year("year"),
+  unknown("unknown");
+  const CheckoutOpenedBillingInterval(this.wireName);
+  final String wireName;
+}
+
+enum CheckoutOpenedSource {
+  chatQuotaExceeded("chat_quota_exceeded"),
+  freemiumSwitch("freemium_switch"),
+  lockedConversation("locked_conversation"),
+  lockedMemory("locked_memory"),
+  chatApps("chat_apps"),
+  usagePage("usage_page"),
+  transcriptionSettings("transcription_settings"),
+  unlimitedDeeplink("unlimited_deeplink"),
+  macosBilling("macos_billing"),
+  macosUsageLimit("macos_usage_limit"),
+  macosChatQuotaBanner("macos_chat_quota_banner"),
+  windowsBilling("windows_billing"),
+  windowsUsageLimit("windows_usage_limit"),
+  webPlans("web_plans"),
+  macosSettingsView("macos_settings_view"),
+  windowsSettingsView("windows_settings_view"),
+  unknown("unknown"),
+  budget100Percent("budget_100_percent"),
+  proactiveAgentGate("proactive_agent_gate"),
+  screenContextGate("screen_context_gate"),
+  mcpDailyCap("mcp_daily_cap"),
+  budget80("budget_80"),
+  onboarding("onboarding"),
+  ahaFirstSummary("aha_first_summary"),
+  freeCap("free_cap"),
+  onPhoneBanner("on_phone_banner"),
+  heldRecording("held_recording"),
+  heldRecordingDetail("held_recording_detail"),
+  heldAudio("held_audio"),
+  onDeviceAtCap("on_device_at_cap"),
+  macosChat("macos_chat"),
+  mobileMcpCap("mobile_mcp_cap"),
+  freeMinutesWarning("free_minutes_warning");
+  const CheckoutOpenedSource(this.wireName);
+  final String wireName;
+}
+
+enum CheckoutOpenedProvider {
+  stripe("stripe"),
+  play("play");
+  const CheckoutOpenedProvider(this.wireName);
+  final String wireName;
+}
+
+final class CheckoutOpened extends RegisteredEvent {
+  const CheckoutOpened({required this.plan, required this.billingInterval, required this.source, required this.provider});
+  final CheckoutOpenedPlan plan;
+  final CheckoutOpenedBillingInterval billingInterval;
+  final CheckoutOpenedSource source;
+  final CheckoutOpenedProvider provider;
+  @override
+  String get wireName => "Checkout Opened";
+  @override
+  Map<String, Object> get properties => {"plan": plan.wireName, "billing_interval": billingInterval.wireName, "source": source.wireName, "provider": provider.wireName};
+}
+
+enum AllowanceBlockShownSource {
+  freeCap("free_cap"),
+  heldRecording("held_recording"),
+  heldRecordingDetail("held_recording_detail"),
+  onDeviceAtCap("on_device_at_cap"),
+  heldAudio("held_audio");
+  const AllowanceBlockShownSource(this.wireName);
+  final String wireName;
+}
+
+enum AllowanceBlockShownCurrentPlan {
+  basic("basic"),
+  plus("plus"),
+  unlimited("unlimited"),
+  unlimitedV2("unlimited_v2"),
+  operator("operator"),
+  architect("architect"),
+  unknown("unknown");
+  const AllowanceBlockShownCurrentPlan(this.wireName);
+  final String wireName;
+}
+
+enum AllowanceBlockShownReason {
+  planAllowanceExhausted("plan_allowance_exhausted"),
+  usageBudgetExhausted("usage_budget_exhausted");
+  const AllowanceBlockShownReason(this.wireName);
+  final String wireName;
+}
+
+final class AllowanceBlockShown extends RegisteredEvent {
+  const AllowanceBlockShown({required this.source, required this.currentPlan, required this.reason});
+  final AllowanceBlockShownSource source;
+  final AllowanceBlockShownCurrentPlan currentPlan;
+  final AllowanceBlockShownReason reason;
+  @override
+  String get wireName => "Allowance Block Shown";
+  @override
+  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName, "reason": reason.wireName};
+}
+
 enum UpgradeSucceededAttributedPlan {
   basic("basic"),
   plus("plus"),
