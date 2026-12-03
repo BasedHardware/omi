@@ -11,7 +11,6 @@ from utils.observability.sweep_age import skip_ancient
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ConsumerReason
 
-import hashlib
 import math
 import logging
 import os
@@ -46,6 +45,8 @@ from utils.sync import processing_hold
 from config.record_latency import record_notes_eager_enabled
 from database import record_notes_hold
 from database._client import get_firestore_client
+from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION as COLLECTION, key as key
+from database.enrichment_outbox_schema import settled_summary_receipt
 from database import users as users_db
 from database.summary_processing import (
     EmptyFailureOutcome,
@@ -59,7 +60,6 @@ ResultT = TypeVar('ResultT')
 
 logger = logging.getLogger(__name__)
 
-COLLECTION = 'sync_reprocess_outbox'
 LEASE_SECONDS = 1800  # Greater than the Cloud Tasks dispatch deadline.
 FIRST_SUMMARY_LEASE_SECONDS = 120
 FIRST_SUMMARY_HEARTBEAT_SECONDS = 30
@@ -145,10 +145,6 @@ class TranscriptUnreadable(RuntimeError):
 def terminal_hold(reason: object) -> bool:
     """Whether an outbox settlement reason is a terminal hold that keeps the row dormant."""
     return isinstance(reason, str) and reason in TERMINAL_HOLD_REASONS
-
-
-def key(uid: str, conversation_id: str) -> str:
-    return hashlib.sha256(f'{uid}\0{conversation_id}'.encode()).hexdigest()
 
 
 def owns_runtime() -> bool:
@@ -1110,24 +1106,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
 
         if old['version'] == row['version']:
             if summary_policy and summary_seen:
-                # Retain only scheduling metadata as the first-summary receipt.
-                # Future revisions keep their trailing-edge coalescing policy.
-                settled = dict(old)
-                settled.update(
-                    summary_seen=True,
-                    dormant=True,
-                    due_at=None,
-                    lease_until=0,
-                    uid=None,
-                    conversation_id=None,
-                    language=None,
-                    dispatch=None,
-                    summary_repair=False,
-                    summary_expected_revision=None,
-                )
-                if 'record_notes_producers' in settled:
-                    settled['record_notes_producers'] = {}
-                return settled, None
+                return settled_summary_receipt(old), None
             return None, None
         pending = dict(old)
         if summary_seen and summary_policy:

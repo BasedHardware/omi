@@ -26,6 +26,7 @@ import dataclasses
 import functools
 import logging
 
+from database.enrichment_outbox_schema import settled_summary_receipt
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
 from config.record_latency import record_notes_eager_enabled
 from config.summary_guarantee import first_week_enabled
@@ -497,21 +498,7 @@ class FirestoreEnrichmentOutbox:
                     )
                     return old, (True, None)
                 if summary_seen:
-                    settled = dict(old)
-                    settled.update(
-                        summary_seen=True,
-                        dormant=True,
-                        due_at=None,
-                        lease_until=0,
-                        uid=None,
-                        conversation_id=None,
-                        language=None,
-                        dispatch=None,
-                        summary_repair=False,
-                        summary_expected_revision=None,
-                    )
-                    if 'record_notes_producers' in settled:
-                        settled['record_notes_producers'] = {}
+                    settled = settled_summary_receipt(old)
                     settled.pop('summary_seen_by', None)
                     settled.pop(SUPERSEDE_STREAK_FIELD, None)  # a dormant receipt ends the episode
                     return settled, (True, None)
