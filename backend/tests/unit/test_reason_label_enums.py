@@ -82,6 +82,7 @@ CLOSED_HELPERS = frozenset(
         'services.first_week_summary_closeout._bounded_outcome',  # fixed close-out outcomes else 'unknown'
         'utils.observability.listen_epoch.bounded_reread_reason',  # REREAD_REASONS else 'other'
         'utils.observability.listen_epoch.bounded_shadow_outcome',  # SHADOW_OUTCOMES else 'other'
+        'database.conversation_list_bookmarks.bounded_outcome',  # OUTCOMES else 'other'
     }
 )
 
