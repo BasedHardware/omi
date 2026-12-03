@@ -61,5 +61,6 @@ def ingest_late_transcript(uid: str, row: dict, segments: list[dict]) -> dict:
         assigned.get('language') or 'en',
         sync_hold=processing_hold.enabled(),
         fresh_assignment=created,
+        scheduling_metadata=assigned if created else None,
     )
     return assigned

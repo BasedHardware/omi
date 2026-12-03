@@ -1539,6 +1539,14 @@ def assign_in_transaction(
         for cid, patch in (accepted.custody_updates or {}).items():
             transaction.update(collection.document(cid), patch)
         index.write(accepted.result, set(accepted.matched) | {accepted.canonical})
+        if accepted.created:
+            # The encoder can add a first-week stamp. Return the committed
+            # scheduling fields to the producer alongside the logical row.
+            for field in ('finished_at', 'created_at', 'started_at', 'first_week_summary', 'processing_tier'):
+                if field in payload:
+                    accepted.result[field] = deepcopy(payload[field])
+                else:
+                    accepted.result.pop(field, None)
     if extra_plans:
         result['_sync_size_rollover_rows'] = [(p.result, p.created) for p in extra_plans]
         survivors = [s for p in [chosen, *extra_plans] for s in p.survivors]

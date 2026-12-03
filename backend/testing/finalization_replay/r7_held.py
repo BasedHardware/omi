@@ -157,7 +157,14 @@ def assign_and_enqueue(state, scope):
     scope.enter_context(patch.object(outbox, '_enqueue', return_value=None))
     row_id = outbox.key(state.uid, state.cid)
     ref = state.client.collection(outbox.COLLECTION).document(row_id)
-    outbox.mark(state.uid, state.cid, row.get('language') or 'en', sync_hold=True, fresh_assignment=revision == 1)
+    outbox.mark(
+        state.uid,
+        state.cid,
+        row.get('language') or 'en',
+        sync_hold=True,
+        fresh_assignment=revision == 1,
+        scheduling_metadata=assigned if revision == 1 else None,
+    )
     with suspend_meter():
         marked = ref.get().to_dict() or {}
     require(

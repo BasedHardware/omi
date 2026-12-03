@@ -57,6 +57,26 @@ SUMMARY = {'structured': {'overview': 'Synthetic summary committed through the n
 MODULE_CONVERSATIONS = ('a', 'b', 'c', 'canonical', 'cycle', 'donor')
 
 
+def test_fresh_mark_uses_committed_scheduling_metadata(outbox, monkeypatch):
+    client, uid, _ = outbox
+    now = datetime.now(timezone.utc)
+    stamp = {'window_end_at': now.timestamp() + 3600, 'interval': 'day_0_1'}
+    metadata = {'created_at': now, 'finished_at': now, 'first_week_summary': stamp}
+    client.document(f'users/{uid}/conversations/c').set(metadata)
+    read = Mock(side_effect=AssertionError('fresh mark read scheduling metadata again'))
+    monkeypatch.setattr(reprocess, '_conversation_scheduling_metadata', read)
+    monkeypatch.setattr(reprocess, 'first_week_enabled', lambda: True)
+
+    reprocess.mark(
+        uid, 'c', 'en', now=now.timestamp(), fresh_assignment=True, scheduling_metadata=metadata, sync_hold=True
+    )
+
+    read.assert_not_called()
+    obligation = client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().to_dict()
+    assert obligation['first_week_summary'] == stamp
+    assert obligation['sync_hold'] is True
+
+
 @pytest.fixture
 def outbox(store, monkeypatch):  # noqa: F811
     """Real outbox IO and real ``_enqueue``; Cloud Tasks calls are captured."""

@@ -461,6 +461,7 @@ def mark(
     sync_hold: bool = False,
     merge_hold: bool = False,
     fresh_assignment: bool = False,
+    scheduling_metadata: dict[str, Any] | None = None,
 ) -> None:
     """Record one enrichment obligation.
 
@@ -470,6 +471,7 @@ def mark(
 
     A caller that just created the conversation can try a guarded outbox
     create first. An existing obligation is still coalesced under its version.
+    It can also pass the scheduling fields committed by that assignment.
     """
     if mutate is not None and not owns_runtime():
         raise RuntimeError('sync reprocess projection requires production or a Firestore emulator')
@@ -477,9 +479,11 @@ def mark(
     stamps: list[tuple[str, str]] = []
     first_week = None
     initial_recent = None
+    metadata = scheduling_metadata if fresh_assignment else None
     if not effects_only and first_week_enabled():
         try:
-            metadata = _conversation_scheduling_metadata(uid, conversation_id)
+            if metadata is None:
+                metadata = _conversation_scheduling_metadata(uid, conversation_id)
         except Exception as error:
             record_fallback(
                 component='other',
@@ -492,7 +496,8 @@ def mark(
             raise RuntimeError('first-week conversation metadata read failed; retry the outbox mark') from error
         else:
             first_week = _first_week_for_obligation(uid, metadata=metadata, now=current)
-            initial_recent = _recent_conversation(uid, conversation_id, current, metadata=metadata)
+    if metadata is not None and not effects_only:
+        initial_recent = _recent_conversation(uid, conversation_id, current, metadata=metadata)
     update = mark_update(
         uid,
         conversation_id,
