@@ -38,6 +38,7 @@ from prometheus_client import Counter, Histogram
 
 from config import listen_lifecycle_epoch as config
 from database.redis_connection import create_bounded_redis_client
+from utils.metric_collectors import reuse_or_create
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -64,18 +65,21 @@ class EpochWriter(StrEnum):
     CALENDAR_CONTEXT = 'calendar_context'
 
 
-BUMP_TOTAL = Counter(
+BUMP_TOTAL = reuse_or_create(
+    Counter,
     'omi_listen_epoch_bump_total',
     'Listen conversation epoch bumps by writer family, phase (pre/post) and outcome',
     ['writer', 'phase', 'outcome'],
 )
-COMMIT_SECONDS = Histogram(
+COMMIT_SECONDS = reuse_or_create(
+    Histogram,
     'omi_listen_epoch_commit_seconds',
     'Seconds from a writer pre-bump to its post-bump (must stay well under the pending TTL)',
     ['writer'],
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120),
 )
-PROBE_TOTAL = Counter(
+PROBE_TOTAL = reuse_or_create(
+    Counter,
     'omi_listen_epoch_probe_total',
     'Per-pod Redis write probe outcomes; a failure returns the pod to the 5 s poll',
     ['outcome'],
@@ -145,9 +149,9 @@ def _bump(uid: str, conversation_id: str, writer: EpochWriter, phase: str, token
             keys=[epoch_key(uid, conversation_id), pending_key(uid, conversation_id)],
             args=[_nonce(), config.EPOCH_TTL_SECONDS, phase, config.PENDING_MILLISECONDS, token],
         )
-        outcome = 'ok'
+        bumped = True
     except Exception:  # noqa: BLE001 - a hint must never fail the write it wraps
-        outcome = 'error'
+        bumped = False
         # The write proceeds unhinted; the socket's 30 s fallback read bounds the delay.
         record_fallback(
             component='firestore_read',
@@ -157,7 +161,7 @@ def _bump(uid: str, conversation_id: str, writer: EpochWriter, phase: str, token
             outcome='degraded',
             log=logger,
         )
-    BUMP_TOTAL.labels(writer=writer.value, phase=phase, outcome=outcome).inc()
+    BUMP_TOTAL.labels(writer=writer.value, phase=phase, outcome='ok' if bumped else 'error').inc()
 
 
 class EpochBump:
