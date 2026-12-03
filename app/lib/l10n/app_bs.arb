@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Dijelite izvještaje o pouzdanosti snimanja",
+    "chunkTimelineSharingDescription": "Otprilike svakih 12 sati pošaljite podršci za Omi tačna vremena snimanja dijelova, status prijenosa i potvrde te stanje uređaja. Izvještaji su povezani s vašim računom, čuvaju se 30 dana i ne sadrže zvuk ni tekst razgovora. Otvaranjem ovog ekrana također se šalje izvještaj, najviše jednom u minuti.",
     "@@locale": "bs",
     "sessionExpiredSignInAgain": "Sesija je istekla — prijavite se ponovo.",
     "@@last_modified": "2024-12-26",
@@ -10306,7 +10308,8 @@
     "syncProcessingBackgroundHint": "Ovo se nastavlja u pozadini — možete napustiti ovaj ekran.",
     "syncCardRateLimited": "Dostignut je limit poštene upotrebe — sinkronizacija će se automatski nastaviti",
     "syncCardThrottlePaused": "Sinhronizacija je nakratko pauzirana — nastavit će se automatski",
-    "syncCardBackendBusy": "Omi serveri su zauzeti — vaši snimci će se sinhronizovati kada se oslobodi kapacitet",
+    "syncCardBackendBusy": "Otpremanje je zasad pauzirano",
+    "syncCardPausedOnPhone": "Vaš zvuk je sačuvan na ovom telefonu.",
     "unableToDetermineFirmwareVersion": "Nije moguće odrediti trenutnu verziju firmvera",
     "applyCodeToCurrentPlan": "Primijeni na trenutni plan",
     "subscriptionCodeResult": "{result, select, applied{Kod je primijenjen na vaš trenutni plan.} refused{Ovaj kod se ne može primijeniti. Provjerite kod i potreban plan.} conflict{Kod je već iskorišten ili vaš plan već ima popust.} rateLimited{Previše pokušaja. Pričekajte i pokušajte kasnije.} other{Kod nije moguće primijeniti. Pokušajte ponovo.}}",
@@ -11483,7 +11486,7 @@
     "syncDetailsWaitingOnPhone": "Čeka na ovom telefonu",
     "syncDetailsTranscribing": "Pretvaranje u tekst",
     "syncDetailsAudioFiles": "Audio datoteke",
-    "syncDetailsServerJobs": "Poslovi na serveru (gotovo / ukupno)",
+    "syncDetailsUploadedFilesAwaitingResults": "Učitane datoteke koje čekaju rezultate",
     "syncDetailsCopy": "Kopiraj detalje za podršku",
     "chatAppsChannelPlanRequired": "Dostupno uz Omi Pro",
     "chatAppsAtCapacity": "{app} je popunjen",
@@ -12497,5 +12500,9 @@
     "onDeviceModelSwitchTitle": "Promijeniti model za prepoznavanje govora?",
     "onDeviceModelSwitchMessage": "Trenutni model će biti izbrisan s ovog telefona, a {model} ({size}) će se preuzeti.",
     "onDeviceModelSwitch": "Promijeni",
-    "firmwareBatteryNeedsCharger": "Stavi Omi na punjač za ažuriranje. Očitanje baterije može biti zastarijelo."
+    "firmwareBatteryNeedsCharger": "Stavi Omi na punjač za ažuriranje. Očitanje baterije može biti zastarijelo.",
+    "pairingDeviceStillConnecting": "Još se povezuje · držite ga uz telefon",
+    "pairingDeviceTapToRetry": "Dodirnite da pokušate ponovo",
+    "pairingStopConnecting": "Zaustavi povezivanje",
+    "pairingNotNearbyCount": "Nisu u blizini ({count})"
 }

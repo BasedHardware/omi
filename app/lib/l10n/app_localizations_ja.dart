@@ -9,6 +9,13 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '録音の信頼性レポートを共有';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '約12時間ごとに、各区間の正確な録音時刻、アップロードと確認の状況、デバイスの状態をOmiサポートに送信します。レポートはアカウントに紐づけて30日間保存されます。音声や会話のテキストは含まれません。この画面を開いたときにもレポートが送信されます（1分につき最大1回）。';
+
+  @override
   String get sessionExpiredSignInAgain => 'セッションの有効期限が切れました。もう一度サインインしてください。';
 
   @override
@@ -9046,7 +9053,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncCardThrottlePaused => '同期を一時停止しています — 自動的に再開します';
 
   @override
-  String get syncCardBackendBusy => 'Omi のサーバーが混雑しています — 空き容量が戻り次第、録音が同期されます';
+  String get syncCardBackendBusy => 'アップロードは一時停止中です';
+
+  @override
+  String get syncCardPausedOnPhone => '音声はこのスマートフォンに保存されています。';
 
   @override
   String get unableToDetermineFirmwareVersion => '現在のファームウェアバージョンを特定できません';
@@ -13194,7 +13204,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncDetailsAudioFiles => '音声ファイル';
 
   @override
-  String get syncDetailsServerJobs => 'サーバージョブ (完了 / 合計)';
+  String get syncDetailsUploadedFilesAwaitingResults => '結果待ちのアップロード済みファイル';
 
   @override
   String get syncDetailsCopy => 'サポート用に詳細をコピー';
@@ -16350,4 +16360,18 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。';
+
+  @override
+  String get pairingDeviceStillConnecting => '接続中です · スマホの近くに置いてください';
+
+  @override
+  String get pairingDeviceTapToRetry => 'タップして再試行';
+
+  @override
+  String get pairingStopConnecting => '接続を停止';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '近くにない（$count）';
+  }
 }

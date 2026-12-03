@@ -1,8 +1,16 @@
-# DESIGN — requires David's approval
+# Orphan audio reclaim — step 1 approved on SCA-6336
 
-## Decision requested
+## Approval and implementation
 
-Approve a counts-only dry run first. Quarantine and deletion each need a separate go-ahead. The December 2 phone inventory reports about 165,000 audio files absent from the current index, about 13 GB of audio in total, and 3.2 GB free. Absence from main does not establish absence from custody or identify the owner. No file-level evidence attributes this population to a particular producer or proves any specific byte recoverable.
+David approved step 1, the counts-only dry run. It is implemented on the stacked branch. Steps 2–4, including a new duplicate rule, quarantine and deletion, still require David’s approval.
+
+The foreground recovery census supplies the observations. The first complete, bounded pass can publish once per launch and at most once per 24 hours. Build with `--dart-define=OMI_ORPHAN_RECLAIM_DRY_RUN=false` to disable. Incomplete passes accumulate diagnostic evidence until a complete pass. A persistent pending marker lets the next successful report identify process death during a prior attempt. A killed process cannot emit at the instant of termination.
+
+Pull `Documents/orphan_reclaim_dry_run.json` from the app data container. The same report is sent to the structured local logger and registered aggregate fields flow through the existing consent/sampling path as **Orphan Reclaim Dry Run**. File predicates are evaluated independently of whole-pass gates so an off flag does not hide the size distribution. Source/age/file-predicate/proof buckets each partition the observed audio; blocking gates can overlap. A missing file referenced by a known row is diagnostic; an unresolved reference identity blocks completeness. Selected candidates are bounded by the existing 200-file pass cap. No writer lease or destructive queue is entered. Concurrent commit-time authorization is unobserved. Unknown server proof is null. Allocated bytes are filesystem allocation, not space guaranteed to be freed. Unsupported allocation probes or failed reads are unknown; the telemetry integer sentinel is -1. CPU measures process CPU during the census and may include simultaneous capture. The report file is published after recovery finishes using its directory stamp. Incomplete passes are written to `Documents/orphan_reclaim_dry_run.incomplete.json` at most every 6 hours, emit no dry-run event, and never replace the last clean report.
+
+The same pass also measures the main WAL index (`wal_index_mix` in the report): rows and encoded bytes by one first-match class, and exact duplicate copies of old synced rows with their audio present (SCA-6336 prune design, measurement only). Its counts flow as **WAL Index Mix** with every written report — daily for a clean census, at most every 6 hours for an incomplete one — carrying `census_complete`. Nothing selects or removes a row.
+
+ The December 2 phone inventory reports about 165,000 audio files absent from the current index, about 13 GB of audio in total, and 3.2 GB free. Absence from main does not establish absence from custody or identify the owner. No file-level evidence attributes this population to a particular producer or proves any specific byte recoverable.
 
 ## How an audio file outlives its row
 
