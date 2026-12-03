@@ -527,11 +527,12 @@ class AnalyticsManager {
     });
   }
 
-  void optOutTracking() {
+  Future<void> optOutTracking() async {
     _consentRevision++;
     _trackingEnabled = false;
+    final revokeTiming = _preferences.saveInt('chunk_diagnostics_revoked_at', DateTime.now().millisecondsSinceEpoch);
     _trackingConsent.value = false;
-    unawaited(_persistTrackingPreference(false));
+    final persistConsent = _persistTrackingPreference(false);
     _identityEpoch++;
     unawaited(_preferences.saveInt('device_health_identity_epoch', _identityEpoch));
     unawaited(DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true));
@@ -548,6 +549,7 @@ class AnalyticsManager {
       } catch (_) {}
       unawaited(_clearPersonPropertyCache());
     });
+    await Future.wait([revokeTiming, persistConsent]);
   }
 
   void identify({String? authMethod, DateTime? userCreatedAt, String userRole = 'member'}) {

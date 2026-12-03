@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Bagikan laporan keandalan perekaman",
+    "chunkTimelineSharingDescription": "Sekitar setiap 12 jam, bagikan waktu perekaman yang tepat untuk tiap segmen, status unggahan dan konfirmasi, serta kondisi perangkat kepada dukungan Omi. Laporan dikaitkan dengan akun Anda dan disimpan selama 30 hari, tanpa audio atau teks percakapan. Membuka layar ini juga mengirim laporan, paling sering sekali per menit.",
     "@@locale": "id",
     "sessionExpiredSignInAgain": "Sesi berakhir — masuk lagi.",
     "appTitle": "Omi",

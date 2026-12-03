@@ -9,6 +9,13 @@ class AppLocalizationsKo extends AppLocalizations {
   AppLocalizationsKo([String locale = 'ko']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '녹음 신뢰성 보고서 공유';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '약 12시간마다 각 구간의 정확한 녹음 시각, 업로드 및 확인 상태, 기기 상태를 Omi 지원팀에 전송합니다. 보고서는 계정에 연결되어 30일간 보관되며 음성이나 대화 텍스트는 포함하지 않습니다. 이 화면을 열 때도 보고서를 전송하며, 분당 최대 한 번만 전송합니다.';
+
+  @override
   String get sessionExpiredSignInAgain => '세션이 만료되었습니다. 다시 로그인하세요.';
 
   @override
