@@ -34,8 +34,8 @@ abstract final class SummaryOrderGuard {
   /// count. The outline's one-line overview and its bodiless headings are not a summary, so a first
   /// summary keeps its skeleton.
   static String? storedSummary(ServerConversation conversation) {
-    if (ConversationSummarySelection.renderSections(conversation.structured.sections).isEmpty) return null;
     if (!ReliabilityExperiments.enabled(experiment)) return null;
+    if (ConversationSummarySelection.renderSections(conversation.structured.sections).isEmpty) return null;
     final body = ConversationSummarySelection.firstParty(conversation).content.trim();
     return body.isEmpty ? null : body;
   }

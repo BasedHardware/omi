@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:clock/clock.dart';
-
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
@@ -165,8 +163,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
       v3.seekConversationOfStoredEnd(endStoredAt,
           // Until it is titled, the ended conversation is listed among the processing rows.
           rows: () => conversationProvider.conversations.followedBy(conversationProvider.processingConversations),
-          readRecent: () => conversationProvider
-              .refreshRecentConversations(ConversationsV3Provider.recentRefreshSince(const [], clock.now())),
+          readRecent: conversationProvider.forceRefreshConversations,
           refreshRows: conversationProvider.forceRefreshConversations,
           showRow: (row) => conversationProvider.upsertConversation(row, preserveHomeStep: false));
     }

@@ -23,7 +23,7 @@ from config.llm_spend import background_flex_retry_enabled, v3_summary_first_ope
 from database import conversations_v3 as store
 from models.conversation import Conversation
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
-from utils.conversations.v3 import models, planner, policy, recap_telemetry, summary_feed, visibility
+from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, summary_feed, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
 from utils.executors import run_blocking, db_executor, llm_executor
@@ -132,7 +132,14 @@ async def follow_writer(uid, row, refused, read_row):
     async def read():
         return await run_blocking(db_executor, read_row, uid, row['id'])
 
-    return await summary_feed.following(uid, row, read, _FRAMES)
+    async def current_generation(token):
+        try:
+            await run_blocking(db_executor, leases.require_current, uid, 'summary-' + row['id'], token)
+        except Conflict:
+            return False
+        return True
+
+    return await summary_feed.following(uid, row, read, _FRAMES, current_generation=current_generation)
 
 
 def _record(observation: recap_telemetry.RecapObservation | None, outcome: str) -> None:

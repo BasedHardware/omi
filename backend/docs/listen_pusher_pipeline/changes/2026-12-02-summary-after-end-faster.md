@@ -48,8 +48,8 @@ the app's section rendering already existed; the builder simply never fed them.
   followed request: one list read per second while it waits and one row read every five seconds, against the
   detail read every two seconds the 409 path makes. The model call carries the same tokens.
 
-Redis faults are swallowed on both sides: the pass is untouched, and a follower without Redis falls back to the
-row re-read.
+If Redis is unavailable at open, the stream returns the existing 409 while text is pending. An established
+follower rechecks the row when it loses Redis. A follower checks the writer lease once before replaying sections.
 
 ## `busy_task_retry_answer`: a busy task is retried without slowing its queue
 

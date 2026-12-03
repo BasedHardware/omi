@@ -8,11 +8,11 @@ retention extension, whole-pass diarization or transcription is performed.
 
 import hashlib
 import time
-from dataclasses import dataclass, field
-from typing import Callable
 
 import numpy as np
 
+from utils.conversations import batch_identity_parallel
+from utils.conversations.batch_evidence import BatchEvidence
 from config import reliability_experiments
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
 from utils.batch_pipeline import voice_centroids
@@ -22,24 +22,11 @@ from utils.speaker_tag_prompts.clips import pcm_to_wav
 from utils.observability.owner_recognition_diagnostics import batch_embedding
 
 
-@dataclass
-class BatchEvidence:
-    vectors: dict
-    seconds: dict
-    validate: Callable[[], None]
-    attempted: int = 0
-    successful: int = 0
-    cache_hits: int = 0
-    word_seconds: dict = field(default_factory=dict)
-
-
 def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attempts, reason):
     if reliability_experiments.enabled(reliability_experiments.PARALLEL_SPEAKER_EVIDENCE_FLAG_KEY, uid):
         # Experiment parallel_speaker_evidence: the same evidence, with the per-unit waits on Firestore,
         # storage and the voice-vector service side by side (batch_identity_parallel.py). None means that
         # module read nothing and this pass stays on the loop below. Off, nothing here changes.
-        from utils.conversations import batch_identity_parallel
-
         evidence = batch_identity_parallel.load(
             uid,
             conversation,

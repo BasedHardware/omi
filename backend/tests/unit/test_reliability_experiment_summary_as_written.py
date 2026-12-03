@@ -316,16 +316,19 @@ async def test_a_follower_gets_the_sections_as_they_are_written_then_done(on, re
         feed.emit('## One\n\nfirst')
         follower = await summary_feed.following('u', writing(v3_process_pending=True), reader, FRAMES)
         got = []
+        received = asyncio.Queue()
 
         async def follow():
             async for frame in follower:
                 got.append(frame)
+                if frame.startswith('data: '):
+                    received.put_nowait(frame)
 
         task = asyncio.create_task(follow())
-        await asyncio.sleep(0.03)
+        await asyncio.wait_for(received.get(), 2)
         assert content(got) == ['data: ## One__CRLF____CRLF__first\n\n']
         feed.emit('## Two\n\nsecond')
-        await asyncio.sleep(0.03)
+        await asyncio.wait_for(received.get(), 2)
         assert content(got)[1:] == ['data: ## Two__CRLF____CRLF__second\n\n']
         assert reader.reads == 0
         feed.stored()
@@ -358,13 +361,13 @@ async def test_a_follower_starts_at_the_newest_pass(on, redis):
 
 
 @pytest.mark.asyncio
-async def test_a_section_is_sent_once(on, redis):
+async def test_identical_sections_are_each_delivered_once(on, redis):
     with summary_feed.open('u', row(), 'token') as feed:
         feed.emit('## One\n\nfirst')
         feed.emit('## One\n\nfirst')
         feed.stored()
     frames = content(await collect(await summary_feed.following('u', writing(), Reader(stored_row()), FRAMES)))
-    assert len(frames) == 2
+    assert len(frames) == 3 and frames[0] == frames[1] and frames[2].startswith('done: ')
 
 
 @pytest.mark.asyncio
@@ -376,13 +379,16 @@ async def test_a_failed_pass_keeps_the_follower_for_the_next_one_without_its_tex
             raise RuntimeError('model failed')
     follower = await summary_feed.following('u', writing(v3_process_pending=True), reader, FRAMES)
     got = []
+    first = asyncio.Event()
 
     async def follow():
         async for frame in follower:
             got.append(frame)
+            if frame.startswith('data: '):
+                first.set()
 
     task = asyncio.create_task(follow())
-    await asyncio.sleep(0.03)
+    await asyncio.wait_for(first.wait(), 2)
     assert content(got) == ['data: ## One__CRLF____CRLF__first\n\n'] and not task.done()
     with summary_feed.open('u', row(), 'second') as feed:
         feed.emit('## Other\n\nsecond pass')
@@ -402,6 +408,7 @@ async def test_a_failed_pass_on_a_row_that_owes_nothing_more_ends_the_stream(on,
 
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_a_follower_rereads_the_row_when_the_feed_loses_its_end(on, redis, monkeypatch):
     redis.rpush(summary_feed.key('u', 'w'), 'g:token', 's:## One\n\nfirst')
     reader = Reader(stored_row())
@@ -413,6 +420,7 @@ async def test_a_follower_rereads_the_row_when_the_feed_loses_its_end(on, redis,
 
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_a_follow_that_runs_out_tells_the_client_to_poll(on, redis):
     redis.rpush(summary_feed.key('u', 'w'), 'g:token')
     reader = Reader(writing(v3_process_pending=True))
@@ -434,6 +442,7 @@ async def test_a_row_that_can_no_longer_be_read_ends_the_stream(on, redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_a_follower_sends_heartbeats_while_nothing_is_generated(on, redis, monkeypatch):
     redis.rpush(summary_feed.key('u', 'w'), 'g:token')
     reader = Reader(writing(v3_process_pending=True))
@@ -496,6 +505,7 @@ async def test_on_the_route_follows_the_writer_instead_of_refusing(on, redis, mo
 
     monkeypatch.setattr(conversations, 'run_blocking', run)
     monkeypatch.setattr(summary, 'run_blocking', run)
+    monkeypatch.setattr(summary.leases, 'require_current', lambda *args: None)
     monkeypatch.setattr(conversations, '_get_valid_conversation_by_id', read)
     monkeypatch.setattr(conversations, 'require_generated_compute', lambda *a, **kw: None)
     monkeypatch.setattr(conversations.v3_summary, 'prepare', refuse)
@@ -527,3 +537,25 @@ async def test_off_the_route_refuses_as_before(off, redis, monkeypatch):
     with pytest.raises(HTTPException) as refused:
         await conversations.conversation_summary_stream('w', 'u', SimpleNamespace(headers={}))
     assert refused.value.status_code == 409 and refused.value.detail == 'summary_in_progress'
+
+
+@pytest.mark.asyncio
+async def test_old_generation_cannot_publish_stale_text(on, redis, monkeypatch):
+    redis.rpush(summary_feed.key('u', 'w'), 'g:old', 's:obsolete', 'e:stored')
+
+    def lost(*args):
+        raise summary.Conflict('lease_lost')
+
+    monkeypatch.setattr(summary.leases, 'require_current', lost)
+    assert (
+        await summary.follow_writer('u', writing(v3_process_pending=True), conflict(), lambda *a: stored_row()) is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_transient_database_error_remains_retryable(on, redis):
+    with summary_feed.open('u', row(), 'token') as feed:
+        feed.stored()
+    stream = await summary_feed.following('u', writing(), Reader(RuntimeError('transient')), FRAMES)
+    with pytest.raises(RuntimeError, match='transient'):
+        await collect(stream)

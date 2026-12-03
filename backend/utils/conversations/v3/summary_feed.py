@@ -26,6 +26,8 @@ import logging
 import time
 from contextlib import contextmanager
 
+from fastapi import HTTPException
+
 from config import reliability_experiments
 from database import redis_db
 from utils.conversations.v3 import metrics, policy
@@ -157,7 +159,7 @@ def finished(row) -> bool:
     return text_stored(row) or not row.get('v3_process_pending') or row.get('tile_state') in SETTLED_STATES
 
 
-async def following(uid: str, row, read, frames):
+async def following(uid: str, row, read, frames, *, current_generation=None):
     """What the stream route answers, in place of 409, while another writer holds ``row``'s summary.
 
     Returns an async generator of stream frames, or None when there is nothing to follow (the caller
@@ -178,7 +180,15 @@ async def following(uid: str, row, read, frames):
         # A row that can no longer be read (deleted, locked) ends the stream as an unavailable summary.
         try:
             return await read()
-        except Exception:
+        except HTTPException as error:
+            if error.status_code not in {402, 404}:
+                raise
+            return None
+
+    if entries and current_generation is not None:
+        generation = next((entry[2:] for entry in reversed(entries) if entry.startswith('g:')), None)
+        if generation is None or not await current_generation(generation):
+            metrics.safe_metric(lambda: metrics.SUMMARY_FOLLOWS.labels('stale_feed').inc())
             return None
 
     if not entries:
@@ -222,7 +232,6 @@ async def _follow(uid, cid, redis, read, frames, *, seconds=FOLLOW_SECONDS, rech
         cursor = 0
         current = None  # the pass whose sections are being sent
         superseded = False
-        sent: set[str] = set()
         checked = time.monotonic()
         first = True
         while True:
@@ -244,8 +253,7 @@ async def _follow(uid, cid, redis, read, frames, *, seconds=FOLLOW_SECONDS, rech
                     superseded = current is not None and body != current
                     current = current or body
                 elif kind == 's':
-                    if not superseded and body not in sent:
-                        sent.add(body)
+                    if not superseded:
                         sections += 1
                         yield frames.section(body)
                 elif entry == 'e:stored':

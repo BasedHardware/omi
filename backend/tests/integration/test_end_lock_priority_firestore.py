@@ -60,6 +60,8 @@ from tests.integration.test_conversations_v3_fewer_requests_firestore import (
 )
 from utils.conversations.v3 import end_priority, handoff, manual_cuts, metrics, service
 
+pytestmark = pytest.mark.integration
+
 EXPERIMENT = 'end_lock_priority'
 # Both accounts: the stored End (an owner-level cut) the builder applies.
 BASE = 'end_open_conversation'

@@ -121,6 +121,7 @@ def test_a_slow_pass_writes_one_line_with_the_account_only_as_its_tag(monkeypatc
     assert 'private-account-id' not in lines[0] and metrics.owner_tag('private-account-id') in lines[0]
 
 
+@pytest.mark.slow
 def test_the_summary_pass_and_process_conversation_mark_every_step_in_order():
     service = (BACKEND / 'utils/conversations/v3/service.py').read_text()
     process = (BACKEND / 'utils/conversations/process_conversation.py').read_text()
@@ -132,10 +133,11 @@ def test_the_summary_pass_and_process_conversation_mark_every_step_in_order():
     assert sorted(in_service) == sorted(['begin', 'tail', 'shown', 'settle'])
     # The speaker step is split where its whole-conversation pass begins.
     assert "summary_timing.mark('speaker_evidence')\n    if not final_pass_enabled_for(" in final_pass
-    assert set(in_service) | set(in_process) | {'speaker_evidence'} == set(summary_timing.STEPS)
+    assert set(in_service) | set(in_process) | {'speaker_evidence', 'tail_work'} == set(summary_timing.STEPS)
 
 
 @pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'])
+@pytest.mark.slow
 def test_the_new_series_survive_the_sync_scrape_allow_lists(profile):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     rules = [rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep']
@@ -195,6 +197,7 @@ def test_an_ended_conversation_put_back_to_transcribing_is_counted_by_what_it_sh
     assert 'metrics.observe_back_to_transcribing(prior)' in service
 
 
+@pytest.mark.slow
 def test_the_builder_observes_the_title_at_its_commit_and_the_summary_pass_at_its_write():
     service = (BACKEND / 'utils/conversations/v3/service.py').read_text()
     assert "metrics.observe_end_to_title(planned_row, existing.get(planned_row['id']), 'outline')" in service
@@ -263,6 +266,7 @@ async def test_a_wait_answered_by_its_first_read_says_so(waiter):
 
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_a_wait_ended_by_a_wake_says_so(waiter):
     before = _waits('summary', 'ready', 'wake')
 
@@ -278,6 +282,7 @@ async def test_a_wait_ended_by_a_wake_says_so(waiter):
 
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_a_wait_ended_by_its_timed_reread_says_so(waiter):
     before = _waits('summary', 'ready', 'recheck')
 
@@ -292,6 +297,7 @@ async def test_a_wait_ended_by_its_timed_reread_says_so(waiter):
 
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_a_wait_that_ran_out_says_so(waiter):
     before = _waits('summary', 'outline', 'expired')
     await summary_wake.wait('u', 'c', waiter.read, waiter.connected, seconds=0.05)

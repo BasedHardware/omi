@@ -61,3 +61,6 @@ tests/unit/test_verify_backend_release_vector.py
 
 # Full shadow replay calibration runs outside the per-test CPU lane.
 tests/unit/test_live_shadow_replay.py
+tests/unit/test_parallel_speaker_evidence.py
+tests/unit/test_conversations_v3_summary_timing.py
+tests/unit/test_reliability_experiment_summary_as_written.py

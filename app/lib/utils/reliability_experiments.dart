@@ -142,7 +142,7 @@ class ReliabilityExperiments {
         'before the app learned the summary is done cannot put the open conversation back to writing; it is '
         'dropped and the page reads once more. Off: an '
         'End without a named conversation starts no waiting request, a conversation being written shows the '
-        'skeleton, and the last detail read to arrive wins.',
+        'skeleton, and a newer detail request supersedes an older request.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

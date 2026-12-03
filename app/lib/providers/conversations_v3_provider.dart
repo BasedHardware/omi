@@ -370,7 +370,7 @@ class ConversationsV3Provider extends ChangeNotifier {
 
   // --- Reliability experiment summary_as_written: the conversation of an End that named none ---
 
-  late final StoredEndSummarySeek _storedEndSeek = StoredEndSummarySeek(found: awaitSummaryAfterEnd);
+  final _storedEndSeeks = <DateTime, StoredEndSummarySeek>{};
 
   /// An End the server stored before its conversation existed ([endStoredAt], no id): looks for the
   /// conversation that carries that End time in [rows], re-reading the recent ones with [readRecent] at
@@ -384,12 +384,35 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (!v3 || !ReliabilityExperiments.enabled('summary_as_written') || !_summaryWait.enabled) return false;
     if (refreshRows != null) _summaryRowsFallback = refreshRows;
     if (showRow != null) _summaryShowRow = showRow;
-    _storedEndSeek.start(endStoredAt, rows: rows, readRecent: readRecent);
+    _checkStoredEnds();
+    if (_storedEndSeeks.containsKey(endStoredAt)) return true;
+    final seek = StoredEndSummarySeek(found: (id) {
+      _storedEndSeeks.remove(endStoredAt);
+      awaitSummaryAfterEnd(id);
+    });
+    _storedEndSeeks[endStoredAt] = seek;
+    seek.start(endStoredAt, rows: rows, readRecent: readRecent);
     return true;
   }
 
   @visibleForTesting
-  StoredEndSummarySeek get storedEndSeek => _storedEndSeek;
+  bool get seekingStoredEnd {
+    _checkStoredEnds();
+    return _storedEndSeeks.isNotEmpty;
+  }
+
+  void _checkStoredEnds() {
+    for (final entry in _storedEndSeeks.entries.toList()) {
+      if (entry.value.check()) _storedEndSeeks.remove(entry.key);
+    }
+  }
+
+  void _cancelStoredEnds() {
+    for (final seek in _storedEndSeeks.values) {
+      seek.cancel();
+    }
+    _storedEndSeeks.clear();
+  }
 
   Future<void> _applySummaryAnswer(String conversationId, ConversationByIdResult result,
       {required bool settled}) async {
@@ -432,7 +455,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     final uid = _uid();
     if (uid == _owner) return;
     _clearManualFinish();
-    _storedEndSeek.cancel();
+    _cancelStoredEnds();
     _owner = uid;
     _endTitles.clear();
     _live = null;
@@ -512,7 +535,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (v3 && refreshRows != null && (_rowsPending?.call() ?? false)) {
       // Experiment summary_as_written: a row re-read may bring the conversation of a stored End.
       unawaited(refreshRows().then<void>((_) {
-        if (_storedEndSeek.seeking) _storedEndSeek.check();
+        _checkStoredEnds();
       }).catchError((Object _) {}));
     }
   }
@@ -561,7 +584,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     _disposed = true;
     _endTitles.clear();
     _clearManualFinish();
-    _storedEndSeek.cancel();
+    _cancelStoredEnds();
     _poll?.cancel();
     unawaited(_summaryAnswers.close());
     super.dispose();

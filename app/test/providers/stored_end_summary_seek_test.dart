@@ -95,7 +95,7 @@ void main() {
       async.elapse(const Duration(minutes: 3));
       expect(f.reads, 0);
       expect(f.asked, isEmpty);
-      expect(f.v3.storedEndSeek.seeking, isFalse);
+      expect(f.v3.seekingStoredEnd, isFalse);
       f.v3.dispose();
     });
   });
@@ -161,7 +161,7 @@ void main() {
       async.elapse(const Duration(seconds: 100));
       expect(f.reads, 2);
       expect(f.asked, isEmpty);
-      expect(f.v3.storedEndSeek.seeking, isTrue, reason: 'Home\'s own re-reads can still complete it');
+      expect(f.v3.seekingStoredEnd, isTrue, reason: 'Home\'s own re-reads can still complete it');
       f.v3.dispose();
     });
   });
@@ -215,8 +215,7 @@ void main() {
       expect(f.seek(), isTrue);
       async.elapse(const Duration(minutes: 2, seconds: 1));
       f.rows.add(row('mine', closedBy: endAt));
-      expect(f.v3.storedEndSeek.check(), isTrue);
-      expect(f.v3.storedEndSeek.seeking, isFalse);
+      expect(f.v3.seekingStoredEnd, isFalse);
       expect(f.asked, isEmpty);
       f.v3.dispose();
     });

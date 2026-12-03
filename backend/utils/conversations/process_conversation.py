@@ -3284,7 +3284,8 @@ def _process_conversation_steps(
         persisted = lifecycle_service.create_completed_conversation(uid, payload, idempotent=True)
     else:
         persisted = persist_with_fences(payload)
-    v3_summary_timing.mark('persist')
+    if persisted:
+        v3_summary_timing.mark('persist')
     if persisted and settle_manual_deferral:
         conversation.deferred = False
     if recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:

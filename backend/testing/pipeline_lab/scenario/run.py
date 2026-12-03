@@ -77,6 +77,8 @@ def scenario_overlay(
         # An arm env name ending in ``+`` adds to the scenario's own comma list instead of replacing it: one
         # more experiment on top of whatever each scenario already runs with.
         for name in [name for name in merged if name.endswith('+')]:
+            if not name[:-1].isidentifier() or name[:-1] in extra.env:
+                raise ValueError(f'invalid or conflicting additive environment key: {name!r}')
             added = merged.pop(name)
             merged[name[:-1]] = ','.join(part for part in (env.get(name[:-1], ''), added) if part)
         payload['env'] = merged

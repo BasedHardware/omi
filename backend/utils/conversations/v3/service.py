@@ -2183,6 +2183,8 @@ def _process_pass(uid, row, token, lane, feed):
 
     if not row or not python_owns_finalization(row):
         return
+    manual = policy.manual_intent(row)
+    summary_timing.user_ended(manual)
     if row.get('deleted') or row.get('is_locked'):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
@@ -2207,8 +2209,6 @@ def _process_pass(uid, row, token, lane, feed):
     words = sum(map(text_word_count, texts))
     below_minimum = words < MIN_TASK_WORDS
     passive = row.get('kind') in {'media', 'background'}
-    manual = policy.manual_intent(row)
-    summary_timing.user_ended(manual)
     notes = False
     result, stored_at = None, []
     tail_words = None
@@ -2240,7 +2240,8 @@ def _process_pass(uid, row, token, lane, feed):
                 except Exception as error:
                     logger.warning('event=v3_summary_shown_early outcome=error exception_type=%s', type(error).__name__)
                 metrics.safe_metric(lambda: metrics.SUMMARY_EARLY_SHOW.labels(shown).inc())
-                summary_timing.mark('shown')
+                if shown == 'shown':
+                    summary_timing.mark('shown')
             if current and feed is not None:
                 feed.stored()
 

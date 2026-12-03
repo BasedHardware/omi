@@ -27,6 +27,11 @@ if [[ -z "${FIRESTORE_EMULATOR_HOST:-}" ]]; then
   exit 2
 fi
 
+if [[ "$FIRESTORE_EMULATOR_HOST" != 127.0.0.1:* && "$FIRESTORE_EMULATOR_HOST" != localhost:* ]]; then
+  echo "A loopback Firestore emulator is required for these proofs" >&2
+  exit 2
+fi
+
 PYTHON="${PYTHON:-python}"
 
 export GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-demo-omi-isolated-tests}"

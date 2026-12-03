@@ -44,6 +44,8 @@ from utils.conversations import process_conversation as process
 from utils.conversations.v3 import handoff, models, service, summary_feed
 from utils.home_feed.projection import VERSION
 
+pytestmark = pytest.mark.integration
+
 BASELINE = 'fast_end_feedback'
 EXPERIMENT = BASELINE + ',summary_as_written'
 CID = 'ended'

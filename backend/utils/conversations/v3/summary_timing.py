@@ -14,7 +14,7 @@ write of the summary: from here a reader of the row has the text), ``shown`` (th
 row as done before the rest of the pass, experiment ``fast_end_feedback``), ``folder`` (folder
 assignment), ``apps`` (summary apps and their write-back), ``effects`` (memories when they run in this
 pass, tasks, goals, audio files, the created webhook hand-off) and ``settle`` (the write that ends the
-pass and releases the obligation). A step a pass never reached is not observed.
+pass and releases the obligation), and ``tail_work`` (remaining work until return, including wake publication). A step a pass never reached is not observed.
 
 Three sums are observed with them: ``total``, ``to_text`` (start to the stored text: what a person
 waits for) and ``after_text`` (the stored text to the end of the pass: how long the pass still holds
@@ -48,6 +48,7 @@ STEPS = (
     'apps',
     'effects',
     'settle',
+    'tail_work',
 )
 TEXT_STEP = 'persist'
 
@@ -86,6 +87,7 @@ def user_ended(manual):
 def _finish(clock, outcome, uid):
     now = time.monotonic()
     total = now - clock.started
+    clock.steps['tail_work'] = now - clock.last
     for step, seconds in clock.steps.items():
         metrics.SUMMARY_STEP_SECONDS.labels(clock.end, step).observe(seconds)
     metrics.SUMMARY_STEP_SECONDS.labels(clock.end, 'total').observe(total)

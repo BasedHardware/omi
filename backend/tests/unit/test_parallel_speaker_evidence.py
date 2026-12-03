@@ -498,6 +498,7 @@ def test_a_first_fence_check_that_fails(stand, monkeypatch):
 
 
 @pytest.mark.parametrize('seed', range(24))
+@pytest.mark.slow
 def test_arrival_order_does_not_change_the_outcome(stand, monkeypatch, seed):
     """Every wait takes a random few milliseconds, so reads and vectors come back in a shuffled order."""
     world = stand(World(TWELVE))
@@ -522,6 +523,7 @@ def test_arrival_order_does_not_change_the_outcome(stand, monkeypatch, seed):
 
 
 @pytest.mark.parametrize('seed', range(8))
+@pytest.mark.slow
 def test_arrival_order_with_a_failing_unit_and_a_tight_allowance(stand, monkeypatch, seed):
     world = stand(World(TWELVE))
     dice = random.Random(100 + seed)
@@ -534,6 +536,7 @@ def test_arrival_order_with_a_failing_unit_and_a_tight_allowance(stand, monkeypa
     assert gather(world, monkeypatch, side_by_side=True, **options) == expected
 
 
+@pytest.mark.slow
 def test_out_of_time_is_unavailable_either_way(stand, monkeypatch):
     """A pass that runs past its deadline keeps nothing, serially or side by side: the closing fence check
     cannot be made after the deadline. Side by side simply gets further before it."""

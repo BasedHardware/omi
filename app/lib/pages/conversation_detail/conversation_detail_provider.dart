@@ -1394,8 +1394,12 @@ class ConversationDetailProvider extends ChangeNotifier
       return false;
     }
     final stale = SummaryOrderGuard.stale(conversationOrNull, updatedConversation, askedWhileDone: askedWhileDone);
+    if (stale) {
+      await refreshConversation(trackLoad: trackLoad);
+      return false; // The requested answer was dropped, even if the retry succeeded.
+    }
     if (updatedConversation != null || inaccessible) _detailAccessUnavailable = inaccessible;
-    if (updatedConversation != null && !stale) {
+    if (updatedConversation != null) {
       if (updatedConversation.id != openedId) {
         if (!_syncConversationId.hasMatch(openedId)) return false;
         _adoptBridgedConversation(openedId, updatedConversation);
@@ -1424,11 +1428,9 @@ class ConversationDetailProvider extends ChangeNotifier
       detailLoad = ConversationDetailLoad.idle;
     }
     notifyListeners();
-    // Experiment summary_as_written: an answer older than the done the page holds was dropped; ask again.
-    if (stale) unawaited(refreshConversation());
     // True only when a fresh read actually landed, so callers (the busy failure card's
     // "Check Again") can keep their retry action instead of dismissing on a failed read.
-    return updatedConversation != null && !stale;
+    return updatedConversation != null;
   }
 
   /// The open sync donor was bridged into [survivor]: it becomes the open conversation, and every

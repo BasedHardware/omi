@@ -97,6 +97,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(refreshes, 1);
+    expect(find.byKey(const Key('live_summary_skeleton')), findsNothing);
+    expect(find.textContaining('stored before the rewrite'), findsNothing);
     expect(active, [true, false], reason: 'the page\'s stored summary takes over');
     unawaited(events.close());
   });

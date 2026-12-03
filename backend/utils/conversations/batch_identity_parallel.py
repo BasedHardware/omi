@@ -39,7 +39,7 @@ from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.conversations import final_pass_batch as batch
-from utils.conversations.batch_identity_evidence import BatchEvidence
+from utils.conversations.batch_evidence import BatchEvidence
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
 from utils.executors import storage_executor
 from utils.observability.owner_recognition_diagnostics import batch_embedding

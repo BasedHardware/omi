@@ -31,6 +31,7 @@ The measurements here are taken for every account, admitted or not.
 import asyncio
 import logging
 import time
+from uuid import uuid4
 
 from config import reliability_experiments
 from database import redis_db
@@ -97,20 +98,23 @@ def observe(outcome: str, seconds: float = 0.0) -> None:
     metrics.safe_metric(lambda: metrics.END_LOCK_WAIT_SECONDS.labels(outcome).observe(max(0.0, seconds)))
 
 
-def announce(uid: str) -> bool:
+def announce(uid: str, waiter: str) -> bool:
     """Say an End is waiting for this account's lock. False on a Redis fault: the End then waits unannounced."""
     try:
-        redis_db.r.set(mark_key(uid), '1', ex=MARK_SECONDS)
+        pipe = redis_db.r.pipeline()
+        pipe.sadd(mark_key(uid), waiter)
+        pipe.expire(mark_key(uid), MARK_SECONDS)
+        pipe.execute()
         return True
     except Exception as error:
         logger.warning('event=v3_end_lock_priority side=end outcome=mark_error exception_type=%s', type(error).__name__)
         return False
 
 
-def withdraw(uid: str) -> None:
-    """The wait ended. Another waiting End of the account sets the key again at its next step."""
+def withdraw(uid: str, waiter: str) -> None:
+    """Remove this waiter only. Redis deletes the set when the last waiter leaves."""
     try:
-        redis_db.r.delete(mark_key(uid))
+        redis_db.r.srem(mark_key(uid), waiter)
     except Exception as error:
         logger.warning('event=v3_end_lock_priority side=end outcome=mark_error exception_type=%s', type(error).__name__)
 
@@ -191,12 +195,12 @@ async def first_claim(uid, ends_first, attempt, *, ended):
     return await wait_for_lock(uid, attempt, first, ended=ended)
 
 
-def _withdraw_unawaited(uid: str) -> None:
+def _withdraw_unawaited(uid: str, waiter: str) -> None:
     """Remove the key without waiting for it. The wait may just have taken the lock: nothing may suspend or
     fail between that claim and the pass's own release guard, or the lock would be left held for its life.
     A removal that never runs costs the key's two seconds."""
     try:
-        submit_with_context(db_executor, withdraw, uid)
+        submit_with_context(db_executor, withdraw, uid, waiter)
     except Exception as error:
         logger.warning('event=v3_end_lock_priority side=end outcome=mark_error exception_type=%s', type(error).__name__)
 
@@ -214,15 +218,17 @@ async def wait_for_lock(uid, attempt, held, *, ended):
 
     ``held`` is the answer of the claim that found the lock held, returned as is when the wait runs out, so
     the caller answers busy exactly as it would have. At most ``WAIT_SECONDS / STEP_SECONDS`` claims. The
-    delivery's pass budget is checked before every step.
+    delivery's pass budget is checked before every step. An in-flight Firestore claim can finish after the
+    retry budget; its owner must accept a successful claim and release it through the normal guard.
     """
     began = _now()
+    waiter = uuid4().hex
     marking = True
     outcome = STOPPED
     try:
         while True:
             if marking:
-                marking = await run_blocking(db_executor, announce, uid)
+                marking = await run_blocking(db_executor, announce, uid, waiter)
             remaining = WAIT_SECONDS - (_now() - began)
             if remaining <= 0:
                 outcome = GAVE_UP
@@ -236,5 +242,5 @@ async def wait_for_lock(uid, attempt, held, *, ended):
                 return answer
     finally:
         if marking:
-            _withdraw_unawaited(uid)
+            _withdraw_unawaited(uid, waiter)
         observe(outcome, _now() - began)

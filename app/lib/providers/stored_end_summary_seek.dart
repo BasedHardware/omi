@@ -63,7 +63,8 @@ class StoredEndSummarySeek {
     _rows = rows;
     _readRecent = readRecent;
     _step = 0;
-    _arm();
+    reads = 0;
+    if (!check()) _arm();
   }
 
   void _arm() {
