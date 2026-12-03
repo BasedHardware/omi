@@ -16607,4 +16607,18 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Pro aktualizaci položte Omi na nabíječku. Údaj o baterii může být zastaralý.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Stále se připojuje · držte zařízení u telefonu';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Klepnutím to zkusíte znovu';
+
+  @override
+  String get pairingStopConnecting => 'Zastavit připojování';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Mimo dosah ($count)';
+  }
 }

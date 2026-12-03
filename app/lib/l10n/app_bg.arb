@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Да смените ли модела за разпознаване на реч?",
     "onDeviceModelSwitchMessage": "Текущият модел ще бъде изтрит от този телефон и ще се изтегли {model} ({size}).",
     "onDeviceModelSwitch": "Смяна",
-    "firmwareBatteryNeedsCharger": "Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло."
+    "firmwareBatteryNeedsCharger": "Поставете Omi на зарядното устройство за актуализация. Показанието на батерията може да е остаряло.",
+    "pairingDeviceStillConnecting": "Все още се свързва · дръжте го до телефона ви",
+    "pairingDeviceTapToRetry": "Докоснете, за да опитате отново",
+    "pairingStopConnecting": "Спрете свързването",
+    "pairingNotNearbyCount": "Извън обхват ({count})"
 }

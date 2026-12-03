@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Spracherkennungsmodell wechseln?",
     "onDeviceModelSwitchMessage": "Das aktuelle Modell wird von diesem Telefon gelöscht und {model} ({size}) wird heruntergeladen.",
     "onDeviceModelSwitch": "Wechseln",
-    "firmwareBatteryNeedsCharger": "Legen Sie Omi zum Aktualisieren auf das Ladegerät. Der Batteriewert ist möglicherweise veraltet."
+    "firmwareBatteryNeedsCharger": "Legen Sie Omi zum Aktualisieren auf das Ladegerät. Der Batteriewert ist möglicherweise veraltet.",
+    "pairingDeviceStillConnecting": "Verbindung wird noch hergestellt · Gerät neben dem Telefon behalten",
+    "pairingDeviceTapToRetry": "Zum Wiederholen tippen",
+    "pairingStopConnecting": "Verbindungsaufbau stoppen",
+    "pairingNotNearbyCount": "Nicht in der Nähe ({count})"
 }

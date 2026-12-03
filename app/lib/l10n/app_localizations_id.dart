@@ -16629,4 +16629,18 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Letakkan Omi di pengisi dayanya untuk memperbarui. Pembacaan baterainya mungkin tidak terbaru.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Masih menghubungkan · jaga agar tetap di dekat ponsel Anda';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Ketuk untuk mencoba lagi';
+
+  @override
+  String get pairingStopConnecting => 'Hentikan penghubungan';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Tidak di dekat ($count)';
+  }
 }

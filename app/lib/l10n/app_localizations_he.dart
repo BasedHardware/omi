@@ -16481,4 +16481,18 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'כדי לעדכן, מקם את Omi על המטען שלו. ייתכן שקריאת הסוללה אינה עדכנית.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'עדיין מתחבר · השאר אותו ליד הטלפון שלך';
+
+  @override
+  String get pairingDeviceTapToRetry => 'הקש כדי לנסות שוב';
+
+  @override
+  String get pairingStopConnecting => 'עצור חיבור';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'לא בסביבה ($count)';
+  }
 }

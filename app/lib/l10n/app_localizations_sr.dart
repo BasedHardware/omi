@@ -16619,4 +16619,18 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => 'Ставите Omi на пуњач за ажурирање. Очитавање батерије можда је застарело.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Још увек се повезује · држите га уз телефон';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Додирните да покушате поново';
+
+  @override
+  String get pairingStopConnecting => 'Зауставите повезивање';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Нису у близини ($count)';
+  }
 }

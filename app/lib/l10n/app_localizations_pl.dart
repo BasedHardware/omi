@@ -16661,4 +16661,18 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Połóż Omi na ładowarce, aby zaktualizować. Odczyt baterii może być nieaktualny.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Nadal trwa łączenie · trzymaj urządzenie przy telefonie';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Dotknij, aby spróbować ponownie';
+
+  @override
+  String get pairingStopConnecting => 'Zatrzymaj łączenie';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nie w pobliżu ($count)';
+  }
 }

@@ -16681,4 +16681,18 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'За ажурирање, стави го Omi на полначот. Отчитањето на батеријата можеби е застарено.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Сè уште се поврзува · држете го до телефонот';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Допрнете за повторен обид';
+
+  @override
+  String get pairingStopConnecting => 'Запрете го поврзувањето';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Не е во близина ($count)';
+  }
 }

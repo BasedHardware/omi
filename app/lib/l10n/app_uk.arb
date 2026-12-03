@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Змінити мовну модель?",
     "onDeviceModelSwitchMessage": "Поточну модель буде видалено з цього телефона, а {model} ({size}) завантажиться.",
     "onDeviceModelSwitch": "Змінити",
-    "firmwareBatteryNeedsCharger": "Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими."
+    "firmwareBatteryNeedsCharger": "Покладіть Omi на зарядний пристрій, щоб оновити. Показання батареї можуть бути застарілими.",
+    "pairingDeviceStillConnecting": "Триває підключення · тримайте пристрій поруч із телефоном",
+    "pairingDeviceTapToRetry": "Торкніться, щоб спробувати ще раз",
+    "pairingStopConnecting": "Скасувати підключення",
+    "pairingNotNearbyCount": "Немає поруч ({count})"
 }

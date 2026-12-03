@@ -16675,4 +16675,18 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'నవీకరించడం కోసం Omi ను దాని ఛార్జర్‌లో ఉంచండి. దాని బ్యాటరీ రీడింగ్ తాజాగా లేకపోవచ్చు.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'ఇంకా కనెక్ట్ అవుతోంది · దీన్ని మీ ఫోన్ పక్కనే ఉంచండి';
+
+  @override
+  String get pairingDeviceTapToRetry => 'మళ్లీ ప్రయత్నించడానికి ట్యాప్ చేయండి';
+
+  @override
+  String get pairingStopConnecting => 'కనెక్ట్ చేయడం ఆపండి';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'సమీపంలో లేదు ($count)';
+  }
 }

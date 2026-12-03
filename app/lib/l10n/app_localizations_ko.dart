@@ -16362,4 +16362,18 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get firmwareBatteryNeedsCharger => '업데이트하려면 Omi를 충전기에 올려 두세요. 배터리 잔량 표시가 최신이 아닐 수 있습니다.';
+
+  @override
+  String get pairingDeviceStillConnecting => '연결 중입니다 · 휴대폰 가까이에 두세요';
+
+  @override
+  String get pairingDeviceTapToRetry => '탭하여 다시 시도';
+
+  @override
+  String get pairingStopConnecting => '연결 중지';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '근처에 없음($count)';
+  }
 }

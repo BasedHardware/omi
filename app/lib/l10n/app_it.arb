@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Cambiare modello vocale?",
     "onDeviceModelSwitchMessage": "Il modello attuale verrà eliminato da questo telefono e verrà scaricato {model} ({size}).",
     "onDeviceModelSwitch": "Cambia",
-    "firmwareBatteryNeedsCharger": "Metti Omi sul caricatore per aggiornarlo. La lettura della batteria potrebbe non essere aggiornata."
+    "firmwareBatteryNeedsCharger": "Metti Omi sul caricatore per aggiornarlo. La lettura della batteria potrebbe non essere aggiornata.",
+    "pairingDeviceStillConnecting": "Connessione in corso · tienilo vicino al telefono",
+    "pairingDeviceTapToRetry": "Tocca per riprovare",
+    "pairingStopConnecting": "Interrompi connessione",
+    "pairingNotNearbyCount": "Non nelle vicinanze ({count})"
 }

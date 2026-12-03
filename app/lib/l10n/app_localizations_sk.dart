@@ -16609,4 +16609,18 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Pre aktualizáciu položte Omi na nabíjačku. Údaj batérie môže byť neaktuálny.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Stále sa pripája · držte ho pri telefóne';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Ťuknutím to skúste znova';
+
+  @override
+  String get pairingStopConnecting => 'Zastaviť pripájanie';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nie v blízkosti ($count)';
+  }
 }

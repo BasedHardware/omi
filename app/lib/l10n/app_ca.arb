@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Vols canviar el model de reconeixement de veu?",
     "onDeviceModelSwitchMessage": "S'eliminarà el model actual d'aquest telèfon i es baixarà {model} ({size}).",
     "onDeviceModelSwitch": "Canvia",
-    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada."
+    "firmwareBatteryNeedsCharger": "Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.",
+    "pairingDeviceStillConnecting": "Encara s'està connectant · manteniu-lo al costat del telèfon",
+    "pairingDeviceTapToRetry": "Toqueu per tornar-ho a provar",
+    "pairingStopConnecting": "Aturar la connexió",
+    "pairingNotNearbyCount": "Fora d'abast ({count})"
 }

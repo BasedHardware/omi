@@ -16648,4 +16648,18 @@ class AppLocalizationsHr extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Za ažuriranje postavite Omi na punjač. Očitanje baterije može biti zastarjelo.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Još se spaja · drži ga uz telefon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Dodirni za ponovni pokušaj';
+
+  @override
+  String get pairingStopConnecting => 'Zaustavi spajanje';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Nisu u blizini ($count)';
+  }
 }

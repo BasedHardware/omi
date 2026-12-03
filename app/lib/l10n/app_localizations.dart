@@ -29204,6 +29204,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Put Omi on its charger to update. Its battery reading may be out of date.'**
   String get firmwareBatteryNeedsCharger;
+
+  /// Subtitle on a device row in the 'Your devices' list when connecting to that pendant has taken more than 20 seconds. Short; shown under the device name.
+  ///
+  /// In en, this message translates to:
+  /// **'Still connecting · keep it next to your phone'**
+  String get pairingDeviceStillConnecting;
+
+  /// Second part of a device row's subtitle after 'Couldn't connect', joined with ' · '. Tapping the row retries the connection.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to try again'**
+  String get pairingDeviceTapToRetry;
+
+  /// Button shown while a slow connection to a device from the 'Your devices' list is running; stops the attempt and returns to the list.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop connecting'**
+  String get pairingStopConnecting;
+
+  /// Row in the 'Your devices' list that expands to show the set-up devices that are not near the phone. {count} is how many there are.
+  ///
+  /// In en, this message translates to:
+  /// **'Not nearby ({count})'**
+  String pairingNotNearbyCount(int count);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

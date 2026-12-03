@@ -16602,4 +16602,18 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Læg Omi på opladeren for at opdatere. Batteriaflæsningen kan være forældet.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Tilslutter stadig · hold den tæt på telefonen';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tryk for at prøve igen';
+
+  @override
+  String get pairingStopConnecting => 'Stop tilslutningen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Ikke i nærheden ($count)';
+  }
 }

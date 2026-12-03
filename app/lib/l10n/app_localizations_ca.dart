@@ -16695,4 +16695,18 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get firmwareBatteryNeedsCharger =>
       'Posa Omi al carregador per actualitzar-lo. La lectura de la bateria podria estar desactualitzada.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Encara s\'està connectant · manteniu-lo al costat del telèfon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Toqueu per tornar-ho a provar';
+
+  @override
+  String get pairingStopConnecting => 'Aturar la connexió';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Fora d\'abast ($count)';
+  }
 }

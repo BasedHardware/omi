@@ -12498,5 +12498,9 @@
     "onDeviceModelSwitchTitle": "Palitan ang modelo ng speech?",
     "onDeviceModelSwitchMessage": "Mabubura sa teleponong ito ang kasalukuyang modelo, at ida-download ang {model} ({size}).",
     "onDeviceModelSwitch": "Palitan",
-    "firmwareBatteryNeedsCharger": "Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito."
+    "firmwareBatteryNeedsCharger": "Ilagay ang Omi sa charger nito para i-update. Posibleng luma na ang battery reading nito.",
+    "pairingDeviceStillConnecting": "Nagkokonekta pa rin · panatilihin itong malapit sa iyong telepono",
+    "pairingDeviceTapToRetry": "I-tap para subukan ulit",
+    "pairingStopConnecting": "Itigil ang pagkonekta",
+    "pairingNotNearbyCount": "Hindi malapit ({count})"
 }

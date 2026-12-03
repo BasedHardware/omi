@@ -12498,5 +12498,9 @@
     "onDeviceModelSwitchTitle": "Пераключыць мадэль распазнавання маўлення?",
     "onDeviceModelSwitchMessage": "Бягучая мадэль будзе выдалена з гэтага тэлефона, а {model} ({size}) будзе спампавана.",
     "onDeviceModelSwitch": "Пераключыць",
-    "firmwareBatteryNeedsCharger": "Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным."
+    "firmwareBatteryNeedsCharger": "Пакладзіце Omi на зарадную прыладу для абнаўлення. Паказанне батарэі можа быць неактуальным.",
+    "pairingDeviceStillConnecting": "Усё яшчэ падключаем · трымаеце побач з тэлефонам",
+    "pairingDeviceTapToRetry": "Націсніце, каб паспрабаваць яшчэ раз",
+    "pairingStopConnecting": "Спыніць падключэнне",
+    "pairingNotNearbyCount": "Не поблизу ({count})"
 }

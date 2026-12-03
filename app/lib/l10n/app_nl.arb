@@ -4992,5 +4992,9 @@
     "onDeviceModelSwitchTitle": "Spraakmodel wijzigen?",
     "onDeviceModelSwitchMessage": "Het huidige model wordt van deze telefoon verwijderd en {model} ({size}) wordt gedownload.",
     "onDeviceModelSwitch": "Wijzigen",
-    "firmwareBatteryNeedsCharger": "Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd."
+    "firmwareBatteryNeedsCharger": "Zet Omi op de oplader om bij te werken. De batterijstatus is mogelijk verouderd.",
+    "pairingDeviceStillConnecting": "Nog steeds aan het verbinden · houd hem bij je telefoon",
+    "pairingDeviceTapToRetry": "Tik om opnieuw te proberen",
+    "pairingStopConnecting": "Stop met verbinden",
+    "pairingNotNearbyCount": "Niet in de buurt ({count})"
 }
