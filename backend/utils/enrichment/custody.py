@@ -78,6 +78,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
                 BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
             }:
                 raise reprocess.FirstSummaryCallbackPending('redirect topology changed') from None
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
             transaction.delete(source)
             return None
         # The callback's resolution may have raced another merge. Never retire
@@ -176,10 +177,14 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
             pending.pop('wake_generation', None)
         pending.pop('wake_check_after', None)
         pending.pop('expires_at', None)
-        event = reprocess.flow_event(reprocess.flow_state(previous or None), pending)
-        if event is not None:
-            stage_queue_rows(transaction, 'enrichment_outbox', event)
-        stage_queue_rows(transaction, 'enrichment_outbox', 'done')
+        # A redirect carries the donor's obligation forward. Re-keying it
+        # without changing the runnable population is neither admission nor drain.
+        live_rows_before = 2 if reprocess.flow_state(previous or None) == 'live' else 1
+        if pending['dormant']:
+            stage_queue_rows(transaction, 'enrichment_outbox', 'parked', live_rows_before)
+        elif live_rows_before == 2:
+            # Two live rows coalesce into one surviving obligation.
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
         transaction.set(target, pending)
         transaction.delete(source)
         return None if pending.get('dormant') else pending

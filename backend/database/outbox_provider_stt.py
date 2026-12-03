@@ -111,7 +111,7 @@ def _rearm_wake(row: Row, now: float) -> Row:
     return {**row, 'task_token': uuid.uuid4().hex, 'woken_at': now, 'lease_token': None, 'lease_until': 0.0}
 
 
-def _flow_event(old, new):
+def _flow_events(old: Row | None, new: Row | None) -> tuple[str, ...]:
     def membership(row):
         if row and row.get('state') == OPEN:
             return 'parked' if row.get('deferred_reason') in ('funding_hold', 'vendor_hold') else 'live'
@@ -119,10 +119,14 @@ def _flow_event(old, new):
 
     before, after = membership(old), membership(new)
     if before == 'live' and after != 'live':
-        return 'parked' if after == 'parked' else 'done'
+        return ('parked',) if after == 'parked' else ('done',)
     if after == 'live' and before != 'live':
-        return 'released' if before == 'parked' else 'in'
-    return None
+        return ('released',) if before == 'parked' else ('in',)
+    if before == 'parked' and new and new.get('state') == CLOSED and new.get('closed_reason') == 'processed':
+        # A lease only permits another policy check. A fenced processed ack proves
+        # that the worker progressed past the hold and drained it on the same visit.
+        return ('released', 'done')
+    return ()
 
 
 def _claim(row: Mapping[str, Any]) -> Claim:
@@ -192,13 +196,13 @@ class FirestoreProviderSttOutbox:
 
         def planned(old):
             new, result = operation(old)
-            return new, (result, _flow_event(old, new))
+            return new, (result, _flow_events(old, new))
 
-        result, event = mutate(self._ref(row_id), planned)
-        if event:
+        result, events = mutate(self._ref(row_id), planned)
+        if deferred_visit and result and not events:
+            events = ('noop',)
+        for event in events:
             record_queue_rows('provider_stt_outbox', event)
-        elif deferred_visit and result:
-            record_queue_rows('provider_stt_outbox', 'noop')
         return result
 
     def _wake(self, row: Mapping[str, Any]) -> None:

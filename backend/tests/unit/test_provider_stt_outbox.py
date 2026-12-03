@@ -332,3 +332,37 @@ def test_terminal_ttl_and_flow_are_fenced_across_reopen_and_hold(box, monkeypatc
     assert box.outbox.claim_key(ROW, token, 100, now=160) is Outcome.DISCARDED
     assert row(box)['expires_at'] == datetime.fromtimestamp(160, timezone.utc) + timedelta(days=14)
     assert events == [('provider_stt_outbox', event) for event in ('in', 'parked', 'released', 'done', 'in', 'done')]
+
+
+@pytest.mark.parametrize('hold', ['funding_hold', 'vendor_hold'])
+def test_processed_ack_proves_direct_release_after_held_policy_poll(box, monkeypatch, hold):
+    from database import outbox_provider_stt
+
+    events = []
+    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event: events.append(event))
+    token = enqueue(box).wake_token
+    first = box.outbox.claim_key(ROW, token, 100, now=101)
+    token = box.outbox.defer(first, 110, hold, now=102)
+    assert events == ['in', 'parked']
+    poll = box.outbox.claim_key(ROW, token, 100, now=110)
+    token = box.outbox.defer(poll, 120, hold, now=111)
+    assert events == ['in', 'parked', 'noop']
+    final = box.outbox.claim_key(ROW, token, 100, now=120)
+    assert not box.outbox.ack(poll, 'processed', now=121)
+    assert events == ['in', 'parked', 'noop']
+    assert box.outbox.ack(final, 'processed', now=122)
+    assert not box.outbox.ack(final, 'processed', now=123)
+    assert events == ['in', 'parked', 'noop', 'released', 'done']
+
+
+@pytest.mark.parametrize('reason', ['privacy_blocked', 'superseded'])
+def test_administrative_closure_of_parked_work_does_not_claim_runnable_progress(box, monkeypatch, reason):
+    from database import outbox_provider_stt
+
+    events = []
+    monkeypatch.setattr(outbox_provider_stt, 'record_queue_rows', lambda queue, event: events.append(event))
+    first = box.outbox.claim_key(ROW, enqueue(box).wake_token, 100, now=101)
+    token = box.outbox.defer(first, 110, 'funding_hold', now=102)
+    final = box.outbox.claim_key(ROW, token, 100, now=110)
+    assert box.outbox.ack(final, reason, now=111)
+    assert events == ['in', 'parked']

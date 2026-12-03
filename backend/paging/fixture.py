@@ -209,7 +209,7 @@ class PagerFixture(unittest.TestCase):
         self.provider = []
         self.restart()
 
-    def restart(self, enabled=True):
+    def restart(self, enabled=True, *, queue_secret=QUEUE_SECRET.decode()):
         def send(request):
             self.calls.append((str(request.url), json.loads(request.content)))
             outcome = self.provider.pop(0) if self.provider else 'accepted'
@@ -234,7 +234,7 @@ class PagerFixture(unittest.TestCase):
             enabled,
             clock=lambda: self.now,
             authorize=authorize,
-            queue_secret=QUEUE_SECRET,
+            queue_secret=queue_secret,
         )
 
     def alert(self, status='firing', starts_at=None, **labels):
@@ -344,9 +344,26 @@ class PagerFixture(unittest.TestCase):
         self.assertIn(uid, phone['url'])
         self.assertNotIn('fixture input', str(phone))
 
-    def test_queue_relay_rejects_redis_signing_key_reuse(self):
-        with self.assertRaisesRegex(ValueError, 'independent'):
-            create_app(Mock(), Mock(), SECRET, AUDIENCE, True, queue_secret=SECRET)
+    def test_unusable_queue_key_disables_only_queue_admission(self):
+        uid = 'omi-flow-no-drain-6-page'
+        queue_alert = self.alert(alert_identity=uid, queue='privacy_late_erasure', paging_target=QUEUE_TARGET)
+        configurations = (
+            ('absent', None),
+            ('short', b'short'),
+            ('blank', b' ' * 32),
+            ('invalid_text', chr(0xDCFF)),
+            ('redis_key', SECRET.decode()),
+        )
+        for label, key in configurations:
+            with self.subTest(configuration=label):
+                self.restart(queue_secret=key)
+                self.operations.clear()
+                response = self.publish(queue_alert, path=QUEUE_PUBLISH_PATH, secret=SECRET)
+                self.assertEqual((response.status_code, response.json), (503, {'error': 'publisher_unconfigured'}))
+                self.assertFalse(self.operations)
+                self.assertEqual(self.publish(self.alert(), signature_valid=False).status_code, 401)
+                self.assertEqual(self.publish(self.alert()).status_code, 202)
+        self.assertEqual(self.drain().json, {'attempted': 1})
 
     def test_concurrent_replay_and_drain_send_once(self):
         alert = self.alert()

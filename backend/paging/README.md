@@ -11,7 +11,10 @@ its named operations database and Bark. The Redis probe runs in monitoring.
 Critical queue alerts post to `/v1/publish/grafana-queue-flow` through
 `Omi - Queue flow phone wake`. Release configures the relay and webhook with
 the independent `PAGER_QUEUE_FLOW_HMAC` secret declared in `release.yaml`.
-A relay without this optional secret returns 503 for this publisher.
+Bind it to a Cloud Run revision only after the runtime identity can access the
+reviewed version. Omit the binding while running the Redis publisher alone.
+A missing, invalid, or reused key disables queue admission with HTTP 503.
+The Redis publisher continues to use its own signing key.
 The signed alert must have `paging_target=prod-queue-flow` and an exact
 rule UID and queue pair from `queue_routes.py`. Each pair has its own episode
 identity and server-rendered phone message. Delivery shares the existing

@@ -33,8 +33,19 @@ def create_app(
 ):
     if authorize is None:
         authorize = OIDCVerifier()
-    if queue_secret is not None and (len(queue_secret) < 32 or queue_secret == signing_secret):
-        raise ValueError('queue publisher requires an independent signing secret of at least 32 bytes')
+    if isinstance(queue_secret, str):
+        try:
+            queue_secret = queue_secret.encode()
+        except UnicodeEncodeError:
+            queue_secret = b''
+    if queue_secret is not None and (
+        not isinstance(queue_secret, bytes)
+        or len(queue_secret) < 32
+        or not queue_secret.strip()
+        or queue_secret == signing_secret
+    ):
+        LOG.error('queue pager publisher disabled: invalid signing key configuration')
+        queue_secret = None
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = 32 * 1024
 
@@ -132,12 +143,11 @@ def production_app():
         raise RuntimeError('pager sender setting must be true or false')
     db = firestore.Client(project=OPS_PROJECT, database=OPS_DB)
     bark = Bark(device_key, httpx.Client(trust_env=False))
-    queue_secret = os.environ.get('PAGER_QUEUE_FLOW_HMAC')
     return create_app(
         Store(db),
         bark,
         secret,
         audience,
         sender == 'true',
-        queue_secret=queue_secret.encode() if queue_secret is not None else None,
+        queue_secret=os.environ.get('PAGER_QUEUE_FLOW_HMAC'),
     )
