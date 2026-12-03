@@ -1493,6 +1493,11 @@ _add(
     DriverEntry(
         'database.sync_capture_clock.retained_offsets',
         base={'uid': UID, 'scopes': ['a' * 64, 'b' * 64]},
+        patchers=(
+            # The probe is off by default (SCA-6365 custody gate); the BatchGet
+            # path records no query shape, so drive the enabled prefix query.
+            lambda client: unittest.mock.patch.dict(os.environ, {'CAPTURE_CLOCK_PREFIX_PROBE_ENABLED': 'true'}),
+        ),
     )
 )
 _add(

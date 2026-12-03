@@ -42,9 +42,9 @@ def store(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'value,enabled', [(None, True), ('true', True), ('junk', True), ('false', False), ('0', False)]
+    'value,enabled', [(None, False), ('true', True), ('1', True), ('junk', False), ('false', False), ('0', False)]
 )
-def test_kill_switch_is_default_on(monkeypatch, value, enabled):
+def test_probe_switch_is_default_off(monkeypatch, value, enabled):
     if value is None:
         monkeypatch.delenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, raising=False)
     else:
@@ -52,14 +52,17 @@ def test_kill_switch_is_default_on(monkeypatch, value, enabled):
     assert anchors.prefix_probe_enabled() is enabled
 
 
-def test_no_anchor_skips_the_batchget(store):
+def test_no_anchor_skips_the_batchget(store, monkeypatch):
+    monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, 'true')
     db = store((('users', UID, 'sync_assignment', 'recent'), {'synthetic': True}))
     assert anchors.retained_offsets(UID, SCOPES) == {}
     assert db.batch_gets == []
 
 
-def test_kill_switch_off_restores_the_batchget(store, monkeypatch):
-    monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, 'false')
+@pytest.mark.parametrize('value', [None, 'false'])
+def test_switch_off_uses_the_batchget(store, monkeypatch, value):
+    if value is not None:
+        monkeypatch.setenv(anchors.PREFIX_PROBE_KILL_SWITCH_ENV, value)
     db = store()
     assert anchors.retained_offsets(UID, SCOPES) == {}
     assert db.batch_gets == [len(SCOPES)]
