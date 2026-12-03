@@ -14,14 +14,13 @@ import 'package:omi/utils/debug_log_manager.dart';
 
 class EndRequestTiming {
   /// [asked] is [now] read at the tap, before any work; [drain] is the close's file write.
-  EndRequestTiming(Future<Object?> drain, {required int asked})
-      : _asked = asked,
-        _drain = drain.then<void>((cut) {}, onError: (Object _) {}) {
-    unawaited(drain.then<void>((cut) {
+  EndRequestTiming(Future<Object?> drain, {required int asked}) : _asked = asked {
+    // One listener records the result, so [_drain] never completes before the result is known.
+    _drain = drain.then<void>((cut) {
       _drainResult = cut == null ? 'none' : 'ok';
     }, onError: (Object _) {
       _drainResult = 'error';
-    }).whenComplete(() => _drainMs = _clock.elapsedMilliseconds - _asked));
+    }).whenComplete(() => _drainMs = _clock.elapsedMilliseconds - _asked);
   }
 
   static final Stopwatch _clock = Stopwatch()..start();
@@ -33,7 +32,7 @@ class EndRequestTiming {
   static void Function(Map<String, Object?> timing)? observerForTesting;
 
   final int _asked;
-  final Future<void> _drain;
+  late final Future<void> _drain;
   int? _drainMs;
   var _drainResult = 'pending';
 
