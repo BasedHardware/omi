@@ -551,7 +551,13 @@ class FirestoreEnrichmentOutbox:
                     # The live, current-revision fanout and notes receipts
                     # settle this wake in the same transaction as its claim.
                     row['owner'] = owner
-                    return _summary_receipt(row), (Outcome.DONE, None)
+                    receipt = _summary_receipt(row)
+                    # The parked wake has no scheduling state once its receipt
+                    # is detached. This transaction updates the document in place.
+                    for field in ('deferred_reason', 'finalization_owner_parked', 'wake_check_after'):
+                        if field in row:
+                            receipt[field] = firestore.DELETE_FIELD
+                    return receipt, (Outcome.DONE, None)
             if source and row.get('sync_hold') and not row.get('effects_only') and not row.get('summary_repair'):
                 from utils.sync.go_finalization import eligible_held_source, stage_ready_hold
 

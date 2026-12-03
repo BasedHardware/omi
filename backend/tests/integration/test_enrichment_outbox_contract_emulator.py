@@ -925,8 +925,10 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
         }
     )
     reprocess.mark(uid, 'c', 'en', now=0, sync_hold=True)
-    original = row(client, uid, 'c')
     key = reprocess.key(uid, 'c')
+    released_fields = {'deferred_reason': None, 'finalization_owner_parked': False, 'wake_check_after': 0}
+    client.collection(reprocess.COLLECTION).document(key).update(released_fields)
+    original = row(client, uid, 'c')
     callback = Mock(return_value=SUMMARY)
     monkeypatch.setattr('utils.enrichment.callback.enrich_conversation', callback)
     marker = client.collection('account_deletions').document(uid)
@@ -954,7 +956,9 @@ def test_completed_go_summary_settles_under_claim_fence(outbox, monkeypatch, sou
         assert result.outcome is Outcome.DONE
         assert latest['summary_seen'] and latest['dormant']
         assert latest['uid'] is None and latest['conversation_id'] is None
+        assert latest['dispatch'] is None
         assert latest['task_token'] == original['task_token']
+        assert released_fields.keys().isdisjoint(latest)
 
 
 @pytest.mark.parametrize('result', ['timeout', 'refusal', 'bound_during_retry'])
