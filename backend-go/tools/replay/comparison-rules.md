@@ -139,6 +139,42 @@ a present Go conversation without a resolver result produce a pre-wipe
 `missing_in_go` difference. Captured resolver results and speaker envelopes must
 pass their own witness checks. Post-erase documents and effects are compared as usual.
 
+## R7 custody evidence index
+
+The custody ruling for serving head `81fbdab3efeb813430f48b3b3e6c85875cb5c182`
+and frozen Python `b6f42614d538a82016f16ced72c73bc0aef81100` applies to the
+152 row IDs in the saved M5 ledger, 76 per run. Each run has 70 rows for
+completed folded bindings and their Python owner fields, five Python owner
+value differences on BYOK refusals, and one Go unreadable-ciphertext dead
+letter. Reconcile by row ID for these captures. Other custody differences
+remain open. [Platform ruling](https://multica.ai/issues/SCA-6041#comment-01a23b09-66a3-7bc8-adbf-846ca3c36c7e) ·
+[Row ledger and coverage](https://multica.ai/issues/SCA-6042#comment-01a23afe-1d56-77b4-a9da-b714b25174a8).
+
+The focused Go emulator tests ran on the serving head:
+
+- `TestFoldedSyncLeaseRequiresMatchingGenerationAndBothDeletionGuards` checks
+  the epoch, source, tombstone and account-deletion fences.
+  [Folded sync tests](../../internal/adapters/finalizationdocs/folded_sync_test.go).
+- `TestInterruptedHandbackRequiresCommittedV2Receipt` checks that interrupted
+  handback requires a committed receipt and fences the former Go owner.
+  [Handback tests](../../internal/adapters/finalizationdocs/handback_test.go).
+- `TestCompletedHandbackSealsEpochAndKeepsReceipts` checks that completed
+  handback preserves receipts and rejects the former claimant.
+  [Handback tests](../../internal/adapters/finalizationdocs/handback_test.go).
+- `TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows` and
+  `TestFoldedRichSummaryLedgerReconcilesWithoutResurrectingErasedRows` check
+  that reconciliation cannot recreate an erased ledger in either terminal path.
+  [Ledger tests](../../internal/adapters/finalizationdocs/noise_ledger_test.go).
+
+The two grace-cancellation emulator witnesses use the same pinned lane heads:
+
+- Go's `TestGraceCancellationReusesTheFoldedBinding` uses an explicit
+  `cancelled` marker after pending deletion. The old epoch stays fenced and
+  the current binding resumes. [Go witness source and result](https://multica.ai/issues/SCA-6041#comment-01a23b00-7296-7df8-91e5-266c3db202fb).
+- Frozen Python's `test_grace_cancellation_requires_a_fresh_outbox_wake` runs
+  the grace-restore transaction. The retired wake stays stale and a fresh mark
+  can be claimed. [Python witness source and result](https://multica.ai/issues/SCA-6041#comment-01a23b00-7296-7df8-91e5-266c3db202fb).
+
 ## Go gap and Python bug
 
 `go_finalization_notes_input_hash` and `go_finalization_notes_output_hash` are `go_gap` on
