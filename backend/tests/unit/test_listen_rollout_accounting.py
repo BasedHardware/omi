@@ -90,6 +90,26 @@ def test_failed_upgrade_counts_once(monkeypatch, rejection):
     assert counter._value.get() == previous + 1
 
 
+@pytest.mark.parametrize(('capture_id', 'expected'), [('capture', 'planned_drain'), (None, 'planned_unclassified')])
+def test_planned_end_without_identity_stays_unclassified(monkeypatch, capture_id, expected):
+    monkeypatch.setattr(accounting, 'is_draining', lambda: True)
+    socket = accounting.Socket()
+    socket.bind_capture('synthetic-owner', capture_id)
+    outcomes = []
+
+    async def write(event, at, outcome):
+        outcomes.append(outcome)
+
+    monkeypatch.setattr(socket, '_write', write)
+
+    async def close():
+        socket.end(1012)
+        await asyncio.gather(*socket.writes)
+
+    asyncio.run(close())
+    assert outcomes == [expected]
+
+
 def test_receipt_refuses_missing_series_counter_resets_and_missing_legacy_scrapes():
     steps = {15: 1.0, 30: 2.0, 45: 3.0}
     assert receipt.counter_deltas({('pod', 'ok'): steps}, {'pod'}, 15, 45, (('ok',),)) == {('ok',): 2}
@@ -106,7 +126,7 @@ def test_receipt_rejects_unsettled_missing_outcomes_and_low_classification_is_vi
     offset = receipt.SETTLED_OFFSET
     samples = {
         (kind,): {offset: 0.0, offset + 15: last}
-        for kind, last in zip(accounting.END_OUTCOMES, (4.0, 90.0, 6.0, 2.0, 8.0))
+        for kind, last in zip(accounting.END_OUTCOMES, (4.0, 90.0, 6.0, 2.0, 8.0, 1.0))
     }
     counts = receipt.outcome_counts(samples, 0, 15)
     assert receipt.population(counts) == {'bad': 4, 'total': 94, 'coverage': 0.94}

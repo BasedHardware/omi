@@ -20,7 +20,7 @@ from utils.stt.pod_drain import is_draining
 # Leave room for the cross-pod write to arrive before settling an on-time resume.
 REPORTING_OFFSET_SECONDS = 150
 UPGRADE_OUTCOMES = ('accepted', 'client_error', 'server_error')
-END_OUTCOMES = ('reconnected', 'ended', 'unclassified', 'planned_reconnected', 'planned_drain')
+END_OUTCOMES = ('reconnected', 'ended', 'unclassified', 'planned_reconnected', 'planned_drain', 'planned_unclassified')
 TERMINALS = ('pre_runtime', 'initializing', 'explicit_stt_terminal', 'other')
 DISPATCHES = ('attempted', 'not_attempted')
 SESSION_OUTCOMES = ('transcribed', 'no_transcript', 'too_short', 'excluded')
@@ -227,7 +227,7 @@ class Socket:
         self.end_seen = True
         _OBSERVED.labels(BACKEND, REVISION).inc()
         if code == 1012 and is_draining():
-            outcome = 'planned_drain'
+            outcome = 'planned_drain' if self.capture else 'planned_unclassified'
         else:
             outcome = 'ended' if self.capture and code is not None else 'unclassified'
         self.writes.append(asyncio.create_task(self._write('end', time.time_ns() // 1_000_000, outcome)))

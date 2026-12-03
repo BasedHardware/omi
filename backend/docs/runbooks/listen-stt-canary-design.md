@@ -236,8 +236,9 @@ decoded audio within 120 seconds of an observed end. Correlation uses a
 short-lived opaque key in Redis. The original slot and revision stay on the
 settled event. Missing capture identity and ambiguous ends remain
 unclassified. The SIGTERM drain marker plus a 1012 close identifies planned
-drain, with a distinct outcome when that capture resumes. The receipt contains
-aggregate counts only.
+drain, with distinct outcomes for a resumed capture and a drain without a
+capture ID. The latter is unclassified for the fleet reconnect rate. The
+receipt contains aggregate counts only.
 
 The two-arm reconnect comparison uses reconnected plus ended as its eligible
 population and holds below 95% classifiable per arm. The fleet maximum

@@ -299,7 +299,8 @@ def collect(token, manifest, observed_at):
             continue
         resumed = counts['reconnected'] + counts['planned_reconnected']
         eligible = resumed + counts['ended'] + counts['planned_drain']
-        if not eligible or eligible / (eligible + counts['unclassified']) < 0.95:
+        unknown = counts['unclassified'] + counts['planned_unclassified']
+        if not eligible or eligible / (eligible + unknown) < 0.95:
             fleet_gaps += 1
             continue
         maxima.append((1000 * resumed / eligible, t, resumed, eligible))
