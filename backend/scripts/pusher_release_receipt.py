@@ -243,6 +243,37 @@ def pod_template_semantic_projection(template: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def pod_template_semantic_difference(expected: dict[str, Any], live: dict[str, Any]) -> str:
+    """Name the differing projection fields without printing any value.
+
+    The receipt log is public, so this names env variables and field paths only.
+    A live-only env name usually means an out-of-band ``kubectl set env`` or
+    patch that Helm's three-way merge preserves because no release manifest owns it.
+    """
+
+    def env_by_name(projection: dict[str, Any]) -> dict[str, Any]:
+        return {str(item.get("name", "")): item for item in projection.get("container", {}).get("env", [])}
+
+    expected_env, live_env = env_by_name(expected), env_by_name(live)
+    parts = []
+    for label, names in (
+        ("live-only env", sorted(set(live_env) - set(expected_env))),
+        ("rendered-only env", sorted(set(expected_env) - set(live_env))),
+        (
+            "differing env",
+            sorted(name for name in set(expected_env) & set(live_env) if expected_env[name] != live_env[name]),
+        ),
+    ):
+        if names:
+            parts.append(f"{label}: {', '.join(names)}")
+    for scope in ("container", "pod"):
+        left, right = expected.get(scope, {}), live.get(scope, {})
+        fields = sorted(key for key in set(left) | set(right) if key != "env" and left.get(key) != right.get(key))
+        if fields:
+            parts.append(f"differing {scope} fields: {', '.join(fields)}")
+    return "; ".join(parts) or "no named difference"
+
+
 def _normalize_resource_quantity(resource_name: str, raw: Any) -> str:
     value = str(raw)
     try:
@@ -450,14 +481,16 @@ def record_live_receipt(
     ]
     if len(expected_deployments) != 1:
         raise ReceiptError("rendered Pusher chart must contain exactly one expected Deployment")
-    expected_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
-    )
-    live_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
-    )
+    expected_projection = pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
+    live_projection = pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
+    expected_template_sha = _canonical_sha256(expected_projection)
+    live_template_sha = _canonical_sha256(live_projection)
     if live_template_sha != expected_template_sha:
-        raise ReceiptError("live Pusher PodTemplate semantics do not match the rendered candidate")
+        raise ReceiptError(
+            "live Pusher PodTemplate semantics do not match the rendered candidate ("
+            + pod_template_semantic_difference(expected_projection, live_projection)
+            + ")"
+        )
     return {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "environment": "development" if environment == "dev" else "prod",
