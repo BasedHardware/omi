@@ -5,6 +5,7 @@ const {join} = require('node:path');
 const {decision, swiftUI} = require('../ui-author-approval.cjs');
 const actor = {id:9387252};
 const nik = {id:43514161};
+const peter = {id:20745917};
 const pr = {user:{id:1},head:{sha:'a'.repeat(40)},commits:1,changed_files:1};
 const ui = [{filename:'app/lib/pages/home.dart'}];
 const approve = {id:1,user:nik,body:`/approve-ui ${pr.head.sha}`};
@@ -28,7 +29,7 @@ test('Nik and David can approve only the current head; third accounts are ignore
     assert.equal(decision(p,ui,[],[{...approve,user}]).allowed,true);
     assert.equal(decision(p,ui,[],[{...approve,user,body:'/approve-ui '+ 'b'.repeat(40)}]).allowed,false);
   }
-  assert.equal(decision(p,ui,[],[{...approve,user:{id:3}}]).allowed,false);
+  assert.equal(decision(p,ui,[],[{...approve,user:peter}]).allowed,false);
   assert.equal(decision(p,ui,[],[]).allowed,false);
 });
 test('newest head command wins across either approver regardless of API order', () => {
@@ -391,6 +392,20 @@ test('merge-group status requires UI approval from every PR represented in the g
   assert.deepEqual(rejectedStatuses.map(status => status.state),['pending','failure']);
   assert.equal(rejected.comments[2].some(comment => comment.user?.type === 'Bot'),true);
 });
+test('merge queue skips evidence only for PRs opened by Peter or Nik', async () => {
+  const f = fixture();
+  f.p.user = peter;
+  f.p.changed_files = 3001;
+  const tail = {...f.p,number:2,user:nik,head:{sha:'e'.repeat(40)}};
+  f.prs.push(tail);
+  await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f,2)});
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.equal(f.calls.length,1); // Only the merge-group membership comparison.
+  f.p.user = actor;
+  await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f,2)});
+  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.equal(f.comments[1].length,1);
+});
 test('merge-group status fails closed when its tail PR cannot be resolved', async () => {
   const f = fixture();
   await assert.rejects(
@@ -454,9 +469,22 @@ test('workflow blocks repeatedly, notifies once per head, approves and revokes',
   await assert.rejects(run(f),/API failure/);
   assert.equal(f.statuses.at(-1).state,'failure');
 });
-test('another opener sharing SHA cannot clear the actor PR requirement', async () => {
+test('Peter and Nik skip evidence on their own main and stacked PRs', async () => {
+  for (const author of [peter,nik]) {
+    for (const setup of [fixture,stackFixture]) {
+      const f = setup();
+      f.p.user = author;
+      f.p.commits = 250;
+      await run(f);
+      assert.equal(f.statuses.at(-1).state,'success');
+      assert.equal(f.calls.length,0);
+      assert.deepEqual(f.comments[1],[]);
+    }
+  }
+});
+test('an exempt opener sharing a SHA cannot clear the actor PR requirement', async () => {
   const f = fixture();
-  f.prs.push({...f.p,number:2,user:{id:2}}); f.comments[2]=[];
+  f.prs.push({...f.p,number:2,user:peter}); f.comments[2]=[];
   f.context.payload.pull_request.number=2;
   await run(f); assert.equal(f.statuses.at(-1).state,'failure');
   f.comments[1].push(approve);
