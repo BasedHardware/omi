@@ -49,7 +49,7 @@ COLLAPSE_WORKFLOW_GROUPS = {
     "backend-checks.yml": "backend-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "desktop-checks.yml": "desktop-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "python-cli-ci.yml": "python-cli-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}-" + NIGHTLY_SUFFIX,
-    "repo-checks.yml": "repo-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action) && 'metadata' || 'code' }}-" + NIGHTLY_SUFFIX,
+    "repo-checks.yml": "repo-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "web-checks.yml": "web-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
 }
 
@@ -67,6 +67,30 @@ COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
 PER_SHA_PUSH_EVIDENCE_GROUPS = {
     "desktop-swift-ci.yml": "desktop-swift-${{ github.event.pull_request.number || github.sha }}-" + NIGHTLY_SUFFIX,
     "mobile-app-checks.yml": "mobile-app-checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.sha) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
+}
+
+DRAFT_SKIP_WORKFLOWS = {
+    "backend-unit-tests.yml",
+    "backend-hermetic-e2e.yml",
+    "backend-emulator-proofs.yml",
+    "backend-go-checks.yml",
+    "mobile-app-checks.yml",
+    "desktop-backend-contracts.yml",
+    "desktop-checks.yml",
+    "desktop-swift-ci.yml",
+    "desktop-windows-ci.yml",
+    "web-checks.yml",
+    "openapi-contract.yml",
+    "role_images.yml",
+    "runtime_image_contracts.yml",
+}
+DRAFT_GUARD = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+PUSH_ONLY_JOBS = {
+    "backend-go-checks.yml": {"port-tasks"},
+    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet", "post-merge-failure-issues"},
+    "desktop-swift-ci.yml": {"post-merge-failure-issue"},
+    "mobile-app-checks.yml": {"dart-tests-kiritimati", "dart-tests-pago-pago", "post-merge-failure-issues"},
+    "runtime_image_contracts.yml": {"image-smoke"},
 }
 
 # workflow file -> push paths minimum set. These mirror the detect-changes /
@@ -141,6 +165,25 @@ def push_paths(doc: dict):
 
 
 class MainPushCICollapseContractTests(unittest.TestCase):
+    def test_heavy_pull_request_workflows_skip_drafts_and_run_when_ready(self):
+        for name in DRAFT_SKIP_WORKFLOWS:
+            with self.subTest(workflow=name):
+                doc = load_workflow(name)
+                pull_request = doc["on"]["pull_request"]
+                self.assertIn("ready_for_review", pull_request.get("types", []))
+                jobs = doc["jobs"]
+                support_jobs = {"changes", "scope"} & set(jobs)
+                for job_name, job in jobs.items():
+                    if job_name in support_jobs | PUSH_ONLY_JOBS.get(name, set()):
+                        continue
+                    self.assertIn(DRAFT_GUARD, job.get("if", ""), f"{name}/{job_name}: draft guard missing")
+                for job_name in PUSH_ONLY_JOBS.get(name, set()):
+                    with self.subTest(workflow=name, push_only_job=job_name):
+                        self.assertNotIn(DRAFT_GUARD, jobs[job_name].get("if", ""))
+
+        mobile = load_workflow("mobile-app-checks.yml")
+        self.assertNotIn("branches", mobile["on"]["pull_request"], "stacked PRs must keep triggering mobile checks")
+
     def test_heavy_workflows_collapse_superseded_main_pushes(self):
         expected = {**COLLAPSE_WORKFLOW_GROUPS, **COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS}
         for name, expected_group in expected.items():

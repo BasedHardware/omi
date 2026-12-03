@@ -150,7 +150,9 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
     trigger = workflow.split('jobs:', 1)[0]
 
-    assert "  pull_request:\n    branches: main\n" in trigger
+    assert (
+        "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
+    )
     assert "  merge_group:\n    types: [checks_requested]\n" in trigger
     assert 'paths:' not in trigger
 
@@ -189,14 +191,14 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     for job_name in ('hermetic-e2e', 'listen-pusher-stack-gauntlet', 'sync-cloud-tasks-stack-gauntlet'):
         job = workflow.split(f'  {job_name}:\n', 1)[1]
         assert 'needs: scope' in job
-        assert "if: needs.scope.outputs.applies == 'true'" in job
+        assert "needs.scope.outputs.applies == 'true'" in job
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
     # `!cancelled()` (not `always()`): a run cancelled by cancel-in-progress
     # must leave the gate neutral instead of executing against `cancelled`
     # upstream results and minting a red check with no code cause.
-    assert 'if: ${{ !cancelled() }}' in gate
+    assert '!cancelled()' in gate
     assert 'if: ${{ always() }}' not in gate
     assert 'needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]' in gate
     assert "true) required_result='success'" in gate

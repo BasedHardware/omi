@@ -25,6 +25,8 @@ import yaml
 INVENTORY = Path(".github/ci-budget.yaml")
 DEFAULT_BUDGET = 5
 PR_EVENTS = {"pull_request", "pull_request_target"}
+DRAFT_SKIP_CONDITION = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+DEFAULT_PULL_REQUEST_TYPES = {"opened", "synchronize", "reopened"}
 
 
 def normalized(value):
@@ -219,6 +221,26 @@ def trigger_widened(before: dict, after: dict) -> bool:
     return False
 
 
+def is_draft_deferral(before_workflow: dict, after_workflow: dict, before_job: dict, after_job: dict) -> bool:
+    """Draft skips plus ready_for_review defer the same PR checks to a real head."""
+    before_if = before_job.get("if") or ""
+    after_if = after_job.get("if") or ""
+    if DRAFT_SKIP_CONDITION not in after_if or DRAFT_SKIP_CONDITION in before_if:
+        return False
+    changed_fields = {
+        key for key in set(before_job) | set(after_job)
+        if key not in {"if", "rationale"} and before_job.get(key) != after_job.get(key)
+    }
+    if changed_fields:
+        return False
+
+    before_pr = before_workflow.get("triggers", {}).get("pull_request") or {}
+    after_pr = after_workflow.get("triggers", {}).get("pull_request") or {}
+    before_types = set(before_pr.get("types", DEFAULT_PULL_REQUEST_TYPES))
+    after_types = set(after_pr.get("types", DEFAULT_PULL_REQUEST_TYPES))
+    return after_types - before_types == {"ready_for_review"} and before_types <= after_types
+
+
 def totals(data: dict) -> tuple[dict, float]:
     daily = {"linux": 0, "macos": 0}
     signal = {}
@@ -320,6 +342,16 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 previous_group_runs = previous.get("expected_merge_group_runs_per_day", 0)
                 group_runs_changed = group_runs != previous_group_runs
                 changed = any(previous.get(field) != row.get(field) for field in generated) or group_runs_changed
+                workflow = key.split("/", 1)[0]
+                deferred_draft_check = (
+                    section == "jobs"
+                    and is_draft_deferral(
+                        base.get("workflows", {}).get(workflow, {}),
+                        data.get("workflows", {}).get(workflow, {}),
+                        previous,
+                        row,
+                    )
+                )
                 raised = section == "jobs" and (row["budget_p50_minutes"] > previous["budget_p50_minutes"] or row["expected_runs_per_day"] > previous["expected_runs_per_day"])
                 raised = raised or (section == "jobs" and group_runs > previous_group_runs)
                 if section == "jobs":
@@ -329,12 +361,12 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         errors.append(f"{key}: nightly attribution cannot reduce the PR forecast; add it to total expected runs/day")
                     raised = raised or nightly_added > 0
                 if changed or raised:
-                    if row["rationale"] == previous.get("rationale"):
+                    if row["rationale"] == previous.get("rationale") and not deferred_draft_check:
                         errors.append(f"{key}: structural or budget change needs rationale change")
                     if section == "jobs" and changed and row["budget_p50_minutes"] == previous["budget_p50_minutes"] and row["expected_runs_per_day"] == previous["expected_runs_per_day"] and group_runs == previous_group_runs:
                         # Pure narrowing is allowed without a number change.
                         widening = row["matrix_size"] > previous.get("matrix_size", 1) or row["runner"] != previous.get("runner") or row["if"] != previous.get("if") or row["runs_on"] != previous.get("runs_on")
-                        if widening:
+                        if widening and not deferred_draft_check:
                             errors.append(f"{key}: expanded job needs explicit budget or expected-runs change")
         for workflow, row in data["workflows"].items():
             previous = base.get("workflows", {}).get(workflow)

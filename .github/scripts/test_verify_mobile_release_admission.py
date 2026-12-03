@@ -264,7 +264,10 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
     def test_workflow_publishes_the_documented_aggregate_contract(self) -> None:
         workflow = (ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
         self.assertIn("name: Mobile Release Eligibility", workflow)
-        self.assertIn("if: ${{ always() }}", workflow)
+        eligibility = workflow.split("  mobile-release-eligibility:\n", 1)[1].split("\n  post-merge-failure-issues:", 1)[0]
+        self.assertIn("always()", eligibility)
+        self.assertIn("github.event_name != 'pull_request' || !github.event.pull_request.draft", eligibility)
+        self.assertIn("ready_for_review", workflow.split("jobs:", 1)[0])
         self.assertIn("success|skipped", workflow)
         for job_id in (
             "changes",

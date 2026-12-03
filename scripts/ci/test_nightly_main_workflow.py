@@ -24,6 +24,13 @@ def jobs(text):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
+# PR Metadata is event-only: it reads the live PR body and labels on edited,
+# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
+# body or label context; Repo Checks still covers its code and hygiene lanes.
+PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
+# Repo Checks' metadata job moved to the event-only workflow above; it must not
+# run from the pinned nightly reusable call that has no PR body or labels.
+REMOVED_NIGHTLY_JOBS = {"repo-checks.yml": {"metadata-preflight"}}
 
 INTENTIONAL_BUDGET_CHANGES = {
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
@@ -111,7 +118,7 @@ class WorkflowTests(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
-            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
+            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS:
                 expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
 
@@ -170,7 +177,7 @@ class WorkflowTests(unittest.TestCase):
                 name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
                 if workflow == filename and field == "runs-on"
             }
-            self.assertEqual(set(before) | approved_jobs, set(after), filename)
+            self.assertEqual(set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs, set(after), filename)
             for name in after:
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"

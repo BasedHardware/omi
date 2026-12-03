@@ -13,23 +13,17 @@ on:
     branches: main
   pull_request:
     branches: main
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  # Metadata events (edited/labeled/unlabeled) and code events (push/synchronize)
-  # run disjoint job sets: `metadata-preflight` for the former, `changes`/`hygiene`
-  # for the latter. Sharing one cancel-in-progress group let a PR-title/body edit
-  # cancel an in-flight code run it shares no work with, and cancelled jobs render
-  # as red "fail" checks on the PR — flaky red with no code cause. Key the group by
-  # lane so newer-cancels-older still holds within each lane, but never across them.
-  # Within a lane, only PR runs cancel in progress: a newer main push replaces the
-  # pending code run instead of cancelling the running one, so the newest main SHA
-  # still gets a complete deterministic-check run.
-  group: repo-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action) && 'metadata' || 'code' }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # PR Metadata now owns body and label edits, so every Repo Checks run is a
+  # code lane. PR runs cancel their own older run; main keeps the newest pending
+  # deterministic-check run without cancelling the active one.
+  group: repo-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -44,43 +38,6 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  metadata-preflight:
-    name: PR Metadata Preflight
-    if: github.event_name == 'pull_request' && contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
-
-      - name: Inventory all nightly paths
-        if: inputs.nightly_main_sha != ''
-        shell: bash
-        run: git ls-files -- . ':!omi/**' ':!omiGlass/**' > /tmp/nightly-all-files.txt
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
-      # Metadata edits reuse the source verdict from Hygiene. These manifest
-      # checks consume only Python stdlib + Git; do not install code-test tools.
-      - name: Run current PR metadata preflight
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          # The PR event payload's base-branch SHA field is frozen at whatever PR
-          # event last delivered it; a metadata-only edited/labeled/unlabeled event
-          # days later can carry a value main has long since moved past. actions/checkout
-          # already fetched origin/${{ github.base_ref }} live (fetch-depth: 0
-          # above), so diff against that instead of the stale payload field.
-          scripts/pr-preflight --metadata-only \
-            --base "origin/${{ github.base_ref }}" \
-            --repository "${{ github.repository }}" \
-            --pr-number "${{ github.event.pull_request.number }}"
-
   changes:
     name: Detect Changes
     if: github.event_name != 'pull_request' || !contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
@@ -111,9 +68,9 @@ jobs:
 
   hygiene:
     name: Hygiene
+    if: github.event_name != 'pull_request' || !contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
     runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name != 'pull_request' || !contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

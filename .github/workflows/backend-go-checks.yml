@@ -13,6 +13,7 @@ on:
         required: false
         default: ''
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "backend-go/**"
       - "backend/**/*.py"
@@ -228,7 +229,10 @@ jobs:
             < "$RUNNER_TEMP/go-port-tasks.json"
 
   port-task-tests:
-    if: github.event_name == 'pull_request'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name == 'pull_request')
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -269,11 +273,12 @@ jobs:
   check:
     needs: [port-tasks, port-task-tests]
     if: >-
-      ${{ !cancelled() && (
-        github.event_name == 'workflow_call' ||
-        (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
-        (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
-      ) }}
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          !cancelled() && (
+            github.event_name == 'workflow_call' ||
+            (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
+            (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
+          ) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:

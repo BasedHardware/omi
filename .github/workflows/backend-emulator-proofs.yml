@@ -167,6 +167,7 @@ on:
       - 'backend/utils/translation_core/**'
       - 'backend/utils/workers/**'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'backend/utils/memory/**'
       - 'backend/database/**'
@@ -320,6 +321,8 @@ env:
 
 jobs:
   emulator-proofs:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Backend emulator proofs
     runs-on: ubuntu-latest
     timeout-minutes: 25
