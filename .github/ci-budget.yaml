@@ -356,27 +356,18 @@
     },
     "backend-unit-tests.yml/backend-unit-shard": {
       "budget_p50_minutes": 5,
-      "display_name": "Backend unit shard ${{ matrix.shard }}/8",
+      "display_name": "Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 123,
       "if": "needs.ci-tier.outputs.applies == 'true'",
       "matrix": {
-        "shard": [
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8"
-        ]
+        "shard": "${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}"
       },
       "matrix_size": 8,
       "needs": "ci-tier",
       "owner": "CI maintainers",
-      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The shards run only when that scope step says the suite applies, and the path list is the one the trigger used, so executions are expected to stay at 121/day; one extra daily run is budgeted conservatively. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-02 merge_group uses the existing PR scope rate 123/212, modeled at 34.81 selected groups/day; 8 shards retain their existing 5-minute p50 each.",
+      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The shards run only when that scope step says the suite applies, and the path list is the one the trigger used, so executions are expected to stay at 121/day; one extra daily run is budgeted conservatively. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-02 shard sizing: eligible unlabeled fork PRs use the smallest 1..8 weighted-LPT matrix whose estimated step wall is at most 720s (80% of the unchanged 900s gate); changed paths are resolved once in ci-tier and shared by artifact. Main, nightly, ci:full, and full_ci tiers retain eight shards. The static budget keeps the planner's eight-shard maximum until terminal runs are re-sampled; this is a conservative ceiling and does not claim the expected savings. 2026-12-02 merge_group models 34.81 selected groups/day at the eight-shard maximum and existing 5-minute p50; dynamic merge-group matrices may use fewer shards.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -410,7 +401,7 @@
       "expected_merge_group_runs_per_day": 60
     },
     "backend-unit-tests.yml/ci-tier": {
-      "budget_p50_minutes": 1,
+      "budget_p50_minutes": 2,
       "display_name": "Resolve CI Tier",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
@@ -420,7 +411,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This one-minute job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-02 merge_group starts the scope and queue-entry label lookup on all 60 groups/day.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-02: shard planning moved here with full-history checkout, Python setup and test selection; PR #27125's first CI-tier job took 69 seconds, so the per-run p50 budget is raised to 2 minutes until the weekly audit has a larger sample. 2026-12-02 merge_group starts the scope and queue-entry label lookup on all 60 groups/day.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2179,13 +2170,13 @@
       "budget_p50_minutes": 5,
       "display_name": "apply",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0,
+      "expected_runs_per_day": 1,
       "if": "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget up to one additional manual regional lifecycle apply or rollback per day during rollout. No PR runs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6472,9 +6463,9 @@
       }
     },
     "gcp_storage_lifecycle.yml": {
-      "name": "Apply Cloud Storage lifecycle (private-cloud-sync)",
+      "name": "Apply Cloud Storage lifecycle (audio buckets)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Add a manually dispatched regional audio target. The development push triggers and production environment approval still apply.",
       "triggers": {
         "push": {
           "branches": [
@@ -6490,7 +6481,7 @@
           "inputs": {
             "confirmation": {
               "default": "",
-              "description": "Type APPLY_STORAGE_LIFECYCLE_PROD for prod",
+              "description": "Type APPLY_STORAGE_LIFECYCLE_PROD or APPLY_STORAGE_LIFECYCLE_PROD_REGIONAL for the selected prod target",
               "required": "false",
               "type": "string"
             },
@@ -6499,7 +6490,8 @@
               "description": "Bucket environment to reconcile",
               "options": [
                 "development",
-                "prod"
+                "prod",
+                "prod-regional"
               ],
               "required": "true",
               "type": "choice"

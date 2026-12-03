@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Resolve the changed paths once and choose a safe PR shard count before fanout.
+set -euo pipefail
+
+: "${GITHUB_OUTPUT:?}"
+: "${RUNNER_TEMP:?}"
+
+mode="${UNIT_MODE:?}"
+max_shards=8
+step_budget_seconds="${BACKEND_UNIT_STEP_BUDGET_SECONDS:-900}"
+target_fraction="${BACKEND_UNIT_SHARD_TARGET_FRACTION:-0.8}"
+worker_lanes="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '4')"
+if ! [[ "$worker_lanes" =~ ^[1-9][0-9]*$ ]]; then
+  worker_lanes=4
+fi
+selection_dir="$RUNNER_TEMP/backend-unit-selection"
+changed_files="$selection_dir/changed-files.txt"
+
+emit() {
+  printf 'mode=%s\nhas_changed_files=%s\nshard_count=%s\nshards=%s\nhistory_required=%s\n' \
+    "$1" "$2" "$3" "$4" "$5" >> "$GITHUB_OUTPUT"
+}
+
+shards_json() {
+  local count="$1" index values=""
+  for ((index = 1; index <= count; index++)); do
+    [ -z "$values" ] || values+=,
+    values+="$index"
+  done
+  printf '[%s]' "$values"
+}
+
+if [[ "${APPLIES:-true}" != true ]]; then
+  echo "Backend unit selection skipped because the suite does not apply."
+  emit "$mode" false 1 '[1]' false
+  exit 0
+fi
+
+mkdir -p "$selection_dir"
+
+case "$mode" in
+  pr|merge_group)
+    if [[ "$mode" == merge_group ]]; then
+      base="${UNIT_GROUP_BASE:-}"
+      head="${UNIT_GROUP_HEAD:-}"
+      if ! [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] || [ "$(git rev-parse HEAD)" != "$head" ]; then
+        echo "::warning::merge-group base/head is unavailable or does not match the checkout; running the full suite."
+        emit all false "$max_shards" "$(shards_json "$max_shards")" true
+        exit 0
+      fi
+      if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+        git fetch --no-tags origin "$base"
+      fi
+      ./scripts/changed-files "$base" "$head" > "$changed_files"
+      echo "Resolved $(wc -l < "$changed_files" | tr -d ' ') changed paths from merge-group base $base to head $head."
+    else
+      : "${BASE_REF:?pull request base ref is required}"
+      ./scripts/changed-files "origin/${BASE_REF}...HEAD" > "$changed_files"
+      echo "Resolved $(wc -l < "$changed_files" | tr -d ' ') changed paths against origin/${BASE_REF}."
+    fi
+
+    shard_count="$max_shards"
+    history_required=false
+    if [[ "${FULL_CI:-false}" != true ]]; then
+      selected_tests="$selection_dir/selected-tests.txt"
+      reason_file="$selection_dir/selection-reason.txt"
+      BACKEND_UNIT_GRAPH_SELECTION="${BACKEND_UNIT_GRAPH_SELECTION:-}" \
+        python3 backend/scripts/select_backend_unit_tests.py \
+          --changed-files "$changed_files" \
+          --output "$selected_tests" \
+          --reason-output "$reason_file"
+      echo "Changed-path test selection: $(wc -l < "$selected_tests" | tr -d ' ') files ($(cat "$reason_file"))."
+      if python3 - "$selected_tests" <<'PY'
+from pathlib import Path
+import sys
+
+for relative in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    source = Path("backend") / relative
+    if not source.is_file():
+        continue
+    text = source.read_text(encoding="utf-8")
+    if "origin/main" in text or ("git" in text and any(word in text for word in ("show", "archive", "cat-file", "git_ref"))):
+        print(f"History-dependent backend unit test: {relative}")
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+      then
+        history_required=true
+      fi
+
+      will_typecheck=false
+      if bash backend/scripts/needs-typecheck.sh "$changed_files"; then
+        will_typecheck=true
+      fi
+      plan="$(python3 backend/scripts/backend_unit_sharding.py \
+        --selection "$selected_tests" \
+        --weights backend/scripts/backend_unit_shard_weights.tsv \
+        --will-typecheck "$will_typecheck" \
+        --step-budget-seconds "$step_budget_seconds" \
+        --target-fraction "$target_fraction" \
+        --worker-lanes "$worker_lanes" \
+        --max-shards "$max_shards" \
+        --plan)"
+      shard_count="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["shard_count"])' <<<"$plan")"
+      echo "Changed-path shard plan: $plan"
+      target_met="$(python3 -c 'import json, sys; print(str(json.load(sys.stdin)["target_met"]).lower())' <<<"$plan")"
+      if [[ "$target_met" != true ]]; then
+        warning="Estimated backend unit shard wall still exceeds the 720s sizing target at eight shards; the existing 900s gate remains authoritative."
+        echo "::warning title=Backend unit shard estimate::$warning"
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          printf '> **Warning:** %s\n\n' "$warning" >> "$GITHUB_STEP_SUMMARY"
+        fi
+      fi
+      if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        printf 'Backend unit changed-path plan: %s\n' "$plan" >> "$GITHUB_STEP_SUMMARY"
+      fi
+    else
+      echo "Full CI tier retains all $max_shards backend unit shards."
+      history_required=true
+    fi
+    emit "$mode" true "$shard_count" "$(shards_json "$shard_count")" "$history_required"
+    ;;
+  main)
+    base="${UNIT_MAIN_BASE:-}"
+    if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$base" HEAD; then
+      ./scripts/changed-files "$base" HEAD > "$changed_files"
+      echo "Main selection uses $(wc -l < "$changed_files" | tr -d ' ') paths since last green $base, plus rotation ${UNIT_ROTATION:-none}."
+      emit main true "$max_shards" "$(shards_json "$max_shards")" true
+    else
+      echo "Last-green main base is no longer an ancestor; falling back to all tests."
+      emit all false "$max_shards" "$(shards_json "$max_shards")" true
+    fi
+    ;;
+  all)
+    echo "Full backend unit selection retains all $max_shards shards."
+    emit all false "$max_shards" "$(shards_json "$max_shards")" true
+    ;;
+  *)
+    echo "FAIL: unknown backend unit plan mode '$mode'" >&2
+    exit 2
+    ;;
+esac

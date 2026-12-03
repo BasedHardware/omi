@@ -12,6 +12,7 @@ from subprocess import CompletedProcess
 
 HERE = Path(__file__).resolve().parent
 WORKFLOW = HERE.parents[1] / "workflows" / "backend-unit-tests.yml"
+SHARD_PLANNER = HERE.parents[2] / "backend" / "scripts" / "prepare_backend_unit_shards.sh"
 SPEC = importlib.util.spec_from_file_location("backend_unit_scope", HERE / "backend_unit_scope.py")
 scope = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(scope)
@@ -154,7 +155,12 @@ class Workflow(unittest.TestCase):
         self.assertIn("types: [checks_requested]", block)
         self.assertIn("github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci", TEXT)
         self.assertIn('scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', TEXT)
-        self.assertIn('scripts/changed-files "$UNIT_GROUP_BASE" HEAD', TEXT)
+        self.assertIn("UNIT_GROUP_BASE:", TEXT)
+        self.assertIn("UNIT_GROUP_HEAD:", TEXT)
+        self.assertIn("github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci", TEXT)
+        planner = SHARD_PLANNER.read_text(encoding="utf-8")
+        self.assertIn('scripts/changed-files "$base" "$head"', planner)
+        self.assertIn('git rev-parse HEAD', planner)
 
     def test_the_scope_step_may_read_pull_request_files(self):
         permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]

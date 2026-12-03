@@ -9,6 +9,13 @@ class AppLocalizationsFa extends AppLocalizations {
   AppLocalizationsFa([String locale = 'fa']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'اشتراک‌گذاری گزارش‌های قابلیت اطمینان ضبط';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'تقریباً هر ۱۲ ساعت، زمان دقیق ضبط هر بخش، وضعیت بارگذاری و تأیید و وضعیت دستگاه را با پشتیبانی Omi به اشتراک بگذارید. گزارش‌ها به حساب شما مرتبط می‌شوند و ۳۰ روز نگهداری می‌شوند. صدا یا متن مکالمه در آن‌ها نیست. با باز کردن این صفحه نیز گزارش ارسال می‌شود، حداکثر یک‌بار در دقیقه.';
+
+  @override
   String get sessionExpiredSignInAgain => 'جلسه منقضی شد — دوباره وارد شوید.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'برای شروع روی دکمه همگام‌سازی ضربه بزنید';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'پنجره متصل نیست. برای همگام‌سازی متصل کنید.';
@@ -9149,7 +9186,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncCardThrottlePaused => 'همگام‌سازی برای مدت کوتاهی متوقف شده — به‌طور خودکار از سر گرفته می‌شود';
 
   @override
-  String get syncCardBackendBusy => 'سرورهای Omi شلوغ هستند — ضبط‌های شما به‌محض آزاد شدن ظرفیت همگام‌سازی می‌شوند';
+  String get syncCardBackendBusy => 'بارگذاری فعلاً متوقف است';
+
+  @override
+  String get syncCardPausedOnPhone => 'صدای شما در این گوشی ذخیره شده است.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست';
@@ -13349,7 +13389,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncDetailsAudioFiles => 'فایل‌های صوتی';
 
   @override
-  String get syncDetailsServerJobs => 'کارهای سرور (انجام‌شده / کل)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'فایل‌های بارگذاری‌شده در انتظار نتیجه';
 
   @override
   String get syncDetailsCopy => 'کپی جزئیات برای پشتیبانی';
@@ -15669,6 +15709,24 @@ class AppLocalizationsFa extends AppLocalizations {
       'برخی ضبط‌ها هنوز روی دستگاه شما هستند. اجازه دهید همگام‌سازی آن‌ها به گوشی شما کامل شود، سپس بروزرسانی را شروع کنید.';
 
   @override
+  String get deleteFromServerTitle => 'همه‌جا حذف شود؟';
+
+  @override
+  String get deleteFromServerMessage =>
+      'این ضبط بارگذاری شده اما هنوز رونویسی نشده است. با حذف آن، نسخه روی سرورهای Omi نیز برای همیشه پاک می‌شود و هرگز رونویسی نخواهد شد. این کار قابل بازگشت نیست.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'قبلاً رونویسی شده است. برای حذف آن، گفتگوی مربوط را حذف کنید.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'پردازش این ضبط ادامه خواهد یافت. وقتی گفتگو ظاهر شد، می‌توانید آن را حذف کنید.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'حذف از اینجا نسخهٔ روی تلفن را پاک می‌کند. گفتگوهای ضبط‌هایی که قبلاً به متن تبدیل شده‌اند باقی می‌مانند.';
+
+  @override
   String get batteryRestartToRefresh => 'برای بازخوانی، Omi را دوباره راه‌اندازی کنید';
 
   @override
@@ -16551,4 +16609,22 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get onDeviceModelSwitch => 'تعویض';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'برای به‌روزرسانی، Omi را روی شارژر قرار دهید. ممکن است شارژ نمایش‌داده‌شده باتری به‌روز نباشد.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'همچنان در حال اتصال · آن را کنار گوشی خود نگه دارید';
+
+  @override
+  String get pairingDeviceTapToRetry => 'برای تلاش دوباره ضربه بزنید';
+
+  @override
+  String get pairingStopConnecting => 'توقف اتصال';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'نزدیک نیست ($count)';
+  }
 }

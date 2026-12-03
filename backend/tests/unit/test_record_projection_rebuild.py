@@ -16,6 +16,13 @@ from utils.batch_pipeline.record_seal_budget import SweepBudget
 ROW = ('users', 'u', 'conversations', 'c')
 
 
+@pytest.fixture(autouse=True)
+def v3_wakes(monkeypatch):
+    wakes = []
+    monkeypatch.setattr(consumer, '_wake_v3', lambda uid, cid: wakes.append((uid, cid)))
+    return wakes
+
+
 @pytest.fixture
 def client():
     return StrictFirestore(
@@ -77,7 +84,7 @@ def test_peer_projection_race_is_retained_for_retry(client):
 
 
 @pytest.mark.parametrize('result', [True, False, None, OSError('private path')])
-def test_consumer_clears_only_observed_marker_and_rotates_failed_work(monkeypatch, result):
+def test_consumer_clears_only_observed_marker_and_rotates_failed_work(monkeypatch, result, v3_wakes):
     client = MagicMock()
     ref = MagicMock()
     doc = SimpleNamespace(
@@ -101,8 +108,26 @@ def test_consumer_clears_only_observed_marker_and_rotates_failed_work(monkeypatc
         assert client.write_option.call_args.kwargs == {'last_update_time': ref.update.return_value.update_time}
     else:
         ref.delete.assert_not_called()
+    # Only a repaired row re-arms v3, so its conversation gains the pieces.
+    assert v3_wakes == ([('u', 'c')] if result is True else [])
     ref.update.assert_called_once()
     assert 'private' not in str(report) and 'owner_id' not in str(report)
+
+
+def test_a_failed_v3_wake_keeps_the_repair_marker(monkeypatch):
+    client = MagicMock()
+    ref = MagicMock()
+    doc = SimpleNamespace(
+        id=jobs.marker_id('u', 'c'),
+        reference=ref,
+        update_time='observed',
+        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c'},
+    )
+    client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
+    monkeypatch.setattr(consumer, 'rebuild', lambda *_: True)
+    monkeypatch.setattr(consumer, '_wake_v3', MagicMock(side_effect=OSError('unavailable')))
+    consumer.run(budget=SweepBudget(60), firestore_client=client)
+    ref.delete.assert_not_called()
 
 
 def test_consumer_never_deletes_concurrently_replaced_debt(monkeypatch):
