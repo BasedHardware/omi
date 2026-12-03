@@ -9197,10 +9197,29 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncCardThrottlePaused => 'Penyegerakan dijeda sebentar — ia akan disambung semula secara automatik';
 
   @override
-  String get syncCardBackendBusy => 'Rakaman dalam baris gilir, selamat di telefon anda';
+  String get syncCardBackendBusy => 'Muat naik dijeda buat masa ini';
 
   @override
-  String get syncCardQueuedHint => 'Teruskan memakai Omi. Ia akan dimuat naik sendiri.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rakaman selamat pada telefon ini. Omi mencuba lagi selagi apl dibuka.',
+      one: '$count rakaman selamat pada telefon ini. Omi mencuba lagi selagi apl dibuka.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rakaman selamat pada telefon ini. Ketik Segerak apabila jeda tamat.',
+      one: '$count rakaman selamat pada telefon ini. Ketik Segerak apabila jeda tamat.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi perisian tegar semasa';

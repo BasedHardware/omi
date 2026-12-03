@@ -1,10 +1,29 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Wal _wal({WalStorage storage = WalStorage.disk}) => Wal(
+      timerStart: 1790730000,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: storage,
+      device: 'omi',
+    );
 
 void main() {
   final l = AppLocalizationsEn();
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+  });
 
   group('syncCooldownTitle', () {
     test('never reuses the neutral ready-count copy', () {
@@ -31,22 +50,36 @@ void main() {
       expect(title, isNot(l.syncCardBackendBusy));
     });
 
-    test('server pacing reads as a queue with the audio safe, never as an outage', () {
-      // Users read "Omi servers are busy" as an outage, stopped recording and filled the pendant.
-      final title = syncCooldownTitle(RateLimitReason.backendBusy, l);
-      expect(title.toLowerCase(), isNot(contains('busy')));
-      expect(title.toLowerCase(), contains('queued'));
-      expect(syncCooldownHint(RateLimitReason.backendBusy, l), l.syncCardQueuedHint);
-      for (final copy in [title, l.syncCardQueuedHint]) {
-        expect(copy, isNot(matches(RegExp('[\u2013\u2014]'))), reason: 'no em or en dashes');
+    test('server pacing reads as a pause in every locale: no outage, no location, no dashes', () {
+      // Users read "Omi servers are busy" as an outage and stopped recording. The cooldown is
+      // account-wide, so the title says nothing about where the audio is.
+      expect(l.syncCardBackendBusy.toLowerCase(), isNot(contains('busy')));
+      expect(l.syncCardBackendBusy.toLowerCase(), isNot(contains('phone')));
+      for (final locale in AppLocalizations.supportedLocales) {
+        final loc = lookupAppLocalizations(locale);
+        for (final copy in [loc.syncCardBackendBusy, loc.syncCardPausedRetries(2), loc.syncCardPausedTapSync(2)]) {
+          expect(copy, isNot(matches(RegExp('[–—]'))), reason: '$locale: $copy');
+        }
+        expect(loc.syncCardPausedRetries(7), contains('7'), reason: '$locale names the count');
       }
     });
+  });
 
-    test('only server pacing gets the keep-wearing line', () {
+  group('syncCooldownHint', () {
+    test('only server pacing gets a line, and only with a pending copy on this phone', () {
       for (final reason in [null, ...RateLimitReason.values]) {
         if (reason == RateLimitReason.backendBusy) continue;
-        expect(syncCooldownHint(reason, l), isNull, reason: '$reason');
+        expect(syncCooldownHint(reason, l, pending: [_wal()]), isNull, reason: '$reason');
       }
+      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: const []), isNull);
+      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: [_wal(storage: WalStorage.sdcard)]), isNull,
+          reason: 'audio still on the pendant is not on this phone');
+      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: [_wal(), _wal()]), l.syncCardPausedRetries(2));
+    });
+
+    test('Auto Sync off points at Sync instead of promising a retry', () {
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      expect(syncCooldownHint(RateLimitReason.backendBusy, l, pending: [_wal()]), l.syncCardPausedTapSync(1));
     });
   });
 }

@@ -9244,10 +9244,30 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Ο συγχρονισμός διακόπηκε προσωρινά — θα συνεχιστεί αυτόματα';
 
   @override
-  String get syncCardBackendBusy => 'Οι ηχογραφήσεις είναι σε αναμονή, ασφαλείς στο τηλέφωνό σας';
+  String get syncCardBackendBusy => 'Οι μεταφορτώσεις είναι σε παύση προς το παρόν';
 
   @override
-  String get syncCardQueuedHint => 'Συνεχίστε να φοράτε το Omi. Θα ανέβουν αυτόματα.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count ηχογραφήσεις είναι ασφαλείς σε αυτό το τηλέφωνο. Το Omi ξαναδοκιμάζει όσο η εφαρμογή είναι ανοιχτή.',
+      one: '$count ηχογράφηση είναι ασφαλής σε αυτό το τηλέφωνο. Το Omi ξαναδοκιμάζει όσο η εφαρμογή είναι ανοιχτή.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ηχογραφήσεις είναι ασφαλείς σε αυτό το τηλέφωνο. Πατήστε Συγχρονισμός όταν τελειώσει η παύση.',
+      one: '$count ηχογράφηση είναι ασφαλής σε αυτό το τηλέφωνο. Πατήστε Συγχρονισμός όταν τελειώσει η παύση.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Δεν είναι δυνατός ο προσδιορισμός της τρέχουσας έκδοσης firmware';

@@ -9179,10 +9179,29 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronointi on keskeytetty hetkeksi — se jatkuu automaattisesti';
 
   @override
-  String get syncCardBackendBusy => 'Tallenteet jonossa, turvassa puhelimessasi';
+  String get syncCardBackendBusy => 'Lataukset on toistaiseksi pysäytetty';
 
   @override
-  String get syncCardQueuedHint => 'Pidä Omi edelleen päälläsi. Ne latautuvat itsestään.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta on turvassa tällä puhelimella. Omi yrittää uudelleen, kun sovellus on auki.',
+      one: '$count tallenne on turvassa tällä puhelimella. Omi yrittää uudelleen, kun sovellus on auki.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta on turvassa tällä puhelimella. Napauta Synkronoi, kun tauko päättyy.',
+      one: '$count tallenne on turvassa tällä puhelimella. Napauta Synkronoi, kun tauko päättyy.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nykyistä laiteohjelmistoversiota ei voida määrittää';

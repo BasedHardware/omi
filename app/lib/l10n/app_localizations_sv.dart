@@ -9182,10 +9182,29 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkroniseringen har pausats kort — den återupptas automatiskt';
 
   @override
-  String get syncCardBackendBusy => 'Inspelningar i kö, säkra på din telefon';
+  String get syncCardBackendBusy => 'Uppladdningar pausade tills vidare';
 
   @override
-  String get syncCardQueuedHint => 'Fortsätt bära Omi. De laddas upp av sig själva.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar är tryggt sparade på den här telefonen. Omi försöker igen medan appen är öppen.',
+      one: '$count inspelning är tryggt sparad på den här telefonen. Omi försöker igen medan appen är öppen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar är tryggt sparade på den här telefonen. Tryck på Synkronisera när pausen är slut.',
+      one: '$count inspelning är tryggt sparad på den här telefonen. Tryck på Synkronisera när pausen är slut.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Det gick inte att fastställa aktuell firmwareversion';

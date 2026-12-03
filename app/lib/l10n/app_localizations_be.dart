@@ -9207,10 +9207,29 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Сінхранізацыя ненадоўга прыпынена — яна адновіцца аўтаматычна';
 
   @override
-  String get syncCardBackendBusy => 'Запісы ў чарзе і ў бяспецы на тэлефоне';
+  String get syncCardBackendBusy => 'Выгрузка пакуль прыпынена';
 
   @override
-  String get syncCardQueuedHint => 'Працягвайце насіць Omi. Яны загрузяцца самі.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Запісы ў бяспецы на гэтым тэлефоне. Колькасць: $count. Omi паўтарае спробы, пакуль праграма адкрыта.',
+      one: '$count запіс захоўваецца на гэтым тэлефоне. Omi паўтарае спробы, пакуль праграма адкрыта.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Запісы ў бяспецы на гэтым тэлефоне. Колькасць: $count. Націсніце «Сінхранізаваць», калі паўза скончыцца.',
+      one: '$count запіс захоўваецца на гэтым тэлефоне. Націсніце «Сінхранізаваць», калі паўза скончыцца.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Не ўдалося вызначыць бягучую версію прашыўкі';

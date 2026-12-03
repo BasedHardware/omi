@@ -9110,10 +9110,29 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncCardThrottlePaused => 'הסנכרון הושהה לזמן קצר — הוא יתחדש אוטומטית';
 
   @override
-  String get syncCardBackendBusy => 'ההקלטות בתור ושמורות בטלפון שלך';
+  String get syncCardBackendBusy => 'ההעלאות מושהות כרגע';
 
   @override
-  String get syncCardQueuedHint => 'המשיכו לענוד את Omi. הן יועלו מעצמן.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count הקלטות בטוחות בטלפון הזה. Omi מנסה שוב כל עוד האפליקציה פתוחה.',
+      one: '$count הקלטה בטוחה בטלפון הזה. Omi מנסה שוב כל עוד האפליקציה פתוחה.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count הקלטות בטוחות בטלפון הזה. הקישו על סינכרון כשההשהיה תסתיים.',
+      one: '$count הקלטה בטוחה בטלפון הזה. הקישו על סינכרון כשההשהיה תסתיים.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'לא ניתן לקבוע את גרסת הקושחה הנוכחית';

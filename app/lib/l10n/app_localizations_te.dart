@@ -9227,10 +9227,29 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncCardThrottlePaused => 'సింక్ కొద్దిసేపు నిలిపివేయబడింది — ఇది స్వయంచాలకంగా తిరిగి ప్రారంభమవుతుంది';
 
   @override
-  String get syncCardBackendBusy => 'రికార్డింగ్‌లు క్యూలో ఉన్నాయి, మీ ఫోన్‌లో సురక్షితంగా ఉన్నాయి';
+  String get syncCardBackendBusy => 'అప్‌లోడ్‌లు ప్రస్తుతానికి నిలిచిపోయాయి';
 
   @override
-  String get syncCardQueuedHint => 'Omiని ధరిస్తూనే ఉండండి. అవి వాటంతట అవే అప్‌లోడ్ అవుతాయి.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లు ఈ ఫోన్‌లో సురక్షితంగా ఉన్నాయి. యాప్ తెరిచి ఉన్నంత వరకు Omi మళ్లీ ప్రయత్నిస్తుంది.',
+      one: '$count రికార్డింగ్ ఈ ఫోన్‌లో సురక్షితంగా ఉంది. యాప్ తెరిచి ఉన్నంత వరకు Omi మళ్లీ ప్రయత్నిస్తుంది.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లు ఈ ఫోన్‌లో సురక్షితంగా ఉన్నాయి. విరామం ముగిసిన తర్వాత సమకాలీకరణను నొక్కండి.',
+      one: '$count రికార్డింగ్ ఈ ఫోన్‌లో సురక్షితంగా ఉంది. విరామం ముగిసిన తర్వాత సమకాలీకరణను నొక్కండి.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'ప్రస్తుత ఫర్మ్‌వేర్ సంస్కరణను నిర్ధారించలేకపోయాము';

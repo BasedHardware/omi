@@ -9179,10 +9179,29 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncCardThrottlePaused => 'همگام‌سازی برای مدت کوتاهی متوقف شده — به‌طور خودکار از سر گرفته می‌شود';
 
   @override
-  String get syncCardBackendBusy => 'ضبط‌ها در صف هستند و روی گوشی شما امن‌اند';
+  String get syncCardBackendBusy => 'بارگذاری فعلاً متوقف است';
 
   @override
-  String get syncCardQueuedHint => 'به استفاده از Omi ادامه دهید. خودکار بارگذاری می‌شوند.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط در این گوشی محفوظ است. تا وقتی برنامه باز است، Omi دوباره تلاش می‌کند.',
+      one: '$count ضبط در این گوشی محفوظ است. تا وقتی برنامه باز است، Omi دوباره تلاش می‌کند.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط در این گوشی محفوظ است. وقتی توقف تمام شد، روی همگام‌سازی بزنید.',
+      one: '$count ضبط در این گوشی محفوظ است. وقتی توقف تمام شد، روی همگام‌سازی بزنید.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'تعیین نسخه فعلی سفت‌افزار امکان‌پذیر نیست';

@@ -9047,10 +9047,29 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncCardThrottlePaused => '동기화가 잠시 일시 중지되었습니다 — 자동으로 다시 시작됩니다';
 
   @override
-  String get syncCardBackendBusy => '녹음이 대기 중이며 휴대폰에 안전하게 저장되어 있습니다';
+  String get syncCardBackendBusy => '지금은 업로드가 일시중지됨';
 
   @override
-  String get syncCardQueuedHint => 'Omi를 계속 착용하세요. 자동으로 업로드됩니다.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개가 이 휴대폰에 안전하게 저장되어 있습니다. 앱이 열려 있는 동안 Omi가 다시 시도합니다.',
+      one: '녹음 $count개가 이 휴대폰에 안전하게 저장되어 있습니다. 앱이 열려 있는 동안 Omi가 다시 시도합니다.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '녹음 $count개가 이 휴대폰에 안전하게 저장되어 있습니다. 일시중지가 끝나면 동기화를 탭하세요.',
+      one: '녹음 $count개가 이 휴대폰에 안전하게 저장되어 있습니다. 일시중지가 끝나면 동기화를 탭하세요.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => '현재 펌웨어 버전을 확인할 수 없습니다';

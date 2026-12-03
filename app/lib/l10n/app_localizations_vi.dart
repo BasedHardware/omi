@@ -9179,10 +9179,29 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Đồng bộ hóa tạm dừng trong giây lát — sẽ tự động tiếp tục';
 
   @override
-  String get syncCardBackendBusy => 'Bản ghi đang chờ, an toàn trên điện thoại của bạn';
+  String get syncCardBackendBusy => 'Tải lên đang tạm dừng';
 
   @override
-  String get syncCardQueuedHint => 'Cứ tiếp tục đeo Omi. Chúng sẽ tự tải lên.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm vẫn an toàn trên điện thoại này. Omi sẽ thử lại khi ứng dụng đang mở.',
+      one: '$count bản ghi âm vẫn an toàn trên điện thoại này. Omi sẽ thử lại khi ứng dụng đang mở.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm vẫn an toàn trên điện thoại này. Nhấn Đồng bộ khi hết tạm dừng.',
+      one: '$count bản ghi âm vẫn an toàn trên điện thoại này. Nhấn Đồng bộ khi hết tạm dừng.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Không thể xác định phiên bản firmware hiện tại';

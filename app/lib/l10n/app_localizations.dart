@@ -17067,17 +17067,23 @@ abstract class AppLocalizations {
   /// **'Syncing paused briefly — it will resume automatically'**
   String get syncCardThrottlePaused;
 
-  /// Offline Sync card title while the server is pacing uploads (backend busy cooldown). Uploads are queued, not failed: the audio stays on the phone and uploads resume on their own. Must not read as an outage.
+  /// Offline Sync card title, On the Way and Device Settings status while the server paces this account's uploads (backend busy cooldown). Account-wide and location-neutral: it says nothing about where audio is. Must not read as an outage.
   ///
   /// In en, this message translates to:
-  /// **'Recordings queued, safe on your phone'**
+  /// **'Uploads paused for now'**
   String get syncCardBackendBusy;
 
-  /// Offline Sync card subtitle under 'Recordings queued, safe on your phone' while the server paces uploads: tells the user to keep recording; the queued recordings upload automatically.
+  /// Offline Sync card subtitle under 'Uploads paused for now' when Auto Sync is on: how many recordings wait on this phone, and that the app retries them on its own while it is open (iOS may wait until the app is opened again).
   ///
   /// In en, this message translates to:
-  /// **'Keep wearing Omi. They\'ll upload on their own.'**
-  String get syncCardQueuedHint;
+  /// **'{count, plural, =1{{count} recording is safe on this phone. Omi retries while the app is open.} other{{count} recordings are safe on this phone. Omi retries while the app is open.}}'**
+  String syncCardPausedRetries(int count);
+
+  /// Offline Sync card subtitle under 'Uploads paused for now' when the recordings will not upload automatically (Auto Sync off, custom transcription, audio held for the user, or retries used up): how many wait on this phone, and that the Sync button returns when the pause ends. 'Sync' is the button label (key sync).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{{count} recording is safe on this phone. Tap Sync when the pause ends.} other{{count} recordings are safe on this phone. Tap Sync when the pause ends.}}'**
+  String syncCardPausedTapSync(int count);
 
   /// Shown when the device firmware revision cannot be read over BLE, so an OTA update offer would be unreliable.
   ///

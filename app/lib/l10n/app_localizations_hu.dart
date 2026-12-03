@@ -9217,10 +9217,30 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncCardThrottlePaused => 'A szinkronizálás rövid időre szünetel — automatikusan folytatódik';
 
   @override
-  String get syncCardBackendBusy => 'A felvételek sorban állnak, biztonságban a telefonodon';
+  String get syncCardBackendBusy => 'A feltöltések egyelőre szünetelnek';
 
   @override
-  String get syncCardQueuedHint => 'Viseld tovább az Omit. Maguktól feltöltődnek.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count felvétel biztonságban van ezen a telefonon. Az Omi újrapróbálkozik, amíg az alkalmazás nyitva van.',
+      one: '$count felvétel biztonságban van ezen a telefonon. Az Omi újrapróbálkozik, amíg az alkalmazás nyitva van.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count felvétel biztonságban van ezen a telefonon. A szünet végén koppints a Szinkronizálás gombra.',
+      one: '$count felvétel biztonságban van ezen a telefonon. A szünet végén koppints a Szinkronizálás gombra.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'A jelenlegi firmware verziója nem határozható meg';

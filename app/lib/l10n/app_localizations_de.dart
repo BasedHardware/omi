@@ -9254,10 +9254,31 @@ class AppLocalizationsDe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronisierung kurz pausiert — sie wird automatisch fortgesetzt';
 
   @override
-  String get syncCardBackendBusy => 'Aufnahmen in der Warteschlange, sicher auf deinem Handy';
+  String get syncCardBackendBusy => 'Uploads vorerst pausiert';
 
   @override
-  String get syncCardQueuedHint => 'Trag Omi einfach weiter. Sie werden automatisch hochgeladen.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count Aufnahmen sind sicher auf diesem Smartphone. Omi versucht es erneut, solange die App geöffnet ist.',
+      one: '$count Aufnahme ist sicher auf diesem Smartphone. Omi versucht es erneut, solange die App geöffnet ist.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '$count Aufnahmen sind sicher auf diesem Smartphone. Tippe auf Synchronisieren, wenn die Pause vorbei ist.',
+      one: '$count Aufnahme ist sicher auf diesem Smartphone. Tippe auf Synchronisieren, wenn die Pause vorbei ist.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Aktuelle Firmware-Version konnte nicht ermittelt werden';

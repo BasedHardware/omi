@@ -9203,10 +9203,29 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizācija īslaicīgi apturēta — tā atsāksies automātiski';
 
   @override
-  String get syncCardBackendBusy => 'Ieraksti rindā, droši jūsu tālrunī';
+  String get syncCardBackendBusy => 'Augšupielādes pagaidām ir pauzētas';
 
   @override
-  String get syncCardQueuedHint => 'Turpiniet nēsāt Omi. Tie augšupielādēsies paši.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ieraksti ir drošībā šajā tālrunī. Skaits: $count. Omi mēģina vēlreiz, kamēr lietotne ir atvērta.',
+      one: '$count ieraksts ir drošībā šajā tālrunī. Omi mēģina vēlreiz, kamēr lietotne ir atvērta.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ieraksti ir drošībā šajā tālrunī. Skaits: $count. Kad pauze beigsies, pieskarieties Sinhronizēt.',
+      one: '$count ieraksts ir drošībā šajā tālrunī. Kad pauze beigsies, pieskarieties Sinhronizēt.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nevar noteikt pašreizējo programmaparatūras versiju';

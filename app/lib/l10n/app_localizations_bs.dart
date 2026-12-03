@@ -9198,10 +9198,30 @@ class AppLocalizationsBs extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizacija je nakratko pauzirana — nastavit će se automatski';
 
   @override
-  String get syncCardBackendBusy => 'Snimci su u redu čekanja, sigurni na vašem telefonu';
+  String get syncCardBackendBusy => 'Otpremanje je zasad pauzirano';
 
   @override
-  String get syncCardQueuedHint => 'Nastavite nositi Omi. Otpremit će se sami.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Snimci su sigurni na ovom telefonu. Broj snimaka: $count. Omi ponovo pokušava dok je aplikacija otvorena.',
+      one: '$count snimak je siguran na ovom telefonu. Omi ponovo pokušava dok je aplikacija otvorena.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Snimci su sigurni na ovom telefonu. Broj snimaka: $count. Dodirnite Sinhronizuj kada pauza završi.',
+      one: '$count snimak je siguran na ovom telefonu. Dodirnite Sinhronizuj kada pauza završi.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nije moguće odrediti trenutnu verziju firmvera';

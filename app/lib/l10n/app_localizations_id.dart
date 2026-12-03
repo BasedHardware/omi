@@ -9180,10 +9180,29 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinkronisasi dijeda sebentar — akan dilanjutkan secara otomatis';
 
   @override
-  String get syncCardBackendBusy => 'Rekaman dalam antrean, aman di ponselmu';
+  String get syncCardBackendBusy => 'Unggahan dijeda untuk sementara';
 
   @override
-  String get syncCardQueuedHint => 'Tetap pakai Omi. Rekaman akan diunggah otomatis.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rekaman aman di ponsel ini. Omi mencoba lagi selama aplikasi terbuka.',
+      one: '$count rekaman aman di ponsel ini. Omi mencoba lagi selama aplikasi terbuka.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rekaman aman di ponsel ini. Ketuk Sinkronkan setelah jeda selesai.',
+      one: '$count rekaman aman di ponsel ini. Ketuk Sinkronkan setelah jeda selesai.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Tidak dapat menentukan versi firmware saat ini';

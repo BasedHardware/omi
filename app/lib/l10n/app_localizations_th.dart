@@ -9128,10 +9128,29 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncCardThrottlePaused => 'หยุดการซิงค์ชั่วครู่ — จะดำเนินการต่อโดยอัตโนมัติ';
 
   @override
-  String get syncCardBackendBusy => 'การบันทึกอยู่ในคิว ปลอดภัยในโทรศัพท์ของคุณ';
+  String get syncCardBackendBusy => 'การอัปโหลดหยุดชั่วคราว';
 
   @override
-  String get syncCardQueuedHint => 'สวม Omi ต่อไปได้เลย ระบบจะอัปโหลดให้เอง';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ Omi จะลองใหม่ขณะที่แอปเปิดอยู่',
+      one: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ Omi จะลองใหม่ขณะที่แอปเปิดอยู่',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ แตะ ซิงค์ เมื่อการหยุดชั่วคราวสิ้นสุด',
+      one: 'การบันทึก $count รายการปลอดภัยบนโทรศัพท์เครื่องนี้ แตะ ซิงค์ เมื่อการหยุดชั่วคราวสิ้นสุด',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'ไม่สามารถระบุเวอร์ชันเฟิร์มแวร์ปัจจุบันได้';

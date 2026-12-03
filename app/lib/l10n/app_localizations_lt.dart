@@ -9190,10 +9190,31 @@ class AppLocalizationsLt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinchronizavimas trumpam pristabdytas — jis bus tęsiamas automatiškai';
 
   @override
-  String get syncCardBackendBusy => 'Įrašai eilėje, saugūs jūsų telefone';
+  String get syncCardBackendBusy => 'Įkėlimai kol kas pristabdyti';
 
   @override
-  String get syncCardQueuedHint => 'Toliau nešiokite Omi. Jie įsikels patys.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Įrašai saugiai laikomi šiame telefone. Jų skaičius: $count. Omi bando dar kartą, kol programėlė atidaryta.',
+      one: '$count įrašas saugiai laikomas šiame telefone. Omi bando dar kartą, kol programėlė atidaryta.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Įrašai saugiai laikomi šiame telefone. Jų skaičius: $count. Kai pauzė baigsis, bakstelėkite Sinchronizuoti.',
+      one: '$count įrašas saugiai laikomas šiame telefone. Kai pauzė baigsis, bakstelėkite Sinchronizuoti.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion =>

@@ -9172,10 +9172,29 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sünkroonimine on korraks peatatud — see jätkub automaatselt';
 
   @override
-  String get syncCardBackendBusy => 'Salvestised on järjekorras ja telefonis kindlalt alles';
+  String get syncCardBackendBusy => 'Üleslaadimine on praegu peatatud';
 
   @override
-  String get syncCardQueuedHint => 'Kanna Omi edasi. Need laaditakse üles iseenesest.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count salvestist on selles telefonis turvaliselt alles. Omi proovib uuesti, kuni rakendus on avatud.',
+      one: '$count salvestis on selles telefonis turvaliselt alles. Omi proovib uuesti, kuni rakendus on avatud.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count salvestist on selles telefonis turvaliselt alles. Kui paus lõpeb, puuduta Sünkrooni.',
+      one: '$count salvestis on selles telefonis turvaliselt alles. Kui paus lõpeb, puuduta Sünkrooni.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Praeguse püsivara versiooni ei õnnestunud tuvastada';

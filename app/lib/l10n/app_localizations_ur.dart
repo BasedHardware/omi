@@ -9194,10 +9194,29 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncCardThrottlePaused => 'سنک تھوڑی دیر کے لیے روک دیا گیا ہے — یہ خود بخود دوبارہ شروع ہوگا';
 
   @override
-  String get syncCardBackendBusy => 'ریکارڈنگز قطار میں ہیں، آپ کے فون پر محفوظ';
+  String get syncCardBackendBusy => 'اپلوڈز فی الحال رکے ہوئے ہیں';
 
   @override
-  String get syncCardQueuedHint => 'Omi پہنے رکھیں۔ یہ خود بخود اپ لوڈ ہو جائیں گی۔';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ریکارڈنگز اس فون پر محفوظ ہیں۔ ایپ کھلی رہنے تک Omi دوبارہ کوشش کرتا ہے۔',
+      one: '$count ریکارڈنگ اس فون پر محفوظ ہے۔ ایپ کھلی رہنے تک Omi دوبارہ کوشش کرتا ہے۔',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ریکارڈنگز اس فون پر محفوظ ہیں۔ وقفہ ختم ہونے پر ہم وقت پر ٹیپ کریں۔',
+      one: '$count ریکارڈنگ اس فون پر محفوظ ہے۔ وقفہ ختم ہونے پر ہم وقت پر ٹیپ کریں۔',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'موجودہ فرم ویئر ورژن کا تعین نہیں کیا جا سکا';

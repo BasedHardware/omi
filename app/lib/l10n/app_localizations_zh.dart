@@ -9034,10 +9034,29 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncCardThrottlePaused => '同步暂时暂停 — 将自动恢复';
 
   @override
-  String get syncCardBackendBusy => '录音已排队，安全保存在手机上';
+  String get syncCardBackendBusy => '上传暂时暂停';
 
   @override
-  String get syncCardQueuedHint => '继续佩戴 Omi，录音会自动上传。';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音安全保存在此手机上。应用打开期间，Omi 会重试。',
+      one: '$count 条录音安全保存在此手机上。应用打开期间，Omi 会重试。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条录音安全保存在此手机上。暂停结束后，点按“同步”。',
+      one: '$count 条录音安全保存在此手机上。暂停结束后，点按“同步”。',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => '无法确定当前固件版本';

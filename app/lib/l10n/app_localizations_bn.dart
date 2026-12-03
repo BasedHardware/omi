@@ -9184,10 +9184,29 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncCardThrottlePaused => 'সিঙ্ক সাময়িকভাবে থামানো হয়েছে — এটি স্বয়ংক্রিয়ভাবে আবার শুরু হবে';
 
   @override
-  String get syncCardBackendBusy => 'রেকর্ডিং সারিতে আছে, আপনার ফোনে নিরাপদ';
+  String get syncCardBackendBusy => 'আপলোড আপাতত বিরত';
 
   @override
-  String get syncCardQueuedHint => 'Omi পরে থাকুন। এগুলো নিজে থেকেই আপলোড হবে।';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। অ্যাপ খোলা থাকলে Omi আবার চেষ্টা করে।',
+      one: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। অ্যাপ খোলা থাকলে Omi আবার চেষ্টা করে।',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। বিরতি শেষ হলে সিঙ্ক করুন-এ ট্যাপ করুন।',
+      one: '$countটি রেকর্ডিং এই ফোনে নিরাপদে আছে। বিরতি শেষ হলে সিঙ্ক করুন-এ ট্যাপ করুন।',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি';

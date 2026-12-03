@@ -9179,10 +9179,31 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizace je krátce pozastavena — automaticky se obnoví';
 
   @override
-  String get syncCardBackendBusy => 'Nahrávky čekají ve frontě, bezpečně v telefonu';
+  String get syncCardBackendBusy => 'Nahrávání je zatím pozastaveno';
 
   @override
-  String get syncCardQueuedHint => 'Dál noste Omi. Nahrají se samy.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Nahrávky jsou bezpečně v tomto telefonu. Počet nahrávek: $count. Omi to zkouší znovu, dokud je aplikace otevřená.',
+      one: '$count nahrávka je bezpečně v tomto telefonu. Omi to zkouší znovu, dokud je aplikace otevřená.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Nahrávky jsou bezpečně v tomto telefonu. Počet nahrávek: $count. Po skončení pauzy klepněte na Synchronizovat.',
+      one: '$count nahrávka je bezpečně v tomto telefonu. Po skončení pauzy klepněte na Synchronizovat.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nelze určit aktuální verzi firmwaru';

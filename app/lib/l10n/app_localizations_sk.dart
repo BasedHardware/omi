@@ -9170,10 +9170,31 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synchronizácia je na chvíľu pozastavená — automaticky sa obnoví';
 
   @override
-  String get syncCardBackendBusy => 'Nahrávky čakajú v poradí, bezpečne v telefóne';
+  String get syncCardBackendBusy => 'Nahrávanie je zatiaľ pozastavené';
 
   @override
-  String get syncCardQueuedHint => 'Ďalej noste Omi. Nahrajú sa samy.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Nahrávky sú bezpečne v tomto telefóne. Počet nahrávok: $count. Omi to skúša znova, kým je aplikácia otvorená.',
+      one: '$count nahrávka je bezpečne v tomto telefóne. Omi to skúša znova, kým je aplikácia otvorená.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Nahrávky sú bezpečne v tomto telefóne. Počet nahrávok: $count. Po skončení prestávky ťuknite na Synchronizovať.',
+      one: '$count nahrávka je bezpečne v tomto telefóne. Po skončení prestávky ťuknite na Synchronizovať.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nedá sa určiť aktuálna verzia firmvéru';

@@ -9223,10 +9223,29 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sincronizarea este întreruptă pentru scurt timp — va fi reluată automat';
 
   @override
-  String get syncCardBackendBusy => 'Înregistrări în așteptare, în siguranță pe telefon';
+  String get syncCardBackendBusy => 'Încărcările sunt în pauză deocamdată';
 
   @override
-  String get syncCardQueuedHint => 'Continuă să porți Omi. Se vor încărca singure.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count înregistrări sunt în siguranță pe acest telefon. Omi reîncearcă cât timp aplicația este deschisă.',
+      one: '$count înregistrare este în siguranță pe acest telefon. Omi reîncearcă cât timp aplicația este deschisă.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count înregistrări sunt în siguranță pe acest telefon. Atinge Sincronizează când se termină pauza.',
+      one: '$count înregistrare este în siguranță pe acest telefon. Atinge Sincronizează când se termină pauza.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nu se poate determina versiunea curentă a firmware-ului';

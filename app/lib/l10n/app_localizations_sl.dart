@@ -9201,10 +9201,31 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncCardThrottlePaused => 'Sinhronizacija je za kratek čas ustavljena — samodejno se bo nadaljevala';
 
   @override
-  String get syncCardBackendBusy => 'Posnetki so v čakalni vrsti, varni v vašem telefonu';
+  String get syncCardBackendBusy => 'Nalaganje je za zdaj zaustavljeno';
 
   @override
-  String get syncCardQueuedHint => 'Še naprej nosite Omi. Naložili se bodo sami.';
+  String syncCardPausedRetries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Posnetki so varno shranjeni v tem telefonu. Število posnetkov: $count. Omi poskuša znova, dokler je aplikacija odprta.',
+      one: '$count posnetek je varno shranjen v tem telefonu. Omi poskuša znova, dokler je aplikacija odprta.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String syncCardPausedTapSync(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Posnetki so varno shranjeni v tem telefonu. Število posnetkov: $count. Ko se premor konča, tapnite Sinhroniziraj.',
+      one: '$count posnetek je varno shranjen v tem telefonu. Ko se premor konča, tapnite Sinhroniziraj.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get unableToDetermineFirmwareVersion => 'Trenutne različice vdelane programske opreme ni mogoče določiti';
