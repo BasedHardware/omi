@@ -67,6 +67,7 @@ Run: FIRESTORE_EMULATOR_HOST=127.0.0.1:<port> \\
      pytest -q -s tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 """
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -605,21 +606,37 @@ def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
 def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_paced(runs):
     """Each upload's first closing attempt fails (an injected fault in the closing step, after the text
     is written). One writing instance, so only its own next attempt can close the upload.
+    Discovery can see a persisted receipt before a walk hands over its hint. Drop one unit's
+    hints to exercise that ordering and use the actual first-close source for every unit.
 
-    Bound, accounts rule commit_wake admits: closed within the first retry delay stretched by its whole
+    Bound, admitted accounts whose first close is owed or targeted: close within the first retry delay stretched by its whole
     jitter, plus three contended transactions on the emulator, two serving passes of a loaded machine and
     three seconds. That is below the scan pace in both timing modes: no paced read is involved, which the
     attempt counts by source below state exactly.
 
-    Bound, the other accounts: closed by the follow-up discovery read, as before the retry existed: within
-    the scan's first backoff step for a failed row plus one pace interval, two passes and five seconds."""
+    All other attempts close through discovery. Allow one paced read for the first attempt if it
+    was discovered, and bound recovery from the injected failure by the scan backoff plus one pace."""
     result = got(runs, 'closing_fails')
     assert_delivered(result)
     units = result['rows']['units']
     on, off = [unit for unit in units if unit['cohort']], [unit for unit in units if not unit['cohort']]
     assert len(on) == len(off) == 4
     assert len(result['instances']) == 1
-    assert result['instances'][0]['state']['closings_failed'] == len(units), 'the fault did not bite every upload'
+    state = result['instances'][0]['state']
+    first_failures, closed_by = state['first_close_failures'], state['closed_by']
+    unit_ids = {unit['sid'] for unit in units}
+    assert set(first_failures) == set(closed_by) == unit_ids, 'every upload must fail once and then close'
+    first_sources = Counter(attempt['source'] for attempt in first_failures.values())
+    walk_sources = {'owed', 'targeted'}
+    assert set(first_sources) <= walk_sources | {'discovered'}
+    forced_unit = result['discovery_unit']
+    assert forced_unit in {unit['sid'] for unit in on}
+    assert first_failures[forced_unit]['source'] == 'discovered'
+    assert closed_by[forced_unit] == 'discovered'
+    retried = {unit['sid'] for unit in on if first_failures[unit['sid']]['source'] in walk_sources}
+    rule_off = {unit['sid'] for unit in off if first_failures[unit['sid']]['source'] in walk_sources}
+    assert retried and rule_off, 'both walk-initiated cases must exercise the retry rule'
+    assert closed_by == {sid: 'retried' if sid in retried else 'discovered' for sid in unit_ids}
     retries = lambda outcome: instance_counter(
         result, 'omi_batch_pipeline_projection_closing_retry_total', outcome=outcome
     )
@@ -627,24 +644,28 @@ def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_pace
         result, 'omi_batch_pipeline_projection_followup_outcomes_by_source_total', outcome=outcome, source=source
     )
     closed = lambda source: instance_counter(result, 'omi_batch_pipeline_text_to_closed_seconds_count', source=source)
-    # Every first attempt was one a walk asked for, and failed.
-    assert attempts('retry', 'owed') + attempts('retry', 'targeted') >= len(units)
-    # The cohort's uploads got a retry, which closed them; a failure of any other account set none
-    # (``scheduled`` counts admitted owners only, ``rule_off`` the rest).
-    assert retries('scheduled') >= len(on) and retries('fired') >= len(on)
-    assert retries('rule_off') >= len(off)
-    assert attempts('completed', 'retried') == closed('retried') == len(on)
+    for source, count in first_sources.items():
+        assert attempts('retry', source) >= count, (source, first_sources)
+    assert retries('scheduled') >= len(retried) and retries('fired') >= len(retried)
+    assert retries('rule_off') >= len(rule_off)
+    assert attempts('completed', 'retried') == closed('retried') == len(retried)
     assert not retries('exhausted') and not retries('dropped_full') and not retries('owner_unknown')
-    # The others: left to the paced discovery read, which closed them.
-    assert attempts('completed', 'discovered') == closed('discovered') == len(off)
+    assert attempts('completed', 'discovered') == closed('discovered') == len(unit_ids - retried)
     assert closed('owed') == closed('targeted') == 0
     assert instance_counter(result, 'omi_batch_pipeline_projection_followup_outcomes_total', outcome='discovery_paced')
     pace, backoff = result['pace_seconds'], result['backoff_seconds']
     quick = RETRY_DELAYS[0] * (1 + RETRY_JITTER) + 3 * EMULATOR_LOCK_SECONDS + 2 * PASS + 3
     assert quick < pace
-    waited_on, waited_off = spans(on, 'written_at', 'closed_at'), spans(off, 'written_at', 'closed_at')
-    assert max(waited_on) <= quick, f'a retried upload closed after {max(waited_on):.1f} s'
-    assert max(waited_off) <= backoff + pace + 2 * PASS + 5, f'an upload closed after {max(waited_off):.1f} s'
+    for unit in units:
+        sid = unit['sid']
+        failed = first_failures[sid]
+        if sid in retried:
+            assert unit['closed_at'] - unit['written_at'] <= quick, sid
+        elif failed['source'] == 'discovered':
+            assert failed['at'] - unit['written_at'] <= pace + 2 * PASS + 5, sid
+            assert unit['closed_at'] - failed['at'] <= backoff + pace + 2 * PASS + 5, sid
+        else:
+            assert unit['closed_at'] - unit['written_at'] <= backoff + pace + 2 * PASS + 5, sid
     # Every row the sweep wrote itself is counted with the read that found it. Which read found one varies
     # between runs, and must: a new process reads the stock (the main cursor and the finish page) on its
     # first pass whatever the pace, and again every pace interval, while the newest-commits read runs on
