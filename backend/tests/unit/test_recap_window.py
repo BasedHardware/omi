@@ -87,3 +87,19 @@ def test_kill_switch(rw, monkeypatch):
     assert rw.since_last_enabled()
     monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
     assert not rw.since_last_enabled()
+
+
+def test_regenerate_keeps_the_stored_window(rw):
+    summary = {
+        'window_start': '2026-12-02T03:00:00+00:00',
+        'window_end': '2026-12-03T03:00:00+00:00',
+        'carry_conversation_ids': ['busy'],
+        'covers_until': '2026-12-03T03:00:00+00:00',
+        'headline': 'not a window key',
+    }
+    assert rw.stored_window({'date': '2026-12-02'}) is None
+    assert set(rw.stored_window(summary)) == {'window_start', 'window_end', 'carry_conversation_ids', 'covers_until'}
+    rw.conversations_db.get_conversations_by_id.return_value = [{'id': 'busy', 'status': 'completed'}]
+    start, end, rows = rw.regenerate_inputs('u', summary)
+    assert (start.isoformat(), end.isoformat()) == (summary['window_start'], summary['window_end'])
+    assert [r['id'] for r in rows] == ['busy']

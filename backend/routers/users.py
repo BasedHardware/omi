@@ -2268,8 +2268,7 @@ def create_user_daily_summary(
         )
 
     start_date_utc, end_date_utc = local_day_bounds_utc(target_date, time_zone_name)
-    # Today's recap on demand covers everything since the previous recap, like the scheduled one.
-    since_last = target_date == today and recap_window.since_last_enabled()
+    since_last = target_date == today and recap_window.since_last_enabled()  # like the scheduled recap
     try:
         record, declined = generate_daily_summary_on_demand(
             uid, date_str, start_date_utc, end_date_utc, since_last=since_last
@@ -2428,16 +2427,9 @@ def regenerate_daily_summary(
         start_date_utc = datetime.combine(target_date, time.min).replace(tzinfo=pytz.utc)
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
-    # A since-last recap keeps its own window on regenerate; it must not turn back into a day.
-    window_start = recap_window.parse_utc(summary.get('window_start'))
-    window_end = recap_window.parse_utc(summary.get('window_end'))
-    window_kept = None
-    if window_start and window_end:
-        start_date_utc, end_date_utc = window_start, window_end
-        conversations_data, _carry = recap_window.read_window_conversations(
-            uid, start_date_utc, end_date_utc, list(summary.get('carry_conversation_ids') or [])
-        )
-        window_kept = {key: summary[key] for key in recap_window.WINDOW_KEYS if key in summary}
+    window_kept = recap_window.stored_window(summary)  # a since-last recap keeps its window
+    if window_kept:
+        start_date_utc, end_date_utc, conversations_data = recap_window.regenerate_inputs(uid, summary)
     else:
         conversations_data = conversations_db.get_conversations(
             uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'

@@ -126,6 +126,21 @@ def read_window_conversations(
     return rows, unfinished
 
 
+def stored_window(summary: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The window fields a regenerate must keep, or None for a calendar-day recap."""
+    if not (parse_utc(summary.get('window_start')) and parse_utc(summary.get('window_end'))):
+        return None
+    return {key: summary[key] for key in WINDOW_KEYS if key in summary}
+
+
+def regenerate_inputs(uid: str, summary: Dict[str, Any]) -> Tuple[datetime, datetime, List[Dict[str, Any]]]:
+    """Regenerate re-reads the recap's own window; it never turns back into a day."""
+    start, end = parse_utc(summary['window_start']), parse_utc(summary['window_end'])
+    assert start is not None and end is not None
+    rows, _carry = read_window_conversations(uid, start, end, list(summary.get('carry_conversation_ids') or []))
+    return start, end, rows
+
+
 def window_fields(start: datetime, end: datetime, carry_ids: List[str]) -> Dict[str, Any]:
     return {
         'window_start': start.isoformat(),

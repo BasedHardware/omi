@@ -90,7 +90,7 @@ class _Total extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(value, style: TextStyle(color: OmiColors.textPrimary, fontSize: 34, fontWeight: FontWeight.w700)),
+          Text(value, style: OmiType.largeTitle),
           const SizedBox(height: OmiSpacing.xxs),
           Text(note, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
         ],
@@ -186,8 +186,8 @@ Widget _emojiBox(String emoji) => Container(
       width: 30,
       height: 30,
       alignment: Alignment.center,
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: BorderRadius.circular(9)),
-      child: Text(emoji.isEmpty ? '💬' : emoji, style: const TextStyle(fontSize: 15)),
+      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
+      child: Text(emoji.isEmpty ? '💬' : emoji, style: OmiType.subhead),
     );
 
 Widget _empty(String message) => Padding(
@@ -236,6 +236,7 @@ class RecapRecordedPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // omi-perf-allow: sort-in-build -- one recap's list, bounded by the producer's prompt budget
     final refs = [...summary.conversationRefs]..sort((a, b) => b.durationSeconds.compareTo(a.durationSeconds));
     final longest = refs.isEmpty ? 1 : refs.first.durationSeconds.clamp(1, 1 << 31);
     return _RecapPage(
@@ -255,7 +256,7 @@ class RecapRecordedPage extends StatelessWidget {
                       textAlign: TextAlign.right, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
                 ),
                 below: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
+                  borderRadius: OmiRadius.smAll,
                   child: LinearProgressIndicator(
                     value: ref.durationSeconds / longest,
                     minHeight: 6,
@@ -281,6 +282,7 @@ class RecapTasksPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final titles = {for (final ref in summary.conversationRefs) ref.id: ref.title};
+    // omi-perf-allow: sort-in-build -- one recap's list, bounded by the producer's prompt budget
     final items = [...summary.actionItems]..sort((a, b) => (a.completed ? 1 : 0).compareTo(b.completed ? 1 : 0));
     return _RecapPage(
       title: l10n.tasks,
