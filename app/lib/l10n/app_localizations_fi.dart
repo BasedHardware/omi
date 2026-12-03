@@ -9179,7 +9179,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkronointi on keskeytetty hetkeksi — se jatkuu automaattisesti';
 
   @override
-  String get syncCardBackendBusy => 'Lataukset on toistaiseksi pysäytetty';
+  String get syncCardBackendBusy => 'Lähetys Omiin on toistaiseksi keskeytetty';
 
   @override
   String get syncCardPausedOnPhone => 'Äänesi on tallennettu tähän puhelimeen.';

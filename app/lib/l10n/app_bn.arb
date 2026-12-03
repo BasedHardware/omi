@@ -10306,7 +10306,7 @@
     "syncProcessingBackgroundHint": "এটি ব্যাকগ্রাউন্ডে চলতে থাকে — আপনি এই স্ক্রিন থেকে চলে যেতে পারেন।",
     "syncCardRateLimited": "ন্যায্য ব্যবহারের সীমা পৌঁছেছে — সিঙ্ক স্বয়ংক্রিয়ভাবে আবার শুরু হবে",
     "syncCardThrottlePaused": "সিঙ্ক সাময়িকভাবে থামানো হয়েছে — এটি স্বয়ংক্রিয়ভাবে আবার শুরু হবে",
-    "syncCardBackendBusy": "আপলোড আপাতত বিরত",
+    "syncCardBackendBusy": "আপলোড আপাতত থামানো হয়েছে",
     "syncCardPausedOnPhone": "আপনার অডিও এই ফোনে সংরক্ষিত আছে।",
     "unableToDetermineFirmwareVersion": "বর্তমান ফার্মওয়্যার সংস্করণ নির্ধারণ করা যায়নি",
     "applyCodeToCurrentPlan": "বর্তমান প্ল্যানে প্রয়োগ করুন",

@@ -9131,7 +9131,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncCardBackendBusy => 'การอัปโหลดหยุดชั่วคราว';
 
   @override
-  String get syncCardPausedOnPhone => 'เสียงของคุณบันทึกอยู่ในโทรศัพท์เครื่องนี้';
+  String get syncCardPausedOnPhone => 'เสียงของคุณเก็บไว้ในโทรศัพท์เครื่องนี้แล้ว';
 
   @override
   String get unableToDetermineFirmwareVersion => 'ไม่สามารถระบุเวอร์ชันเฟิร์มแวร์ปัจจุบันได้';

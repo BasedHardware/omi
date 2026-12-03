@@ -2982,7 +2982,7 @@
     "syncCardRateLimited": "Osiągnięto limit uczciwego użytkowania — synchronizacja zostanie wznowiona automatycznie",
     "syncCardThrottlePaused": "Synchronizacja jest na chwilę wstrzymana — zostanie wznowiona automatycznie",
     "syncCardBackendBusy": "Przesyłanie na razie wstrzymane",
-    "syncCardPausedOnPhone": "Twoje nagrania są zapisane na tym telefonie.",
+    "syncCardPausedOnPhone": "Twój dźwięk jest zapisany na tym telefonie.",
     "unableToDetermineFirmwareVersion": "Nie można określić bieżącej wersji oprogramowania układowego",
     "applyCodeToCurrentPlan": "Zastosuj do obecnego planu",
     "subscriptionCodeResult": "{result, select, applied{Kod zastosowany do obecnego planu.} refused{Nie można zastosować tego kodu. Sprawdź kod i wymagany plan.} conflict{Kod został już użyty lub Twój plan ma już zniżkę.} rateLimited{Zbyt wiele prób. Poczekaj i spróbuj później.} other{Nie udało się zastosować kodu. Spróbuj ponownie.}}",

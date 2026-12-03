@@ -2982,7 +2982,7 @@
     "syncCardRateLimited": "Adil kullanım sınırına ulaşıldı — eşitleme otomatik olarak sürdürülecek",
     "syncCardThrottlePaused": "Senkronizasyon kısa süreliğine duraklatıldı — otomatik olarak devam edecek",
     "syncCardBackendBusy": "Yüklemeler şimdilik duraklatıldı",
-    "syncCardPausedOnPhone": "Sesin bu telefonda kayıtlı.",
+    "syncCardPausedOnPhone": "Sesiniz bu telefonda kayıtlı.",
     "unableToDetermineFirmwareVersion": "Mevcut donanım yazılımı sürümü belirlenemiyor",
     "applyCodeToCurrentPlan": "Mevcut Plana Uygula",
     "subscriptionCodeResult": "{result, select, applied{Kod mevcut planınıza uygulandı.} refused{Bu kod uygulanamıyor. Kodu ve gerekli planı kontrol edin.} conflict{Kod zaten kullanılmış veya planınızda zaten indirim var.} rateLimited{Çok fazla deneme. Lütfen bekleyip daha sonra tekrar deneyin.} other{Kod uygulanamadı. Lütfen tekrar deneyin.}}",

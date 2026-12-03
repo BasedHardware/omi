@@ -9209,7 +9209,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get syncCardBackendBusy => 'Przesyłanie na razie wstrzymane';
 
   @override
-  String get syncCardPausedOnPhone => 'Twoje nagrania są zapisane na tym telefonie.';
+  String get syncCardPausedOnPhone => 'Twój dźwięk jest zapisany na tym telefonie.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Nie można określić bieżącej wersji oprogramowania układowego';

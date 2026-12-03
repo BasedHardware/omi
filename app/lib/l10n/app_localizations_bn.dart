@@ -9184,7 +9184,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncCardThrottlePaused => 'সিঙ্ক সাময়িকভাবে থামানো হয়েছে — এটি স্বয়ংক্রিয়ভাবে আবার শুরু হবে';
 
   @override
-  String get syncCardBackendBusy => 'আপলোড আপাতত বিরত';
+  String get syncCardBackendBusy => 'আপলোড আপাতত থামানো হয়েছে';
 
   @override
   String get syncCardPausedOnPhone => 'আপনার অডিও এই ফোনে সংরক্ষিত আছে।';

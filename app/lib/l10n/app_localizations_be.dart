@@ -9207,7 +9207,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncCardThrottlePaused => 'Сінхранізацыя ненадоўга прыпынена — яна адновіцца аўтаматычна';
 
   @override
-  String get syncCardBackendBusy => 'Выгрузка пакуль прыпынена';
+  String get syncCardBackendBusy => 'Запампоўка пакуль прыпынена';
 
   @override
   String get syncCardPausedOnPhone => 'Ваша аўдыя захоўваецца на гэтым тэлефоне.';

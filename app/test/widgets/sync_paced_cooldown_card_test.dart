@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show describeIdentity;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -284,14 +285,17 @@ void main() {
     ));
     await tester.pumpAndSettle();
     FlutterError.onError = previousOnError;
+    // Already on main: at the largest text the classic page's Local Storage settings row (below
+    // the card) clips its status. Only that row's own Row may overflow; the card never may.
+    final baselineRow = page is SyncPage && textScale > 1
+        ? describeIdentity(tester.renderObject(find
+            .ancestor(of: find.text(lookupAppLocalizations(locale).storeAudioOnPhone), matching: find.byType(Row))
+            .first))
+        : null;
     for (final error in errors) {
-      // Already on main: at the largest text the classic page's Local Storage settings row (a
-      // tappable row below the card) clips its status. The card itself must never overflow.
-      final known = error.exception is FlutterError &&
+      final known = baselineRow != null &&
           '${error.exception}'.contains('RenderFlex overflowed') &&
-          error.toString(minLevel: DiagnosticLevel.debug).contains('RawGestureDetector') &&
-          page is SyncPage &&
-          textScale > 1;
+          error.toString(minLevel: DiagnosticLevel.debug).contains('$baselineRow ');
       if (!known) FlutterError.reportError(error);
     }
   }

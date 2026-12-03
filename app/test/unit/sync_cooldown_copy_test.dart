@@ -14,6 +14,7 @@ Wal _wal({
   int timerStart = 1790730000,
   WalStatus status = WalStatus.miss,
   bool holdForUser = false,
+  bool onDeviceOnly = false,
 }) =>
     Wal(
       timerStart: timerStart,
@@ -24,6 +25,7 @@ Wal _wal({
       device: 'omi',
       filePath: filePath,
       holdForUser: holdForUser,
+      onDeviceOnly: onDeviceOnly,
     );
 
 void main() {
@@ -96,6 +98,9 @@ void main() {
       expect(hint([_wal(), _wal(storage: WalStorage.sdcard)]), isNull, reason: 'part still on the pendant');
       expect(hint([_wal(holdForUser: true)]), isNull, reason: 'held for a manual upload');
       expect(hint([_wal(), _wal(holdForUser: true)]), isNull, reason: 'one held recording');
+      // Phone-only custody never joins a cloud drain, so it is not waiting behind the pause.
+      expect(hint([_wal(onDeviceOnly: true)]), isNull, reason: 'kept on the phone, never uploaded');
+      expect(hint([_wal(), _wal(onDeviceOnly: true)]), isNull, reason: 'one phone-only recording');
       expect(hint([_wal(filePath: null)]), isNull, reason: 'index row without a file path');
       expect(hint([_wal(filePath: '')]), isNull, reason: 'index row with an empty path');
       expect(hint([_wal(), _wal(status: WalStatus.uploaded)]), isNull, reason: 'part already with the server');

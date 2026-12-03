@@ -9192,7 +9192,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncCardBackendBusy => 'Yüklemeler şimdilik duraklatıldı';
 
   @override
-  String get syncCardPausedOnPhone => 'Sesin bu telefonda kayıtlı.';
+  String get syncCardPausedOnPhone => 'Sesiniz bu telefonda kayıtlı.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Mevcut donanım yazılımı sürümü belirlenemiyor';
