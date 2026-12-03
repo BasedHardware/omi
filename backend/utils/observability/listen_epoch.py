@@ -51,14 +51,22 @@ LISTEN_EPOCH_DETECT_DELAY_SECONDS = Histogram(
 )
 
 
+def bounded_reread_reason(reason: str) -> str:
+    return reason if reason in REREAD_REASONS else 'other'
+
+
+def bounded_shadow_outcome(outcome: str) -> str:
+    return outcome if outcome in SHADOW_OUTCOMES else 'other'
+
+
 def record_reread(mode: str, reason: str) -> None:
     if reason in REREAD_REASONS:
-        LISTEN_EPOCH_REREAD_TOTAL.labels(mode=mode, reason=reason).inc()
+        LISTEN_EPOCH_REREAD_TOTAL.labels(mode=mode, reason=bounded_reread_reason(reason)).inc()
 
 
 def record_shadow(outcome: str, field: str = 'none') -> None:
     if outcome in SHADOW_OUTCOMES and field in SHADOW_FIELDS:
-        LISTEN_EPOCH_SHADOW_TOTAL.labels(outcome=outcome, field=field).inc()
+        LISTEN_EPOCH_SHADOW_TOTAL.labels(outcome=bounded_shadow_outcome(outcome), field=field).inc()
 
 
 def record_detect_delay(via: str, seconds: float) -> None:

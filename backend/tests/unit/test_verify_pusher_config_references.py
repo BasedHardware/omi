@@ -209,6 +209,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED": "true",
         # Dev-only canary (lead2 2afa3e); prod stays "0".
         "PUSHER_STORAGE_PCM_BUDGET_MB": "512",
+        # SCA-6366: the listen lifecycle epoch ships shadow.
+        "LISTEN_LIFECYCLE_EPOCH": "shadow",
         "CONVERSATION_TERMINAL_FAMILY_MODE": "on",
         "BPP_FENCE_PRECONDITION_EXEMPT": "true",
         "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": "true",
